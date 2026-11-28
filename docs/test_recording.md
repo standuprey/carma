@@ -5,9 +5,9 @@ Focusrite Scarlett Solo USB interface on this machine. It is the acceptance
 criterion for feature ticket 03 and should be run whenever the recorder's
 capture path changes.
 
-It records the instrument/line input (Input 1, the Hi-Z instrument input — no
-XLR/mic 2 is used), and verifies sample-accurate length, real signal content,
-and clean playback of the recorded sample.
+It records the instrument/line input (`Input 2 Inst/Line`, the Hi-Z instrument
+input — no XLR/mic 1 is used), and verifies sample-accurate length, real signal
+content, and clean playback of the recorded sample.
 
 Performed by a human, not CI. All carma commands run from inside
 `target/release` (the built binary) and are written as `./carma`.
@@ -16,8 +16,8 @@ Performed by a human, not CI. All carma commands run from inside
 
 - Built binary: from the repo root, `cargo build --release` produces
   `target/release/carma`.
-- Instrument plugged into the Scarlett's Input 1 (the Instrument/Line jack),
-  instrument level high enough to register but not clip.
+- Instrument plugged into the Scarlett's Instrument/Line jack
+  (`Input 2 Inst/Line`), instrument level high enough to register but not clip.
 - PipeWire is running (this is the default on this machine).
 
 ## Step 0 — confirm the device is visible
@@ -28,10 +28,11 @@ From `target/release`:
 ./carma devices
 ```
 
-Find the Scarlett's Input 1 (Instrument/Line) in the output and note its
-description (e.g. `Scarlett Solo (3rd Gen.) Input 1 Mic`). You pass a substring
-of it as the `-d` selector. If no Scarlett input is listed, stop: the interface
-is not exposed to PipeWire and the steps below cannot pass.
+Find the Scarlett's Instrument/Line input in the output. Its description is
+`Scarlett Solo (3rd Gen.) Input 2 Inst/Line`; you pass a substring of it as the
+`-d` selector (the doc uses `-d "Input 2 Inst/Line"`). If no Scarlett input is
+listed, stop: the interface is not exposed to PipeWire and the steps below
+cannot pass.
 
 ## Step 1 — record a measured take and verify length + signal
 
@@ -42,7 +43,7 @@ seconds (sample-accurate) whose channel level matches what you played.
 2. From `target/release`, record until you hit the 5-second mark, then Ctrl-C:
 
    ```sh
-   ./carma record -d "Scarlett" -o sample.wav
+   ./carma record -d "Input 2 Inst/Line" -o sample.wav
    ```
 
 3. Check the length is sample-accurate against the timer:
@@ -64,8 +65,8 @@ seconds (sample-accurate) whose channel level matches what you played.
 
    Expected: the recorded channel shows a clearly audible `Peak level dB` (well
    above the noise floor, matching the level you played). The instrument lands
-   on the left channel (Channel 1) because the Scarlett's Input 1 is a mono node
-   feeding the left output; the other channel stays silent.
+   on Channel 1 (left): the Scarlett's Instrument/Line input is a mono node that
+   carma maps to the left output, so Channel 2 stays silent.
 
 ## Step 2 — play the recorded sample back
 
@@ -85,7 +86,7 @@ Goal: a longer take stays bit-perfect with no reported underruns.
 1. Record a ~30 s take of your instrument:
 
    ```sh
-   ./carma record -d "Scarlett" -o long.wav
+   ./carma record -d "Input 2 Inst/Line" -o long.wav
    ```
 
 2. Listen to the entire file: no clicks, skips, silent gaps. Keep an eye on the
