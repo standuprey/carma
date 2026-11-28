@@ -53,6 +53,11 @@ frames (`pw-cat` records the same node fine). The user approved folding the fix
 into this ticket. Scope becomes: make real capture stream correctly (the
 audio-io bug), then the human re-runs `test_recording.md` for acceptance.
 
+**Verification / acceptance (2026-11-28):** the human ran the updated
+`docs/test_recording.md` procedure (instrument on `Input 2 Inst/Line`, N-second
+take sample-accurate, per-channel `astats` signal, sample playback, ~30 s
+no-underrun take) and reported all checks passing. Ticket 03 accepted.
+
 **Diagnosis and fix (2026-11-28):** root cause is in `audio-io`'s `read()`
 (`PipeWireAudioSource`). When the FIFO was empty it slept `1 ms` **while holding
 the FIFO mutex**. The PipeWire process callback (real-time thread) must lock that
