@@ -7,6 +7,9 @@ description = "composition root wiring the modules behind the engine facade"
 [dependencies]
 interfaces.workspace = true
 clock = { workspace = true }
+config = { workspace = true }
+metronome = { workspace = true }
 audio-io = { workspace = true }
 recorder = { workspace = true }
+serde_json.workspace = true
 ctrlc = "3"

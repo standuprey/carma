@@ -25,15 +25,27 @@ use pipewire as pw;
 /// ticket.
 const RING_CAPACITY: usize = 48_000 * CHANNELS;
 
-/// An enumerated capture source on the PipeWire graph.
+/// Which way audio flows through a device node: a capture source or playback
+/// sink.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    Input,
+    Output,
+}
+
+/// An enumerated device node on the PipeWire graph.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Device {
-    /// Registry object id of the source node, used to target the stream.
+    /// Registry object id of the node, used to target the stream.
     pub id: u32,
     /// Stable `node.name` (e.g. `alsa_input.pci-...`).
     pub name: String,
     /// Human-readable `node.description` (e.g. `Scarlett Solo USB`).
     pub description: String,
+    /// Whether this node captures input or plays back output.
+    pub direction: Direction,
+    /// Number of hardware audio channels the node exposes.
+    pub hardware_channels: u32,
 }
 
 /// Errors produced by the PipeWire backend.
@@ -45,11 +57,30 @@ pub enum AudioIoError {
     Timeout,
 }
 
-/// Lists the available capture (`Audio/Source`) nodes in the PipeWire registry.
-///
-/// Runs a short-lived main loop until the registry's initial burst has been
-/// received; returns nothing once the daemon is unreachable (which surfaces as
-/// [`AudioIoError::PipeWire`]).
+/// Best-effort channel count from a PipeWire `format.dsp` string such as
+/// `S16LE 48000Hz 2ch` or `32 bit float stereo audio`. Unresolvable formats
+/// default to a single channel.
+fn channels_from_format(fmt: &str) -> u32 {
+    let lower = fmt.to_ascii_lowercase();
+    for (i, _) in lower.match_indices("ch") {
+        let num: String = lower[..i]
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        if let Ok(n) = num.chars().rev().collect::<String>().parse::<u32>() {
+            return n;
+        }
+    }
+    if lower.contains("mono") {
+        return 1;
+    }
+    if lower.contains("stereo") {
+        return 2;
+    }
+    1
+}
+
 /// Lists the available capture (`Audio/Source`) nodes in the PipeWire registry.
 ///
 /// Runs a short-lived main loop until the registry's initial burst has been
@@ -95,10 +126,24 @@ where
                 .get(*pw::keys::NODE_DESCRIPTION)
                 .unwrap_or(&name)
                 .to_string();
+            let media_class = props.get(*pw::keys::MEDIA_CLASS).unwrap_or("");
+            let direction = if media_class == "Audio/Sink" {
+                Direction::Output
+            } else {
+                Direction::Input
+            };
             devices_cb.borrow_mut().push(Device {
                 id: obj.id,
                 name,
                 description,
+                direction,
+                // Best-effort channel count from the resolved format string
+                // (e.g. "S16LE 48000Hz 2ch"): capture/playback nodes carry a
+                // channel count in their negotiated format. Unresolvable nodes
+                // default to one channel.
+                hardware_channels: channels_from_format(
+                    props.get(*pw::keys::FORMAT_DSP).unwrap_or(""),
+                ),
             });
         })
         .register();

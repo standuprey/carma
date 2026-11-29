@@ -12,12 +12,14 @@ const USAGE: &str = "\
 carma — modular audio recorder
 
 USAGE:
-    carma devices                          list available capture devices
-    carma record -d <device> [-o <out.wav>]  record from a capture device until Ctrl-C
+    carma devices                              list available capture devices
+    carma record -d <device> [-o <out.wav>]    record from a capture device until Ctrl-C
+    carma config get [--config <file>] [<path>] read a project JSON value
 
 OPTIONS:
     -d, --device <device>   capture device to record from (required)
     -o, --output <out.wav>  output file (default: out.wav)
+    -c, --config <file>     project file to read (default: project.json)
 ";
 
 fn main() -> ExitCode {
@@ -30,6 +32,7 @@ fn main() -> ExitCode {
     match cmd.as_str() {
         "devices" => devices(),
         "record" => record(args),
+        "config" => config(args),
         "--help" | "-h" | "help" => {
             println!("{USAGE}");
             ExitCode::SUCCESS
@@ -154,4 +157,67 @@ fn record(mut args: impl Iterator<Item = String>) -> ExitCode {
         out.display()
     );
     ExitCode::SUCCESS
+}
+
+/// `carma config get [--config <file>] [<path>]`: reads a value out of a
+/// project JSON file at a dot+index path (e.g. `tempo[0].bpm`), or the whole
+/// document when no path is given. Runs against `project.json` in the current
+/// directory unless `--config` overrides the file.
+fn config(mut args: impl Iterator<Item = String>) -> ExitCode {
+    let Some(sub) = args.next() else {
+        eprintln!("missing config subcommand (get)\n\n{USAGE}");
+        return ExitCode::from(2);
+    };
+    if sub != "get" {
+        eprintln!("unknown config subcommand: {sub}\n\n{USAGE}");
+        return ExitCode::from(2);
+    }
+
+    let mut file = PathBuf::from("project.json");
+    let mut path: Option<String> = None;
+    let mut positional_done = false;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-c" | "--config" => match args.next() {
+                Some(v) => file = PathBuf::from(v),
+                None => {
+                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--help" | "-h" => {
+                println!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            other if other.starts_with('-') => {
+                eprintln!("unknown option: {other}\n\n{USAGE}");
+                return ExitCode::from(2);
+            }
+            other if !positional_done => {
+                path = Some(other.to_string());
+                positional_done = true;
+            }
+            other => {
+                eprintln!("unexpected extra argument: {other}\n\n{USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+
+    let engine = CarmaEngine::new();
+    match engine.config_get(&file, path.as_deref()) {
+        Ok(Some(value)) => {
+            println!("{value}");
+            ExitCode::SUCCESS
+        }
+        Ok(None) => {
+            let p = path.as_deref().unwrap_or_default();
+            eprintln!("config path not found: {p}");
+            ExitCode::FAILURE
+        }
+        Err(e) => {
+            eprintln!("failed to read config: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }

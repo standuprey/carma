@@ -6,3 +6,4 @@ description = "carma module traits and streaming constants; no logic"
 
 [dependencies]
 thiserror = "2"
+serde_json.workspace = true

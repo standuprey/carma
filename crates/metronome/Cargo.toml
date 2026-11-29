@@ -1,0 +1,8 @@
+[package]
+name = "metronome"
+version.workspace = true
+edition.workspace = true
+description = "sample-accurate beat scheduling from tempo and meter"
+
+[dependencies]
+interfaces.workspace = true
