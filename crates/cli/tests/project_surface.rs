@@ -1,5 +1,5 @@
-//! Command-boundary scenarios for the project-file surface (ticket 01):
-//! `carma devices` JSON, `carma create` scaffolding, and `carma config get/set`
+//! Command-boundary scenarios for the project-file surface: `carma devices`
+//! JSON, `carma create` scaffolding, and `carma config get/set`
 //! round-tripping. Every scenario runs `carma` as a subprocess from a scratch
 //! directory; `devices`/`create` use the `CARMA_DEVICES=fake` hook so the
 //! behaviour is deterministic without a PipeWire daemon.
