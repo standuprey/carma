@@ -1,7 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-26T19:24Z",
-  "next": "Gate 3: waiting for my decision (reviewed; 2 should-findings fixed and pushed (ddf2b75): take ends on write error without signal; push batches per chunk. 16/16 tests green, clippy clean. verdict: merge)",
+  "updated": "2026-11-28T14:04Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -19,7 +18,7 @@
       "ref": "#1",
       "url": "https://github.com/standuprey/carma/issues/1",
       "state": "open",
-      "checked": "2026-11-26T17:11Z"
+      "checked": "2026-11-28T00:29Z"
     }
   ],
   "tickets": {
@@ -84,11 +83,7 @@
       }
     },
     "02": {
-      "status": "review",
-      "next": "Gate 3: waiting for the merge decision (reviewed; 2 should-findings fixed and pushed (ddf2b75): take ends on write error without signal; push batches per chunk. 16/16 tests green, clippy clean. verdict: merge)",
-      "todo": [
-        "review fixes applied and pushed: record_until_signal ends on write error without signal; recorder push writes one block per chunk with exact partial-write counting"
-      ],
+      "status": "done",
       "verification": "cargo test workspace 12/12 green (recorder error/empty/flush-fail header; engine disk-full surfacing 300 frames==header==status; engine+cli SIGINT sample-accurate). fmt+clippy clean on touched crates. Manual smoke: SIGINT->exit 0, 38315 frames header==bytes. Commits f8594fb/f0845f0/4c91499, PR #8 vs master closes #4",
       "branch": "ticket/v0-recorder-02",
       "prs": [
@@ -97,36 +92,54 @@
           "url": "https://github.com/standuprey/carma/pull/8",
           "branch": "ticket/v0-recorder-02",
           "base": "master",
-          "state": "open",
-          "checked": "2026-11-26T17:11Z"
+          "state": "merged",
+          "checked": "2026-11-27T13:51Z"
         }
       ],
       "issues": [
         {
           "ref": "#4",
           "url": "https://github.com/standuprey/carma/issues/4",
-          "state": "open",
-          "checked": "2026-11-26T17:11Z"
+          "state": "closed",
+          "checked": "2026-11-27T13:51Z"
         }
       ],
-      "updated": "2026-11-26T19:24Z",
+      "updated": "2026-11-28T00:30Z",
       "worktree": "/home/standup/Projects/carma",
       "acceptance": {
-        "state": "pending",
-        "at": "2026-11-26T19:24Z",
-        "note": "reviewed; 2 should-findings fixed and pushed (ddf2b75): take ends on write error without signal; push batches per chunk. 16/16 tests green, clippy clean. verdict: merge"
+        "state": "approved",
+        "at": "2026-11-28T00:30Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
       }
     },
     "03": {
-      "status": "todo",
+      "status": "review",
+      "next": "Merge PR #9 to close ticket 03 (human accepted the manual Scarlett procedure) and /dt-check-merged.",
+      "todo": [
+        "user merges PR #9; run /dt-check-merged to close #5"
+      ],
+      "verification": "cargo test green (audio-io 5, engine 4); fmt clean, clippy 0 on audio-io. Human ran docs/test_recording.md on Input 2 Inst/Line and accepted all checks (sample-accurate N-s take, astats signal, playback, ~30s no-underrun). Capture-stall fix validated on real capture. Commit 651308f records acceptance.",
+      "branch": "ticket/v0-recorder-03",
+      "prs": [
+        {
+          "number": 9,
+          "url": "https://github.com/standuprey/carma/pull/9",
+          "branch": "ticket/v0-recorder-03",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-11-28T01:04Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#5",
           "url": "https://github.com/standuprey/carma/issues/5",
           "state": "open",
-          "checked": "2026-11-26T17:11Z"
+          "checked": "2026-11-28T00:29Z"
         }
-      ]
+      ],
+      "updated": "2026-11-28T14:04Z",
+      "worktree": "/home/standup/Projects/carma"
     }
   }
 }
