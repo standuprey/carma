@@ -20,9 +20,9 @@ use metronome::SimpleMetronome;
 use recorder::WavRecorder;
 use serde_json::Value;
 
-/// Length, in frames, of the walking-skeleton click placed on the output sink
-/// when a beat is rendered. Click synthesis is out of scope for this ticket;
-/// a short fixed pulse stands in so the sink receives the beat samples.
+/// Length, in frames, of the click placed on the output sink when a beat is
+/// rendered. A short fixed pulse stands in for the eventual click synthesizer
+/// so the sink receives the beat samples.
 const CLICK_FRAMES: u64 = 48;
 
 /// Builds the fixed click pulse rendered for one metronome beat.
@@ -142,7 +142,7 @@ impl CarmaEngine {
     /// Renders one metronome beat from a project file and plays its click
     /// through the output sink. Returns the sink's total frames played, so a
     /// caller (or test) can confirm the beat audio reached the playback path:
-    /// config → metronome → sink, the shared walking-skeleton route.
+    /// config → metronome → sink, the shared audio route.
     pub fn render_beat(&mut self, file: &Path) -> Result<u64, EngineError> {
         let config = config::FileConfig::open(file)
             .map_err(|e| EngineError::Start(format!("config: {e}")))?;

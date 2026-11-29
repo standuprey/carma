@@ -69,7 +69,7 @@ impl AudioSource for FakeAudioSource {
 
 /// A deterministic playback sink for tests: accepts interleaved f32 blocks and
 /// records exactly what it was asked to play, alongside a running frame count.
-/// This is the stand-in output sink for the walking-skeleton pipeline.
+/// This is the stand-in output sink for the engine pipeline.
 #[derive(Debug, Default)]
 pub struct FakeOutputSink {
     channels: usize,

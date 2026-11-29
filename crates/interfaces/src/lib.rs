@@ -35,6 +35,8 @@ pub trait Config {
     /// or `None` when the path does not exist.
     fn get(&self, path: &str) -> Option<&Value>;
     /// Writes `value` at `path`, creating missing path segments as needed.
+    /// This mutates the in-memory document only; call [`Config::save`] to
+    /// persist it. Dropping this before `save` loses the write.
     fn set(&mut self, path: &str, value: Value) -> Result<(), ConfigError>;
     /// Persists the in-memory document to its backing source.
     fn save(&self) -> Result<(), ConfigError>;
