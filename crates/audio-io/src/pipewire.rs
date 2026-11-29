@@ -44,8 +44,10 @@ pub struct Device {
     pub description: String,
     /// Whether this node captures input or plays back output.
     pub direction: Direction,
-    /// Number of hardware audio channels the node exposes.
-    pub hardware_channels: u32,
+    /// Hardware channel indices the node exposes (1-based, e.g. stereo is
+    /// `[1, 2]`). Derived from the negotiated channel positions; unresolvable
+    /// nodes fall back to `1..=count`.
+    pub hardware_channels: Vec<u32>,
 }
 
 /// Errors produced by the PipeWire backend.
@@ -81,6 +83,54 @@ fn channels_from_format(fmt: &str) -> u32 {
     1
 }
 
+/// Maps a PipeWire `audio.position` symbol to a 1-based channel index.
+/// Front-left is 1, front-right is 2, then the remaining standard positions in
+/// their usual left-to-right ordering. Unknown positions stay `None` so the
+/// caller can fall back to a sequential range.
+fn position_index(symbol: &str) -> Option<u32> {
+    let idx = match symbol {
+        "FL" => 1,
+        "FR" => 2,
+        "FC" => 3,
+        "LFE" | "LFE1" => 4,
+        "BL" => 5,
+        "BR" => 6,
+        "FLC" => 7,
+        "FRC" => 8,
+        "BC" => 9,
+        "SL" => 10,
+        "SR" => 11,
+        "TC" => 12,
+        "TFL" => 13,
+        "TFC" => 14,
+        "TFR" => 15,
+        "TBL" => 16,
+        "TBC" => 17,
+        "TBR" => 18,
+        "AUX0" => 19,
+        "AUX1" => 20,
+        "AUX2" => 21,
+        "AUX3" => 22,
+        _ => return None,
+    };
+    Some(idx)
+}
+
+/// Channel indices for a node from its `audio.position` property (space-
+/// separated symbols, e.g. `"FL FR"`), falling back to `1..=count` when the
+/// positions are absent or unresolvable.
+fn channel_indices(position: &str, count: u32) -> Vec<u32> {
+    let parsed: Vec<u32> = position
+        .split_whitespace()
+        .filter_map(position_index)
+        .collect();
+    if parsed.is_empty() {
+        (1..=count).collect()
+    } else {
+        parsed
+    }
+}
+
 /// Lists the available capture (`Audio/Source`) nodes in the PipeWire registry.
 ///
 /// Runs a short-lived main loop until the registry's initial burst has been
@@ -88,6 +138,24 @@ fn channels_from_format(fmt: &str) -> u32 {
 /// [`AudioIoError::PipeWire`]).
 pub fn list_capture_devices() -> Result<Vec<Device>, AudioIoError> {
     list_nodes(move |props| props.get(*pw::keys::MEDIA_CLASS) == Some("Audio/Source"))
+}
+
+/// Lists the available playback (`Audio/Sink`) nodes in the PipeWire registry.
+pub fn list_output_devices() -> Result<Vec<Device>, AudioIoError> {
+    list_nodes(move |props| props.get(*pw::keys::MEDIA_CLASS) == Some("Audio/Sink"))
+}
+
+/// Lists every input and output node the PipeWire registry exposes, inputs
+/// first then outputs, so a command can present the full device surface.
+pub fn list_devices() -> Result<Vec<Device>, AudioIoError> {
+    let devices = list_nodes(move |props| {
+        let cls = props.get(*pw::keys::MEDIA_CLASS);
+        cls == Some("Audio/Source") || cls == Some("Audio/Sink")
+    });
+    // Stable ordering: inputs before outputs.
+    let mut all = devices?;
+    all.sort_by_key(|d| !matches!(d.direction, Direction::Input));
+    Ok(all)
 }
 
 /// Collects every Node global in the registry that `filter` accepts.
@@ -132,17 +200,17 @@ where
             } else {
                 Direction::Input
             };
+            let count = channels_from_format(props.get(*pw::keys::FORMAT_DSP).unwrap_or(""));
             devices_cb.borrow_mut().push(Device {
                 id: obj.id,
                 name,
                 description,
                 direction,
-                // Best-effort channel count from the resolved format string
-                // (e.g. "S16LE 48000Hz 2ch"): capture/playback nodes carry a
-                // channel count in their negotiated format. Unresolvable nodes
-                // default to one channel.
-                hardware_channels: channels_from_format(
-                    props.get(*pw::keys::FORMAT_DSP).unwrap_or(""),
+                // Best-effort channel positions from the `audio.position` prop
+                // (e.g. "FL FR"); fall back to `1..=count` when unresolvable.
+                hardware_channels: channel_indices(
+                    props.get("audio.position").unwrap_or(""),
+                    count,
                 ),
             });
         })

@@ -44,6 +44,26 @@ $ carma config get tempo
 [{"at":{"beats":0},"bpm":132.0}]
 ```
 
+## Requirement confirmation
+
+Confirmed with the ticket owner (interview, then explicit confirmation):
+
+- **Base `project.json` defaults** (`carma create` writes these, then adds
+  `folder` = the project dir and a populated `ports`):
+  `format` `"carma.project"`, `version` `{"major":1,"minor":0}`, `sample_rate`
+  `48000`, `ticks_per_second` `48000`, `subdivisions_per_quarter_note` `64`,
+  `metronome` `{enabled:false, count_off_bars:1, first_beat{880/0.8},
+  other_beats{440/0.6}, output{port:null}}`, `tempo[0]` `{at.beats:0, bpm:120.0}`,
+  `meter[0]` `{at.beats:0, numerator:4, denominator:4}`.
+- **`hardware_channels` is an array of channel indices** in `carma devices` JSON
+  (e.g. stereo → `[1,2]`). The `Device` type / PipeWire enumeration change to
+  carry that channel-index list (approved interface change; it lives in
+  `audio-io`, a touched crate).
+- **No-PipeWire behaviour**: `carma devices` fails loudly when the daemon is
+  unreachable; `carma create` still scaffolds the project with empty ports.
+  A fake device enumeration hook (env-gated, mirroring `CARMA_CAPTURE=fake`) is
+  used by the subprocess scenarios so they run without hardware.
+
 ## Out of scope
 Metronome rendering, port resolution, record rewiring, validation of project
 schema, overwriting an existing non-empty project dir.

@@ -2,7 +2,38 @@
 
 use std::time::{Duration, Instant};
 
+use crate::{Device, Direction};
 use interfaces::{AudioSource, OutputSink, CHANNELS, SAMPLE_RATE};
+
+/// A small, deterministic device surface for `carma devices` / `carma create`
+/// when driven by the `CARMA_DEVICES=fake` test hook: two inputs and one
+/// output with stable names, directions and channel indices, so command-boundary
+/// scenarios assert the JSON shape without a PipeWire daemon.
+pub fn fake_devices() -> Vec<Device> {
+    vec![
+        Device {
+            id: 1,
+            name: "fake-input-1".into(),
+            description: "Fake Input 1".into(),
+            direction: Direction::Input,
+            hardware_channels: vec![2],
+        },
+        Device {
+            id: 2,
+            name: "fake-input-2".into(),
+            description: "Fake Input 2".into(),
+            direction: Direction::Input,
+            hardware_channels: vec![1, 2],
+        },
+        Device {
+            id: 3,
+            name: "fake-headphones".into(),
+            description: "Fake Headphones".into(),
+            direction: Direction::Output,
+            hardware_channels: vec![1, 2],
+        },
+    ]
+}
 
 const HZ: f64 = 1000.0;
 
