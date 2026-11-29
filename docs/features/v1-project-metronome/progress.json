@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "updated": "2026-11-29T03:30Z",
+  "gates": {
+    "G0": {
+      "state": "approved",
+      "at": "2026-11-29T03:30Z",
+      "note": "Project file surface (create/devices JSON/config get-set) plus a sample-accurate metronome routed to a project output port during record, with per-beat indicator; record drops -d."
+    },
+    "G2": {
+      "state": "approved",
+      "at": "2026-11-29T03:30Z",
+      "note": "Project file surface (create/devices JSON/config get-set) plus a sample-accurate metronome routed to a project output port during record, with per-beat indicator; record drops -d."
+    }
+  },
+  "issues": [
+    {
+      "ref": "#10",
+      "url": "https://github.com/standuprey/carma/issues/10",
+      "state": "open",
+      "checked": "2026-11-29T13:34Z"
+    }
+  ],
+  "tickets": {
+    "00": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#11",
+          "url": "https://github.com/standuprey/carma/issues/11",
+          "state": "open",
+          "checked": "2026-11-29T13:34Z"
+        }
+      ]
+    },
+    "01": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#12",
+          "url": "https://github.com/standuprey/carma/issues/12",
+          "state": "open",
+          "checked": "2026-11-29T13:34Z"
+        }
+      ]
+    },
+    "02": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#13",
+          "url": "https://github.com/standuprey/carma/issues/13",
+          "state": "open",
+          "checked": "2026-11-29T13:34Z"
+        }
+      ]
+    },
+    "03": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#14",
+          "url": "https://github.com/standuprey/carma/issues/14",
+          "state": "open",
+          "checked": "2026-11-29T13:34Z"
+        }
+      ]
+    },
+    "04": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#15",
+          "url": "https://github.com/standuprey/carma/issues/15",
+          "state": "open",
+          "checked": "2026-11-29T13:34Z"
+        }
+      ]
+    }
+  }
+}

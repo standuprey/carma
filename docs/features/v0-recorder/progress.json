@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-28T14:04Z",
+  "updated": "2026-11-29T03:30Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -18,7 +18,7 @@
       "ref": "#1",
       "url": "https://github.com/standuprey/carma/issues/1",
       "state": "open",
-      "checked": "2026-11-28T00:29Z"
+      "checked": "2026-11-29T03:30Z"
     }
   ],
   "tickets": {
@@ -113,11 +113,7 @@
       }
     },
     "03": {
-      "status": "review",
-      "next": "Merge PR #9 to close ticket 03 (human accepted the manual Scarlett procedure) and /dt-check-merged.",
-      "todo": [
-        "user merges PR #9; run /dt-check-merged to close #5"
-      ],
+      "status": "done",
       "verification": "cargo test green (audio-io 5, engine 4); fmt clean, clippy 0 on audio-io. Human ran docs/test_recording.md on Input 2 Inst/Line and accepted all checks (sample-accurate N-s take, astats signal, playback, ~30s no-underrun). Capture-stall fix validated on real capture. Commit 651308f records acceptance.",
       "branch": "ticket/v0-recorder-03",
       "prs": [
@@ -126,20 +122,25 @@
           "url": "https://github.com/standuprey/carma/pull/9",
           "branch": "ticket/v0-recorder-03",
           "base": "master",
-          "state": "open",
-          "checked": "2026-11-28T01:04Z"
+          "state": "merged",
+          "checked": "2026-11-29T03:30Z"
         }
       ],
       "issues": [
         {
           "ref": "#5",
           "url": "https://github.com/standuprey/carma/issues/5",
-          "state": "open",
-          "checked": "2026-11-28T00:29Z"
+          "state": "closed",
+          "checked": "2026-11-29T03:30Z"
         }
       ],
-      "updated": "2026-11-28T14:04Z",
-      "worktree": "/home/standup/Projects/carma"
+      "updated": "2026-11-29T03:30Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "approved",
+        "at": "2026-11-29T03:30Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
+      }
     }
   }
 }
