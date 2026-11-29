@@ -2,7 +2,7 @@
 name = "cli"
 version.workspace = true
 edition.workspace = true
-description = "carma command-line front end; talks to the engine facade only"
+description = "carma command-line front end; drives the engine facade and the config file commands"
 
 [[bin]]
 name = "carma"
@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 interfaces.workspace = true
 engine = { workspace = true }
+config = { workspace = true }
 serde_json.workspace = true
 
 [dev-dependencies]

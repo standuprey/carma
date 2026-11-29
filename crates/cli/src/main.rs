@@ -219,8 +219,7 @@ fn config_get(args: impl Iterator<Item = String>) -> ExitCode {
     }
     let path = positionals.into_iter().next();
 
-    let engine = CarmaEngine::new();
-    match engine.config_get(&file, path.as_deref()) {
+    match config::get_value(&file, path.as_deref()) {
         Ok(Some(value)) => {
             println!("{value}");
             ExitCode::SUCCESS
@@ -321,8 +320,7 @@ fn config_set(args: impl Iterator<Item = String>) -> ExitCode {
         return ExitCode::from(2);
     };
 
-    let engine = CarmaEngine::new();
-    match engine.config_set(&file, &path, &value) {
+    match config::set_value(&file, &path, &value) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("failed to write config: {e}");

@@ -132,6 +132,7 @@ dependencies = [
 name = "cli"
 version = "0.1.0"
 dependencies = [
+ "config",
  "engine",
  "interfaces",
  "recorder",

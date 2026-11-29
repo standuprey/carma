@@ -1,6 +1,7 @@
 {
   "version": 1,
-  "updated": "2026-11-29T23:39Z",
+  "updated": "2026-11-29T23:56Z",
+  "next": "Gate 3: waiting for my decision (Review fixes applied and verified (44/44 tests, clippy/fmt clean): path-validation hang fixed, config get/set moved to config crate, crate split, empty slug rejected. Verdict: merge.)",
   "gates": {
     "G0": {
       "state": "approved",
@@ -18,7 +19,7 @@
       "ref": "#10",
       "url": "https://github.com/standuprey/carma/issues/10",
       "state": "open",
-      "checked": "2026-11-29T16:51Z"
+      "checked": "2026-11-29T23:51Z"
     }
   ],
   "tickets": {
@@ -53,30 +54,35 @@
       }
     },
     "01": {
-      "claim": {
-        "owner": "01a22837-a9ac-749c-9e91-f18fd83c8306",
-        "checkout": "/home/standup/Projects/carma",
-        "acquired": "2026-11-29T16:51Z"
-      },
-      "status": "in_progress",
-      "next": "implement: audio-io Device channel-index list + list_output_devices + fake enumeration; config create + config set; engine hooks; cli commands",
-      "todo": [
-        "devices: JSON with direction + hardware_channels (channel indices), no id, both input+output",
-        "config set subcommand + global -c; get stays; invalid-JSON set rejected",
-        "config create (slug, defaults, folder, ports, metronome.output.port) + engine orchestration + fake device hook"
-      ],
-      "verification": "scenarios written and 4 fail for the right reason: devices/JSON, create (2), config set unknown; config_get/no-file and invalid-JSON already correct",
+      "status": "review",
+      "next": "Gate 3: waiting for the merge decision (Review fixes applied and verified (44/44 tests, clippy/fmt clean): path-validation hang fixed, config get/set moved to config crate, crate split, empty slug rejected. Verdict: merge.)",
+      "verification": "cargo test 44/44 green; clippy clean; fmt clean. Review fixes applied: config crate split into file/path/project modules; get_value/set_value live in config (engine wrappers removed, cli calls config); strict path validation (malformed index no longer hangs, bounded array growth cap); empty-slug create rejected; ConfigError::{InvalidPath,InvalidJson}.",
       "branch": "ticket/v1-project-metronome-01",
+      "prs": [
+        {
+          "number": 17,
+          "url": "https://github.com/standuprey/carma/pull/17",
+          "branch": "ticket/v1-project-metronome-01",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-11-29T23:51Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#12",
           "url": "https://github.com/standuprey/carma/issues/12",
           "state": "open",
-          "checked": "2026-11-29T16:51Z"
+          "checked": "2026-11-29T23:51Z"
         }
       ],
-      "updated": "2026-11-29T23:39Z",
-      "worktree": "/home/standup/Projects/carma"
+      "updated": "2026-11-29T23:56Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "pending",
+        "at": "2026-11-29T23:56Z",
+        "note": "Review fixes applied and verified (44/44 tests, clippy/fmt clean): path-validation hang fixed, config get/set moved to config crate, crate split, empty slug rejected. Verdict: merge."
+      }
     },
     "02": {
       "status": "todo",
@@ -85,7 +91,7 @@
           "ref": "#13",
           "url": "https://github.com/standuprey/carma/issues/13",
           "state": "open",
-          "checked": "2026-11-29T16:51Z"
+          "checked": "2026-11-29T23:51Z"
         }
       ]
     },
@@ -96,7 +102,7 @@
           "ref": "#14",
           "url": "https://github.com/standuprey/carma/issues/14",
           "state": "open",
-          "checked": "2026-11-29T16:51Z"
+          "checked": "2026-11-29T23:51Z"
         }
       ]
     },
@@ -107,7 +113,7 @@
           "ref": "#15",
           "url": "https://github.com/standuprey/carma/issues/15",
           "state": "open",
-          "checked": "2026-11-29T16:51Z"
+          "checked": "2026-11-29T23:51Z"
         }
       ]
     }

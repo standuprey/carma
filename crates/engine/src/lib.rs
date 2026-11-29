@@ -149,38 +149,6 @@ impl CarmaEngine {
         }
     }
 
-    /// Reads a value out of a project JSON file through the `Config` boundary
-    /// (returns the whole document when `path` is `None`, or `None` when a
-    /// given path does not resolve).
-    pub fn config_get(
-        &self,
-        file: &Path,
-        path: Option<&str>,
-    ) -> Result<Option<Value>, EngineError> {
-        let config = config::FileConfig::open(file)
-            .map_err(|e| EngineError::Start(format!("config: {e}")))?;
-        Ok(match path {
-            Some(p) => config.get(p).cloned(),
-            None => Some(config.root().clone()),
-        })
-    }
-
-    /// Parses `value` as JSON and writes it to `path` in the project file,
-    /// persisting the change. Rejects values that do not parse as JSON, so a
-    /// write can never leave the file invalid.
-    pub fn config_set(&self, file: &Path, path: &str, value: &str) -> Result<(), EngineError> {
-        let value: Value = serde_json::from_str(value)
-            .map_err(|e| EngineError::Start(format!("invalid JSON: {e}")))?;
-        let mut config = config::FileConfig::open(file)
-            .map_err(|e| EngineError::Start(format!("config: {e}")))?;
-        config
-            .set(path, value)
-            .map_err(|e| EngineError::Start(format!("config: {e}")))?;
-        config
-            .save()
-            .map_err(|e| EngineError::Start(format!("config: {e}")))
-    }
-
     /// Scaffolds a new project at `<base>/<slug>/project.json`. Device
     /// enumeration is best-effort: a missing PipeWire daemon still produces a
     /// usable project with empty ports, per the confirmed behaviour.
@@ -553,28 +521,6 @@ mod tests {
         assert!(h.num_frames > 0, "take must not be empty");
 
         std::fs::remove_file(&path).ok();
-    }
-
-    #[test]
-    fn config_get_resolves_path_whole_doc_and_missing_file() {
-        let dir = std::env::temp_dir().join(format!("carma_cfgget_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("project.json");
-        std::fs::write(&file, r#"{"tempo":[{"bpm":120}],"name":"demo"}"#).unwrap();
-
-        let engine = CarmaEngine::new();
-        assert_eq!(
-            engine.config_get(&file, Some("tempo[0].bpm")).unwrap(),
-            Some(Value::from(120))
-        );
-        assert_eq!(engine.config_get(&file, Some("nope")).unwrap(), None);
-        let whole = engine.config_get(&file, None).unwrap().unwrap();
-        assert_eq!(whole["name"], Value::from("demo"));
-
-        let missing = dir.join("missing.json");
-        assert!(engine.config_get(&missing, None).is_err());
-
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

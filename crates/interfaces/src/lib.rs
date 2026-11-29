@@ -126,6 +126,10 @@ pub enum RecorderError {
 pub enum ConfigError {
     #[error("config io error: {0}")]
     Io(String),
+    #[error("invalid config path: {0}")]
+    InvalidPath(String),
+    #[error("invalid config value: {0}")]
+    InvalidJson(String),
 }
 
 #[derive(Debug, thiserror::Error)]

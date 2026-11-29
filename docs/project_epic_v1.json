@@ -4,8 +4,8 @@
   "name": "Good Carma",
   "folder": "~/Projects/carma/projects/good_carma",
   "sample_rate": 48000,
-  "ticks_per_second": 282240000,
-  "subdivisions_per_quarter_note": 960,
+  "ticks_per_second": 48000,
+  "subdivisions_per_quarter_note": 64,
   "ports": {
     "inputs": [
       {
@@ -23,7 +23,7 @@
     ]
   },
   "metronome": {
-    "enabled": true,
+    "enabled": false,
     "count_off_bars": 1,
     "first_beat": { "frequency_hz": 880, "gain": 0.8 },
     "other_beats": { "frequency_hz": 440, "gain": 0.6 },
