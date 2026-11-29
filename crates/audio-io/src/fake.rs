@@ -70,11 +70,17 @@ impl AudioSource for FakeAudioSource {
 /// A deterministic playback sink for tests: accepts interleaved f32 blocks and
 /// records exactly what it was asked to play, alongside a running frame count.
 /// This is the stand-in output sink for the engine pipeline.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct FakeOutputSink {
     channels: usize,
     recorded: Vec<Vec<f32>>,
     frames: u64,
+}
+
+impl Default for FakeOutputSink {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl FakeOutputSink {
