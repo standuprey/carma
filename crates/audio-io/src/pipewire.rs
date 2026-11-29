@@ -140,11 +140,6 @@ pub fn list_capture_devices() -> Result<Vec<Device>, AudioIoError> {
     list_nodes(move |props| props.get(*pw::keys::MEDIA_CLASS) == Some("Audio/Source"))
 }
 
-/// Lists the available playback (`Audio/Sink`) nodes in the PipeWire registry.
-pub fn list_output_devices() -> Result<Vec<Device>, AudioIoError> {
-    list_nodes(move |props| props.get(*pw::keys::MEDIA_CLASS) == Some("Audio/Sink"))
-}
-
 /// Lists every input and output node the PipeWire registry exposes, inputs
 /// first then outputs, so a command can present the full device surface.
 pub fn list_devices() -> Result<Vec<Device>, AudioIoError> {
