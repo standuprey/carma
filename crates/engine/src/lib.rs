@@ -10,13 +10,35 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 
-use audio_io::FakeAudioSource;
+use audio_io::{FakeAudioSource, FakeOutputSink};
 use clock::FrameClock;
 use interfaces::{
-    AudioSource, Clock, Engine, EngineError, EngineStatus, Recorder, RecorderError, CHANNELS,
-    QUANTUM,
+    AudioSource, Beat, Clock, Config, Engine, EngineError, EngineStatus, Metronome, OutputSink,
+    Recorder, RecorderError, CHANNELS, QUANTUM, SAMPLE_RATE,
 };
+use metronome::SimpleMetronome;
 use recorder::WavRecorder;
+use serde_json::Value;
+
+/// Length, in frames, of the walking-skeleton click placed on the output sink
+/// when a beat is rendered. Click synthesis is out of scope for this ticket;
+/// a short fixed pulse stands in so the sink receives the beat samples.
+const CLICK_FRAMES: u64 = 48;
+
+/// Builds the fixed click pulse rendered for one metronome beat.
+fn render_click(frames: u64, channels: usize) -> Vec<f32> {
+    let mut buf = vec![0.0f32; frames as usize * channels];
+    // A short linear-decaying pulse so every click resembles a beat, without
+    // shipping a real click synthesizer yet.
+    for f in 0..frames as usize {
+        for c in 0..channels {
+            let pos = f * channels + c;
+            let t = f as f32 / frames as f32;
+            buf[pos] = (1.0 - t) * 0.8;
+        }
+    }
+    buf
+}
 
 /// Builds the recorder backing one take (defaults to a real WAV file);
 /// injectable so tests can substitute failing recorders.
@@ -28,6 +50,10 @@ pub struct CarmaEngine {
     clock: Arc<Mutex<FrameClock>>,
     recorder: Arc<Mutex<Option<Box<dyn Recorder + Send>>>>,
     recorder_factory: RecorderFactory,
+    /// Beat scheduling for the metronome output.
+    metronome: Box<dyn Metronome + Send>,
+    /// Output sink the metronome click is routed to.
+    sink: Box<dyn OutputSink + Send>,
     /// Set by the record worker when a push fails; surfaced by [`Engine::stop`].
     write_error: Arc<Mutex<Option<RecorderError>>>,
     stop: Arc<AtomicBool>,
@@ -87,12 +113,56 @@ impl CarmaEngine {
             clock: Arc::new(Mutex::new(FrameClock::default())),
             recorder: Arc::new(Mutex::new(None)),
             recorder_factory,
+            metronome: Box::new(SimpleMetronome::new()),
+            sink: Box::new(FakeOutputSink::new()),
             write_error: Arc::new(Mutex::new(None)),
             stop: Arc::new(AtomicBool::new(false)),
             frames: Arc::new(AtomicU64::new(0)),
             recording: Arc::new(AtomicBool::new(false)),
             handle: None,
         }
+    }
+
+    /// Reads a value out of a project JSON file through the `Config` boundary
+    /// (returns the whole document when `path` is `None`, or `None` when a
+    /// given path does not resolve).
+    pub fn config_get(
+        &self,
+        file: &Path,
+        path: Option<&str>,
+    ) -> Result<Option<Value>, EngineError> {
+        let config = config::FileConfig::open(file)
+            .map_err(|e| EngineError::Start(format!("config: {e}")))?;
+        Ok(match path {
+            Some(p) => config.get(p).cloned(),
+            None => Some(config.root().clone()),
+        })
+    }
+
+    /// Renders one metronome beat from a project file and plays its click
+    /// through the output sink. Returns the sink's total frames played, so a
+    /// caller (or test) can confirm the beat audio reached the playback path:
+    /// config → metronome → sink, the shared walking-skeleton route.
+    pub fn render_beat(&mut self, file: &Path) -> Result<u64, EngineError> {
+        let config = config::FileConfig::open(file)
+            .map_err(|e| EngineError::Start(format!("config: {e}")))?;
+        let bpm = config
+            .get("tempo[0].bpm")
+            .and_then(Value::as_f64)
+            .ok_or_else(|| EngineError::Start("missing tempo[0].bpm".into()))?;
+        let numerator = config
+            .get("meter[0].numerator")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| EngineError::Start("missing meter[0].numerator".into()))?;
+        // One beat is enough for the skeleton path; downbeat status is computed
+        // here so the boundary (not the caller) owns the scheduling.
+        let beats = self.metronome.beats(bpm, numerator as u32, SAMPLE_RATE, 1);
+        let _beat: &Beat = beats
+            .first()
+            .ok_or_else(|| EngineError::Start("metronome returned no beats".into()))?;
+        let click = render_click(CLICK_FRAMES, CHANNELS);
+        self.sink.play(&click);
+        Ok(self.sink.frames_played())
     }
 
     /// Records continuously until Ctrl-C or until the take ends on a write
@@ -422,5 +492,48 @@ mod tests {
         assert!(h.num_frames > 0, "take must not be empty");
 
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn config_get_resolves_path_whole_doc_and_missing_file() {
+        let dir = std::env::temp_dir().join(format!("carma_cfgget_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("project.json");
+        std::fs::write(&file, r#"{"tempo":[{"bpm":120}],"name":"demo"}"#).unwrap();
+
+        let engine = CarmaEngine::new();
+        assert_eq!(
+            engine.config_get(&file, Some("tempo[0].bpm")).unwrap(),
+            Some(Value::from(120))
+        );
+        assert_eq!(engine.config_get(&file, Some("nope")).unwrap(), None);
+        let whole = engine.config_get(&file, None).unwrap().unwrap();
+        assert_eq!(whole["name"], Value::from("demo"));
+
+        let missing = dir.join("missing.json");
+        assert!(engine.config_get(&missing, None).is_err());
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn renders_one_metronome_beat_through_the_fake_sink() {
+        let dir = std::env::temp_dir().join(format!("carma_beat_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("project.json");
+        std::fs::write(
+            &file,
+            r#"{"tempo":[{"bpm":120}],"meter":[{"numerator":4}]}"#,
+        )
+        .unwrap();
+
+        let mut engine = CarmaEngine::new();
+        let frames = engine.render_beat(&file).unwrap();
+        assert_eq!(
+            frames, CLICK_FRAMES,
+            "the rendered click must reach the output sink"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

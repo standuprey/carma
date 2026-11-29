@@ -6,6 +6,8 @@
 
 use std::path::Path;
 
+use serde_json::Value;
+
 /// Fixed in-process sample rate (Hz).
 pub const SAMPLE_RATE: u32 = 48_000;
 /// Fixed streaming quantum (frames per audio block).
@@ -23,6 +25,51 @@ pub trait AudioSource {
     /// requested (the source is paced in real time). A return of `0` means no
     /// frames are ready yet, not end-of-stream.
     fn read(&mut self, out: &mut [f32]) -> usize;
+}
+
+/// Retains and reads a JSON project document by dot+index path (e.g.
+/// `tempo[0].bpm`). The document is the single source of routing truth; this
+/// trait is the boundary every reader/writer of the project goes through.
+pub trait Config {
+    /// Resolves `path` (dot+index, e.g. `tempo[0].bpm`) and borrows the value,
+    /// or `None` when the path does not exist.
+    fn get(&self, path: &str) -> Option<&Value>;
+    /// Writes `value` at `path`, creating missing path segments as needed.
+    fn set(&mut self, path: &str, value: Value) -> Result<(), ConfigError>;
+    /// Persists the in-memory document to its backing source.
+    fn save(&self) -> Result<(), ConfigError>;
+    /// The whole document, for callers that operate on the full file.
+    fn root(&self) -> &Value;
+}
+
+/// A scheduled metronome beat on the sample timeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Beat {
+    /// Frame position of the beat relative to the start of the timeline.
+    pub frame: u64,
+    /// True when this beat closes a bar (every `numerator`-th beat).
+    pub is_downbeat: bool,
+}
+
+/// Sample-accurate beat scheduling. Beats are placed at a fixed period
+/// (`sample_rate × 60 / bpm`); `numerator` decides which beats are downbeats.
+pub trait Metronome {
+    /// Beat period in frames for a bpm at a sample rate.
+    fn beat_period(&self, bpm: f64, sample_rate: u32) -> f64;
+    /// The first `count` beats starting at frame 0.
+    fn beats(&self, bpm: f64, numerator: u32, sample_rate: u32, count: usize) -> Vec<Beat>;
+}
+
+/// Consumes an interleaved f32 frame stream for playback (e.g. the metronome
+/// click routed to an output device). The concrete backend lives in `audio-io`.
+pub trait OutputSink {
+    fn sample_rate(&self) -> u32;
+    fn channels(&self) -> usize;
+    /// Plays an interleaved `buf` (frames `buf.len() / channels`) and returns
+    /// the number of frames accepted.
+    fn play(&mut self, buf: &[f32]) -> usize;
+    /// Total frames accepted so far.
+    fn frames_played(&self) -> u64;
 }
 
 /// A passive, sample-accurate timeline: a frame counter.
@@ -71,6 +118,12 @@ pub enum RecorderError {
     AlreadyFinalized,
     #[error("misaligned frame buffer")]
     Misaligned,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("config io error: {0}")]
+    Io(String),
 }
 
 #[derive(Debug, thiserror::Error)]

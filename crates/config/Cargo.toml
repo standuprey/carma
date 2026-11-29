@@ -1,0 +1,9 @@
+[package]
+name = "config"
+version.workspace = true
+edition.workspace = true
+description = "project.json load/save and dot+index JSON-path get/set"
+
+[dependencies]
+interfaces.workspace = true
+serde_json.workspace = true

@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use interfaces::{AudioSource, CHANNELS, SAMPLE_RATE};
+use interfaces::{AudioSource, OutputSink, CHANNELS, SAMPLE_RATE};
 
 const HZ: f64 = 1000.0;
 
@@ -67,9 +67,69 @@ impl AudioSource for FakeAudioSource {
     }
 }
 
+/// A deterministic playback sink for tests: accepts interleaved f32 blocks and
+/// records exactly what it was asked to play, alongside a running frame count.
+/// This is the stand-in output sink for the walking-skeleton pipeline.
+#[derive(Debug, Default)]
+pub struct FakeOutputSink {
+    channels: usize,
+    recorded: Vec<Vec<f32>>,
+    frames: u64,
+}
+
+impl FakeOutputSink {
+    pub fn new() -> Self {
+        Self {
+            channels: CHANNELS,
+            recorded: Vec::new(),
+            frames: 0,
+        }
+    }
+
+    /// Every block handed to [`FakeOutputSink::play`], in order.
+    pub fn recorded(&self) -> &[Vec<f32>] {
+        &self.recorded
+    }
+}
+
+impl OutputSink for FakeOutputSink {
+    fn sample_rate(&self) -> u32 {
+        SAMPLE_RATE
+    }
+
+    fn channels(&self) -> usize {
+        self.channels
+    }
+
+    fn play(&mut self, buf: &[f32]) -> usize {
+        let frames = buf.len() / self.channels;
+        self.recorded.push(buf.to_vec());
+        self.frames = self.frames.wrapping_add(frames as u64);
+        frames
+    }
+
+    fn frames_played(&self) -> u64 {
+        self.frames
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn records_every_block_it_plays() {
+        let mut sink = FakeOutputSink::new();
+        assert_eq!(sink.sample_rate(), 48_000);
+        assert_eq!(sink.channels(), 2);
+        let block = vec![0.5f32; 4 * 2];
+        let n = sink.play(&block);
+        assert_eq!(n, 4);
+        assert_eq!(sink.frames_played(), 4);
+        sink.play(&[0.0f32; 2]);
+        assert_eq!(sink.frames_played(), 5);
+        assert_eq!(sink.recorded(), &[block, vec![0.0f32; 2]]);
+    }
 
     #[test]
     fn reports_stereo_48k() {

@@ -54,3 +54,19 @@ audio path, count-off.
 - A human reviews the interfaces in this PR: the three new traits are minimal,
   `Device` carries direction and hardware channels, and the CLI/engine reach
   modules only through the declared boundaries.
+
+## Requirement confirmation
+
+Confirmed 2026-11-29 (owner 01a22560-c849-749c-9e91-f18b6295d9a8).
+
+- **JSON representation**: the `config` crate uses `serde_json` and operates on
+  generic `serde_json::Value` (no `serde` derive on our types).
+- **Metronome output granularity**: the `Metronome` trait emits discrete beat
+  events (frame position + `is_downbeat`) from bpm/meter; click audio synthesis
+  is out of scope, so a minimal fixed pulse stands in for a click so the fake
+  sink can receive rendered beat samples.
+- **Config CLI surface**: `carma config get [--config <file>] [<path>]`
+  (default `project.json` in cwd) returns the value at the path or the whole
+  document when no path; `config set` stays out of the CLI for ticket 00
+  (the `Config` trait still declares `set`). Existing `devices`/`record`
+  commands stay untouched.

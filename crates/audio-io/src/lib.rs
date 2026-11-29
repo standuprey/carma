@@ -7,7 +7,8 @@
 mod fake;
 pub mod pipewire;
 
-pub use fake::FakeAudioSource;
+pub use fake::{FakeAudioSource, FakeOutputSink};
 pub use pipewire::{
-    find_capture_device, find_node, list_capture_devices, AudioIoError, Device, PipeWireAudioSource,
+    find_capture_device, find_node, list_capture_devices, AudioIoError, Device, Direction,
+    PipeWireAudioSource,
 };
