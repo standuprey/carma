@@ -1,0 +1,94 @@
+{
+  "format": "carma.project",
+  "version": { "major": 1, "minor": 0 },
+  "name": "Good Carma",
+  "folder": "~/Projects/carma/projects/good_carma",
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "subdivisions_per_quarter_note": 960,
+  "ports": {
+    "inputs": [
+      {
+        "id": "3f8a2c71-9d4e-4b6a-a1f0-7e25c8d93b4c",
+        "name": "Guitar",
+        "device": { "name": "Scarlett Solo (3rd Gen.)", "hardware_channels": [2] }
+      }
+    ],
+    "outputs": [
+      {
+        "id": "558a2c71-9d4e-4b6a-a1f0-7e25c8d93b4c",
+        "name": "Phones",
+        "device": { "name": "Headphones", "hardware_channels": [1, 2] }
+      }
+    ]
+  },
+  "playback": {
+    "start": { "audio": 0 },
+    "loops": [
+      {
+        "id": "66ffe8e4-1eb0-4a9c-9e14-09772d7eefb3",
+        "start": { "audio": 282240000 },
+        "end": { "audio": 44773401120 },
+        "repeat_count": "forever",
+        "enabled": true
+      }
+    ]
+  },
+  "metronome": {
+    "enabled": true,
+    "count_off_bars": 1,
+    "first_beat": { "frequency_hz": 880, "gain": 0.8 },
+    "other_beats": { "frequency_hz": 440, "gain": 0.6 },
+    "output": { "port": "558a2c71-9d4e-4b6a-a1f0-7e25c8d93b4c" }
+  },
+  "tempo": [
+    { "at": { "beats": 0 }, "bpm": 120.0 }
+  ],
+  "meter": [
+    { "at": { "beats": 0 }, "numerator": 4, "denominator": 4 }
+  ],
+  "sources": [
+    {
+      "id": "3d7591c1-2a9b-462f-bd26-1f44be4ac15c",
+      "path": "media/drums.wav",
+      "sample_rate": 44100,
+      "channels": 2,
+      "frames": 441000
+    }
+  ],
+  "tracks": [
+    {
+      "id": "409ed170-be43-4797-bd02-1790a777f9aa",
+      "name": "Drums",
+      "type": "audio",
+      "input": { "port": "3f8a2c71-9d4e-4b6a-a1f0-7e25c8d93b4c" },
+      "channel": {
+        "gain": { "id": "52c74a4f-5dd3-4884-9054-451875a3a021", "value": 1.0 },
+        "pan": { "id": "6d5c1502-bb67-4121-b220-a578afce010c", "value": 0.0 },
+        "mute": { "id": "feadfb26-0ca8-497e-abb3-fe6a98e8d56e", "value": false },
+        "output": { "bus": "8af8cc2e-e98c-4587-8191-978aebb26e4f" }
+      },
+      "clips": [
+        {
+          "id": "96572a8a-1c09-4762-bceb-a758b43191c5",
+          "position": { "audio": 282240000 },
+          "length": { "audio": 564480000 },
+          "content": { "type": "audio", "source": "3d7591c1-2a9b-462f-bd26-1f44be4ac15c", "offset": 0 },
+          "fade_in": { "length": 2822400, "curve": "linear" }
+        }
+      ]
+    }
+  ],
+  "buses": [
+    {
+      "id": "8af8cc2e-e98c-4587-8191-978aebb26e4f",
+      "name": "Master",
+      "channel": {
+        "gain": { "id": "49356ebe-6034-43a6-871a-3d2d90286ec3", "value": 1.0 },
+        "pan": { "id": "ea3566fc-57a5-462c-a0af-b1ae1d2ec8e1", "value": 0.0 },
+        "mute": { "id": "6c9a652e-c6ee-46a3-9448-78e9c6cef9bc", "value": false },
+        "output": { "port": "558a2c71-9d4e-4b6a-a1f0-7e25c8d93b4c" }
+      }
+    }
+  ]
+}
