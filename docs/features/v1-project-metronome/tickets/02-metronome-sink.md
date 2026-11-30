@@ -52,3 +52,34 @@ terminal output; input pass-through mixing; `carma create`/config surface.
   - `count_off_bars: 1` produces one 4/4 bar of clicks before the metronome
     "starts".
   - A take's WAV header/frames contain no metronome signal (click excluded).
+
+## Requirement confirmation
+Confirmed by the user on 2026-11-30 (interview over chat; recorded here for
+later sessions):
+
+- **Click waveform**: a 50 ms exponentially-decaying sine at the beat's
+  `frequency_hz` × `gain`, starting at phase 0; click length capped at the beat
+  period so fast tempos never overlap; the mono click is duplicated to both
+  stereo channels.
+- **Count-off semantics**: `count_off_bars` full bars of the meter rendered as
+  leading beats on the same continuous timeline — downbeats (first_beat tone)
+  on bar starts, no gap before the first "real" beat. Whether recording
+  auto-starts after count-off is ticket 03's decision, not this ticket's.
+- **Engine interface (generalized playback)**: a new `PlaybackSource` trait in
+  `interfaces` (`render(&mut self, position: u64, out: &mut [f32])`, fills the
+  interleaved stereo window starting at `position` on the timeline); the
+  `metronome` crate implements it as a click line; the engine keeps a list of
+  playback sources and mixes every registered line into the output sink per
+  quantum while capturing input to the recorder on a separate path. Later
+  epics implement audio-track playback and MIDI rendering as further
+  `PlaybackSource`s; the recorder never receives rendered playback output,
+  only the captured input.
+- **audio-io**: a real PipeWire output sink implementing `OutputSink`,
+  playing an interleaved f32 stream to a given device.
+- **Fail fast**: missing/malformed `tempo[0].bpm`, `meter[0].numerator` or
+  metronome fields error; an absent `metronome` block or `enabled:false`
+  renders no clicks.
+- **render_beat**: the skeleton's placeholder pulse is replaced by the real
+  click synthesis; `render_beat` renders one beat from the project file.
+- **CLI `-d` record path stays click-free** until ticket 03 wires the project
+  file.
