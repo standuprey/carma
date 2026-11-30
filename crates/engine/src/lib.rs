@@ -10,7 +10,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 
-use audio_io::{fake_devices, FakeAudioSource, FakeOutputSink};
+use audio_io::{
+    fake_devices, Device, Direction, FakeAudioSource, FakeOutputSink, PipeWireAudioSource,
+    PipeWireOutputSink,
+};
 use clock::FrameClock;
 use interfaces::{
     AudioSource, Clock, Config, Engine, EngineError, EngineStatus, OutputSink, PlaybackSource,
@@ -42,6 +45,27 @@ pub struct CarmaEngine {
     frames: Arc<AtomicU64>,
     recording: Arc<AtomicBool>,
     handle: Option<std::thread::JoinHandle<()>>,
+    /// When true the live capture is mixed into the output sink under the
+    /// click (monitor + click); set on a metronome take with a routed sink.
+    monitor_input: bool,
+    /// Frames of capture discarded before recording starts (the count-off
+    /// pre-roll). Clicks still play to the sink across this window.
+    recording_offset: u64,
+}
+
+/// A fully-resolved project take ready to record: the wired engine plus the
+/// metadata the CLI needs to place the output and drive the live per-beat
+/// indicator.
+pub struct ProjectRecord {
+    pub engine: CarmaEngine,
+    pub out_path: PathBuf,
+    pub input_port_name: String,
+    /// Beat period in frames (0 when the metronome is disabled, so no dots are
+    /// printed).
+    pub beat_period: u64,
+    /// Meter numerator used to classify a beat as a downbeat (`k % numerator
+    /// == 0`).
+    pub numerator: u32,
 }
 
 impl Default for CarmaEngine {
@@ -103,10 +127,7 @@ impl CarmaEngine {
         Self::with_parts(
             source,
             Box::new(FakeOutputSink::new()),
-            Box::new(|path| {
-                let r = WavRecorder::open(path, SAMPLE_RATE, CHANNELS as u16)?;
-                Ok(Box::new(r) as Box<dyn Recorder + Send>)
-            }),
+            Box::new(Self::default_recorder),
         )
     }
 
@@ -118,6 +139,56 @@ impl CarmaEngine {
             Box::new(FakeOutputSink::new()),
             factory,
         )
+    }
+
+    /// The default recorder factory: a real WAV file at the target path.
+    fn default_recorder(path: &Path) -> Result<Box<dyn Recorder + Send>, RecorderError> {
+        let r = WavRecorder::open(path, SAMPLE_RATE, CHANNELS as u16)?;
+        Ok(Box::new(r) as Box<dyn Recorder + Send>)
+    }
+
+    /// Builds a capture engine for a project take: a real PipeWire capture
+    /// source on `input` and, when `output` is given, a real PipeWire output
+    /// sink (the metronome monitor) — otherwise a silent fake sink.
+    pub fn for_ports(input: Device, output: Option<Device>) -> Result<Self, EngineError> {
+        let source = Box::new(
+            PipeWireAudioSource::new(&input)
+                .map_err(|e| EngineError::Start(format!("pipewire: {e}")))?,
+        );
+        let sink: Box<dyn OutputSink + Send> = match output {
+            Some(d) => Box::new(
+                PipeWireOutputSink::new(&d)
+                    .map_err(|e| EngineError::Start(format!("pipewire: {e}")))?,
+            ),
+            None => Box::new(FakeOutputSink::new()),
+        };
+        Ok(Self::with_parts(
+            source,
+            sink,
+            Box::new(Self::default_recorder),
+        ))
+    }
+
+    /// Builds a fully-fake capture engine for command-boundary tests
+    /// (`CARMA_CAPTURE=fake`): a fake source standing in for the selected
+    /// input port (`mono` lays its signal on L with R silent) and a fake
+    /// output sink. No PipeWire devices are opened.
+    pub fn fake_record(mono: bool) -> Self {
+        let source: Box<dyn AudioSource + Send> = if mono {
+            Box::new(FakeAudioSource::mono())
+        } else {
+            Box::new(FakeAudioSource::new())
+        };
+        Self::with_source_sink(source, Box::new(FakeOutputSink::new()))
+    }
+
+    /// Builds an engine with an arbitrary source and sink and the default WAV
+    /// recorder.
+    fn with_source_sink(
+        source: Box<dyn AudioSource + Send>,
+        sink: Box<dyn OutputSink + Send>,
+    ) -> Self {
+        Self::with_parts(source, sink, Box::new(Self::default_recorder))
     }
 
     fn with_parts(
@@ -137,6 +208,8 @@ impl CarmaEngine {
             frames: Arc::new(AtomicU64::new(0)),
             recording: Arc::new(AtomicBool::new(false)),
             handle: None,
+            monitor_input: false,
+            recording_offset: 0,
         }
     }
 
@@ -164,6 +237,190 @@ impl CarmaEngine {
             })
             .collect::<Vec<_>>();
         config::create_project(base, name, &specs).map_err(|e| EngineError::Start(e.to_string()))
+    }
+
+    /// Resolves a port's friendly name to a [`Device`] of `direction`, against
+    /// the fake device surface in fake mode (so the routing resolves without a
+    /// PipeWire daemon) and the real device list otherwise. `None` means the
+    /// name does not match any device, an ``unresolved'' routing target.
+    fn resolve_port_device(
+        name: &str,
+        direction: Direction,
+        fake: bool,
+    ) -> Result<Option<Device>, EngineError> {
+        let list = if fake {
+            fake_devices()
+        } else {
+            Self::list_devices()?
+        };
+        Ok(list
+            .into_iter()
+            .find(|d| d.direction == direction && (d.name == name || d.description == name)))
+    }
+
+    /// Resolves a `carma record` take inside a project: loads the project file,
+    /// selects the input port (`-p` id or the first input), derives the output
+    /// path (`-o` override or `<project_dir>/media/take_<timestamp>.wav`, the
+    /// `media/` folder created on demand) and, when the metronome is enabled,
+    /// builds a click line (strict and fail-fast on malformed tempo/meter/
+    /// metronome fields), resolves the `metronome.output.port` against
+    /// `ports.outputs` and wires the output sink. `fake` stands in every device
+    /// with the fake surface (`CARMA_CAPTURE=fake`). Errors outside a project,
+    /// with no input ports, or on an unresolved port fail before any recording.
+    pub fn plan_record(
+        config_path: &Path,
+        input_port_id: Option<&str>,
+        out_override: Option<&Path>,
+        fake: bool,
+    ) -> Result<ProjectRecord, EngineError> {
+        let config = config::FileConfig::open(config_path)
+            .map_err(|e| EngineError::Start(format!("not a project: {e}")))?;
+
+        // Resolve the capture port from `ports.inputs`: the `-p` id, or the
+        // first input port when none is given.
+        let inputs = config
+            .get("ports.inputs")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let selected = match input_port_id {
+            Some(id) => inputs
+                .iter()
+                .find(|p| p.get("id").and_then(Value::as_str) == Some(id))
+                .cloned()
+                .ok_or_else(|| EngineError::Start(format!("no input port with id {id}")))?,
+            None => inputs
+                .first()
+                .cloned()
+                .ok_or_else(|| EngineError::Start("project has no input ports".into()))?,
+        };
+        let input_name = selected
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let input_channels = selected
+            .get("hardware_channels")
+            .and_then(Value::as_array)
+            .map(|a| a.len())
+            .unwrap_or(0);
+
+        // Output location: the `-o` override, else `<project_dir>/media/<take>`.
+        let project_dir = config_path.parent().unwrap_or(Path::new("."));
+        let out_path = match out_override {
+            Some(p) => p.to_path_buf(),
+            None => {
+                let media = project_dir.join("media");
+                std::fs::create_dir_all(&media)
+                    .map_err(|e| EngineError::Start(format!("media: {e}")))?;
+                media.join(Self::take_name())
+            }
+        };
+        // Ensure an explicit `-o` parent exists (a bare filename's empty parent
+        // is the working directory and needs no creation).
+        if let Some(dir) = out_path.parent() {
+            if !dir.as_os_str().is_empty() {
+                std::fs::create_dir_all(dir)
+                    .map_err(|e| EngineError::Start(format!("output dir: {e}")))?;
+            }
+        }
+
+        let metronome_enabled = config
+            .get("metronome.enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        // Resolve the input and (when enabled) output devices up front so any
+        // bad id / unresolved port fails fast before a sink is opened.
+        let input_dev = Self::resolve_port_device(&input_name, Direction::Input, fake)?
+            .ok_or_else(|| {
+                EngineError::Start(format!("no capture device for input port {input_name}"))
+            })?;
+        let output_dev = if metronome_enabled {
+            let out_id = config.get("metronome.output.port").and_then(Value::as_str);
+            let outputs = config
+                .get("ports.outputs")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let out_port = out_id
+                .and_then(|id| {
+                    outputs
+                        .iter()
+                        .find(|p| p.get("id").and_then(Value::as_str) == Some(id))
+                })
+                .cloned()
+                .ok_or_else(|| {
+                    EngineError::Start(
+                        "metronome output port is missing or not in ports.outputs".into(),
+                    )
+                })?;
+            let out_name = out_port
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            Some(
+                Self::resolve_port_device(out_name, Direction::Output, fake)?.ok_or_else(|| {
+                    EngineError::Start(format!("no playback device for output port {out_name}"))
+                })?,
+            )
+        } else {
+            None
+        };
+
+        let mut engine = if fake {
+            Self::fake_record(input_channels == 1)
+        } else {
+            Self::for_ports(input_dev, output_dev)?
+        };
+
+        let mut beat_period = 0u64;
+        let mut numerator = 0u32;
+        if metronome_enabled {
+            let line = Self::click_line_from_file(config_path)?;
+            engine.monitor_input = true;
+            engine.recording_offset = line.count_off_beats().wrapping_mul(line.period() as u64);
+            engine.add_playback(Box::new(line));
+            numerator = config
+                .get("meter[0].numerator")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as u32;
+            let bpm = config
+                .get("tempo[0].bpm")
+                .and_then(Value::as_f64)
+                .unwrap_or(120.0);
+            beat_period = (SAMPLE_RATE as f64 * 60.0 / bpm) as u64;
+        }
+
+        Ok(ProjectRecord {
+            engine,
+            out_path,
+            input_port_name: input_name,
+            beat_period,
+            numerator,
+        })
+    }
+
+    /// A timestamped default take name (`take_<UTC-%Y%m%d_%H%M%S>.wav`) so
+    /// repeat recordings never overwrite each other.
+    fn take_name() -> PathBuf {
+        const SECS_PER_DAY: i64 = 86_400;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let days = now.div_euclid(SECS_PER_DAY);
+        let secs_of_day = now.rem_euclid(SECS_PER_DAY);
+        let (y, mo, d) = civil_from_days(days);
+        let (hh, mi, ss) = (
+            secs_of_day / 3600,
+            (secs_of_day % 3600) / 60,
+            secs_of_day % 60,
+        );
+        PathBuf::from(format!(
+            "take_{:04}{:02}{:02}_{:02}{:02}{:02}.wav",
+            y, mo, d, hh, mi, ss
+        ))
     }
 
     /// Builds a metronome click line from a project file: reads `metronome.*`
@@ -259,6 +516,23 @@ impl CarmaEngine {
     /// Installs the process-wide Ctrl-C handler and blocks until either
     /// happens.
     pub fn record_until_signal(&mut self, out_path: &Path) -> Result<(), EngineError> {
+        self.record_with_metronome(out_path, 0, 1, None)
+    }
+
+    /// Records a project take until Ctrl-C or a terminating write error,
+    /// honoring the engine's count-off capture offset. When the metronome is
+    /// active, `beat_period` (in frames, from the project's tempo) and
+    /// `numerator` drive a live per-beat callback: `.` for other beats and `|`
+    /// for the downbeat, emitted as the recorded take advances. The callback
+    /// runs on the calling thread and is never invoked during the count-off
+    /// pre-roll.
+    pub fn record_with_metronome(
+        &mut self,
+        out_path: &Path,
+        beat_period: u64,
+        numerator: u32,
+        per_beat: Option<Box<dyn FnMut(bool) + Send>>,
+    ) -> Result<(), EngineError> {
         self.start(out_path)?;
         let (tx, rx) = mpsc::channel::<()>();
         let signaler = tx.clone();
@@ -276,13 +550,22 @@ impl CarmaEngine {
         // Wait for Ctrl-C, but also end promptly when the record worker stops
         // on a write error: the take is over and the caller must learn it
         // failed instead of hanging until another signal.
-        self.wait_for_stop(&rx);
+        self.wait_for_stop_with_beats(&rx, beat_period, numerator, per_beat);
         self.stop()
     }
 
     /// Blocks until the take ends: Ctrl-C (a message on `rx`), a write error
-    /// in the record worker, or an external stop.
-    fn wait_for_stop(&self, rx: &mpsc::Receiver<()>) {
+    /// in the record worker, or an external stop. When `beat_period > 0`, also
+    /// invokes `per_beat` once per beat the recorded take has reached.
+    fn wait_for_stop_with_beats(
+        &self,
+        rx: &mpsc::Receiver<()>,
+        beat_period: u64,
+        numerator: u32,
+        mut per_beat: Option<Box<dyn FnMut(bool) + Send>>,
+    ) {
+        let mut k_printed: i64 = -1;
+        let mut saw_capture = false;
         loop {
             if rx
                 .recv_timeout(std::time::Duration::from_millis(50))
@@ -290,12 +573,48 @@ impl CarmaEngine {
             {
                 return;
             }
+            let w = self.frames.load(Ordering::Relaxed);
+            // Only print beats backed by frames actually written; before the
+            // first recorded frame the count-off pre-roll is still running.
+            if w > 0 {
+                saw_capture = true;
+            }
+            if beat_period > 0 && saw_capture {
+                if let Some(cb) = per_beat.as_mut() {
+                    let k = (w / beat_period) as i64;
+                    while k_printed < k {
+                        k_printed += 1;
+                        cb((k_printed as u32).is_multiple_of(numerator.max(1)));
+                    }
+                }
+            }
             if self.write_error.lock().unwrap().is_some() || !self.recording.load(Ordering::Acquire)
             {
                 return;
             }
         }
     }
+}
+
+/// Converts a count of days since the Unix epoch into a (year, month, day)
+/// civil date in the proleptic Gregorian calendar (Howard Hinnant's
+/// `civil_from_days`), so the default take name is a timestamp independent of
+/// any locale or timezone crate.
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as i64;
+    let m = if mp < 10 {
+        mp as i64 + 3
+    } else {
+        mp as i64 - 9
+    };
+    (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
 impl Engine for CarmaEngine {
@@ -321,11 +640,17 @@ impl Engine for CarmaEngine {
         let frames = Arc::clone(&self.frames);
         let playback = Arc::clone(&self.playback);
         let sink = Arc::clone(&self.sink);
+        let monitor_input = self.monitor_input;
+        let recording_offset = self.recording_offset;
 
         let handle = std::thread::spawn(move || {
             let mut buf = vec![0.0f32; QUANTUM as usize * CHANNELS];
             let mut mix = vec![0.0f32; QUANTUM as usize * CHANNELS];
             let mut scratch = vec![0.0f32; QUANTUM as usize * CHANNELS];
+            // Recording begins once the count-off pre-roll (offset_frames) has
+            // passed; until then input is drained so the source keeps flowing
+            // and the click still plays to the sink, but nothing enters the WAV.
+            let mut capture_started = recording_offset == 0;
             loop {
                 if stop.load(Ordering::Acquire) {
                     break;
@@ -338,27 +663,37 @@ impl Engine for CarmaEngine {
                 let n_us = n as usize;
                 let t0 = clock.lock().unwrap().now();
                 clock.lock().unwrap().advance(n as u64);
-                let chunk = &buf[..n_us * CHANNELS];
-                match recorder.lock().unwrap().as_mut().map(|r| r.push(chunk)) {
-                    Some(Ok(())) => {
-                        frames.fetch_add(n as u64, Ordering::Relaxed);
-                    }
-                    Some(Err(e)) => {
-                        // Stop capturing on a write error and remember it so
-                        // `stop` can surface it after finalizing the take.
-                        *write_error.lock().unwrap() = Some(e);
-                        break;
-                    }
-                    None => break,
+                if !capture_started && t0 >= recording_offset {
+                    capture_started = true;
                 }
-                // Render every registered playback line into the output sink
-                // for the same timeline window the capture covered, keeping
-                // the click off the recorder path entirely.
+                if capture_started {
+                    let chunk = &buf[..n_us * CHANNELS];
+                    match recorder.lock().unwrap().as_mut().map(|r| r.push(chunk)) {
+                        Some(Ok(())) => {
+                            frames.fetch_add(n as u64, Ordering::Relaxed);
+                        }
+                        Some(Err(e)) => {
+                            // Stop capturing on a write error and remember it so
+                            // `stop` can surface it after finalizing the take.
+                            *write_error.lock().unwrap() = Some(e);
+                            break;
+                        }
+                        None => break,
+                    }
+                }
+                // The output sink carries the live input (monitor) under every
+                // registered playback line (the click) for the same timeline
+                // window the capture covered. The click never enters the
+                // recorder and the input only ever reaches the sink once.
                 let mut lines = playback.lock().unwrap();
-                if !lines.is_empty() {
+                if monitor_input || !lines.is_empty() {
                     let (mix, scratch) =
                         (&mut mix[..n_us * CHANNELS], &mut scratch[..n_us * CHANNELS]);
-                    mix.fill(0.0);
+                    if monitor_input {
+                        mix.copy_from_slice(&buf[..n_us * CHANNELS]);
+                    } else {
+                        mix.fill(0.0);
+                    }
                     for line in lines.iter_mut() {
                         scratch.fill(0.0);
                         line.render(t0, scratch);
@@ -548,7 +883,7 @@ mod tests {
         // No signal is sent: `wait_for_stop` must end on its own when the
         // disk-full write fails, and `stop` must surface the failure.
         let (_tx, rx) = mpsc::channel::<()>();
-        engine.wait_for_stop(&rx);
+        engine.wait_for_stop_with_beats(&rx, 0, 1, None);
         let message = engine.stop().unwrap_err().to_string();
         assert!(
             message.contains("disk full"),
@@ -807,6 +1142,76 @@ mod tests {
             assert!(
                 (sample - expected).abs() < 1e-4,
                 "frame {f} is not the pure input signal (click leaked?)"
+            );
+        }
+
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn count_off_pre_roll_delays_recording_but_click_plays_through() {
+        use metronome::{ClickLine, ClickLineConfig, ClickTone};
+
+        // 120 bpm → 24000-frame period. Two bars of source; one bar (4 beats)
+        // is the count-off pre-roll that must be cut from the recorded take.
+        let total = 8 * 24_000;
+        let offset = 4 * 24_000;
+        let records = Arc::new(Mutex::new(Vec::new()));
+        let mut engine = CarmaEngine::with_parts(
+            Box::new(BurstSource::new(total)),
+            Box::new(RecordingSink::new(Arc::clone(&records))),
+            Box::new(|path| {
+                let r = WavRecorder::open(path, SAMPLE_RATE, CHANNELS as u16)?;
+                Ok(Box::new(r) as Box<dyn Recorder + Send>)
+            }),
+        );
+        engine.recording_offset = offset;
+        engine.add_playback(Box::new(ClickLine::new(ClickLineConfig {
+            enabled: true,
+            count_off_bars: 1,
+            bpm: 120.0,
+            numerator: 4,
+            first_beat: ClickTone {
+                frequency_hz: 880.0,
+                gain: 0.8,
+            },
+            other_beats: ClickTone {
+                frequency_hz: 440.0,
+                gain: 0.6,
+            },
+        })));
+
+        let path = std::env::temp_dir().join(format!("carma_countoff_{}.wav", std::process::id()));
+        // `start` honors the engine's count-off offset, mirroring the CLI take.
+        engine.start(&path).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while engine.status().written_frames < total - offset - 2048 {
+            assert!(std::time::Instant::now() < deadline, "worker stalled");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let recorded = engine.status().written_frames;
+        engine.stop().unwrap();
+
+        // The take excludes the count-off bar: about total - offset, not the
+        // full source length.
+        assert!(
+            (total - offset).abs_diff(recorded) <= 2048,
+            "count-off must be cut from the take, recorded {recorded} (total {total}, offset {offset})"
+        );
+
+        // The sink carried clicks for the whole session, including the
+        // count-off beats the performer hears but that never enter the WAV.
+        let stream = records.lock().unwrap().clone();
+        assert_eq!(
+            stream.len() / CHANNELS,
+            total as usize,
+            "sink must play the full session window"
+        );
+        for k in 0..8 {
+            let head = mono(&stream, k * 24_000, 2_400);
+            assert!(
+                head.iter().any(|x| x.abs() > 1e-3),
+                "beat {k} must reach the sink"
             );
         }
 

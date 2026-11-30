@@ -108,6 +108,11 @@ impl ClickLine {
         self.click_frames
     }
 
+    /// Beat period in frames (`SAMPLE_RATE × 60 / bpm`).
+    pub fn period(&self) -> f64 {
+        self.period
+    }
+
     /// The decaying sine at `offset` frames into the click, or zero when the
     /// metronome is disabled.
     fn click_sample(&self, is_downbeat: bool, offset: u64) -> f32 {

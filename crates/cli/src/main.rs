@@ -1,6 +1,6 @@
-//! `carma` command-line front end. Parses `devices` and `record -d <device>`,
-//! drives the engine facade and prints the result. It never reaches into
-//! clock, audio-io or recorder directly.
+//! `carma` command-line front end. Parses `devices`, `create`, `config` and
+//! `record` (which runs inside a project), drives the engine facade and prints
+//! the result. It never reaches into clock, audio-io or recorder directly.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -14,14 +14,15 @@ carma — modular audio recorder
 USAGE:
     carma devices                              list input/output devices as JSON
     carma create <path> <name>                 scaffold a new project
-    carma record -d <device> [-o <out.wav>]    record from a capture device until Ctrl-C
+    carma record [-p <input_port_id>] [-o <out.wav>] [-c <project.json>]
+                                               record a take inside a project until Ctrl-C
     carma config get [--config <file>] [<path>]  read a project JSON value
     carma config set <path> <value> [--config <file>]  write a project JSON value
 
 OPTIONS:
-    -d, --device <device>   capture device to record from (required)
-    -o, --output <out.wav>  output file (default: out.wav)
-    -c, --config <file>     project file to read/write (default: project.json)
+    -p, --port <input_port_id>  input port to capture from (default: first ports.inputs)
+    -o, --output <out.wav>      output file (default: <project>/media/take_<timestamp>.wav)
+    -c, --config <file>         project file to read/write (default: project.json)
 ";
 
 fn main() -> ExitCode {
@@ -97,19 +98,27 @@ fn create(mut args: impl Iterator<Item = String>) -> ExitCode {
 }
 
 fn record(mut args: impl Iterator<Item = String>) -> ExitCode {
-    let mut out = PathBuf::from("out.wav");
-    let mut device: Option<String> = None;
+    let mut port: Option<String> = None;
+    let mut out: Option<PathBuf> = None;
+    let mut config_path = PathBuf::from("project.json");
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "-d" | "--device" => match args.next() {
-                Some(v) => device = Some(v),
+            "-p" | "--port" => match args.next() {
+                Some(v) => port = Some(v),
                 None => {
                     eprintln!("missing value for {arg}\n\n{USAGE}");
                     return ExitCode::from(2);
                 }
             },
             "-o" | "--output" | "--out" => match args.next() {
-                Some(v) => out = PathBuf::from(v),
+                Some(v) => out = Some(PathBuf::from(v)),
+                None => {
+                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "-c" | "--config" => match args.next() {
+                Some(v) => config_path = PathBuf::from(v),
                 None => {
                     eprintln!("missing value for {arg}\n\n{USAGE}");
                     return ExitCode::from(2);
@@ -126,14 +135,10 @@ fn record(mut args: impl Iterator<Item = String>) -> ExitCode {
         }
     }
 
-    let Some(selector) = device else {
-        eprintln!("missing required device: -d <device>\n\n{USAGE}");
-        return ExitCode::from(2);
-    };
-
-    // Test-only capture hook: records from the built-in fake source so the
-    // CLI's interruption/robustness is testable without hardware or a
-    // PipeWire daemon. Never the default.
+    // Test-only capture hook: records from the built-in fake source and sink
+    // so the CLI's project-record scenarios run without hardware or a PipeWire
+    // daemon. Port routing still validates against the project file. Never the
+    // default.
     let fake_capture = match std::env::var("CARMA_CAPTURE") {
         Ok(v) if v == "fake" => true,
         Ok(other) => {
@@ -143,43 +148,48 @@ fn record(mut args: impl Iterator<Item = String>) -> ExitCode {
         Err(_) => false,
     };
 
-    let mut engine = if fake_capture {
-        eprintln!("note: using built-in test capture source (CARMA_CAPTURE=fake)");
-        CarmaEngine::new()
-    } else {
-        let device = match CarmaEngine::find_capture_device(&selector) {
-            Ok(Some(d)) => d,
-            Ok(None) => {
-                eprintln!("no capture device matches: {selector}");
-                return ExitCode::FAILURE;
-            }
+    let plan =
+        match CarmaEngine::plan_record(&config_path, port.as_deref(), out.as_deref(), fake_capture)
+        {
+            Ok(p) => p,
             Err(e) => {
-                eprintln!("failed to look up device: {e}");
+                eprintln!("record failed: {e}");
                 return ExitCode::FAILURE;
             }
         };
-        match CarmaEngine::for_device(device) {
-            Ok(e) => e,
-            Err(err) => {
-                eprintln!("failed to open device: {err}");
-                return ExitCode::FAILURE;
-            }
-        }
-    };
+    let out = plan.out_path.clone();
+    let input_name = plan.input_port_name.clone();
+    let beat_period = plan.beat_period;
+    let numerator = plan.numerator;
+    let mut engine = plan.engine;
 
     println!(
-        "recording from {} to {} — press Ctrl-C to stop\n",
-        selector,
+        "recording from {input_name} to {} — press Ctrl-C to stop\n",
         out.display()
     );
 
-    if let Err(e) = engine.record_until_signal(&out) {
+    // Live per-beat indicator: `.` for other beats and `|` for the downbeat,
+    // flushed with no newline. Only active when the metronome is engaged.
+    let per_beat: Option<Box<dyn FnMut(bool) + Send>> = if beat_period > 0 {
+        use std::io::Write;
+        Some(Box::new(|downbeat| {
+            let mut stdout = std::io::stdout().lock();
+            let _ = write!(stdout, "{}", if downbeat { "|" } else { "." });
+            let _ = stdout.flush();
+        }))
+    } else {
+        None
+    };
+
+    if let Err(e) = engine.record_with_metronome(&out, beat_period, numerator, per_beat) {
         // A write error/disk-full mid-take: the partial file was finalized,
         // but the take did not complete, so this is a failure.
+        println!();
         eprintln!("recording failed: {e}");
         return ExitCode::FAILURE;
     }
 
+    println!();
     let status = engine.status();
     println!(
         "wrote {} frames ({}s stereo {}Hz 24-bit) to {}",
