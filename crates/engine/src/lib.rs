@@ -13,32 +13,12 @@ use std::sync::{mpsc, Arc, Mutex};
 use audio_io::{fake_devices, FakeAudioSource, FakeOutputSink};
 use clock::FrameClock;
 use interfaces::{
-    AudioSource, Beat, Clock, Config, Engine, EngineError, EngineStatus, Metronome, OutputSink,
+    AudioSource, Clock, Config, Engine, EngineError, EngineStatus, OutputSink, PlaybackSource,
     Recorder, RecorderError, CHANNELS, QUANTUM, SAMPLE_RATE,
 };
-use metronome::SimpleMetronome;
+use metronome::{ClickLine, ClickLineConfig, ClickTone};
 use recorder::WavRecorder;
 use serde_json::{json, Value};
-
-/// Length, in frames, of the click placed on the output sink when a beat is
-/// rendered. A short fixed pulse stands in for the eventual click synthesizer
-/// so the sink receives the beat samples.
-const CLICK_FRAMES: u64 = 48;
-
-/// Builds the fixed click pulse rendered for one metronome beat.
-fn render_click(frames: u64, channels: usize) -> Vec<f32> {
-    let mut buf = vec![0.0f32; frames as usize * channels];
-    // A short linear-decaying pulse so every click resembles a beat, without
-    // shipping a real click synthesizer yet.
-    for f in 0..frames as usize {
-        for c in 0..channels {
-            let pos = f * channels + c;
-            let t = f as f32 / frames as f32;
-            buf[pos] = (1.0 - t) * 0.8;
-        }
-    }
-    buf
-}
 
 /// Builds the recorder backing one take (defaults to a real WAV file);
 /// injectable so tests can substitute failing recorders.
@@ -50,10 +30,12 @@ pub struct CarmaEngine {
     clock: Arc<Mutex<FrameClock>>,
     recorder: Arc<Mutex<Option<Box<dyn Recorder + Send>>>>,
     recorder_factory: RecorderFactory,
-    /// Beat scheduling for the metronome output.
-    metronome: Box<dyn Metronome + Send>,
-    /// Output sink the metronome click is routed to.
-    sink: Box<dyn OutputSink + Send>,
+    /// Rendered lines placed on the playback timeline, mixed into the sink
+    /// during a take (the metronome click is the first one; audio-file and
+    /// MIDI playback are later lines).
+    playback: Arc<Mutex<Vec<Box<dyn PlaybackSource + Send>>>>,
+    /// Output sink every rendered line is played to.
+    sink: Arc<Mutex<Box<dyn OutputSink + Send>>>,
     /// Set by the record worker when a push fails; surfaced by [`Engine::stop`].
     write_error: Arc<Mutex<Option<RecorderError>>>,
     stop: Arc<AtomicBool>,
@@ -120,8 +102,9 @@ impl CarmaEngine {
     fn with_source(source: Box<dyn AudioSource + Send>) -> Self {
         Self::with_parts(
             source,
+            Box::new(FakeOutputSink::new()),
             Box::new(|path| {
-                let r = WavRecorder::open(path, interfaces::SAMPLE_RATE, CHANNELS as u16)?;
+                let r = WavRecorder::open(path, SAMPLE_RATE, CHANNELS as u16)?;
                 Ok(Box::new(r) as Box<dyn Recorder + Send>)
             }),
         )
@@ -130,23 +113,38 @@ impl CarmaEngine {
     /// Builds an engine that records through the given factory instead of the
     /// default WAV file recorder.
     pub fn with_recorder_factory(factory: RecorderFactory) -> Self {
-        Self::with_parts(Box::new(FakeAudioSource::new()), factory)
+        Self::with_parts(
+            Box::new(FakeAudioSource::new()),
+            Box::new(FakeOutputSink::new()),
+            factory,
+        )
     }
 
-    fn with_parts(source: Box<dyn AudioSource + Send>, recorder_factory: RecorderFactory) -> Self {
+    fn with_parts(
+        source: Box<dyn AudioSource + Send>,
+        sink: Box<dyn OutputSink + Send>,
+        recorder_factory: RecorderFactory,
+    ) -> Self {
         Self {
             source: Arc::new(Mutex::new(source)),
             clock: Arc::new(Mutex::new(FrameClock::default())),
             recorder: Arc::new(Mutex::new(None)),
             recorder_factory,
-            metronome: Box::new(SimpleMetronome::new()),
-            sink: Box::new(FakeOutputSink::new()),
+            playback: Arc::new(Mutex::new(Vec::new())),
+            sink: Arc::new(Mutex::new(sink)),
             write_error: Arc::new(Mutex::new(None)),
             stop: Arc::new(AtomicBool::new(false)),
             frames: Arc::new(AtomicU64::new(0)),
             recording: Arc::new(AtomicBool::new(false)),
             handle: None,
         }
+    }
+
+    /// Registers a rendered line (e.g. the metronome click) on the playback
+    /// timeline: during a take it is mixed into the output sink at its
+    /// sample-accurate clock positions, independent of what is recorded.
+    pub fn add_playback(&mut self, line: Box<dyn PlaybackSource + Send>) {
+        self.playback.lock().unwrap().push(line);
     }
 
     /// Scaffolds a new project at `<base>/<slug>/project.json`. Device
@@ -168,30 +166,92 @@ impl CarmaEngine {
         config::create_project(base, name, &specs).map_err(|e| EngineError::Start(e.to_string()))
     }
 
+    /// Builds a metronome click line from a project file: reads `metronome.*`
+    /// (tone frequencies/gains, count-off bars, enabled flag), `tempo[0].bpm`
+    /// and `meter[0].numerator`. Tempo and meter fields must exist and be
+    /// well-formed; an absent `metronome` block or `enabled:false` produces a
+    /// silent line.
+    fn click_line_from_file(file: &Path) -> Result<ClickLine, EngineError> {
+        let config = config::FileConfig::open(file)
+            .map_err(|e| EngineError::Start(format!("config: {e}")))?;
+        let root = config.root();
+        let met = root.get("metronome");
+        let field = |path: &str| -> Option<&Value> {
+            let mut parts = path.split('.');
+            let key = parts.next().unwrap_or("");
+            let sub = parts.next().unwrap_or("");
+            met?.get(key)?.get(sub)
+        };
+        let enabled = met
+            .and_then(|m| m.get("enabled"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        // Fail fast on malformed tone fields when the metronome is actually
+        // enabled (ticket requirement); a disabled or absent `metronome` block
+        // renders a silent line and imposes no tone requirements.
+        let tone = |first: bool| -> Result<ClickTone, EngineError> {
+            let (freq_field, gain_field) = if first {
+                ("first_beat.frequency_hz", "first_beat.gain")
+            } else {
+                ("other_beats.frequency_hz", "other_beats.gain")
+            };
+            let freq = field(freq_field).and_then(Value::as_f64);
+            let gain = field(gain_field).and_then(Value::as_f64);
+            if enabled {
+                let frequency_hz = freq
+                    .ok_or_else(|| EngineError::Start(format!("missing metronome.{freq_field}")))?;
+                let gain = gain
+                    .ok_or_else(|| EngineError::Start(format!("missing metronome.{gain_field}")))?
+                    as f32;
+                Ok(ClickTone { frequency_hz, gain })
+            } else {
+                Ok(ClickTone {
+                    frequency_hz: freq.unwrap_or(if first { 880.0 } else { 440.0 }),
+                    gain: gain.unwrap_or(if first { 0.8 } else { 0.6 }) as f32,
+                })
+            }
+        };
+        let line = ClickLine::new(ClickLineConfig {
+            enabled,
+            count_off_bars: met
+                .and_then(|m| m.get("count_off_bars"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as u32,
+            first_beat: tone(true)?,
+            other_beats: tone(false)?,
+            bpm: config
+                .get("tempo[0].bpm")
+                .and_then(Value::as_f64)
+                .ok_or_else(|| EngineError::Start("missing tempo[0].bpm".into()))?,
+            numerator: config
+                .get("meter[0].numerator")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| EngineError::Start("missing meter[0].numerator".into()))?
+                as u32,
+        });
+        Ok(line)
+    }
+
+    /// The project's metronome as a playback line, ready to be registered with
+    /// [`CarmaEngine::add_playback`]; errors on a missing or malformed
+    /// `tempo[0].bpm` / `meter[0].numerator` and, when the metronome is
+    /// enabled, on malformed `metronome.first_beat`/`other_beats` tones; an
+    /// absent `metronome` block or `enabled:false` produces a silent line.
+    pub fn metronome_line(file: &Path) -> Result<Box<dyn PlaybackSource + Send>, EngineError> {
+        Ok(Box::new(Self::click_line_from_file(file)?))
+    }
+
     /// Renders one metronome beat from a project file and plays its click
     /// through the output sink. Returns the sink's total frames played, so a
     /// caller (or test) can confirm the beat audio reached the playback path:
     /// config → metronome → sink, the shared audio route.
     pub fn render_beat(&mut self, file: &Path) -> Result<u64, EngineError> {
-        let config = config::FileConfig::open(file)
-            .map_err(|e| EngineError::Start(format!("config: {e}")))?;
-        let bpm = config
-            .get("tempo[0].bpm")
-            .and_then(Value::as_f64)
-            .ok_or_else(|| EngineError::Start("missing tempo[0].bpm".into()))?;
-        let numerator = config
-            .get("meter[0].numerator")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| EngineError::Start("missing meter[0].numerator".into()))?;
-        // One beat is enough for the skeleton path; downbeat status is computed
-        // here so the boundary (not the caller) owns the scheduling.
-        let beats = self.metronome.beats(bpm, numerator as u32, SAMPLE_RATE, 1);
-        let _beat: &Beat = beats
-            .first()
-            .ok_or_else(|| EngineError::Start("metronome returned no beats".into()))?;
-        let click = render_click(CLICK_FRAMES, CHANNELS);
-        self.sink.play(&click);
-        Ok(self.sink.frames_played())
+        let mut line = Self::click_line_from_file(file)?;
+        let frames = line.click_frames() as usize;
+        let mut out = vec![0.0f32; frames * CHANNELS];
+        line.render(0, &mut out);
+        self.sink.lock().unwrap().play(&out);
+        Ok(self.sink.lock().unwrap().frames_played())
     }
 
     /// Records continuously until Ctrl-C or until the take ends on a write
@@ -259,9 +319,13 @@ impl Engine for CarmaEngine {
         let write_error = Arc::clone(&self.write_error);
         let stop = Arc::clone(&self.stop);
         let frames = Arc::clone(&self.frames);
+        let playback = Arc::clone(&self.playback);
+        let sink = Arc::clone(&self.sink);
 
         let handle = std::thread::spawn(move || {
             let mut buf = vec![0.0f32; QUANTUM as usize * CHANNELS];
+            let mut mix = vec![0.0f32; QUANTUM as usize * CHANNELS];
+            let mut scratch = vec![0.0f32; QUANTUM as usize * CHANNELS];
             loop {
                 if stop.load(Ordering::Acquire) {
                     break;
@@ -271,12 +335,13 @@ impl Engine for CarmaEngine {
                     // Paced source: no frames due yet; retry shortly.
                     continue;
                 }
-                let n = n as u64;
-                clock.lock().unwrap().advance(n);
-                let chunk = &buf[..n as usize * CHANNELS];
+                let n_us = n as usize;
+                let t0 = clock.lock().unwrap().now();
+                clock.lock().unwrap().advance(n as u64);
+                let chunk = &buf[..n_us * CHANNELS];
                 match recorder.lock().unwrap().as_mut().map(|r| r.push(chunk)) {
                     Some(Ok(())) => {
-                        frames.fetch_add(n, Ordering::Relaxed);
+                        frames.fetch_add(n as u64, Ordering::Relaxed);
                     }
                     Some(Err(e)) => {
                         // Stop capturing on a write error and remember it so
@@ -285,6 +350,23 @@ impl Engine for CarmaEngine {
                         break;
                     }
                     None => break,
+                }
+                // Render every registered playback line into the output sink
+                // for the same timeline window the capture covered, keeping
+                // the click off the recorder path entirely.
+                let mut lines = playback.lock().unwrap();
+                if !lines.is_empty() {
+                    let (mix, scratch) =
+                        (&mut mix[..n_us * CHANNELS], &mut scratch[..n_us * CHANNELS]);
+                    mix.fill(0.0);
+                    for line in lines.iter_mut() {
+                        scratch.fill(0.0);
+                        line.render(t0, scratch);
+                        for (m, s) in mix.iter_mut().zip(scratch.iter()) {
+                            *m += s;
+                        }
+                    }
+                    sink.lock().unwrap().play(mix);
                 }
             }
         });
@@ -524,23 +606,210 @@ mod tests {
     }
 
     #[test]
-    fn renders_one_metronome_beat_through_the_fake_sink() {
+    fn renders_one_metronome_beat_through_the_sink() {
         let dir = std::env::temp_dir().join(format!("carma_beat_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("project.json");
         std::fs::write(
             &file,
-            r#"{"tempo":[{"bpm":120}],"meter":[{"numerator":4}]}"#,
+            r#"{"metronome":{"enabled":true,"count_off_bars":0,"first_beat":{"frequency_hz":880,"gain":0.8},"other_beats":{"frequency_hz":440,"gain":0.6}},"tempo":[{"bpm":120}],"meter":[{"numerator":4}]}"#,
         )
         .unwrap();
 
-        let mut engine = CarmaEngine::new();
+        let records = Arc::new(Mutex::new(Vec::new()));
+        let mut engine = CarmaEngine::with_parts(
+            Box::new(FakeAudioSource::new()),
+            Box::new(RecordingSink::new(Arc::clone(&records))),
+            Box::new(|path| {
+                let r = WavRecorder::open(path, SAMPLE_RATE, CHANNELS as u16)?;
+                Ok(Box::new(r) as Box<dyn Recorder + Send>)
+            }),
+        );
         let frames = engine.render_beat(&file).unwrap();
         assert_eq!(
-            frames, CLICK_FRAMES,
-            "the rendered click must reach the output sink"
+            frames, 2400,
+            "one 50 ms click at 120 bpm must reach the output sink"
         );
+        let stream = records.lock().unwrap().clone();
+        assert!(mono(&stream, 0, 2400).iter().any(|x| x.abs() > 1e-3));
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    // --- Ticket 02: metronome click rendering through the output sink ---
+
+    /// Determinstic test source: emits exactly `remaining` frames of a 1 kHz
+    /// stereo sine at full speed (no wall-clock pacing), so the record worker
+    /// drains a bounded take without waiting on real time.
+    struct BurstSource {
+        emitted: u64,
+        remaining: u64,
+    }
+
+    impl BurstSource {
+        fn new(frames: u64) -> Self {
+            Self {
+                emitted: 0,
+                remaining: frames,
+            }
+        }
+    }
+
+    impl AudioSource for BurstSource {
+        fn sample_rate(&self) -> u32 {
+            SAMPLE_RATE
+        }
+
+        fn channels(&self) -> usize {
+            CHANNELS
+        }
+
+        fn read(&mut self, out: &mut [f32]) -> usize {
+            let max = out.len() / CHANNELS;
+            let n = self.remaining.min(max as u64) as usize;
+            let omega = 2.0 * std::f64::consts::PI * 1000.0 / SAMPLE_RATE as f64;
+            for f in 0..n {
+                let s = (omega * (self.emitted + f as u64) as f64).sin() as f32;
+                out[f * CHANNELS] = s;
+                out[f * CHANNELS + 1] = s;
+            }
+            self.emitted += n as u64;
+            self.remaining -= n as u64;
+            n
+        }
+    }
+
+    /// Sink that records every block handed to it, for asserting what the
+    /// engine actually played (clicks at beat frames, silence in between).
+    #[derive(Clone)]
+    struct RecordingSink {
+        records: Arc<Mutex<Vec<f32>>>,
+    }
+
+    impl RecordingSink {
+        fn new(records: Arc<Mutex<Vec<f32>>>) -> Self {
+            Self { records }
+        }
+    }
+
+    impl OutputSink for RecordingSink {
+        fn sample_rate(&self) -> u32 {
+            SAMPLE_RATE
+        }
+
+        fn channels(&self) -> usize {
+            CHANNELS
+        }
+
+        fn play(&mut self, buf: &[f32]) -> usize {
+            let frames = buf.len() / CHANNELS;
+            self.records.lock().unwrap().extend_from_slice(buf);
+            frames
+        }
+
+        fn frames_played(&self) -> u64 {
+            (self.records.lock().unwrap().len() / CHANNELS) as u64
+        }
+    }
+
+    fn mono(stream: &[f32], frame: usize, n: usize) -> Vec<f32> {
+        let start = frame * CHANNELS;
+        stream[start..start + n * CHANNELS]
+            .iter()
+            .step_by(CHANNELS)
+            .copied()
+            .collect()
+    }
+
+    /// Decodes the 24-bit PCM body of a WAV written by `WavRecorder` (little
+    /// endian, sign-extended from bit 23).
+    fn read_wav_samples(path: &Path) -> Vec<f32> {
+        let bytes = std::fs::read(path).unwrap();
+        let mut out = Vec::with_capacity((bytes.len() - 44) / 3);
+        for chunk in bytes[44..].as_chunks::<3>().0 {
+            let mut raw =
+                i32::from(chunk[0]) | (i32::from(chunk[1]) << 8) | (i32::from(chunk[2]) << 16);
+            if raw & 0x800000 != 0 {
+                raw -= 0x1000000;
+            }
+            out.push(raw as f32 / 8_388_607.0);
+        }
+        out
+    }
+
+    #[test]
+    fn record_worker_renders_clicks_to_the_sink_but_never_into_the_wav() {
+        use metronome::{ClickLine, ClickLineConfig, ClickTone};
+
+        // 240 bpm → 12000-frame beat period; the take covers 4 beats.
+        let total = 4 * 12_000;
+        let records = Arc::new(Mutex::new(Vec::new()));
+        let mut engine = CarmaEngine::with_parts(
+            Box::new(BurstSource::new(total)),
+            Box::new(RecordingSink::new(Arc::clone(&records))),
+            Box::new(|path| {
+                let r = WavRecorder::open(path, SAMPLE_RATE, CHANNELS as u16)?;
+                Ok(Box::new(r) as Box<dyn Recorder + Send>)
+            }),
+        );
+        engine.add_playback(Box::new(ClickLine::new(ClickLineConfig {
+            enabled: true,
+            count_off_bars: 0,
+            bpm: 240.0,
+            numerator: 4,
+            first_beat: ClickTone {
+                frequency_hz: 880.0,
+                gain: 0.8,
+            },
+            other_beats: ClickTone {
+                frequency_hz: 440.0,
+                gain: 0.6,
+            },
+        })));
+
+        let path = std::env::temp_dir().join(format!("carma_metronome_{}.wav", std::process::id()));
+        engine.start(&path).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while engine.status().written_frames < total {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "worker stalled before draining the burst"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        engine.stop().unwrap();
+
+        // The sink carried the metronome stream: clicks at every beat frame,
+        // silence between them.
+        let stream = records.lock().unwrap().clone();
+        assert_eq!(stream.len() / CHANNELS, total as usize);
+        for k in 0..4 {
+            let head = mono(&stream, k * 12_000, 2_400);
+            assert!(
+                head.iter().any(|x| x.abs() > 1e-3),
+                "beat {k} must reach the sink"
+            );
+        }
+        let gap = mono(&stream, 12_000 - 200, 200);
+        assert!(
+            gap.iter().all(|x| x.abs() < 1e-6),
+            "the sink must be silent between clicks"
+        );
+
+        // The WAV holds only the 1 kHz input: any click leaked into it would
+        // break the match against the expected source sine.
+        let wav = read_wav_samples(&path);
+        assert_eq!(wav.len(), total as usize * CHANNELS);
+        for (f, &sample) in wav.iter().enumerate() {
+            let frame = (f / CHANNELS) as f64;
+            let expected =
+                (2.0 * std::f64::consts::PI * 1000.0 * frame / SAMPLE_RATE as f64).sin() as f32;
+            assert!(
+                (sample - expected).abs() < 1e-4,
+                "frame {f} is not the pure input signal (click leaked?)"
+            );
+        }
+
+        std::fs::remove_file(&path).ok();
     }
 }
