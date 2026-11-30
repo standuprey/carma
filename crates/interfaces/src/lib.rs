@@ -74,6 +74,18 @@ pub trait OutputSink {
     fn frames_played(&self) -> u64;
 }
 
+/// A sample-accurate renderable on the engine's playback timeline. `render`
+/// fills `out` (interleaved, `CHANNELS` channels) with the frames the source
+/// produces for the window starting at `position` on the shared sample
+/// timeline; frames outside any event render as silence. An implementation
+/// only needs `position` to draw its window, which is what keeps beats
+/// sample-accurate regardless of how the engine chunks the work. The
+/// metronome click line is the first implementation; audio-track playback and
+/// MIDI rendering are later implementations of the same boundary.
+pub trait PlaybackSource {
+    fn render(&mut self, position: u64, out: &mut [f32]);
+}
+
 /// A passive, sample-accurate timeline: a frame counter.
 pub trait Clock {
     fn now(&self) -> u64;
