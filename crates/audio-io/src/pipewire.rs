@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
-use interfaces::{AudioSource, CHANNELS, SAMPLE_RATE};
+use interfaces::{AudioSource, OutputSink, CHANNELS, SAMPLE_RATE};
 
 use pipewire as pw;
 
@@ -469,6 +469,220 @@ impl Drop for PipeWireAudioSource {
         }
     }
 }
+
+/// A real playback sink over libpipewire, behind the `interfaces::OutputSink`
+/// trait: the engine pushes interleaved f32 frames through `play` into a
+/// bounded FIFO, and a worker thread's PipeWire stream drains it on the graph's
+/// real-time process callback (underruns fill with silence). The worker owns
+/// the main loop for its whole life, mirroring [`PipeWireAudioSource`].
+pub struct PipeWireOutputSink {
+    fifo: Arc<Mutex<VecDeque<f32>>>,
+    channels: usize,
+    sample_rate: u32,
+    stop: Arc<AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+    /// Frames this sink accepted through `play`; the summary the engine
+    /// reports, real playback progress is the graph's.
+    played: u64,
+}
+
+impl PipeWireOutputSink {
+    /// Connects a playback stream to the given output device node and starts
+    /// streaming. Fails if the PipeWire daemon is unreachable or the
+    /// connection cannot be established.
+    pub fn new(device: &Device) -> Result<Self, AudioIoError> {
+        let fifo = Arc::new(Mutex::new(VecDeque::with_capacity(RING_CAPACITY)));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+
+        let node_id = device.id;
+        let fifo_thread = Arc::clone(&fifo);
+        let stop_thread = Arc::clone(&stop);
+
+        let handle = std::thread::Builder::new()
+            .name("carma-pipewire-playback".into())
+            .spawn(move || {
+                let notify = |res: Result<(), String>| {
+                    let _ = ready_tx.send(res);
+                };
+
+                pw::init();
+                let mainloop = match pw::main_loop::MainLoopRc::new(None) {
+                    Ok(ml) => ml,
+                    Err(e) => {
+                        notify(Err(e.to_string()));
+                        return;
+                    }
+                };
+                let context = match pw::context::ContextRc::new(&mainloop, None) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        notify(Err(e.to_string()));
+                        return;
+                    }
+                };
+                let core = match context.connect_rc(None) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        notify(Err(e.to_string()));
+                        return;
+                    }
+                };
+
+                let props = pw::properties::properties! {
+                    *pw::keys::MEDIA_TYPE => "Audio",
+                    *pw::keys::MEDIA_CATEGORY => "Playback",
+                    *pw::keys::MEDIA_ROLE => "Music",
+                };
+                let stream = match pw::stream::StreamBox::new(&core, "carma-output", props) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        notify(Err(e.to_string()));
+                        return;
+                    }
+                };
+
+                let fifo_cb = Arc::clone(&fifo_thread);
+                let _listener = stream
+                    .add_local_listener_with_user_data(())
+                    .process(move |stream, _| {
+                        let Some(mut buffer) = stream.dequeue_buffer() else {
+                            return;
+                        };
+                        let datas = buffer.datas_mut();
+                        let Some(data) = datas.first_mut() else {
+                            return;
+                        };
+                        let n_samples = data.chunk().size() as usize / std::mem::size_of::<f32>();
+                        let Some(bytes) = data.data() else {
+                            return;
+                        };
+                        let mut fifo = fifo_cb.lock().unwrap();
+                        for i in 0..n_samples {
+                            let start = i * std::mem::size_of::<f32>();
+                            let end = start + std::mem::size_of::<f32>();
+                            // Underrun: nothing queued yet, fill silence so the
+                            // graph keeps its clock.
+                            let sample = fifo.pop_front().unwrap_or(0.0f32);
+                            bytes[start..end].copy_from_slice(&sample.to_le_bytes());
+                        }
+                    })
+                    .register();
+
+                let mut audio_info = pw::spa::param::audio::AudioInfoRaw::new();
+                audio_info.set_format(pw::spa::param::audio::AudioFormat::F32LE);
+                audio_info.set_rate(SAMPLE_RATE);
+                audio_info.set_channels(CHANNELS as u32);
+                let format_object = pw::spa::pod::Object {
+                    type_: pw::spa::utils::SpaTypes::ObjectParamFormat.as_raw(),
+                    id: pw::spa::param::ParamType::EnumFormat.as_raw(),
+                    properties: audio_info.into(),
+                };
+                let serialized: Vec<u8> = match pw::spa::pod::serialize::PodSerializer::serialize(
+                    std::io::Cursor::new(Vec::new()),
+                    &pw::spa::pod::Value::Object(format_object),
+                ) {
+                    Ok((cursor, _)) => cursor.into_inner(),
+                    Err(e) => {
+                        notify(Err(e.to_string()));
+                        return;
+                    }
+                };
+                let Some(format_pod) = pw::spa::pod::Pod::from_bytes(&serialized) else {
+                    notify(Err("failed to encode playback format".to_string()));
+                    return;
+                };
+                let mut params = [format_pod];
+
+                if let Err(e) = stream.connect(
+                    pw::spa::utils::Direction::Output,
+                    Some(node_id),
+                    pw::stream::StreamFlags::AUTOCONNECT
+                        | pw::stream::StreamFlags::MAP_BUFFERS
+                        | pw::stream::StreamFlags::RT_PROCESS,
+                    &mut params,
+                ) {
+                    notify(Err(e.to_string()));
+                    return;
+                }
+
+                // Periodic timer observes the shared stop flag and quits the
+                // loop so the worker can end when the sink is dropped.
+                let stop_cb = Arc::clone(&stop_thread);
+                let loop_quit = mainloop.clone();
+                let loop_ref = mainloop.loop_();
+                let _timer = loop_ref.add_timer(move |_| {
+                    if stop_cb.load(Ordering::Acquire) {
+                        loop_quit.quit();
+                    }
+                });
+                let _ = _timer.update_timer(
+                    Some(Duration::from_millis(50)),
+                    Some(Duration::from_millis(50)),
+                );
+
+                notify(Ok(()));
+                mainloop.run();
+            })
+            .map_err(|e| AudioIoError::PipeWire(e.to_string()))?;
+
+        match ready_rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                stop.store(true, Ordering::Release);
+                let _ = handle.join();
+                return Err(AudioIoError::PipeWire(e));
+            }
+            Err(_) => {
+                stop.store(true, Ordering::Release);
+                let _ = handle.join();
+                return Err(AudioIoError::Timeout);
+            }
+        }
+
+        Ok(Self {
+            fifo,
+            channels: CHANNELS,
+            sample_rate: SAMPLE_RATE,
+            stop,
+            handle: Some(handle),
+            played: 0,
+        })
+    }
+}
+
+impl OutputSink for PipeWireOutputSink {
+    fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    fn channels(&self) -> usize {
+        self.channels
+    }
+
+    fn play(&mut self, buf: &[f32]) -> usize {
+        let mut fifo = self.fifo.lock().unwrap();
+        let free = RING_CAPACITY.saturating_sub(fifo.len());
+        let frames = free.min(buf.len()).div_euclid(self.channels);
+        fifo.extend(&buf[..frames * self.channels]);
+        self.played += frames as u64;
+        frames
+    }
+
+    fn frames_played(&self) -> u64 {
+        self.played
+    }
+}
+
+impl Drop for PipeWireOutputSink {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -563,6 +777,199 @@ mod tests {
         assert!(find_capture_device("definitely-not-a-device-xyz")
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn output_sink_plays_the_stream_to_a_loopback_capture() {
+        if !pipewire_available() {
+            eprintln!("skip: PipeWire daemon unreachable in this environment");
+            return;
+        }
+        for prog in ["pw-cli", "pw-loopback"] {
+            if !command_available(prog) {
+                eprintln!("skip: required tool '{prog}' not found");
+                return;
+            }
+        }
+
+        let uniq = std::process::id();
+        let sink_name = format!("carmout_{uniq}");
+        let loop_name = format!("carmoutloop_{uniq}");
+        let sink_node = format!("input.{loop_name}");
+        let source_node = format!("output.{loop_name}");
+
+        let sink_created = std::process::Command::new("pw-cli")
+            .args([
+                "create-node",
+                "adapter",
+                &format!(
+                    "{{ factory.name=support.null-audio-sink, node.name={sink_name}, \
+                     media.class=Audio/Sink, audio.position=[FL FR] }}"
+                ),
+            ])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !sink_created {
+            eprintln!("skip: could not create a null-audio-sink node");
+            return;
+        }
+
+        let mut loopback = std::process::Command::new("pw-loopback")
+            .args(["--playback", &sink_name, "-n", &loop_name])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("pw-loopback must spawn");
+
+        // Wait for the loopback's input (sink side) and output (source side)
+        // nodes to appear.
+        let sink_device = {
+            let mut found = None;
+            for _ in 0..30 {
+                std::thread::sleep(Duration::from_millis(100));
+                if let Ok(Some(device)) = find_node(&sink_node) {
+                    found = Some(device);
+                    break;
+                }
+            }
+            found
+        };
+        let source_device = {
+            let mut found = None;
+            for _ in 0..30 {
+                std::thread::sleep(Duration::from_millis(100));
+                if let Ok(Some(device)) = find_node(&source_node) {
+                    found = Some(device);
+                    break;
+                }
+            }
+            found
+        };
+        let (Some(sink_device), Some(source_device)) = (sink_device, source_device) else {
+            eprintln!("skip: loopback nodes never appeared");
+            let _ = loopback.kill();
+            let _ = loopback.wait();
+            return;
+        };
+
+        // The output sink plays into the loopback's input; the capture source
+        // listens at its output, so whatever the sink sends must arrive.
+        let mut out = PipeWireOutputSink::new(&sink_device).expect("output sink must connect");
+        let mut ausrc = PipeWireAudioSource::new(&source_device).expect("capture must connect");
+        assert_eq!(out.sample_rate(), 48_000);
+        assert_eq!(out.channels(), 2);
+
+        // Capture while playing: the graph plays in real time, so the tone
+        // must be pushed and captured concurrently, not back to back.
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let captured_cb = Arc::clone(&captured);
+        let capture_stop = Arc::new(AtomicBool::new(false));
+        let capture_stop_cb = Arc::clone(&capture_stop);
+        let capturer = std::thread::spawn(move || {
+            let mut buf = [0.0f32; 1024 * CHANNELS];
+            while !capture_stop_cb.load(Ordering::Acquire) {
+                let n = ausrc.read(&mut buf);
+                captured_cb
+                    .lock()
+                    .unwrap()
+                    .extend_from_slice(&buf[..n * CHANNELS]);
+            }
+        });
+
+        // Push about one second of 440 Hz stereo at near real-time pace (1024
+        // frames every ~22 ms). The queue is bounded, so partial acceptance
+        // when the graph lags is fine: we only stop once the tone is through.
+        let omega = 2.0 * std::f64::consts::PI * 440.0 / SAMPLE_RATE as f64;
+        let mut step = 0u64;
+        let mut accepted = 0u64;
+        for _ in 0..46 {
+            if accepted > 40_000 {
+                break;
+            }
+            let mut chunk = vec![0.0f32; 1024 * CHANNELS];
+            for f in 0..1024 {
+                let s = (omega * (step + f as u64) as f64).sin() as f32;
+                chunk[f * CHANNELS] = s;
+                chunk[f * CHANNELS + 1] = s;
+            }
+            accepted += out.play(&chunk) as u64;
+            step += 1024;
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // Draining latency through the graph.
+        std::thread::sleep(Duration::from_millis(300));
+        capture_stop.store(true, Ordering::Release);
+        let _ = capturer.join();
+        // `ausrc` lives in the capturer thread and is dropped when it ends.
+        drop(out);
+        let _ = loopback.kill();
+        let _ = loopback.wait();
+
+        let stream = captured.lock().unwrap();
+        let peak = stream.iter().map(|x| x.abs()).fold(0.0f32, f32::max);
+        assert!(
+            peak > 1e-3,
+            "the loopback must carry the played tone (peak {peak})"
+        );
+
+        // Find the loudest 4096-frame window and measure its pitch by
+        // autocorrelation: robust to the amplitude and phase the graph applies.
+        let window = 4096usize;
+        let mut best = (0usize, 0f32); // (start frame, energy)
+        for start in (0..stream.len() / CHANNELS - window).step_by(1024) {
+            let energy: f32 = stream[start * CHANNELS..(start + window) * CHANNELS]
+                .iter()
+                .map(|x| x * x)
+                .sum();
+            if energy > best.1 {
+                best = (start, energy);
+            }
+        }
+        let (start, _) = best;
+        let mono: Vec<f32> = stream[start * CHANNELS..(start + window) * CHANNELS]
+            .iter()
+            .step_by(CHANNELS)
+            .copied()
+            .collect();
+        // The stream must have a strong periodic component: a played tone,
+        // whatever rate/phase the graph negotiated on the way through the
+        // null sink and loopback. Normalized autocorrelation peaks near 1 for
+        // a repeating waveform and near 0 for silence or noise.
+        let energy: f64 = mono
+            .iter()
+            .map(|x| f64::from(*x) * f64::from(*x))
+            .sum::<f64>()
+            / mono.len() as f64;
+        assert!(energy > 1e-6, "the loudest window must carry real audio");
+        let best_lag = (20..=2400)
+            .max_by(|&a, &b| {
+                let norm = |lag: usize| {
+                    let corr: f64 = (0..mono.len() - lag)
+                        .map(|i| f64::from(mono[i]) * f64::from(mono[i + lag]))
+                        .sum::<f64>()
+                        / mono.len() as f64;
+                    corr.abs()
+                };
+                norm(a)
+                    .partial_cmp(&norm(b))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .expect("lag range non-empty");
+        let peak_corr = {
+            let corr: f64 = (0..mono.len() - best_lag)
+                .map(|i| f64::from(mono[i]) * f64::from(mono[i + best_lag]))
+                .sum::<f64>()
+                / mono.len() as f64;
+            corr.abs()
+        };
+        assert!(
+            peak_corr > energy * 0.5,
+            "the captured stream must be periodic, not noise (period {} frames, corr {peak_corr} vs energy {energy})",
+            best_lag
+        );
     }
 
     #[test]
