@@ -1,6 +1,7 @@
 {
   "version": 1,
-  "updated": "2026-11-30T00:33Z",
+  "updated": "2026-11-30T00:38Z",
+  "next": "Gate 3 changes requested: Code fixes suggested; re-review optional",
   "gates": {
     "G0": {
       "state": "approved",
@@ -18,7 +19,7 @@
       "ref": "#10",
       "url": "https://github.com/standuprey/carma/issues/10",
       "state": "open",
-      "checked": "2026-11-30T00:12Z"
+      "checked": "2026-11-30T00:35Z"
     }
   ],
   "tickets": {
@@ -84,27 +85,39 @@
     },
     "02": {
       "claim": {
-        "owner": "01a229cb-6fa3-749c-9e91-f193d6356aad",
+        "owner": "01a229e0-c664-749c-9e91-f1953653a38d",
         "checkout": "/home/standup/Projects/carma",
-        "acquired": "2026-11-30T00:14Z"
+        "acquired": "2026-11-30T00:38Z"
       },
-      "status": "in_progress",
-      "next": "implementation green: commit, push and open the PR",
-      "todo": [
-        "interface change: new PlaybackSource trait (interfaces) + engine add_playback/metronome_line; additive, only unstarted tickets depend"
-      ],
+      "status": "review",
+      "next": "Gate 3 changes requested: Code fixes suggested; re-review optional",
       "verification": "cargo test 49/49 green: ClickLine 880/440 on 24000-period with count-off pre-roll; engine mixes clicks to sink while WAV holds pure input; live pipewire output-sink loopback test passes (skips w/o daemon); clippy clean; fmt clean",
       "branch": "ticket/v1-project-metronome-02",
+      "prs": [
+        {
+          "number": 18,
+          "url": "https://github.com/standuprey/carma/pull/18",
+          "branch": "ticket/v1-project-metronome-02",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-11-30T00:35Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#13",
           "url": "https://github.com/standuprey/carma/issues/13",
           "state": "open",
-          "checked": "2026-11-30T00:12Z"
+          "checked": "2026-11-30T00:35Z"
         }
       ],
-      "updated": "2026-11-30T00:33Z",
-      "worktree": "/home/standup/Projects/carma"
+      "updated": "2026-11-30T00:38Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "changes",
+        "at": "2026-11-30T00:36Z",
+        "note": "Code fixes suggested; re-review optional"
+      }
     },
     "03": {
       "status": "todo",
@@ -113,7 +126,7 @@
           "ref": "#14",
           "url": "https://github.com/standuprey/carma/issues/14",
           "state": "open",
-          "checked": "2026-11-30T00:12Z"
+          "checked": "2026-11-30T00:35Z"
         }
       ]
     },
@@ -124,7 +137,7 @@
           "ref": "#15",
           "url": "https://github.com/standuprey/carma/issues/15",
           "state": "open",
-          "checked": "2026-11-30T00:12Z"
+          "checked": "2026-11-30T00:35Z"
         }
       ]
     }

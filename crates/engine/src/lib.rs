@@ -182,34 +182,43 @@ impl CarmaEngine {
             let sub = parts.next().unwrap_or("");
             met?.get(key)?.get(sub)
         };
-        let tone = |first: bool| ClickTone {
-            frequency_hz: field(if first {
-                "first_beat.frequency_hz"
+        let enabled = met
+            .and_then(|m| m.get("enabled"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        // Fail fast on malformed tone fields when the metronome is actually
+        // enabled (ticket requirement); a disabled or absent `metronome` block
+        // renders a silent line and imposes no tone requirements.
+        let tone = |first: bool| -> Result<ClickTone, EngineError> {
+            let (freq_field, gain_field) = if first {
+                ("first_beat.frequency_hz", "first_beat.gain")
             } else {
-                "other_beats.frequency_hz"
-            })
-            .and_then(Value::as_f64)
-            .unwrap_or(if first { 880.0 } else { 440.0 }),
-            gain: field(if first {
-                "first_beat.gain"
+                ("other_beats.frequency_hz", "other_beats.gain")
+            };
+            let freq = field(freq_field).and_then(Value::as_f64);
+            let gain = field(gain_field).and_then(Value::as_f64);
+            if enabled {
+                let frequency_hz = freq
+                    .ok_or_else(|| EngineError::Start(format!("missing metronome.{freq_field}")))?;
+                let gain = gain
+                    .ok_or_else(|| EngineError::Start(format!("missing metronome.{gain_field}")))?
+                    as f32;
+                Ok(ClickTone { frequency_hz, gain })
             } else {
-                "other_beats.gain"
-            })
-            .and_then(Value::as_f64)
-            .map(|g| g as f32)
-            .unwrap_or(if first { 0.8 } else { 0.6 }),
+                Ok(ClickTone {
+                    frequency_hz: freq.unwrap_or(if first { 880.0 } else { 440.0 }),
+                    gain: gain.unwrap_or(if first { 0.8 } else { 0.6 }) as f32,
+                })
+            }
         };
         let line = ClickLine::new(ClickLineConfig {
-            enabled: met
-                .and_then(|m| m.get("enabled"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
+            enabled,
             count_off_bars: met
                 .and_then(|m| m.get("count_off_bars"))
                 .and_then(Value::as_u64)
                 .unwrap_or(0) as u32,
-            first_beat: tone(true),
-            other_beats: tone(false),
+            first_beat: tone(true)?,
+            other_beats: tone(false)?,
             bpm: config
                 .get("tempo[0].bpm")
                 .and_then(Value::as_f64)
@@ -225,8 +234,9 @@ impl CarmaEngine {
 
     /// The project's metronome as a playback line, ready to be registered with
     /// [`CarmaEngine::add_playback`]; errors on a missing or malformed
-    /// `tempo[0].bpm` / `meter[0].numerator` and produces a silent line when
-    /// the metronome is disabled.
+    /// `tempo[0].bpm` / `meter[0].numerator` and, when the metronome is
+    /// enabled, on malformed `metronome.first_beat`/`other_beats` tones; an
+    /// absent `metronome` block or `enabled:false` produces a silent line.
     pub fn metronome_line(file: &Path) -> Result<Box<dyn PlaybackSource + Send>, EngineError> {
         Ok(Box::new(Self::click_line_from_file(file)?))
     }
@@ -602,7 +612,7 @@ mod tests {
         let file = dir.join("project.json");
         std::fs::write(
             &file,
-            r#"{"metronome":{"enabled":true,"count_off_bars":0},"tempo":[{"bpm":120}],"meter":[{"numerator":4}]}"#,
+            r#"{"metronome":{"enabled":true,"count_off_bars":0,"first_beat":{"frequency_hz":880,"gain":0.8},"other_beats":{"frequency_hz":440,"gain":0.6}},"tempo":[{"bpm":120}],"meter":[{"numerator":4}]}"#,
         )
         .unwrap();
 

@@ -135,9 +135,6 @@ impl PlaybackSource for ClickLine {
         }
         let frames = out.len() / CHANNELS;
         let end = position + frames as u64;
-        if end == position {
-            return;
-        }
         // Beats whose click could touch the window: all beats starting within
         // it, plus the previous beat whose decaying tail may still be audible.
         let k_first = (position as f64 / self.period).floor() as i64 - 1;

@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
-use interfaces::{AudioSource, OutputSink, CHANNELS, SAMPLE_RATE};
+use interfaces::{AudioSource, OutputSink, CHANNELS, QUANTUM, SAMPLE_RATE};
 
 use pipewire as pw;
 
@@ -472,11 +472,14 @@ impl Drop for PipeWireAudioSource {
 
 /// A real playback sink over libpipewire, behind the `interfaces::OutputSink`
 /// trait: the engine pushes interleaved f32 frames through `play` into a
-/// bounded FIFO, and a worker thread's PipeWire stream drains it on the graph's
-/// real-time process callback (underruns fill with silence). The worker owns
-/// the main loop for its whole life, mirroring [`PipeWireAudioSource`].
+/// bounded, lock-free channel, and a worker thread's PipeWire stream drains it
+/// on the graph's real-time process callback (underruns fill with silence).
+/// The real-time callback never blocks: it only takes what the channel can
+/// hand over immediately (`try_recv`), padding any shortfall with silence, so
+/// producer contention cannot stall the audio thread. The worker owns the main
+/// loop for its whole life, mirroring [`PipeWireAudioSource`].
 pub struct PipeWireOutputSink {
-    fifo: Arc<Mutex<VecDeque<f32>>>,
+    tx: Option<crossbeam_channel::Sender<Vec<f32>>>,
     channels: usize,
     sample_rate: u32,
     stop: Arc<AtomicBool>,
@@ -491,12 +494,17 @@ impl PipeWireOutputSink {
     /// streaming. Fails if the PipeWire daemon is unreachable or the
     /// connection cannot be established.
     pub fn new(device: &Device) -> Result<Self, AudioIoError> {
-        let fifo = Arc::new(Mutex::new(VecDeque::with_capacity(RING_CAPACITY)));
+        // Bounded crossbeam channel: a non-blocking `try_send`/`try_recv` pair
+        // moves whole interleaved blocks between the engine thread and the
+        // graph's real-time callback without ever blocking the callback.
+        // Capacity is around a second of stereo audio at the streaming quantum.
+        const RING_BLOCKS: usize = RING_CAPACITY / (QUANTUM as usize * CHANNELS);
+        let (tx, rx) = crossbeam_channel::bounded::<Vec<f32>>(RING_BLOCKS);
         let stop = Arc::new(AtomicBool::new(false));
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
 
         let node_id = device.id;
-        let fifo_thread = Arc::clone(&fifo);
+        let rx_cb = rx;
         let stop_thread = Arc::clone(&stop);
 
         let handle = std::thread::Builder::new()
@@ -542,7 +550,6 @@ impl PipeWireOutputSink {
                     }
                 };
 
-                let fifo_cb = Arc::clone(&fifo_thread);
                 let _listener = stream
                     .add_local_listener_with_user_data(())
                     .process(move |stream, _| {
@@ -557,14 +564,31 @@ impl PipeWireOutputSink {
                         let Some(bytes) = data.data() else {
                             return;
                         };
-                        let mut fifo = fifo_cb.lock().unwrap();
-                        for i in 0..n_samples {
+                        // Non-blocking: pull whatever is queued, never waiting
+                        // on the producer. Underruns fill with silence so the
+                        // graph keeps its clock.
+                        let mut i = 0usize;
+                        while i < n_samples {
+                            match rx_cb.try_recv() {
+                                Ok(block) => {
+                                    for sample in block {
+                                        if i >= n_samples {
+                                            break;
+                                        }
+                                        let start = i * std::mem::size_of::<f32>();
+                                        bytes[start..start + std::mem::size_of::<f32>()]
+                                            .copy_from_slice(&sample.to_le_bytes());
+                                        i += 1;
+                                    }
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                        while i < n_samples {
                             let start = i * std::mem::size_of::<f32>();
-                            let end = start + std::mem::size_of::<f32>();
-                            // Underrun: nothing queued yet, fill silence so the
-                            // graph keeps its clock.
-                            let sample = fifo.pop_front().unwrap_or(0.0f32);
-                            bytes[start..end].copy_from_slice(&sample.to_le_bytes());
+                            bytes[start..start + std::mem::size_of::<f32>()]
+                                .copy_from_slice(&0.0f32.to_le_bytes());
+                            i += 1;
                         }
                     })
                     .register();
@@ -641,7 +665,7 @@ impl PipeWireOutputSink {
         }
 
         Ok(Self {
-            fifo,
+            tx: Some(tx),
             channels: CHANNELS,
             sample_rate: SAMPLE_RATE,
             stop,
@@ -661,12 +685,20 @@ impl OutputSink for PipeWireOutputSink {
     }
 
     fn play(&mut self, buf: &[f32]) -> usize {
-        let mut fifo = self.fifo.lock().unwrap();
-        let free = RING_CAPACITY.saturating_sub(fifo.len());
-        let frames = free.min(buf.len()).div_euclid(self.channels);
-        fifo.extend(&buf[..frames * self.channels]);
-        self.played += frames as u64;
-        frames
+        if !buf.len().is_multiple_of(self.channels) {
+            return 0;
+        }
+        let frames = buf.len() / self.channels;
+        // Enqueue the whole block at once; if the bounded channel is full the
+        // block is dropped (reported as zero accepted frames), which the
+        // caller treats as an underrun rather than a partial write.
+        match self.tx.as_ref().unwrap().try_send(buf.to_vec()) {
+            Ok(()) => {
+                self.played += frames as u64;
+                frames
+            }
+            Err(_) => 0,
+        }
     }
 
     fn frames_played(&self) -> u64 {
