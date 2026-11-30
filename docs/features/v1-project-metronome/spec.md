@@ -86,7 +86,7 @@ Non-goals (this epic)
 | `audio-io` | `crates/audio-io` | Device enumeration with direction and hardware channels; a PipeWire output sink. | `interfaces` | existing |
 | `clock` | `crates/clock` | Passive sample timeline anchoring metronome beats. | `interfaces` | existing |
 | `engine` | `crates/engine` | Composes input + metronome + output mix for a take; resolves input/output ports; media-dir output. | `interfaces`, `clock`, `audio-io`, `recorder`, `metronome`, `config` | existing |
-| `cli` | `crates/cli` | `create`, `config`, `record`, `devices` commands; `-c` flag; live per-beat output. | `interfaces` | existing |
+| `cli` | `crates/cli` | `create`, `config`, `record`, `devices` commands; `-c` flag; live per-beat output. | `interfaces`, `engine`, `config` | existing |
 
 ## 5. Scale and risks
 

@@ -6,11 +6,11 @@
 
 #![forbid(unsafe_code)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 
-use audio_io::{FakeAudioSource, FakeOutputSink};
+use audio_io::{fake_devices, FakeAudioSource, FakeOutputSink};
 use clock::FrameClock;
 use interfaces::{
     AudioSource, Beat, Clock, Config, Engine, EngineError, EngineStatus, Metronome, OutputSink,
@@ -18,7 +18,7 @@ use interfaces::{
 };
 use metronome::SimpleMetronome;
 use recorder::WavRecorder;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 /// Length, in frames, of the click placed on the output sink when a beat is
 /// rendered. A short fixed pulse stands in for the eventual click synthesizer
@@ -80,9 +80,35 @@ impl CarmaEngine {
         Ok(Self::with_source(Box::new(source)))
     }
 
-    /// Lists the capture devices visible on the PipeWire graph.
+    /// Lists the input and output devices visible on the PipeWire graph, or a
+    /// fixed fake surface when the `CARMA_DEVICES=fake` test hook is set so
+    /// command-boundary scenarios run without a daemon.
     pub fn list_devices() -> Result<Vec<audio_io::Device>, EngineError> {
-        audio_io::list_capture_devices().map_err(|e| EngineError::Start(format!("pipewire: {e}")))
+        match std::env::var("CARMA_DEVICES") {
+            Ok(v) if v == "fake" => Ok(fake_devices()),
+            _ => audio_io::list_devices().map_err(|e| EngineError::Start(format!("pipewire: {e}"))),
+        }
+    }
+
+    /// The input/output device surface as JSON values, ready for the CLI to
+    /// print: `[{name, direction, hardware_channels}]` with no routing id.
+    /// The friendly description is used as `name`, matching the confirmed
+    /// `carma devices` output.
+    pub fn devices_json() -> Result<Vec<Value>, EngineError> {
+        let list = Self::list_devices()?;
+        Ok(list
+            .into_iter()
+            .map(|d| {
+                json!({
+                    "name": d.description,
+                    "direction": match d.direction {
+                        audio_io::Direction::Input => "input",
+                        audio_io::Direction::Output => "output",
+                    },
+                    "hardware_channels": d.hardware_channels,
+                })
+            })
+            .collect())
     }
 
     /// Resolves a user-supplied device selector to a capture device.
@@ -123,20 +149,23 @@ impl CarmaEngine {
         }
     }
 
-    /// Reads a value out of a project JSON file through the `Config` boundary
-    /// (returns the whole document when `path` is `None`, or `None` when a
-    /// given path does not resolve).
-    pub fn config_get(
-        &self,
-        file: &Path,
-        path: Option<&str>,
-    ) -> Result<Option<Value>, EngineError> {
-        let config = config::FileConfig::open(file)
-            .map_err(|e| EngineError::Start(format!("config: {e}")))?;
-        Ok(match path {
-            Some(p) => config.get(p).cloned(),
-            None => Some(config.root().clone()),
-        })
+    /// Scaffolds a new project at `<base>/<slug>/project.json`. Device
+    /// enumeration is best-effort: a missing PipeWire daemon still produces a
+    /// usable project with empty ports, per the confirmed behaviour.
+    pub fn create_project(base: &Path, name: &str) -> Result<PathBuf, EngineError> {
+        let devices = Self::list_devices().unwrap_or_default();
+        let specs = devices
+            .iter()
+            .map(|d| config::PortSpec {
+                name: d.description.clone(),
+                channels: d.hardware_channels.clone(),
+                direction: match d.direction {
+                    audio_io::Direction::Input => config::PortDirection::Input,
+                    audio_io::Direction::Output => config::PortDirection::Output,
+                },
+            })
+            .collect::<Vec<_>>();
+        config::create_project(base, name, &specs).map_err(|e| EngineError::Start(e.to_string()))
     }
 
     /// Renders one metronome beat from a project file and plays its click
@@ -492,28 +521,6 @@ mod tests {
         assert!(h.num_frames > 0, "take must not be empty");
 
         std::fs::remove_file(&path).ok();
-    }
-
-    #[test]
-    fn config_get_resolves_path_whole_doc_and_missing_file() {
-        let dir = std::env::temp_dir().join(format!("carma_cfgget_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("project.json");
-        std::fs::write(&file, r#"{"tempo":[{"bpm":120}],"name":"demo"}"#).unwrap();
-
-        let engine = CarmaEngine::new();
-        assert_eq!(
-            engine.config_get(&file, Some("tempo[0].bpm")).unwrap(),
-            Some(Value::from(120))
-        );
-        assert_eq!(engine.config_get(&file, Some("nope")).unwrap(), None);
-        let whole = engine.config_get(&file, None).unwrap().unwrap();
-        assert_eq!(whole["name"], Value::from("demo"));
-
-        let missing = dir.join("missing.json");
-        assert!(engine.config_get(&missing, None).is_err());
-
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

@@ -1,0 +1,202 @@
+//! The file-backed [`Config`] implementation and the one-shot
+//! `get_value`/`set_value` commands behind `carma config get|set`. Missing
+//! files surface as an error on open; writes stay valid JSON.
+
+#![forbid(unsafe_code)]
+
+use std::path::Path;
+
+use interfaces::{Config, ConfigError};
+use serde_json::Value;
+
+use crate::path::{insert, navigate, parse_path};
+
+/// A JSON project document kept in memory and persisted to a single backing
+/// file. Missing files surface as an error on open; writes stay valid JSON.
+#[derive(Debug)]
+pub struct FileConfig {
+    path: Box<Path>,
+    doc: Value,
+}
+
+impl FileConfig {
+    /// Loads `path` as a JSON document. Errors when the file is absent or not
+    /// valid JSON.
+    pub fn open(path: &Path) -> Result<Self, ConfigError> {
+        let text = std::fs::read_to_string(path).map_err(|e| ConfigError::Io(e.to_string()))?;
+        let doc: Value = serde_json::from_str(&text).map_err(|e| ConfigError::Io(e.to_string()))?;
+        Ok(Self {
+            path: path.into(),
+            doc,
+        })
+    }
+}
+
+impl Config for FileConfig {
+    fn get(&self, path: &str) -> Option<&Value> {
+        parse_path(path)
+            .ok()
+            .and_then(|segs| navigate(&self.doc, &segs))
+    }
+
+    fn set(&mut self, path: &str, value: Value) -> Result<(), ConfigError> {
+        insert(&mut self.doc, path, value)
+    }
+
+    fn save(&self) -> Result<(), ConfigError> {
+        let text =
+            serde_json::to_string_pretty(&self.doc).map_err(|e| ConfigError::Io(e.to_string()))?;
+        std::fs::write(&self.path, text).map_err(|e| ConfigError::Io(e.to_string()))
+    }
+
+    fn root(&self) -> &Value {
+        &self.doc
+    }
+}
+
+/// One-shot `carma config get`: reads the value at dot+index `path`, or the
+/// whole document when `path` is `None`. `Ok(None)` means the file has no
+/// such path; an invalid path is an error, not a silent miss.
+pub fn get_value(file: &Path, path: Option<&str>) -> Result<Option<Value>, ConfigError> {
+    let config = FileConfig::open(file)?;
+    let Some(path) = path else {
+        return Ok(Some(config.root().clone()));
+    };
+    let segs = parse_path(path)?;
+    Ok(navigate(&config.doc, &segs).cloned())
+}
+
+/// One-shot `carma config set`: parses `value` as JSON, validates `path`,
+/// writes the value into the document and persists the change. A non-JSON
+/// value and an invalid path are rejected before anything is written, so a
+/// failed set never leaves the file untouchable or invalid.
+pub fn set_value(file: &Path, path: &str, value: &str) -> Result<(), ConfigError> {
+    let value: Value =
+        serde_json::from_str(value).map_err(|e| ConfigError::InvalidJson(e.to_string()))?;
+    let mut config = FileConfig::open(file)?;
+    config.set(path, value)?;
+    config.save()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc() -> Value {
+        serde_json::json!({
+            "tempo": [{ "bpm": 120 }],
+            "meter": [{ "numerator": 4 }],
+            "name": "demo"
+        })
+    }
+
+    fn file_config(label: &str, text: &str) -> (std::path::PathBuf, FileConfig) {
+        let path =
+            std::env::temp_dir().join(format!("carma_config_{label}_{}.json", std::process::id()));
+        std::fs::write(&path, text).unwrap();
+        let cfg = FileConfig::open(&path).unwrap();
+        (path, cfg)
+    }
+
+    #[test]
+    fn get_resolves_dot_and_index_path() {
+        let (_p, cfg) = file_config("get", &serde_json::to_string(&doc()).unwrap());
+        assert_eq!(cfg.get("tempo[0].bpm"), Some(&Value::from(120)));
+        assert_eq!(cfg.get("meter[0].numerator"), Some(&Value::from(4)));
+        assert_eq!(cfg.get("name"), Some(&Value::from("demo")));
+    }
+
+    #[test]
+    fn get_missing_or_invalid_path_is_none() {
+        let (_p, cfg) = file_config("miss", &serde_json::to_string(&doc()).unwrap());
+        assert_eq!(cfg.get("tempo[2].bpm"), None);
+        assert_eq!(cfg.get("nope"), None);
+        // A malformed path must not panic through the trait's get either.
+        assert_eq!(cfg.get("tempo[abc].bpm"), None);
+    }
+
+    #[test]
+    fn set_then_save_round_trips_through_the_file() {
+        let (path, mut cfg) = file_config("set", &serde_json::to_string(&doc()).unwrap());
+        cfg.set("tempo[0].bpm", Value::from(100)).unwrap();
+        cfg.save().unwrap();
+        let reopened = FileConfig::open(&path).unwrap();
+        assert_eq!(reopened.get("tempo[0].bpm"), Some(&Value::from(100)));
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn set_rejects_malformed_path_without_writing() {
+        let (path, mut cfg) = file_config("seterr", &serde_json::to_string(&doc()).unwrap());
+        let err = cfg.set("tempo[abc].bpm", Value::from(1)).unwrap_err();
+        assert!(matches!(err, ConfigError::InvalidPath(_)));
+        assert_eq!(cfg.root(), &doc(), "rejected set must not mutate");
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn open_missing_file_errors() {
+        let path = std::env::temp_dir().join("carma_config_definitely_missing.json");
+        std::fs::remove_file(&path).ok();
+        assert!(FileConfig::open(&path).is_err());
+    }
+
+    #[test]
+    fn get_value_whole_doc_path_and_missing_file() {
+        let dir = std::env::temp_dir().join(format!("carma_cfgval_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("project.json");
+        std::fs::write(&file, r#"{"tempo":[{"bpm":120}],"name":"demo"}"#).unwrap();
+
+        assert_eq!(
+            get_value(&file, Some("tempo[0].bpm")).unwrap(),
+            Some(Value::from(120))
+        );
+        assert_eq!(get_value(&file, Some("nope")).unwrap(), None);
+        let whole = get_value(&file, None).unwrap().unwrap();
+        assert_eq!(whole["name"], Value::from("demo"));
+        // A malformed path is an error, not a silent miss.
+        assert!(matches!(
+            get_value(&file, Some("tempo[abc].bpm")),
+            Err(ConfigError::InvalidPath(_))
+        ));
+
+        let missing = dir.join("missing.json");
+        assert!(get_value(&missing, None).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn set_value_round_trips_and_validates() {
+        let dir = std::env::temp_dir().join(format!("carma_cfgset_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("project.json");
+        std::fs::write(&file, r#"{"tempo":[{"bpm":120}]}"#).unwrap();
+
+        set_value(&file, "tempo[0].bpm", "132.0").unwrap();
+        assert_eq!(
+            get_value(&file, Some("tempo[0].bpm")).unwrap(),
+            Some(Value::from(132.0))
+        );
+
+        // A non-JSON value is rejected and the file is left untouched.
+        let before = std::fs::read_to_string(&file).unwrap();
+        assert!(matches!(
+            set_value(&file, "tempo[0].bpm", "{not json}"),
+            Err(ConfigError::InvalidJson(_))
+        ));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+
+        // An invalid path is rejected and the file is left untouched.
+        assert!(matches!(
+            set_value(&file, "tempo[abc].bpm", "1"),
+            Err(ConfigError::InvalidPath(_))
+        ));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+
+        // A missing file errors.
+        assert!(set_value(&dir.join("missing.json"), "a.b", "1").is_err());
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

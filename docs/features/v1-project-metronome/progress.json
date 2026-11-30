@@ -1,6 +1,7 @@
 {
   "version": 1,
-  "updated": "2026-11-29T03:30Z",
+  "updated": "2026-11-29T23:56Z",
+  "next": "Gate 3: waiting for my decision (Review fixes applied and verified (44/44 tests, clippy/fmt clean): path-validation hang fixed, config get/set moved to config crate, crate split, empty slug rejected. Verdict: merge.)",
   "gates": {
     "G0": {
       "state": "approved",
@@ -18,31 +19,70 @@
       "ref": "#10",
       "url": "https://github.com/standuprey/carma/issues/10",
       "state": "open",
-      "checked": "2026-11-29T13:34Z"
+      "checked": "2026-11-29T23:51Z"
     }
   ],
   "tickets": {
     "00": {
-      "status": "todo",
+      "status": "done",
+      "verification": "workspace compiles; cargo test all green (new FileConfig get/set/save, SimpleMetronome 24000-sample period @120bpm + downbeat every 4th, FakeOutputSink records played frames, engine render_beat route, cli config get subprocess) at 0efc97a; cargo clippy clean; cargo fmt --check clean",
+      "branch": "ticket/v1-project-metronome-00",
+      "prs": [
+        {
+          "number": 16,
+          "url": "https://github.com/standuprey/carma/pull/16",
+          "branch": "ticket/v1-project-metronome-00",
+          "base": "master",
+          "state": "merged",
+          "checked": "2026-11-29T16:51Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#11",
           "url": "https://github.com/standuprey/carma/issues/11",
-          "state": "open",
-          "checked": "2026-11-29T13:34Z"
+          "state": "closed",
+          "checked": "2026-11-29T16:51Z"
         }
-      ]
+      ],
+      "updated": "2026-11-29T16:51Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "approved",
+        "at": "2026-11-29T16:51Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
+      }
     },
     "01": {
-      "status": "todo",
+      "status": "review",
+      "next": "Gate 3: waiting for the merge decision (Review fixes applied and verified (44/44 tests, clippy/fmt clean): path-validation hang fixed, config get/set moved to config crate, crate split, empty slug rejected. Verdict: merge.)",
+      "verification": "cargo test 44/44 green; clippy clean; fmt clean. Review fixes applied: config crate split into file/path/project modules; get_value/set_value live in config (engine wrappers removed, cli calls config); strict path validation (malformed index no longer hangs, bounded array growth cap); empty-slug create rejected; ConfigError::{InvalidPath,InvalidJson}.",
+      "branch": "ticket/v1-project-metronome-01",
+      "prs": [
+        {
+          "number": 17,
+          "url": "https://github.com/standuprey/carma/pull/17",
+          "branch": "ticket/v1-project-metronome-01",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-11-29T23:51Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#12",
           "url": "https://github.com/standuprey/carma/issues/12",
           "state": "open",
-          "checked": "2026-11-29T13:34Z"
+          "checked": "2026-11-29T23:51Z"
         }
-      ]
+      ],
+      "updated": "2026-11-29T23:56Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "pending",
+        "at": "2026-11-29T23:56Z",
+        "note": "Review fixes applied and verified (44/44 tests, clippy/fmt clean): path-validation hang fixed, config get/set moved to config crate, crate split, empty slug rejected. Verdict: merge."
+      }
     },
     "02": {
       "status": "todo",
@@ -51,7 +91,7 @@
           "ref": "#13",
           "url": "https://github.com/standuprey/carma/issues/13",
           "state": "open",
-          "checked": "2026-11-29T13:34Z"
+          "checked": "2026-11-29T23:51Z"
         }
       ]
     },
@@ -62,7 +102,7 @@
           "ref": "#14",
           "url": "https://github.com/standuprey/carma/issues/14",
           "state": "open",
-          "checked": "2026-11-29T13:34Z"
+          "checked": "2026-11-29T23:51Z"
         }
       ]
     },
@@ -73,7 +113,7 @@
           "ref": "#15",
           "url": "https://github.com/standuprey/carma/issues/15",
           "state": "open",
-          "checked": "2026-11-29T13:34Z"
+          "checked": "2026-11-29T23:51Z"
         }
       ]
     }

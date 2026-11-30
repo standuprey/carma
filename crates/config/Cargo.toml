@@ -7,3 +7,5 @@ description = "project.json load/save and dot+index JSON-path get/set"
 [dependencies]
 interfaces.workspace = true
 serde_json.workspace = true
+thiserror = "1"
+uuid = { version = "1", features = ["v4"] }
