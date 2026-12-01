@@ -47,6 +47,9 @@ pub struct FakeAudioSource {
     phase: f64,
     started: Instant,
     emitted: u64,
+    /// When true, the mono signal is laid on the left channel with the right
+    /// channel silent, standing in for a one-channel hardware input port.
+    mono: bool,
 }
 
 impl Default for FakeAudioSource {
@@ -62,6 +65,17 @@ impl FakeAudioSource {
             phase: 0.0,
             started: Instant::now(),
             emitted: 0,
+            mono: false,
+        }
+    }
+
+    /// The mono stand-in for a single-channel input port: the shared sine goes
+    /// to the left channel and the right stays silent, matching the confirmed
+    /// ``mono maps to L, R silent'' behaviour.
+    pub fn mono() -> Self {
+        Self {
+            mono: true,
+            ..Self::new()
         }
     }
 }
@@ -90,7 +104,7 @@ impl AudioSource for FakeAudioSource {
         for i in 0..available {
             let s = (self.phase).sin() as f32;
             out[i * self.channels] = s;
-            out[i * self.channels + 1] = s;
+            out[i * self.channels + 1] = if self.mono { 0.0 } else { s };
             self.phase += omega;
             self.emitted += 1;
         }
@@ -166,6 +180,23 @@ mod tests {
         sink.play(&[0.0f32; 2]);
         assert_eq!(sink.frames_played(), 5);
         assert_eq!(sink.recorded(), &[block, vec![0.0f32; 2]]);
+    }
+
+    #[test]
+    fn mono_puts_signal_on_left_and_silence_on_right() {
+        let mut s = FakeAudioSource::mono();
+        std::thread::sleep(Duration::from_millis(40));
+        let mut buf = [0.0f32; 7 * 2];
+        let written = s.read(&mut buf);
+        assert!(written > 0);
+        let mut left_has_signal = false;
+        for i in 0..written {
+            if buf[i * 2] != 0.0 {
+                left_has_signal = true;
+            }
+            assert_eq!(buf[i * 2 + 1], 0.0, "right channel must be silent");
+        }
+        assert!(left_has_signal, "left channel must carry the sine");
     }
 
     #[test]

@@ -27,8 +27,10 @@ per-beat `.`/`|`. `-d` is gone.
 - Count-off pre-roll (from ticket 02) plays, then recording starts automatically.
 - Live per-beat output: print `.` for other beats and `|` for the downbeat
   (flushed, no newline).
-- `carma record` reads tempo/meter/metronome from the project file with defaults
-  (120 bpm, 4/4, metronome off) when fields are absent.
+- `carma record` reads the project file strictly: a missing or malformed
+  `tempo[0].bpm` / `meter[0].numerator` (and, when the metronome is enabled, a
+  malformed `metronome.*` tone field) errors; the metronome simply defaults to
+  off when the `metronome` block or `enabled` is absent.
 
 ## Example
 ```text
@@ -59,3 +61,26 @@ click + pass-through.
   - `record -p <id>` records that port; omitting `-p` uses the first input port.
   - A mono input port yields a WAV with signal on L and silence on R.
   - An unresolved `metronome.output.port` id aborts before any recording starts.
+
+## Requirement confirmation
+Confirmed by the user on 2026-11-30 (interview; recorded here for later sessions):
+
+- **Capture cadence**: the count-off pre-roll plays first (its clicks are heard
+  through the output but never written to the WAV); recording into `media/` and
+  the per-beat `.`/`|` output begin only once the count-off bars complete. With
+  `count_off_bars: 0` recording starts immediately at the first beat.
+- **Default take name**: `<media>/take_<UTC-%Y%m%d_%H%M%S>.wav` so re-records never
+  clobber; `-o <file>` overrides the full path.
+- **Default output location**: `<config-file parent dir>/media/` (the `media/`
+  folder next to `project.json`) unless `-o` is given; the `folder` field is not
+  required for recording.
+- **Strict project reads**: missing/malformed `tempo[0].bpm` / `meter[0].numerator`
+  errors; `metronome.enabled` defaults to off when the block is absent. This
+  diverges from an earlier ``defaults when absent'' reading and matches the
+  existing standalone metronome reader's strict behaviour.
+- **Output carries input + click**: with the metronome on, the output sink gets
+  the live input mixed under the click (monitor + click); the take WAV carries
+  only the captured input. With the metronome off, record behaves as before via
+  the project input port.
+- **Mono input**: a port with one hardware channel maps to L with R silent.
+- `-o` paths stay relative to the process CWD (as today).

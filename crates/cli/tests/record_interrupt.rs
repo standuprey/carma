@@ -1,6 +1,8 @@
 //! Command-boundary tests for `carma record`: SIGINT must stop the take and
-//! finalize a valid WAV. Paced by the built-in fake source via the
-//! `CARMA_CAPTURE=fake` test hook, so no PipeWire device or daemon is needed.
+//! finalize a valid WAV. `record` runs inside a project (capture from
+//! `ports.inputs`, default output into `media/`); the run is paced by the
+//! built-in fake source via the `CARMA_CAPTURE=fake` test hook, so no PipeWire
+//! device or daemon is needed.
 
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -12,14 +14,32 @@ fn scratch(label: &str) -> std::path::PathBuf {
     dir
 }
 
+/// A minimal project with one stereo input port (no metronome), so `record`
+/// captures via the project's first input into `media/`.
+fn write_project(dir: &std::path::Path) {
+    std::fs::write(
+        dir.join("project.json"),
+        r#"{
+  "ports": {
+    "inputs": [
+      {"id": "in1", "name": "Fake Input 2", "direction": "input", "hardware_channels": [1, 2]}
+    ],
+    "outputs": []
+  }
+}"#,
+    )
+    .unwrap();
+}
+
 #[test]
-fn sigint_stops_record_and_finalizes_valid_wav() {
+fn sigint_stops_record_and_finalizes_valid_wav_in_media() {
     let dir = scratch("sigint");
+    write_project(&dir);
     let started = Instant::now();
 
     let child = Command::new(env!("CARGO_BIN_EXE_carma"))
         .env("CARMA_CAPTURE", "fake")
-        .args(["record", "-d", "test", "-o", "out.wav"])
+        .args(["record"])
         .current_dir(&dir)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -45,7 +65,15 @@ fn sigint_stops_record_and_finalizes_valid_wav() {
         "CLI must report the written frames, got: {stdout}"
     );
 
-    let h = recorder::read_wav_header(&dir.join("out.wav")).expect("output must be a valid WAV");
+    // The take lands in the project's `media/` folder by default.
+    let wavs: Vec<std::path::PathBuf> = std::fs::read_dir(dir.join("media"))
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("wav"))
+        .collect();
+    assert_eq!(wavs.len(), 1, "exactly one take in media/, got: {wavs:?}");
+    let h = recorder::read_wav_header(&wavs[0]).expect("output must be a valid WAV");
     assert!(h.num_frames > 0, "take must not be empty");
     let expected = started.elapsed().as_secs_f64() * 48_000.0;
     let delta = h.num_frames as f64 - expected;

@@ -1,7 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-30T00:38Z",
-  "next": "Gate 3 changes requested: Code fixes suggested; re-review optional",
+  "updated": "2026-11-30T03:48Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -19,7 +18,7 @@
       "ref": "#10",
       "url": "https://github.com/standuprey/carma/issues/10",
       "state": "open",
-      "checked": "2026-11-30T00:35Z"
+      "checked": "2026-11-30T03:24Z"
     }
   ],
   "tickets": {
@@ -84,13 +83,7 @@
       }
     },
     "02": {
-      "claim": {
-        "owner": "01a229e0-c664-749c-9e91-f1953653a38d",
-        "checkout": "/home/standup/Projects/carma",
-        "acquired": "2026-11-30T00:38Z"
-      },
-      "status": "review",
-      "next": "Gate 3 changes requested: Code fixes suggested; re-review optional",
+      "status": "done",
       "verification": "cargo test 49/49 green: ClickLine 880/440 on 24000-period with count-off pre-roll; engine mixes clicks to sink while WAV holds pure input; live pipewire output-sink loopback test passes (skips w/o daemon); clippy clean; fmt clean",
       "branch": "ticket/v1-project-metronome-02",
       "prs": [
@@ -111,24 +104,29 @@
           "checked": "2026-11-30T00:35Z"
         }
       ],
-      "updated": "2026-11-30T00:38Z",
+      "updated": "2026-11-30T03:24Z",
       "worktree": "/home/standup/Projects/carma",
       "acceptance": {
-        "state": "changes",
-        "at": "2026-11-30T00:36Z",
-        "note": "Code fixes suggested; re-review optional"
+        "state": "approved",
+        "at": "2026-11-30T03:24Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
       }
     },
     "03": {
-      "status": "todo",
+      "status": "in_progress",
+      "next": "run checks (cargo test/clippy/fmt) and do review passes",
+      "verification": "scenarios green: record outside project errors; omitted -p uses first input into media/; -p selects port; mono input L-only; metronome count-off cuts pre-roll from take while click plays to sink; metronome CLI prints ./| and WAV is pure input; bad -p and unresolved metronome output fail fast",
+      "branch": "ticket/v1-project-metronome-03",
       "issues": [
         {
           "ref": "#14",
           "url": "https://github.com/standuprey/carma/issues/14",
           "state": "open",
-          "checked": "2026-11-30T00:35Z"
+          "checked": "2026-11-30T03:24Z"
         }
-      ]
+      ],
+      "updated": "2026-11-30T03:48Z",
+      "worktree": "/home/standup/Projects/carma.lane-03"
     },
     "04": {
       "status": "todo",
@@ -137,7 +135,7 @@
           "ref": "#15",
           "url": "https://github.com/standuprey/carma/issues/15",
           "state": "open",
-          "checked": "2026-11-30T00:35Z"
+          "checked": "2026-11-30T03:24Z"
         }
       ]
     }
