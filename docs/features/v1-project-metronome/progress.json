@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-30T03:48Z",
+  "updated": "2026-12-01T23:33Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -18,7 +18,7 @@
       "ref": "#10",
       "url": "https://github.com/standuprey/carma/issues/10",
       "state": "open",
-      "checked": "2026-11-30T03:24Z"
+      "checked": "2026-12-01T23:33Z"
     }
   ],
   "tickets": {
@@ -113,31 +113,53 @@
       }
     },
     "03": {
-      "status": "in_progress",
-      "next": "run checks (cargo test/clippy/fmt) and do review passes",
+      "status": "done",
       "verification": "scenarios green: record outside project errors; omitted -p uses first input into media/; -p selects port; mono input L-only; metronome count-off cuts pre-roll from take while click plays to sink; metronome CLI prints ./| and WAV is pure input; bad -p and unresolved metronome output fail fast",
       "branch": "ticket/v1-project-metronome-03",
       "issues": [
         {
           "ref": "#14",
           "url": "https://github.com/standuprey/carma/issues/14",
-          "state": "open",
-          "checked": "2026-11-30T03:24Z"
+          "state": "closed",
+          "checked": "2026-12-01T02:45Z"
         }
       ],
-      "updated": "2026-11-30T03:48Z",
-      "worktree": "/home/standup/Projects/carma.lane-03"
+      "updated": "2026-12-01T02:48Z",
+      "worktree": "/home/standup/Projects/carma.lane-03",
+      "acceptance": {
+        "state": "approved",
+        "forced": true,
+        "at": "2026-12-01T02:48Z",
+        "note": "doen"
+      }
     },
     "04": {
-      "status": "todo",
+      "status": "in_progress",
+      "next": "report real-mode metronome click bug from HITL; propose fix ticket (out of verification-only scope)",
+      "blockers": [
+        "REAL-MODE METRONOME CLICK BUG: click generated (fake tests pass) but not audible on real Scarlett; ClickLine rendered through a real PipeWireOutputSink yields a non-120bpm-periodic, attenuated sink signal (beat autocorr ~0.002). Suspect engine clock/FIFO pacing. Ticket 04 Done-when (click audible) unmet."
+      ],
+      "todo": [
+        "real-mode metronome click not audible on Scarlett; loopback repro: click reaches sink non-periodic + ~30x attenuated; bug for a new ticket"
+      ],
+      "verification": "docs/test_recording.md rewritten to v1 (replaces v0; user runs manually). HITL: user hears tone on Scarlett but no click; links+volume fine; engine/fake and audio-io loopback tests pass, real-sink repro fails beat-periodicity",
+      "branch": "ticket/v1-project-metronome-04",
       "issues": [
         {
           "ref": "#15",
           "url": "https://github.com/standuprey/carma/issues/15",
           "state": "open",
-          "checked": "2026-11-30T03:24Z"
+          "checked": "2026-12-01T23:33Z"
         }
-      ]
+      ],
+      "updated": "2026-12-01T03:42Z",
+      "worktree": "/home/standup/Projects/carma"
+    },
+    "05": {
+      "status": "todo",
+      "next": "run requirements interview, then root-cause the real-mode clock/FIFO pacing and add a red real-sink beat-periodicity regression test",
+      "verification": "baseline cargo test green before fix; click-cadence bug confirmed (see 04). 05 blocks 04 HITL and 06 metronome command",
+      "updated": "2026-12-01T23:32Z"
     }
   }
 }

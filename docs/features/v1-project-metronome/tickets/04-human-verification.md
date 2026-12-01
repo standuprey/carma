@@ -2,7 +2,7 @@
 id: "04"
 title: "Real Scarlett + headphones: metronome, port routing, media output"
 kind: HITL
-blocked_by: ["03"]
+blocked_by: ["03", "05"]
 touches: [engine, cli, audio-io, metronome]
 verify: cli
 unsafe_with: []
@@ -43,3 +43,13 @@ Any new feature code; this ticket is verification only.
 - Scenarios:
   - 5 timed seconds at 120 bpm yields a WAV ≈ 5 s and ≈ 240000 frames.
   - The downbeat is audibly distinct from other beats throughout a ~30 s take.
+
+## Requirement confirmation
+
+Confirmed: replace the v0 manual procedure in-place with the v1 project-based
+flow (no new doc file); the human runs every step manually from the written
+instructions (no CLI driving by the assistant). Hardware confirmed present:
+Scarlett input `Scarlett Solo (3rd Gen.) Input 2 Inst/Line`, output
+`Scarlett Solo (3rd Gen.) Headphones / Line 1-2`; `metronome.output.port` must
+be re-routed to the headphone output (the create-time default points at the
+first output). String `config set` values must be JSON-quoted.
