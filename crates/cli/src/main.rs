@@ -164,7 +164,8 @@ fn record(mut args: impl Iterator<Item = String>) -> ExitCode {
     let mut engine = plan.engine;
 
     println!(
-        "recording from {input_name} to {} — press Ctrl-C to stop\n",
+        "recording from {} to {} — press Ctrl-C to stop\n",
+        input_name,
         out.display()
     );
 
