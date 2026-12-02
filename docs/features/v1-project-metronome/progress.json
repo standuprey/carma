@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-01T23:33Z",
+  "updated": "2026-12-02T01:25Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -134,8 +134,7 @@
       }
     },
     "04": {
-      "status": "in_progress",
-      "next": "report real-mode metronome click bug from HITL; propose fix ticket (out of verification-only scope)",
+      "status": "done",
       "blockers": [
         "REAL-MODE METRONOME CLICK BUG: click generated (fake tests pass) but not audible on real Scarlett; ClickLine rendered through a real PipeWireOutputSink yields a non-120bpm-periodic, attenuated sink signal (beat autocorr ~0.002). Suspect engine clock/FIFO pacing. Ticket 04 Done-when (click audible) unmet."
       ],
@@ -152,14 +151,33 @@
           "checked": "2026-12-01T23:33Z"
         }
       ],
-      "updated": "2026-12-01T03:42Z",
-      "worktree": "/home/standup/Projects/carma"
+      "updated": "2026-12-01T23:35Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "approved",
+        "forced": true,
+        "at": "2026-12-01T23:35Z",
+        "note": "will be finished as part of 06"
+      }
     },
     "05": {
-      "status": "todo",
-      "next": "run requirements interview, then root-cause the real-mode clock/FIFO pacing and add a red real-sink beat-periodicity regression test",
-      "verification": "baseline cargo test green before fix; click-cadence bug confirmed (see 04). 05 blocks 04 HITL and 06 metronome command",
-      "updated": "2026-12-01T23:32Z"
+      "claim": {
+        "owner": "01a233f4-5f72-749c-9e91-f19c09161309",
+        "checkout": "/home/standup/Projects/carma",
+        "acquired": "2026-12-01T23:36Z"
+      },
+      "status": "in_progress",
+      "next": "present sink root-cause fix; decide acceptance and PR",
+      "blockers": [
+        "FINDING: agreed source-pacing fix insufficient; cadence lost through real sink even with a paced fake source (clock IS real-time, wrote 96005/2s). Loopback capture unreliable (sink reports chunk size 0 yet audio flows). Real fix likely in sink/clock-sync; needs decision."
+      ],
+      "todo": [
+        "fast 240bpm real-sink ClickLine regression added, currently red (cadence scattered, not beat-periodic),"
+      ],
+      "verification": "regression red for right reason: real-sink ClickLine 240bpm (FakeAudioSource-paced engine) yields scattered spacings [49200,720,3360,...] vs 12000; 6 existing engine tests green",
+      "branch": "ticket/v1-project-metronome-05",
+      "updated": "2026-12-02T01:25Z",
+      "worktree": "/home/standup/Projects/carma"
     }
   }
 }
