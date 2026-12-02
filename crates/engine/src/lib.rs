@@ -45,9 +45,6 @@ pub struct CarmaEngine {
     frames: Arc<AtomicU64>,
     recording: Arc<AtomicBool>,
     handle: Option<std::thread::JoinHandle<()>>,
-    /// When true the live capture is mixed into the output sink under the
-    /// click (monitor + click); set on a metronome take with a routed sink.
-    monitor_input: bool,
     /// Frames of capture discarded before recording starts (the count-off
     /// pre-roll). Clicks still play to the sink across this window.
     recording_offset: u64,
@@ -208,7 +205,6 @@ impl CarmaEngine {
             frames: Arc::new(AtomicU64::new(0)),
             recording: Arc::new(AtomicBool::new(false)),
             handle: None,
-            monitor_input: false,
             recording_offset: 0,
         }
     }
@@ -378,7 +374,6 @@ impl CarmaEngine {
         let mut numerator = 0u32;
         if metronome_enabled {
             let line = Self::click_line_from_file(config_path)?;
-            engine.monitor_input = true;
             engine.recording_offset = line.count_off_beats().wrapping_mul(line.period() as u64);
             engine.add_playback(Box::new(line));
             numerator = config
@@ -640,7 +635,6 @@ impl Engine for CarmaEngine {
         let frames = Arc::clone(&self.frames);
         let playback = Arc::clone(&self.playback);
         let sink = Arc::clone(&self.sink);
-        let monitor_input = self.monitor_input;
         let recording_offset = self.recording_offset;
 
         let handle = std::thread::spawn(move || {
@@ -681,19 +675,16 @@ impl Engine for CarmaEngine {
                         None => break,
                     }
                 }
-                // The output sink carries the live input (monitor) under every
-                // registered playback line (the click) for the same timeline
-                // window the capture covered. The click never enters the
-                // recorder and the input only ever reaches the sink once.
+                // The output sink carries only the rendered playback lines (the
+                // metronome click); the live capture never reaches the output —
+                // the performer uses the device's direct monitoring for the
+                // zero-latency pass-through, so there is no software monitor
+                // latency or double-hearing. The click never enters the recorder.
                 let mut lines = playback.lock().unwrap();
-                if monitor_input || !lines.is_empty() {
+                if !lines.is_empty() {
                     let (mix, scratch) =
                         (&mut mix[..n_us * CHANNELS], &mut scratch[..n_us * CHANNELS]);
-                    if monitor_input {
-                        mix.copy_from_slice(&buf[..n_us * CHANNELS]);
-                    } else {
-                        mix.fill(0.0);
-                    }
+                    mix.fill(0.0);
                     for line in lines.iter_mut() {
                         scratch.fill(0.0);
                         line.render(t0, scratch);
