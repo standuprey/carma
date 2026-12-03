@@ -35,6 +35,12 @@ click's beat positions stop aligning with real-time playout.
   `PipeWireOutputSink` (and/or the engine's real record path) and asserts the
   signal is beat-periodic at the configured tempo.
 - Re-run ticket 04's manual Scarlett check once green.
+- Fold-in (user request, folded into the 05 PR): the record CLI's live
+  per-beat indicator shows the count-off and the take distinctly — a downbeat
+  inside the count-off pre-roll prints `\` vs `|` once recording has started,
+  other beats stay `.`, and count-off beats are now printed at all (previously
+  silent during the pre-roll). This widens the `per_beat` callback to
+  `FnMut(downbeat, in_count_off)`.
 
 ## Out of scope
 
@@ -43,8 +49,13 @@ click's beat positions stop aligning with real-time playout.
 
 ## Done when
 
-- A real-sink regression test asserts the click reaches the sink
-  beat-periodically at the configured tempo.
+- Click cadence through the fixed sink is protected where the environment
+  allows: the audio-io tone loopback test exercises the real sink write path,
+  and the engine fake-sink tests assert the periodic click render. An
+  automated real-sink beat-periodicity assertion is infeasible here (loopback
+  capture is decoupled from the sink's output and adds DC/fragmentation, see
+  Requirement confirmation below), so end-to-end cadence is accepted manually
+  on hardware.
 - On real hardware (Scarlett), a metronome take's click is audibly 120 bpm with
   an audibly distinct downbeat, routed to the output port resolved from
   `metronome.output.port`.

@@ -550,6 +550,13 @@ impl PipeWireOutputSink {
                     }
                 };
 
+                // Interleaved samples dequeued from the engine channel but not
+                // yet consumed by a process cycle: a block can straddle the
+                // cycle boundary, and its tail must continue into the next
+                // cycle instead of being dropped (each cycle commits exactly
+                // `requested` frames).
+                let mut leftover = Vec::<f32>::new();
+
                 let _listener = stream
                     .add_local_listener_with_user_data(())
                     .process(move |stream, _| {
@@ -572,30 +579,41 @@ impl PipeWireOutputSink {
                         let stride = std::mem::size_of::<f32>() * CHANNELS;
                         let filled = match data.data() {
                             Some(slice) => {
-                                // Cap at the mapped buffer; default to the whole
-                                // buffer only if the graph reports no request.
+                                // Cap at the mapped buffer; fall back to the
+                                // per-cycle quantum only if the graph reports
+                                // no request, never over-committing the whole
+                                // mapped buffer ahead of real time.
                                 let cap = slice.len() / stride;
                                 let n_frames = if requested > 0 {
                                     requested.min(cap)
                                 } else {
-                                    cap
+                                    (QUANTUM as usize).min(cap)
                                 };
                                 let n_samples = n_frames * CHANNELS;
                                 let mut i = 0usize;
-                                while i < n_samples {
-                                    match rx_cb.try_recv() {
-                                        Ok(block) => {
-                                            for sample in block {
-                                                if i >= n_samples {
-                                                    break;
-                                                }
-                                                let start = i * std::mem::size_of::<f32>();
-                                                slice[start..start + std::mem::size_of::<f32>()]
-                                                    .copy_from_slice(&sample.to_le_bytes());
-                                                i += 1;
-                                            }
+                                // Continue the previous cycle's partial block
+                                // first, then pull new blocks, so a block
+                                // spanning the cycle boundary carries its tail
+                                // into the next cycle instead of truncating it.
+                                loop {
+                                    if leftover.is_empty() {
+                                        match rx_cb.try_recv() {
+                                            Ok(block) => leftover = block,
+                                            Err(_) => break,
                                         }
-                                        Err(_) => break,
+                                    }
+                                    if leftover.is_empty() {
+                                        break;
+                                    }
+                                    let take = (n_samples - i).min(leftover.len());
+                                    for sample in leftover.drain(..take) {
+                                        let start = i * std::mem::size_of::<f32>();
+                                        slice[start..start + std::mem::size_of::<f32>()]
+                                            .copy_from_slice(&sample.to_le_bytes());
+                                        i += 1;
+                                    }
+                                    if i >= n_samples {
+                                        break;
                                     }
                                 }
                                 while i < n_samples {

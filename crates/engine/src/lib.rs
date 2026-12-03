@@ -517,16 +517,18 @@ impl CarmaEngine {
     /// Records a project take until Ctrl-C or a terminating write error,
     /// honoring the engine's count-off capture offset. When the metronome is
     /// active, `beat_period` (in frames, from the project's tempo) and
-    /// `numerator` drive a live per-beat callback: `.` for other beats and `|`
-    /// for the downbeat, emitted as the recorded take advances. The callback
-    /// runs on the calling thread and is never invoked during the count-off
-    /// pre-roll.
+    /// `numerator` drive a live per-beat callback invoked once per beat: `.`
+    /// for other beats, `|` for the downbeat once recording has started, and
+    /// `\` for the downbeat while still inside the count-off pre-roll, so it
+    /// is visually obvious when the count-off ends and the take begins. The
+    /// callback runs on the calling thread and receives `(downbeat,
+    /// in_count_off)`. The callback is invoked during the count-off pre-roll.
     pub fn record_with_metronome(
         &mut self,
         out_path: &Path,
         beat_period: u64,
         numerator: u32,
-        per_beat: Option<Box<dyn FnMut(bool) + Send>>,
+        per_beat: Option<Box<dyn FnMut(bool, bool) + Send>>,
     ) -> Result<(), EngineError> {
         self.start(out_path)?;
         let (tx, rx) = mpsc::channel::<()>();
@@ -551,15 +553,26 @@ impl CarmaEngine {
 
     /// Blocks until the take ends: Ctrl-C (a message on `rx`), a write error
     /// in the record worker, or an external stop. When `beat_period > 0`, also
-    /// invokes `per_beat` once per beat the recorded take has reached.
+    /// invokes `per_beat` once per beat as `(downbeat, in_count_off)`. Count-off
+    /// beats are timed by real elapsed time over the pre-roll window so the
+    /// indicator keeps pace with the clicks being played; recording beats are
+    /// emitted only once backed by captured frames so the indicator never runs
+    /// ahead of the take.
     fn wait_for_stop_with_beats(
         &self,
         rx: &mpsc::Receiver<()>,
         beat_period: u64,
         numerator: u32,
-        mut per_beat: Option<Box<dyn FnMut(bool) + Send>>,
+        mut per_beat: Option<Box<dyn FnMut(bool, bool) + Send>>,
     ) {
-        let mut k_printed: i64 = -1;
+        let started = std::time::Instant::now();
+        let count_off_beats = if beat_period > 0 {
+            (self.recording_offset / beat_period) as i64
+        } else {
+            0
+        };
+        let mut count_off_printed: i64 = -1;
+        let mut take_printed: i64 = -1;
         let mut saw_capture = false;
         loop {
             if rx
@@ -569,17 +582,37 @@ impl CarmaEngine {
                 return;
             }
             let w = self.frames.load(Ordering::Relaxed);
-            // Only print beats backed by frames actually written; before the
-            // first recorded frame the count-off pre-roll is still running.
+            // Before the first recorded frame the count-off pre-roll is still
+            // running; after it the take beats are shown.
             if w > 0 {
                 saw_capture = true;
             }
-            if beat_period > 0 && saw_capture {
+            if beat_period > 0 {
                 if let Some(cb) = per_beat.as_mut() {
-                    let k = (w / beat_period) as i64;
-                    while k_printed < k {
-                        k_printed += 1;
-                        cb((k_printed as u32).is_multiple_of(numerator.max(1)));
+                    if saw_capture {
+                        // Recording: print beats backed by captured frames.
+                        let k = (w / beat_period) as i64;
+                        while take_printed < k {
+                            take_printed += 1;
+                            cb(
+                                (take_printed as u32).is_multiple_of(numerator.max(1)),
+                                false,
+                            );
+                        }
+                    } else {
+                        // Count-off: tick beats by real elapsed time so the
+                        // indicator keeps pace with the clicks being played.
+                        let beats_due = (started.elapsed().as_secs_f64()
+                            * SAMPLE_RATE as f64
+                            / beat_period as f64) as i64;
+                        let end = beats_due.min(count_off_beats - 1);
+                        while count_off_printed < end {
+                            count_off_printed += 1;
+                            cb(
+                                (count_off_printed as u32).is_multiple_of(numerator.max(1)),
+                                true,
+                            );
+                        }
                     }
                 }
             }

@@ -1,6 +1,7 @@
 {
   "version": 1,
-  "updated": "2026-12-02T01:25Z",
+  "updated": "2026-12-02T14:35Z",
+  "next": "Gate 3 changes requested: indicator fold-in added after review; re-review optional",
   "gates": {
     "G0": {
       "state": "approved",
@@ -18,7 +19,7 @@
       "ref": "#10",
       "url": "https://github.com/standuprey/carma/issues/10",
       "state": "open",
-      "checked": "2026-12-01T23:33Z"
+      "checked": "2026-12-02T02:44Z"
     }
   ],
   "tickets": {
@@ -161,23 +162,23 @@
       }
     },
     "05": {
-      "claim": {
-        "owner": "01a233f4-5f72-749c-9e91-f19c09161309",
-        "checkout": "/home/standup/Projects/carma",
-        "acquired": "2026-12-01T23:36Z"
-      },
       "status": "in_progress",
-      "next": "present sink root-cause fix; decide acceptance and PR",
+      "next": "merge 05 PR then /dt-check-merged",
       "blockers": [
         "FINDING: agreed source-pacing fix insufficient; cadence lost through real sink even with a paced fake source (clock IS real-time, wrote 96005/2s). Loopback capture unreliable (sink reports chunk size 0 yet audio flows). Real fix likely in sink/clock-sync; needs decision."
       ],
       "todo": [
-        "fast 240bpm real-sink ClickLine regression added, currently red (cadence scattered, not beat-periodic),"
+        "05 PR now also folds in (user request, un-reviewed): record per-beat indicator shows count-off downbeat as backslash vs bar once recording starts; count-off beats printed by elapsed time during pre-roll; per_beat widened to FnMut(downbeat,in_count_off); tests green"
       ],
       "verification": "regression red for right reason: real-sink ClickLine 240bpm (FakeAudioSource-paced engine) yields scattered spacings [49200,720,3360,...] vs 12000; 6 existing engine tests green",
       "branch": "ticket/v1-project-metronome-05",
-      "updated": "2026-12-02T01:25Z",
-      "worktree": "/home/standup/Projects/carma"
+      "updated": "2026-12-02T14:35Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "changes",
+        "at": "2026-12-02T14:35Z",
+        "note": "indicator fold-in added after review; re-review optional"
+      }
     }
   }
 }
