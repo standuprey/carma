@@ -1,7 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-02T14:35Z",
-  "next": "Gate 3 changes requested: indicator fold-in added after review; re-review optional",
+  "updated": "2026-12-03T02:15Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -162,23 +161,41 @@
       }
     },
     "05": {
-      "status": "in_progress",
-      "next": "merge 05 PR then /dt-check-merged",
-      "blockers": [
-        "FINDING: agreed source-pacing fix insufficient; cadence lost through real sink even with a paced fake source (clock IS real-time, wrote 96005/2s). Loopback capture unreliable (sink reports chunk size 0 yet audio flows). Real fix likely in sink/clock-sync; needs decision."
-      ],
-      "todo": [
-        "05 PR now also folds in (user request, un-reviewed): record per-beat indicator shows count-off downbeat as backslash vs bar once recording starts; count-off beats printed by elapsed time during pre-roll; per_beat widened to FnMut(downbeat,in_count_off); tests green"
-      ],
+      "status": "done",
       "verification": "regression red for right reason: real-sink ClickLine 240bpm (FakeAudioSource-paced engine) yields scattered spacings [49200,720,3360,...] vs 12000; 6 existing engine tests green",
       "branch": "ticket/v1-project-metronome-05",
-      "updated": "2026-12-02T14:35Z",
+      "prs": [
+        {
+          "number": 20,
+          "url": "https://github.com/standuprey/carma/pull/20",
+          "branch": "ticket/v1-project-metronome-05",
+          "base": "master",
+          "state": "merged",
+          "checked": "2026-12-03T01:56Z"
+        }
+      ],
+      "updated": "2026-12-03T01:57Z",
       "worktree": "/home/standup/Projects/carma",
       "acceptance": {
-        "state": "changes",
-        "at": "2026-12-02T14:35Z",
-        "note": "indicator fold-in added after review; re-review optional"
+        "state": "approved",
+        "at": "2026-12-03T01:57Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
       }
+    },
+    "06": {
+      "claim": {
+        "owner": "01a23998-23aa-749c-9e91-f1a1f9d238f0",
+        "checkout": "/home/standup/Projects/carma",
+        "acquired": "2026-12-03T01:57Z"
+      },
+      "status": "in_progress",
+      "next": "full workspace green; clippy clean except 2 pre-existing manual_checked_division in unchanged wait_for_stop_with_beats; fmt clean. Commit, push, PR.",
+      "todo": [
+        "verify full workspace cargo test, cargo clippy, cargo fmt --check, commit and push branch; then PR"
+      ],
+      "verification": "cargo test --workspace green (engine 8 incl standalone_metronome sink-bars test; cli metronome.rs 6 scenarios). clippy clean for my code; 2 pre-existing manual_checked_division in unchanged wait_for_stop_with_beats (also on master, clippy 1.100). cargo fmt --check clean",
+      "branch": "ticket/v1-project-metronome-06",
+      "updated": "2026-12-03T02:15Z"
     }
   }
 }
