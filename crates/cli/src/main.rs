@@ -169,13 +169,25 @@ fn record(mut args: impl Iterator<Item = String>) -> ExitCode {
         out.display()
     );
 
-    // Live per-beat indicator: `.` for other beats and `|` for the downbeat,
-    // flushed with no newline. Only active when the metronome is engaged.
-    let per_beat: Option<Box<dyn FnMut(bool) + Send>> = if beat_period > 0 {
+    // Live per-beat indicator: `.` for other beats, `|` for the downbeat once
+    // recording has started, and `\` for the downbeat still inside the
+    // count-off pre-roll, so it is visually obvious when the count-off ends and
+    // the take begins. Flushed with no newline. Only active when the metronome
+    // is engaged. (`in_count_off` marks the count-off phase.)
+    let per_beat: Option<Box<dyn FnMut(bool, bool) + Send>> = if beat_period > 0 {
         use std::io::Write;
-        Some(Box::new(|downbeat| {
+        Some(Box::new(|downbeat, in_count_off| {
             let mut stdout = std::io::stdout().lock();
-            let _ = write!(stdout, "{}", if downbeat { "|" } else { "." });
+            let glyph = if downbeat {
+                if in_count_off {
+                    "\\"
+                } else {
+                    "|"
+                }
+            } else {
+                "."
+            };
+            let _ = write!(stdout, "{glyph}");
             let _ = stdout.flush();
         }))
     } else {

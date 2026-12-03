@@ -550,46 +550,89 @@ impl PipeWireOutputSink {
                     }
                 };
 
+                // Interleaved samples dequeued from the engine channel but not
+                // yet consumed by a process cycle: a block can straddle the
+                // cycle boundary, and its tail must continue into the next
+                // cycle instead of being dropped (each cycle commits exactly
+                // `requested` frames).
+                let mut leftover = Vec::<f32>::new();
+
                 let _listener = stream
                     .add_local_listener_with_user_data(())
                     .process(move |stream, _| {
                         let Some(mut buffer) = stream.dequeue_buffer() else {
                             return;
                         };
+                        // Frames the graph scheduled for THIS process cycle. The
+                        // mapped buffer is much larger than the per-cycle quantum
+                        // (a whole buffer is ~256 ms here), so writing the whole
+                        // thing each cycle over-commits audio ahead of real time
+                        // and adds a loud output latency — echoing the input and
+                        // blurring the first beats. Write only `requested` frames
+                        // so the sink plays at minimal latency and keeps the
+                        // click cadence aligned with real playout.
+                        let requested = buffer.requested() as usize;
                         let datas = buffer.datas_mut();
                         let Some(data) = datas.first_mut() else {
                             return;
                         };
-                        let n_samples = data.chunk().size() as usize / std::mem::size_of::<f32>();
-                        let Some(bytes) = data.data() else {
-                            return;
-                        };
-                        // Non-blocking: pull whatever is queued, never waiting
-                        // on the producer. Underruns fill with silence so the
-                        // graph keeps its clock.
-                        let mut i = 0usize;
-                        while i < n_samples {
-                            match rx_cb.try_recv() {
-                                Ok(block) => {
-                                    for sample in block {
-                                        if i >= n_samples {
-                                            break;
+                        let stride = std::mem::size_of::<f32>() * CHANNELS;
+                        let filled = match data.data() {
+                            Some(slice) => {
+                                // Cap at the mapped buffer; fall back to the
+                                // per-cycle quantum only if the graph reports
+                                // no request, never over-committing the whole
+                                // mapped buffer ahead of real time.
+                                let cap = slice.len() / stride;
+                                let n_frames = if requested > 0 {
+                                    requested.min(cap)
+                                } else {
+                                    (QUANTUM as usize).min(cap)
+                                };
+                                let n_samples = n_frames * CHANNELS;
+                                let mut i = 0usize;
+                                // Continue the previous cycle's partial block
+                                // first, then pull new blocks, so a block
+                                // spanning the cycle boundary carries its tail
+                                // into the next cycle instead of truncating it.
+                                loop {
+                                    if leftover.is_empty() {
+                                        match rx_cb.try_recv() {
+                                            Ok(block) => leftover = block,
+                                            Err(_) => break,
                                         }
+                                    }
+                                    if leftover.is_empty() {
+                                        break;
+                                    }
+                                    let take = (n_samples - i).min(leftover.len());
+                                    for sample in leftover.drain(..take) {
                                         let start = i * std::mem::size_of::<f32>();
-                                        bytes[start..start + std::mem::size_of::<f32>()]
+                                        slice[start..start + std::mem::size_of::<f32>()]
                                             .copy_from_slice(&sample.to_le_bytes());
                                         i += 1;
                                     }
+                                    if i >= n_samples {
+                                        break;
+                                    }
                                 }
-                                Err(_) => break,
+                                while i < n_samples {
+                                    let start = i * std::mem::size_of::<f32>();
+                                    slice[start..start + std::mem::size_of::<f32>()]
+                                        .copy_from_slice(&0.0f32.to_le_bytes());
+                                    i += 1;
+                                }
+                                i
                             }
-                        }
-                        while i < n_samples {
-                            let start = i * std::mem::size_of::<f32>();
-                            bytes[start..start + std::mem::size_of::<f32>()]
-                                .copy_from_slice(&0.0f32.to_le_bytes());
-                            i += 1;
-                        }
+                            None => 0,
+                        };
+                        // Commit the produced audio to the graph: the chunk
+                        // carries the byte count, stride and offset of the valid
+                        // samples so the scheduler plays them in real time.
+                        let chunk = data.chunk_mut();
+                        *chunk.offset_mut() = 0;
+                        *chunk.stride_mut() = stride as i32;
+                        *chunk.size_mut() = (filled * std::mem::size_of::<f32>()) as u32;
                     })
                     .register();
 

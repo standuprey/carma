@@ -72,9 +72,11 @@ Non-goals (this epic)
   `first_beat` vs `other_beats` differ in frequency and gain; the click is sent
   only to the output (never into the WAV); a `count_off_bars > 0` pre-roll plays
   then auto-starts recording; `.` prints for other beats and `|` for the downbeat.
-- **Output carries click + input pass-through** mixed to the resolved port's
-  hardware channels. Reason: a performer records to a metronome hearing both
-  themselves and the click.
+- **Output carries only the rendered click** (never the live input); the
+  performer uses the device's own direct monitoring for a zero-latency
+  pass-through, avoiding software-monitor latency and double-hearing when the
+  hardware direct monitor is also on. Reason: software input monitoring adds a
+  buffered delay layered under the hardware pass-through.
 
 ## 4. Module map
 

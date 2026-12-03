@@ -7,5 +7,5 @@ description = "audio capture sources behind the AudioSource trait"
 [dependencies]
 interfaces.workspace = true
 crossbeam-channel = "0.5"
-pipewire = "0.10"
+pipewire = { version = "0.10", features = ["v0_3_49"] }
 thiserror = "1"
