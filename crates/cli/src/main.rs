@@ -16,12 +16,16 @@ USAGE:
     carma create <path> <name>                 scaffold a new project
     carma record [-p <input_port_id>] [-o <out.wav>] [-c <project.json>]
                                                record a take inside a project until Ctrl-C
+    carma metronome [--bpm <bpm>] [--bars <bars>] [-c <project.json>]
+                                               play the click to metronome.output.port until Ctrl-C
     carma config get [--config <file>] [<path>]  read a project JSON value
     carma config set <path> <value> [--config <file>]  write a project JSON value
 
 OPTIONS:
     -p, --port <input_port_id>  input port to capture from (default: first ports.inputs)
     -o, --output <out.wav>      output file (default: <project>/media/take_<timestamp>.wav)
+    --bpm <bpm>                 metronome tempo override (default: tempo[0].bpm)
+    --bars <bars>               stop after this many whole bars (default: until Ctrl-C)
     -c, --config <file>         project file to read/write (default: project.json)
 ";
 
@@ -36,6 +40,7 @@ fn main() -> ExitCode {
         "devices" => devices(),
         "create" => create(args),
         "record" => record(args),
+        "metronome" => metronome(args),
         "config" => config(args),
         "--help" | "-h" | "help" => {
             println!("{USAGE}");
@@ -211,6 +216,107 @@ fn record(mut args: impl Iterator<Item = String>) -> ExitCode {
         SAMPLE_RATE,
         out.display()
     );
+    ExitCode::SUCCESS
+}
+
+/// `carma metronome [--bpm <bpm>] [--bars <bars>] [-c <project.json>]`: plays
+/// the metronome click to the project's resolved `metronome.output.port`
+/// output with no recording, until Ctrl-C or `--bars` whole bars. Reuses the
+/// `-c/--config` override (default `./project.json`) and fails fast like
+/// `record` on a bad project file or an unresolved output port.
+fn metronome(mut args: impl Iterator<Item = String>) -> ExitCode {
+    let mut config_path = PathBuf::from("project.json");
+    let mut bpm: Option<f64> = None;
+    let mut bars: Option<u64> = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-c" | "--config" => match args.next() {
+                Some(v) => config_path = PathBuf::from(v),
+                None => {
+                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--bpm" => match args.next() {
+                Some(v) => match v.parse::<f64>() {
+                    Ok(n) if n > 0.0 => bpm = Some(n),
+                    _ => {
+                        eprintln!("invalid --bpm value: {v}\n\n{USAGE}");
+                        return ExitCode::from(2);
+                    }
+                },
+                None => {
+                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--bars" => match args.next() {
+                Some(v) => match v.parse::<u64>() {
+                    Ok(n) if n >= 1 => bars = Some(n),
+                    _ => {
+                        eprintln!("invalid --bars value: {v}\n\n{USAGE}");
+                        return ExitCode::from(2);
+                    }
+                },
+                None => {
+                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--help" | "-h" => {
+                println!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            other => {
+                eprintln!("unknown option: {other}\n\n{USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+
+    // Test-only capture hook, shared with `record`: swaps every device for the
+    // fake surface so the standalone-metronome scenarios run without hardware
+    // or a PipeWire daemon. Never the default.
+    let fake_capture = match std::env::var("CARMA_CAPTURE") {
+        Ok(v) if v == "fake" => true,
+        Ok(other) => {
+            eprintln!("unknown CARMA_CAPTURE value: {other}");
+            return ExitCode::from(2);
+        }
+        Err(_) => false,
+    };
+
+    let plan = match CarmaEngine::plan_metronome(&config_path, bpm, fake_capture) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("metronome failed: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut engine = plan.engine;
+    let line = plan.line;
+
+    println!("metronome — playing to the routed output port, press Ctrl-C to stop\n");
+
+    // Live per-beat indicator: `.` for other beats, `|` for the downbeat. No
+    // count-off distinction: a standalone metronome has no recording phase.
+    // Flushed with no newline.
+    let per_beat: Option<Box<dyn FnMut(bool, bool) + Send>> = {
+        use std::io::Write;
+        Some(Box::new(|downbeat, _in_count_off| {
+            let mut stdout = std::io::stdout().lock();
+            let glyph = if downbeat { "|" } else { "." };
+            let _ = write!(stdout, "{glyph}");
+            let _ = stdout.flush();
+        }))
+    };
+
+    if let Err(e) = engine.run_metronome(line, bars, per_beat) {
+        println!();
+        eprintln!("metronome failed: {e}");
+        return ExitCode::FAILURE;
+    }
+    println!();
     ExitCode::SUCCESS
 }
 

@@ -13,8 +13,10 @@
 #![forbid(unsafe_code)]
 
 mod file;
+mod metronome;
 mod path;
 mod project;
 
 pub use file::{get_value, set_value, FileConfig};
+pub use metronome::{MetronomeConfig, ToneConfig};
 pub use project::{create_project, slugify, CreateError, PortDirection, PortSpec};
