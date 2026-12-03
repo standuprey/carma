@@ -65,6 +65,15 @@ pub struct ProjectRecord {
     pub numerator: u32,
 }
 
+/// A standalone metronome run ready to play: the wired engine (its sink is
+/// either the resolved output device or, in fake mode, the fake sink) plus the
+/// concrete click line for the CLI to drive the per-beat indicator and the
+/// tempo/numerator it needs.
+pub struct MetronomePlan {
+    pub engine: CarmaEngine,
+    pub line: ClickLine,
+}
+
 impl Default for CarmaEngine {
     fn default() -> Self {
         Self::new()
@@ -179,6 +188,17 @@ impl CarmaEngine {
         Self::with_source_sink(source, Box::new(FakeOutputSink::new()))
     }
 
+    /// Builds a playback-only engine over the given sink (the standalone
+    /// metronome never opens a capture source or a recorder): a silent fake
+    /// source is parked in place and unused.
+    fn with_sink(sink: Box<dyn OutputSink + Send>) -> Self {
+        Self::with_parts(
+            Box::new(FakeAudioSource::new()),
+            sink,
+            Box::new(Self::default_recorder),
+        )
+    }
+
     /// Builds an engine with an arbitrary source and sink and the default WAV
     /// recorder.
     fn with_source_sink(
@@ -214,6 +234,12 @@ impl CarmaEngine {
     /// sample-accurate clock positions, independent of what is recorded.
     pub fn add_playback(&mut self, line: Box<dyn PlaybackSource + Send>) {
         self.playback.lock().unwrap().push(line);
+    }
+
+    /// Total frames the output sink has accepted so far; lets callers and
+    /// tests confirm rendered audio reached the playback path.
+    pub fn sink_frames_played(&self) -> u64 {
+        self.sink.lock().unwrap().frames_played()
     }
 
     /// Scaffolds a new project at `<base>/<slug>/project.json`. Device
@@ -396,6 +422,111 @@ impl CarmaEngine {
         })
     }
 
+    /// Plans a standalone `carma metronome` run from a project file: loads the
+    /// project, resolves the `metronome.output.port` against `ports.outputs`
+    /// (fail-fast like `record` on a bad file or an unresolved route), builds a
+    /// click line that always plays — regardless of `metronome.enabled`, since
+    /// this command exists to verify the click route — and wires the output
+    /// sink. `bpm_override` replaces `tempo[0].bpm`; a disabled/absent
+    /// `metronome` block falls back to the built-in downbeat/other-beat tones.
+    /// `fake` stands in every device with the fake surface
+    /// (`CARMA_CAPTURE=fake`) so command-boundary scenarios run without a
+    /// PipeWire daemon.
+    pub fn plan_metronome(
+        config_path: &Path,
+        bpm_override: Option<f64>,
+        fake: bool,
+    ) -> Result<MetronomePlan, EngineError> {
+        let config = config::FileConfig::open(config_path)
+            .map_err(|e| EngineError::Start(format!("not a project: {e}")))?;
+        let root = config.root();
+        let met = root.get("metronome");
+        // Read `metronome.*` subfields defensively: a disabled block may omit
+        // tones, so absent tone fields fall back to the built-in clicks.
+        let field = |path: &str| -> Option<&Value> {
+            let mut parts = path.split('.');
+            let key = parts.next().unwrap_or("");
+            let sub = parts.next().unwrap_or("");
+            met?.get(key)?.get(sub)
+        };
+        let tone = |first: bool| -> ClickTone {
+            let (freq_field, gain_field) = if first {
+                ("first_beat.frequency_hz", "first_beat.gain")
+            } else {
+                ("other_beats.frequency_hz", "other_beats.gain")
+            };
+            ClickTone {
+                frequency_hz: field(freq_field)
+                    .and_then(Value::as_f64)
+                    .unwrap_or(if first { 880.0 } else { 440.0 }),
+                gain: field(gain_field)
+                    .and_then(Value::as_f64)
+                    .unwrap_or(if first { 0.8 } else { 0.6 }) as f32,
+            }
+        };
+        let numerator = config
+            .get("meter[0].numerator")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| EngineError::Start("missing meter[0].numerator".into()))?
+            as u32;
+        let bpm = match bpm_override {
+            Some(b) => b,
+            None => config
+                .get("tempo[0].bpm")
+                .and_then(Value::as_f64)
+                .ok_or_else(|| EngineError::Start("missing tempo[0].bpm".into()))?,
+        };
+        let line = ClickLine::new(ClickLineConfig {
+            enabled: true,
+            count_off_bars: met
+                .and_then(|m| m.get("count_off_bars"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as u32,
+            first_beat: tone(true),
+            other_beats: tone(false),
+            bpm,
+            numerator,
+        });
+
+        // Resolve the routed output device up front so any bad id / missing
+        // route fails fast before a sink is opened.
+        let out_id = config.get("metronome.output.port").and_then(Value::as_str);
+        let outputs = config
+            .get("ports.outputs")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let out_port = out_id
+            .and_then(|id| {
+                outputs
+                    .iter()
+                    .find(|p| p.get("id").and_then(Value::as_str) == Some(id))
+            })
+            .cloned()
+            .ok_or_else(|| {
+                EngineError::Start(
+                    "metronome output port is missing or not in ports.outputs".into(),
+                )
+            })?;
+        let out_name = out_port
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let out_dev =
+            Self::resolve_port_device(out_name, Direction::Output, fake)?.ok_or_else(|| {
+                EngineError::Start(format!("no playback device for output port {out_name}"))
+            })?;
+
+        let engine = if fake {
+            Self::with_sink(Box::new(FakeOutputSink::new()))
+        } else {
+            let sink = PipeWireOutputSink::new(&out_dev)
+                .map_err(|e| EngineError::Start(format!("pipewire: {e}")))?;
+            Self::with_sink(Box::new(sink))
+        };
+        Ok(MetronomePlan { engine, line })
+    }
+
     /// A timestamped default take name (`take_<UTC-%Y%m%d_%H%M%S>.wav`) so
     /// repeat recordings never overwrite each other.
     fn take_name() -> PathBuf {
@@ -551,6 +682,78 @@ impl CarmaEngine {
         self.stop()
     }
 
+    /// Plays the metronome click through the engine's output sink with no
+    /// recording, paced to wall clock so the click stays sample-accurate,
+    /// until Ctrl-C (an indefinite run) or after `bars` whole bars. When
+    /// `per_beat` is given it is invoked once per rendered beat as
+    /// `(downbeat, false)` (the count-off flag is unused here: a standalone
+    /// metronome has no recording phase). A bars-limited run exits on its own
+    /// and installs no process-wide signal handler, keeping deterministic
+    /// tests independent of the global SIGINT handler.
+    pub fn run_metronome(
+        &mut self,
+        mut line: ClickLine,
+        bars: Option<u64>,
+        mut per_beat: Option<Box<dyn FnMut(bool, bool) + Send>>,
+    ) -> Result<(), EngineError> {
+        use std::time::{Duration, Instant};
+
+        let numerator = u64::from(line.numerator().max(1));
+        let period = line.period();
+        let total = match bars {
+            Some(b) if b > 0 => (b as f64 * numerator as f64 * period).ceil() as u64,
+            _ => u64::MAX,
+        };
+        let rx = if bars.is_none() {
+            let (tx, rx) = mpsc::channel::<()>();
+            let signaler = tx.clone();
+            ctrlc::set_handler(move || {
+                let _ = signaler.send(());
+            })
+            .map_err(|e| EngineError::Start(format!("cannot install signal handler: {e}")))?;
+            // Keep the sender alive so `rx` stays open while playing.
+            let _alive = tx;
+            Some(rx)
+        } else {
+            None
+        };
+
+        let started = Instant::now();
+        let mut position = 0u64;
+        let mut rendered = 0u64;
+        let mut last_beat = -1i64;
+        loop {
+            if let Some(rx) = &rx {
+                if rx.try_recv().is_ok() {
+                    break;
+                }
+            }
+            if position >= total {
+                break;
+            }
+            let target = (started.elapsed().as_secs_f64() * SAMPLE_RATE as f64) as u64;
+            if target <= rendered {
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            }
+            let n = (target - rendered).min(QUANTUM as u64);
+            let mut buf = vec![0.0f32; n as usize * CHANNELS];
+            line.render(position, &mut buf);
+            self.sink.lock().unwrap().play(&buf);
+            position = position.wrapping_add(n);
+            rendered = rendered.wrapping_add(n);
+            if let Some(cb) = per_beat.as_mut() {
+                let now_k = (position as f64 / period).floor() as i64;
+                while last_beat < now_k {
+                    last_beat += 1;
+                    let k = last_beat as u64;
+                    cb(k.is_multiple_of(numerator), false);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Blocks until the take ends: Ctrl-C (a message on `rx`), a write error
     /// in the record worker, or an external stop. When `beat_period > 0`, also
     /// invokes `per_beat` once per beat as `(downbeat, in_count_off)`. Count-off
@@ -602,8 +805,7 @@ impl CarmaEngine {
                     } else {
                         // Count-off: tick beats by real elapsed time so the
                         // indicator keeps pace with the clicks being played.
-                        let beats_due = (started.elapsed().as_secs_f64()
-                            * SAMPLE_RATE as f64
+                        let beats_due = (started.elapsed().as_secs_f64() * SAMPLE_RATE as f64
                             / beat_period as f64) as i64;
                         let end = beats_due.min(count_off_beats - 1);
                         while count_off_printed < end {
@@ -1240,5 +1442,31 @@ mod tests {
         }
 
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn standalone_metronome_renders_n_bars_to_the_sink_then_stops() {
+        let dir = std::env::temp_dir().join(format!("carma_mtr_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("project.json");
+        std::fs::write(
+            &file,
+            r#"{"ports":{"outputs":[{"id":"out-main","name":"Fake Headphones"}]},"metronome":{"output":{"port":"out-main"}},"tempo":[{"bpm":480}],"meter":[{"numerator":4}]}"#,
+        )
+        .unwrap();
+
+        let plan = CarmaEngine::plan_metronome(&file, Some(480.0), true).unwrap();
+        let mut engine = plan.engine;
+        assert_eq!(engine.sink_frames_played(), 0, "no audio before playing");
+        // One 4/4 bar at 480 bpm: beat period 48000×60/480 = 6000 frames, so a
+        // bar is 4 × 6000 = 24000 frames.
+        engine.run_metronome(plan.line, Some(1), None).unwrap();
+        let played = engine.sink_frames_played();
+        assert!(
+            (24_000..30_000).contains(&played),
+            "a one-bar run must play ~24000 frames, got {played}"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
