@@ -65,6 +65,14 @@ pub struct ProjectRecord {
     pub numerator: u32,
 }
 
+/// Built-in metronome tone defaults (the project's canonical click) used when
+/// a `metronome` block omits tones — e.g. a disabled block, which the
+/// standalone metronome still plays as a route check.
+const DEFAULT_DOWNBEAT_HZ: f64 = 880.0;
+const DEFAULT_DOWNBEAT_GAIN: f64 = 0.8;
+const DEFAULT_OTHER_HZ: f64 = 440.0;
+const DEFAULT_OTHER_GAIN: f64 = 0.6;
+
 /// A standalone metronome run ready to play: the wired engine (its sink is
 /// either the resolved output device or, in fake mode, the fake sink) plus the
 /// concrete click line for the CLI to drive the per-beat indicator and the
@@ -458,10 +466,18 @@ impl CarmaEngine {
             ClickTone {
                 frequency_hz: field(freq_field)
                     .and_then(Value::as_f64)
-                    .unwrap_or(if first { 880.0 } else { 440.0 }),
+                    .unwrap_or(if first {
+                        DEFAULT_DOWNBEAT_HZ
+                    } else {
+                        DEFAULT_OTHER_HZ
+                    }),
                 gain: field(gain_field)
                     .and_then(Value::as_f64)
-                    .unwrap_or(if first { 0.8 } else { 0.6 }) as f32,
+                    .unwrap_or(if first {
+                        DEFAULT_DOWNBEAT_GAIN
+                    } else {
+                        DEFAULT_OTHER_GAIN
+                    }) as f32,
             }
         };
         let numerator = config
@@ -589,8 +605,16 @@ impl CarmaEngine {
                 Ok(ClickTone { frequency_hz, gain })
             } else {
                 Ok(ClickTone {
-                    frequency_hz: freq.unwrap_or(if first { 880.0 } else { 440.0 }),
-                    gain: gain.unwrap_or(if first { 0.8 } else { 0.6 }) as f32,
+                    frequency_hz: freq.unwrap_or(if first {
+                        DEFAULT_DOWNBEAT_HZ
+                    } else {
+                        DEFAULT_OTHER_HZ
+                    }),
+                    gain: gain.unwrap_or(if first {
+                        DEFAULT_DOWNBEAT_GAIN
+                    } else {
+                        DEFAULT_OTHER_GAIN
+                    }) as f32,
                 })
             }
         };
@@ -736,14 +760,22 @@ impl CarmaEngine {
                 std::thread::sleep(Duration::from_millis(1));
                 continue;
             }
-            let n = (target - rendered).min(QUANTUM as u64);
+            // Clamp to the run's total so a `--bars`-limited run ends exactly on
+            // the last bar boundary instead of rendering up to one quantum past
+            // it (for an indefinite run `total` is `u64::MAX`, so this is a no-op).
+            let n = (target - rendered)
+                .min(QUANTUM as u64)
+                .min(total.saturating_sub(position));
             let mut buf = vec![0.0f32; n as usize * CHANNELS];
             line.render(position, &mut buf);
             self.sink.lock().unwrap().play(&buf);
             position = position.wrapping_add(n);
             rendered = rendered.wrapping_add(n);
             if let Some(cb) = per_beat.as_mut() {
-                let now_k = (position as f64 / period).floor() as i64;
+                // Count a beat only once its start frame lies strictly inside what
+                // was rendered, so a bars-limited run's boundary beat (whose click
+                // is not played) is not labelled as if it had sounded.
+                let now_k = ((position.saturating_sub(1)) as f64 / period).floor() as i64;
                 while last_beat < now_k {
                     last_beat += 1;
                     let k = last_beat as u64;
@@ -1462,9 +1494,9 @@ mod tests {
         // bar is 4 × 6000 = 24000 frames.
         engine.run_metronome(plan.line, Some(1), None).unwrap();
         let played = engine.sink_frames_played();
-        assert!(
-            (24_000..30_000).contains(&played),
-            "a one-bar run must play ~24000 frames, got {played}"
+        assert_eq!(
+            played, 24_000,
+            "a one-bar run must stop exactly at the bar boundary, got {played}"
         );
 
         std::fs::remove_dir_all(&dir).ok();

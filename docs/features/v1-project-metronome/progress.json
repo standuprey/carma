@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-03T02:15Z",
+  "updated": "2026-12-03T02:24Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -18,7 +18,7 @@
       "ref": "#10",
       "url": "https://github.com/standuprey/carma/issues/10",
       "state": "open",
-      "checked": "2026-12-02T02:44Z"
+      "checked": "2026-12-03T02:21Z"
     }
   ],
   "tickets": {
@@ -184,18 +184,25 @@
     },
     "06": {
       "claim": {
-        "owner": "01a23998-23aa-749c-9e91-f1a1f9d238f0",
+        "owner": "01a239b5-431a-749c-9e91-f1a37aa02693",
         "checkout": "/home/standup/Projects/carma",
-        "acquired": "2026-12-03T01:57Z"
+        "acquired": "2026-12-03T02:24Z"
       },
-      "status": "in_progress",
-      "next": "full workspace green; clippy clean except 2 pre-existing manual_checked_division in unchanged wait_for_stop_with_beats; fmt clean. Commit, push, PR.",
-      "todo": [
-        "verify full workspace cargo test, cargo clippy, cargo fmt --check, commit and push branch; then PR"
-      ],
-      "verification": "cargo test --workspace green (engine 8 incl standalone_metronome sink-bars test; cli metronome.rs 6 scenarios). clippy clean for my code; 2 pre-existing manual_checked_division in unchanged wait_for_stop_with_beats (also on master, clippy 1.100). cargo fmt --check clean",
+      "status": "review",
+      "next": "PR #21 open for review; after merge run /dt-check-merged",
+      "verification": "cargo test --workspace green (engine 8 incl standalone_metronome sink-bars; cli metronome.rs 6). clippy clean for my code; 2 pre-existing manual_checked_division in unchanged wait_for_stop_with_beats (also on master, clippy 1.100). fmt --check clean. Passing at 2fe3c7b",
       "branch": "ticket/v1-project-metronome-06",
-      "updated": "2026-12-03T02:15Z"
+      "prs": [
+        {
+          "number": 21,
+          "url": "https://github.com/standuprey/carma/pull/21",
+          "branch": "ticket/v1-project-metronome-06",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-03T02:21Z"
+        }
+      ],
+      "updated": "2026-12-03T02:24Z"
     }
   }
 }

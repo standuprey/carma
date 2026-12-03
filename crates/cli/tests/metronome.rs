@@ -69,10 +69,11 @@ fn metronome_bars_plays_clicks_and_exits() {
     let out = carma(&dir, &["metronome", "--bars", "1"]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "metronome must exit 0\n{stdout}");
-    assert!(
-        stdout.contains('.') && stdout.contains('|'),
-        "per-beat output must carry both other-beat dots and a downbeat, got: {stdout}"
-    );
+    // One 4/4 bar = exactly one downbeat and three other-beats: one `|` and
+    // three `.`. A bars-limited run must not overshoot into the next bar's
+    // downbeat (which would print a second `|`).
+    assert_eq!(stdout.matches('|').count(), 1, "got: {stdout}");
+    assert_eq!(stdout.matches('.').count(), 3, "got: {stdout}");
     // One bar at 480 bpm is ~125 ms; the run must end promptly, not hang.
     assert!(
         started.elapsed() < Duration::from_secs(2),
