@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-03T02:24Z",
+  "updated": "2026-12-03T02:26Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -189,7 +189,7 @@
         "acquired": "2026-12-03T02:24Z"
       },
       "status": "review",
-      "next": "PR #21 open for review; after merge run /dt-check-merged",
+      "next": "PR #21 updated (fa9be68) with review fixes; re-review then merge, then /dt-check-merged",
       "verification": "cargo test --workspace green (engine 8 incl standalone_metronome sink-bars; cli metronome.rs 6). clippy clean for my code; 2 pre-existing manual_checked_division in unchanged wait_for_stop_with_beats (also on master, clippy 1.100). fmt --check clean. Passing at 2fe3c7b",
       "branch": "ticket/v1-project-metronome-06",
       "prs": [
@@ -202,7 +202,7 @@
           "checked": "2026-12-03T02:21Z"
         }
       ],
-      "updated": "2026-12-03T02:24Z"
+      "updated": "2026-12-03T02:26Z"
     }
   }
 }
