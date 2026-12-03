@@ -113,6 +113,12 @@ impl ClickLine {
         self.period
     }
 
+    /// Meter numerator: how many beats make a bar (every `numerator`-th beat
+    /// is a downbeat).
+    pub fn numerator(&self) -> u32 {
+        self.config.numerator
+    }
+
     /// The decaying sine at `offset` frames into the click, or zero when the
     /// metronome is disabled.
     fn click_sample(&self, is_downbeat: bool, offset: u64) -> f32 {
