@@ -5,7 +5,7 @@
 //! otherwise; the standalone `carma metronome` force-plays built-in clicks
 //! regardless of `enabled`.
 
-use interfaces::Config;
+use interfaces::{Config, MeterChange, TempoChange};
 use serde_json::Value;
 
 use crate::file::FileConfig;
@@ -75,6 +75,52 @@ impl FileConfig {
             bpm: self.get("tempo[0].bpm").and_then(Value::as_f64),
         }
     }
+
+    /// The project's full `tempo[]` map, in document order, as typed changes
+    /// (`at.beats` defaulting to 0). Entries missing a numeric `bpm` are
+    /// dropped; ordering and uniqueness are validated by the `metronome` crate.
+    /// An absent `tempo` array is an empty map.
+    pub fn tempo_map(&self) -> Vec<TempoChange> {
+        self.at_array("tempo", |e| {
+            e.get("bpm").and_then(Value::as_f64).map(|bpm| TempoChange {
+                at_beat: at_beat_of(e),
+                bpm,
+            })
+        })
+    }
+
+    /// The project's full `meter[]` map, in document order, as typed changes
+    /// (`at.beats` defaulting to 0). Entries missing a numeric `numerator` are
+    /// dropped; ordering and uniqueness are validated by the `metronome` crate.
+    /// An absent `meter` array is an empty map.
+    pub fn meter_map(&self) -> Vec<MeterChange> {
+        self.at_array("meter", |e| {
+            e.get("numerator")
+                .and_then(Value::as_u64)
+                .map(|numerator| MeterChange {
+                    at_beat: at_beat_of(e),
+                    numerator: numerator as u32,
+                })
+        })
+    }
+
+    /// Maps an array value at `path` through a per-entry closure, collecting
+    /// the `Some` results; missing or non-array values yield an empty vector.
+    fn at_array<T>(&self, path: &str, f: impl Fn(&Value) -> Option<T>) -> Vec<T> {
+        self.get(path)
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().filter_map(f).collect())
+            .unwrap_or_default()
+    }
+}
+
+/// Reads `entry.at.beats` as a beat index (0 when absent).
+fn at_beat_of(entry: &Value) -> u64 {
+    entry
+        .get("at")
+        .and_then(|at| at.get("beats"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -129,5 +175,48 @@ mod tests {
         // Absent metronome/tempo/meter entirely: every optional field is none.
         let cfg2 = open_text("absent", r#"{"name":"x"}"#);
         assert_eq!(cfg2.metronome_config(), MetronomeConfig::default());
+    }
+
+    #[test]
+    fn tempo_and_meter_maps_parse_in_document_order() {
+        let cfg = open_text(
+            "maps",
+            r#"{"tempo":[{"at":{"beats":0},"bpm":120},{"at":{"beats":4},"bpm":240}],"meter":[{"at":{"beats":0},"numerator":4},{"at":{"beats":8},"numerator":3}]}"#,
+        );
+        assert_eq!(
+            cfg.tempo_map(),
+            vec![
+                TempoChange {
+                    at_beat: 0,
+                    bpm: 120.0
+                },
+                TempoChange {
+                    at_beat: 4,
+                    bpm: 240.0
+                },
+            ]
+        );
+        assert_eq!(
+            cfg.meter_map(),
+            vec![
+                MeterChange {
+                    at_beat: 0,
+                    numerator: 4
+                },
+                MeterChange {
+                    at_beat: 8,
+                    numerator: 3
+                },
+            ]
+        );
+        // An absent array is an empty map, not an error.
+        assert_eq!(
+            open_text("nomaps", r#"{"name":"x"}"#).tempo_map(),
+            Vec::<TempoChange>::new()
+        );
+        assert_eq!(
+            open_text("nomaps", r#"{"name":"x"}"#).meter_map(),
+            Vec::<MeterChange>::new()
+        );
     }
 }

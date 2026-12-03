@@ -53,6 +53,26 @@ pub struct Beat {
     pub is_downbeat: bool,
 }
 
+/// One `tempo` map entry: from beat `at_beat` onward the click uses a constant
+/// `bpm` (so each segment has a fixed period `sample_rate × 60 / bpm`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TempoChange {
+    /// Absolute beat index where this tempo takes effect.
+    pub at_beat: u64,
+    /// Beats per minute for this segment.
+    pub bpm: f64,
+}
+
+/// One `meter` map entry: from beat `at_beat` onward a beat is a downbeat every
+/// `numerator` beats, measured relative to the change beat itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MeterChange {
+    /// Absolute beat index where this meter takes effect.
+    pub at_beat: u64,
+    /// Beats per bar for this segment.
+    pub numerator: u32,
+}
+
 /// Sample-accurate beat scheduling. Beats are placed at a fixed period
 /// (`sample_rate × 60 / bpm`); `numerator` decides which beats are downbeats.
 pub trait Metronome {

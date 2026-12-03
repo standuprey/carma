@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "updated": "2026-12-03T03:16Z",
+  "gates": {
+    "G0": {
+      "state": "approved",
+      "at": "2026-12-03T03:09Z",
+      "note": "Follow-up: metronome click follows the full tempo[]/meter[] maps. Tempo steps at each at.beats boundary; meter at at.beats redefines the downbeat (numerator only); maps sorted ascending, else fail fast. Single-segment behavior identical to today. --bpm forces constant tempo, ignores map. ticks_per_second/subdivisions out of scope. Touches config, metronome, engine, cli."
+    },
+    "G2": {
+      "state": "approved",
+      "at": "2026-12-03T03:09Z",
+      "note": "Follow-up: metronome click follows the full tempo[]/meter[] maps. Tempo steps at each at.beats boundary; meter at at.beats redefines the downbeat (numerator only); maps sorted ascending, else fail fast. Single-segment behavior identical to today. --bpm forces constant tempo, ignores map. ticks_per_second/subdivisions out of scope. Touches config, metronome, engine, cli."
+    }
+  },
+  "tickets": {
+    "00": {
+      "status": "in_progress",
+      "next": "awaiting user acceptance of the local T0 changes; no /dt-check-merged (nothing merged)",
+      "todo": [
+        "T0 code left uncommitted per workflow; hand-audit --bpm and a tempo-change project manually before accepting"
+      ],
+      "verification": "cargo test --workspace 73 green (metronome map_tests 4: tempo step / meter relocate / single-seg parity / bad-map fail-fast; config tempo+meter map parse; engine map-run + --bpm override). clippy clean for new code; fmt --check clean. Working tree, uncommitted.",
+      "updated": "2026-12-03T03:16Z"
+    }
+  }
+}

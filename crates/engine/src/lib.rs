@@ -17,7 +17,7 @@ use audio_io::{
 use clock::FrameClock;
 use interfaces::{
     AudioSource, Clock, Config, Engine, EngineError, EngineStatus, OutputSink, PlaybackSource,
-    Recorder, RecorderError, CHANNELS, QUANTUM, SAMPLE_RATE,
+    Recorder, RecorderError, TempoChange, CHANNELS, QUANTUM, SAMPLE_RATE,
 };
 use metronome::{ClickLine, ClickLineConfig, ClickTone};
 use recorder::WavRecorder;
@@ -57,12 +57,9 @@ pub struct ProjectRecord {
     pub engine: CarmaEngine,
     pub out_path: PathBuf,
     pub input_port_name: String,
-    /// Beat period in frames (0 when the metronome is disabled, so no dots are
-    /// printed).
-    pub beat_period: u64,
-    /// Meter numerator used to classify a beat as a downbeat (`k % numerator
-    /// == 0`).
-    pub numerator: u32,
+    /// The metronome click line when the metronome is enabled, driving the
+    /// live per-beat indicator (`None` when disabled, so no dots are printed).
+    pub line: Option<ClickLine>,
 }
 
 /// Built-in metronome tone defaults (the project's canonical click) used when
@@ -404,29 +401,20 @@ impl CarmaEngine {
             Self::for_ports(input_dev, output_dev)?
         };
 
-        let mut beat_period = 0u64;
-        let mut numerator = 0u32;
+        let mut line = None;
         if metronome_enabled {
-            let line = Self::click_line_from_file(config_path)?;
-            engine.recording_offset = line.count_off_beats().wrapping_mul(line.period() as u64);
-            engine.add_playback(Box::new(line));
-            numerator = config
-                .get("meter[0].numerator")
-                .and_then(Value::as_u64)
-                .unwrap_or(0) as u32;
-            let bpm = config
-                .get("tempo[0].bpm")
-                .and_then(Value::as_f64)
-                .unwrap_or(120.0);
-            beat_period = (SAMPLE_RATE as f64 * 60.0 / bpm) as u64;
+            let click = Self::click_line_from_file(config_path)?;
+            engine.recording_offset = click.frame_of_beat(click.count_off_beats());
+            let for_record = click.clone();
+            engine.add_playback(Box::new(click));
+            line = Some(for_record);
         }
 
         Ok(ProjectRecord {
             engine,
             out_path,
             input_port_name: input_name,
-            beat_period,
-            numerator,
+            line,
         })
     }
 
@@ -465,23 +453,26 @@ impl CarmaEngine {
                 }) as f32,
             }
         };
-        let numerator = m
-            .numerator
-            .ok_or_else(|| EngineError::Start("missing meter[0].numerator".into()))?;
-        let bpm = match bpm_override {
-            Some(b) => b,
-            None => m
-                .bpm
-                .ok_or_else(|| EngineError::Start("missing tempo[0].bpm".into()))?,
-        };
-        let line = ClickLine::new(ClickLineConfig {
-            enabled: true,
-            count_off_bars: m.count_off_bars.unwrap_or(0),
-            first_beat: tone(m.first_beat, true),
-            other_beats: tone(m.other_beats, false),
-            bpm,
-            numerator,
-        });
+        let mut tempo = config.tempo_map();
+        let meter = config.meter_map();
+        if let Some(bpm) = bpm_override {
+            // `--bpm` auditions a single constant tempo, replacing the tempo map
+            // but keeping the meter map (it overrides only the tempo axis).
+            tempo = vec![TempoChange { at_beat: 0, bpm }];
+        }
+        let line = ClickLine::from_maps(
+            ClickLineConfig {
+                enabled: true,
+                count_off_bars: m.count_off_bars.unwrap_or(0),
+                first_beat: tone(m.first_beat, true),
+                other_beats: tone(m.other_beats, false),
+                bpm: m.bpm.unwrap_or(120.0),
+                numerator: m.numerator.unwrap_or(4),
+            },
+            &tempo,
+            &meter,
+        )
+        .map_err(EngineError::Start)?;
 
         // Resolve the routed output device up front so any bad id / missing
         // route fails fast before a sink is opened (port-by-id resolution and
@@ -586,18 +577,19 @@ impl CarmaEngine {
                 })
             }
         };
-        let line = ClickLine::new(ClickLineConfig {
-            enabled,
-            count_off_bars: m.count_off_bars.unwrap_or(0),
-            first_beat: tone(m.first_beat, true)?,
-            other_beats: tone(m.other_beats, false)?,
-            bpm: m
-                .bpm
-                .ok_or_else(|| EngineError::Start("missing tempo[0].bpm".into()))?,
-            numerator: m
-                .numerator
-                .ok_or_else(|| EngineError::Start("missing meter[0].numerator".into()))?,
-        });
+        let line = ClickLine::from_maps(
+            ClickLineConfig {
+                enabled,
+                count_off_bars: m.count_off_bars.unwrap_or(0),
+                first_beat: tone(m.first_beat, true)?,
+                other_beats: tone(m.other_beats, false)?,
+                bpm: m.bpm.unwrap_or(120.0),
+                numerator: m.numerator.unwrap_or(4),
+            },
+            &config.tempo_map(),
+            &config.meter_map(),
+        )
+        .map_err(EngineError::Start)?;
         Ok(line)
     }
 
@@ -628,23 +620,22 @@ impl CarmaEngine {
     /// Installs the process-wide Ctrl-C handler and blocks until either
     /// happens.
     pub fn record_until_signal(&mut self, out_path: &Path) -> Result<(), EngineError> {
-        self.record_with_metronome(out_path, 0, 1, None)
+        self.record_with_metronome(out_path, None, None)
     }
 
     /// Records a project take until Ctrl-C or a terminating write error,
-    /// honoring the engine's count-off capture offset. When the metronome is
-    /// active, `beat_period` (in frames, from the project's tempo) and
-    /// `numerator` drive a live per-beat callback invoked once per beat: `.`
-    /// for other beats, `|` for the downbeat once recording has started, and
-    /// `\` for the downbeat while still inside the count-off pre-roll, so it
-    /// is visually obvious when the count-off ends and the take begins. The
-    /// callback runs on the calling thread and receives `(downbeat,
-    /// in_count_off)`. The callback is invoked during the count-off pre-roll.
+    /// honoring the engine's count-off capture offset. When the metronome click
+    /// line is present, its tempo/meter map drives a live per-beat callback
+    /// invoked once per beat: `.` for other beats, `|` for the downbeat once
+    /// recording has started, and `\` for the downbeat while still inside the
+    /// count-off pre-roll, so it is visually obvious when the count-off ends
+    /// and the take begins. The callback runs on the calling thread and
+    /// receives `(downbeat, in_count_off)`. The callback is invoked during the
+    /// count-off pre-roll.
     pub fn record_with_metronome(
         &mut self,
         out_path: &Path,
-        beat_period: u64,
-        numerator: u32,
+        line: Option<&ClickLine>,
         per_beat: Option<Box<dyn FnMut(bool, bool) + Send>>,
     ) -> Result<(), EngineError> {
         self.start(out_path)?;
@@ -664,7 +655,7 @@ impl CarmaEngine {
         // Wait for Ctrl-C, but also end promptly when the record worker stops
         // on a write error: the take is over and the caller must learn it
         // failed instead of hanging until another signal.
-        self.wait_for_stop_with_beats(&rx, beat_period, numerator, per_beat);
+        self.wait_for_stop_with_beats(&rx, line, per_beat);
         self.stop()
     }
 
@@ -684,10 +675,11 @@ impl CarmaEngine {
     ) -> Result<(), EngineError> {
         use std::time::{Duration, Instant};
 
-        let numerator = u64::from(line.numerator().max(1));
-        let period = line.period();
+        // A bars-limited run ends at the first frame at or beyond `bars` whole
+        // bars under the tempo/meter maps (a changing bar length is summed),
+        // rather than assuming a single fixed beat period.
         let total = match bars {
-            Some(b) if b > 0 => (b as f64 * numerator as f64 * period).ceil() as u64,
+            Some(b) if b > 0 => line.end_frame_of_bars(b),
             _ => u64::MAX,
         };
         let rx = if bars.is_none() {
@@ -736,12 +728,12 @@ impl CarmaEngine {
             if let Some(cb) = per_beat.as_mut() {
                 // Count a beat only once its start frame lies strictly inside what
                 // was rendered, so a bars-limited run's boundary beat (whose click
-                // is not played) is not labelled as if it had sounded.
-                let now_k = ((position.saturating_sub(1)) as f64 / period).floor() as i64;
+                // is not played) is not labelled as if it had sounded. The grid
+                // and downbeat follow the tempo/meter maps.
+                let now_k = line.beat_at_frame(position.saturating_sub(1)) as i64;
                 while last_beat < now_k {
                     last_beat += 1;
-                    let k = last_beat as u64;
-                    cb(k.is_multiple_of(numerator), false);
+                    cb(line.is_downbeat(last_beat as u64), false);
                 }
             }
         }
@@ -758,16 +750,15 @@ impl CarmaEngine {
     fn wait_for_stop_with_beats(
         &self,
         rx: &mpsc::Receiver<()>,
-        beat_period: u64,
-        numerator: u32,
+        line: Option<&ClickLine>,
         mut per_beat: Option<Box<dyn FnMut(bool, bool) + Send>>,
     ) {
         let started = std::time::Instant::now();
-        let count_off_beats = if beat_period > 0 {
-            (self.recording_offset / beat_period) as i64
-        } else {
-            0
-        };
+        // Count-off pacing uses the tempo in effect at beat 0 (the first
+        // segment); the grid and downbeat cadence come from the click line's
+        // maps, so the indicator follows tempo/meter changes.
+        let count_off_beats = line.map_or(0, |l| l.count_off_beats()) as i64;
+        let beat_period = line.map_or(0, |l| l.period().max(1.0) as u64);
         let mut count_off_printed: i64 = -1;
         let mut take_printed: i64 = -1;
         let mut saw_capture = false;
@@ -785,18 +776,16 @@ impl CarmaEngine {
                 saw_capture = true;
             }
             if beat_period > 0 {
-                if let Some(cb) = per_beat.as_mut() {
+                if let (Some(l), Some(cb)) = (line, per_beat.as_mut()) {
                     if saw_capture {
-                        // Recording: print beats backed by captured frames.
-                        let k = (w / beat_period) as i64;
+                        // Recording: print beats backed by captured frames, so
+                        // the indicator never runs ahead of the take.
+                        let k = l.beat_at_frame(w) as i64;
                         while take_printed < k {
                             take_printed += 1;
-                            cb(
-                                (take_printed as u32).is_multiple_of(numerator.max(1)),
-                                false,
-                            );
+                            cb(l.is_downbeat(take_printed as u64), false);
                         }
-                    } else {
+                    } else if count_off_beats > 0 {
                         // Count-off: tick beats by real elapsed time so the
                         // indicator keeps pace with the clicks being played.
                         let beats_due = (started.elapsed().as_secs_f64() * SAMPLE_RATE as f64
@@ -804,10 +793,7 @@ impl CarmaEngine {
                         let end = beats_due.min(count_off_beats - 1);
                         while count_off_printed < end {
                             count_off_printed += 1;
-                            cb(
-                                (count_off_printed as u32).is_multiple_of(numerator.max(1)),
-                                true,
-                            );
+                            cb(l.is_downbeat(count_off_printed as u64), true);
                         }
                     }
                 }
@@ -1103,7 +1089,7 @@ mod tests {
         // No signal is sent: `wait_for_stop` must end on its own when the
         // disk-full write fails, and `stop` must surface the failure.
         let (_tx, rx) = mpsc::channel::<()>();
-        engine.wait_for_stop_with_beats(&rx, 0, 1, None);
+        engine.wait_for_stop_with_beats(&rx, None, None);
         let message = engine.stop().unwrap_err().to_string();
         assert!(
             message.contains("disk full"),
@@ -1459,6 +1445,57 @@ mod tests {
         assert_eq!(
             played, 24_000,
             "a one-bar run must stop exactly at the bar boundary, got {played}"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn standalone_metronome_follows_a_tempo_change() {
+        let dir = std::env::temp_dir().join(format!("carma_mtrmap_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("project.json");
+        std::fs::write(
+            &file,
+            r#"{"ports":{"outputs":[{"id":"out-main","name":"Fake Headphones"}]},"metronome":{"output":{"port":"out-main"}},"tempo":[{"at":{"beats":0},"bpm":480},{"at":{"beats":2},"bpm":960}],"meter":[{"at":{"beats":0},"numerator":4}]}"#,
+        )
+        .unwrap();
+
+        let plan = CarmaEngine::plan_metronome(&file, None, true).unwrap();
+        let mut engine = plan.engine;
+        // One 4/4 bar = beats 0..4: beats 0-1 at 480 bpm (6000 frames each),
+        // beat 2 onward at 960 bpm (3000 frames each). The bar ends at beat 4:
+        // 2×6000 + 2×3000 = 18000 frames. A constant 480 would be 24000.
+        engine.run_metronome(plan.line, Some(1), None).unwrap();
+        let played = engine.sink_frames_played();
+        assert_eq!(
+            played, 18_000,
+            "a one-bar run must follow the tempo change, got {played}"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn standalone_metronome_bpm_override_forces_a_steady_tempo() {
+        let dir = std::env::temp_dir().join(format!("carma_mtrbpm_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("project.json");
+        std::fs::write(
+            &file,
+            r#"{"ports":{"outputs":[{"id":"out-main","name":"Fake Headphones"}]},"metronome":{"output":{"port":"out-main"}},"tempo":[{"at":{"beats":0},"bpm":480},{"at":{"beats":2},"bpm":960}],"meter":[{"at":{"beats":0},"numerator":4}]}"#,
+        )
+        .unwrap();
+
+        // --bpm 480 overrides the tempo map (ignoring the 960 change) while the
+        // meter map is kept: a one-bar run is 4×6000 = 24000 frames.
+        let plan = CarmaEngine::plan_metronome(&file, Some(480.0), true).unwrap();
+        let mut engine = plan.engine;
+        engine.run_metronome(plan.line, Some(1), None).unwrap();
+        let played = engine.sink_frames_played();
+        assert_eq!(
+            played, 24_000,
+            "--bpm must ignore the tempo map's change, got {played}"
         );
 
         std::fs::remove_dir_all(&dir).ok();

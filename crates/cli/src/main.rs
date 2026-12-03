@@ -164,8 +164,7 @@ fn record(mut args: impl Iterator<Item = String>) -> ExitCode {
         };
     let out = plan.out_path.clone();
     let input_name = plan.input_port_name.clone();
-    let beat_period = plan.beat_period;
-    let numerator = plan.numerator;
+    let line = plan.line;
     let mut engine = plan.engine;
 
     println!(
@@ -179,7 +178,7 @@ fn record(mut args: impl Iterator<Item = String>) -> ExitCode {
     // count-off pre-roll, so it is visually obvious when the count-off ends and
     // the take begins. Flushed with no newline. Only active when the metronome
     // is engaged. (`in_count_off` marks the count-off phase.)
-    let per_beat: Option<Box<dyn FnMut(bool, bool) + Send>> = if beat_period > 0 {
+    let per_beat: Option<Box<dyn FnMut(bool, bool) + Send>> = if line.is_some() {
         use std::io::Write;
         Some(Box::new(|downbeat, in_count_off| {
             let mut stdout = std::io::stdout().lock();
@@ -199,7 +198,7 @@ fn record(mut args: impl Iterator<Item = String>) -> ExitCode {
         None
     };
 
-    if let Err(e) = engine.record_with_metronome(&out, beat_period, numerator, per_beat) {
+    if let Err(e) = engine.record_with_metronome(&out, line.as_ref(), per_beat) {
         // A write error/disk-full mid-take: the partial file was finalized,
         // but the take did not complete, so this is a failure.
         println!();
