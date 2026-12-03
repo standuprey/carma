@@ -447,66 +447,47 @@ impl CarmaEngine {
     ) -> Result<MetronomePlan, EngineError> {
         let config = config::FileConfig::open(config_path)
             .map_err(|e| EngineError::Start(format!("not a project: {e}")))?;
-        let root = config.root();
-        let met = root.get("metronome");
-        // Read `metronome.*` subfields defensively: a disabled block may omit
-        // tones, so absent tone fields fall back to the built-in clicks.
-        let field = |path: &str| -> Option<&Value> {
-            let mut parts = path.split('.');
-            let key = parts.next().unwrap_or("");
-            let sub = parts.next().unwrap_or("");
-            met?.get(key)?.get(sub)
-        };
-        let tone = |first: bool| -> ClickTone {
-            let (freq_field, gain_field) = if first {
-                ("first_beat.frequency_hz", "first_beat.gain")
-            } else {
-                ("other_beats.frequency_hz", "other_beats.gain")
-            };
+        let m = config.metronome_config();
+        // A standalone run force-plays even a disabled block: absent tone
+        // fields fall back to the built-in clicks (the `metronome_config` reader
+        // leaves field-level defaults to this caller).
+        let tone = |tc: config::ToneConfig, first: bool| -> ClickTone {
             ClickTone {
-                frequency_hz: field(freq_field)
-                    .and_then(Value::as_f64)
-                    .unwrap_or(if first {
-                        DEFAULT_DOWNBEAT_HZ
-                    } else {
-                        DEFAULT_OTHER_HZ
-                    }),
-                gain: field(gain_field)
-                    .and_then(Value::as_f64)
-                    .unwrap_or(if first {
-                        DEFAULT_DOWNBEAT_GAIN
-                    } else {
-                        DEFAULT_OTHER_GAIN
-                    }) as f32,
+                frequency_hz: tc.frequency_hz.unwrap_or(if first {
+                    DEFAULT_DOWNBEAT_HZ
+                } else {
+                    DEFAULT_OTHER_HZ
+                }),
+                gain: tc.gain.unwrap_or(if first {
+                    DEFAULT_DOWNBEAT_GAIN
+                } else {
+                    DEFAULT_OTHER_GAIN
+                }) as f32,
             }
         };
-        let numerator = config
-            .get("meter[0].numerator")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| EngineError::Start("missing meter[0].numerator".into()))?
-            as u32;
+        let numerator = m
+            .numerator
+            .ok_or_else(|| EngineError::Start("missing meter[0].numerator".into()))?;
         let bpm = match bpm_override {
             Some(b) => b,
-            None => config
-                .get("tempo[0].bpm")
-                .and_then(Value::as_f64)
+            None => m
+                .bpm
                 .ok_or_else(|| EngineError::Start("missing tempo[0].bpm".into()))?,
         };
         let line = ClickLine::new(ClickLineConfig {
             enabled: true,
-            count_off_bars: met
-                .and_then(|m| m.get("count_off_bars"))
-                .and_then(Value::as_u64)
-                .unwrap_or(0) as u32,
-            first_beat: tone(true),
-            other_beats: tone(false),
+            count_off_bars: m.count_off_bars.unwrap_or(0),
+            first_beat: tone(m.first_beat, true),
+            other_beats: tone(m.other_beats, false),
             bpm,
             numerator,
         });
 
         // Resolve the routed output device up front so any bad id / missing
-        // route fails fast before a sink is opened.
-        let out_id = config.get("metronome.output.port").and_then(Value::as_str);
+        // route fails fast before a sink is opened (port-by-id resolution and
+        // the device lookup stay here: they reach into `audio-io`, not the JSON
+        // paths, so they are engine orchestration, not config reading).
+        let out_id = m.output_port.as_deref();
         let outputs = config
             .get("ports.outputs")
             .and_then(Value::as_array)
@@ -567,50 +548,37 @@ impl CarmaEngine {
 
     /// Builds a metronome click line from a project file: reads `metronome.*`
     /// (tone frequencies/gains, count-off bars, enabled flag), `tempo[0].bpm`
-    /// and `meter[0].numerator`. Tempo and meter fields must exist and be
-    /// well-formed; an absent `metronome` block or `enabled:false` produces a
-    /// silent line.
+    /// and `meter[0].numerator` (all via the config crate's typed
+    /// [`config::FileConfig::metronome_config`] reader). Tempo and meter fields
+    /// must exist and be well-formed; an absent `metronome` block or
+    /// `enabled:false` produces a silent line.
     fn click_line_from_file(file: &Path) -> Result<ClickLine, EngineError> {
         let config = config::FileConfig::open(file)
             .map_err(|e| EngineError::Start(format!("config: {e}")))?;
-        let root = config.root();
-        let met = root.get("metronome");
-        let field = |path: &str| -> Option<&Value> {
-            let mut parts = path.split('.');
-            let key = parts.next().unwrap_or("");
-            let sub = parts.next().unwrap_or("");
-            met?.get(key)?.get(sub)
-        };
-        let enabled = met
-            .and_then(|m| m.get("enabled"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let m = config.metronome_config();
+        let enabled = m.enabled.unwrap_or(false);
         // Fail fast on malformed tone fields when the metronome is actually
         // enabled (ticket requirement); a disabled or absent `metronome` block
         // renders a silent line and imposes no tone requirements.
-        let tone = |first: bool| -> Result<ClickTone, EngineError> {
-            let (freq_field, gain_field) = if first {
-                ("first_beat.frequency_hz", "first_beat.gain")
-            } else {
-                ("other_beats.frequency_hz", "other_beats.gain")
-            };
-            let freq = field(freq_field).and_then(Value::as_f64);
-            let gain = field(gain_field).and_then(Value::as_f64);
+        let tone = |tc: config::ToneConfig, first: bool| -> Result<ClickTone, EngineError> {
+            let field = if first { "first_beat" } else { "other_beats" };
             if enabled {
-                let frequency_hz = freq
-                    .ok_or_else(|| EngineError::Start(format!("missing metronome.{freq_field}")))?;
-                let gain = gain
-                    .ok_or_else(|| EngineError::Start(format!("missing metronome.{gain_field}")))?
+                let frequency_hz = tc.frequency_hz.ok_or_else(|| {
+                    EngineError::Start(format!("missing metronome.{field}.frequency_hz"))
+                })?;
+                let gain = tc
+                    .gain
+                    .ok_or_else(|| EngineError::Start(format!("missing metronome.{field}.gain")))?
                     as f32;
                 Ok(ClickTone { frequency_hz, gain })
             } else {
                 Ok(ClickTone {
-                    frequency_hz: freq.unwrap_or(if first {
+                    frequency_hz: tc.frequency_hz.unwrap_or(if first {
                         DEFAULT_DOWNBEAT_HZ
                     } else {
                         DEFAULT_OTHER_HZ
                     }),
-                    gain: gain.unwrap_or(if first {
+                    gain: tc.gain.unwrap_or(if first {
                         DEFAULT_DOWNBEAT_GAIN
                     } else {
                         DEFAULT_OTHER_GAIN
@@ -620,21 +588,15 @@ impl CarmaEngine {
         };
         let line = ClickLine::new(ClickLineConfig {
             enabled,
-            count_off_bars: met
-                .and_then(|m| m.get("count_off_bars"))
-                .and_then(Value::as_u64)
-                .unwrap_or(0) as u32,
-            first_beat: tone(true)?,
-            other_beats: tone(false)?,
-            bpm: config
-                .get("tempo[0].bpm")
-                .and_then(Value::as_f64)
+            count_off_bars: m.count_off_bars.unwrap_or(0),
+            first_beat: tone(m.first_beat, true)?,
+            other_beats: tone(m.other_beats, false)?,
+            bpm: m
+                .bpm
                 .ok_or_else(|| EngineError::Start("missing tempo[0].bpm".into()))?,
-            numerator: config
-                .get("meter[0].numerator")
-                .and_then(Value::as_u64)
-                .ok_or_else(|| EngineError::Start("missing meter[0].numerator".into()))?
-                as u32,
+            numerator: m
+                .numerator
+                .ok_or_else(|| EngineError::Start("missing meter[0].numerator".into()))?,
         });
         Ok(line)
     }
