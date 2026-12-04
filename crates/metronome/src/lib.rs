@@ -209,6 +209,20 @@ impl ClickLine {
         u64::from(self.config.count_off_bars) * u64::from(self.numerator().max(1))
     }
 
+    /// The first captured frame: where the count-off pre-roll ends and the
+    /// take begins. A single constant tempo keeps the pre-map truncating
+    /// arithmetic (`count_off_beats × (period as u64)`, not `round`), so a
+    /// single-segment project records byte-for-byte as before at any bpm;
+    /// changing tempos use the map's exact beat frame since no pre-map
+    /// behaviour exists.
+    pub fn capture_offset(&self) -> u64 {
+        if self.tempo.len() > 1 {
+            self.frame_of_beat(self.count_off_beats())
+        } else {
+            self.count_off_beats().wrapping_mul(self.period() as u64)
+        }
+    }
+
     /// Rendered click length in frames.
     pub fn click_frames(&self) -> u64 {
         self.click_frames
@@ -273,7 +287,16 @@ impl ClickLine {
 
     /// The first frame at or beyond which `bars` whole bars have played: the
     /// start of the first downbeat after `bars` bars have elapsed from beat 0.
+    /// A single tempo and meter segment keep the pre-map `ceil` boundary (not
+    /// `round`), so a single-segment `--bars` run is byte-for-byte as before at
+    /// any bpm; changing maps sum each bar's actual frame span.
     pub fn end_frame_of_bars(&self, bars: u64) -> u64 {
+        if self.tempo.len() == 1 && self.meter.len() == 1 {
+            // Pre-map parity: a constant tempo/meter line ends at
+            // `ceil(bars × numerator × period)`.
+            let numerator = u64::from(self.meter[0].numerator.max(1));
+            return (bars as f64 * numerator as f64 * self.tempo[0].period).ceil() as u64;
+        }
         let mut beat = 0u64;
         let mut completed = 0u64;
         while completed < bars {
@@ -521,9 +544,10 @@ mod click_tests {
     }
 }
 
-// Reachability and cadence across a tempo/meter map (ticket 00): a tempo change
-// steps the beat period at its boundary, a meter change redefines the downbeat
-// grid from the change beat, and an invalid map fails fast.
+// Reachability and cadence across a tempo/meter map: a tempo change steps the
+// beat period at its boundary, a meter change redefines the downbeat grid from
+// the change beat, an invalid map fails fast, and a single-segment project
+// keeps the pre-map `--bars`/capture boundaries at any bpm.
 #[cfg(test)]
 mod map_tests {
     use super::*;
@@ -637,6 +661,49 @@ mod map_tests {
             assert_eq!(mapped.frame_of_beat(k), fixed.frame_of_beat(k), "beat {k}");
             assert_eq!(mapped.is_downbeat(k), fixed.is_downbeat(k), "beat {k}");
         }
+    }
+
+    #[test]
+    fn single_segment_keeps_pre_map_bar_and_capture_boundaries_at_any_bpm() {
+        // 127 bpm gives a non-integer period (48000 × 60 / 127 ≈ 22677.17
+        // frames), where `round` (the map beat frame) differs from the pre-map
+        // `ceil`/truncate boundaries used for a `--bars` run and for the record
+        // capture offset. The single-segment line must keep those boundaries
+        // byte-for-byte, so a project recorded or rendered at 130/127/… bpm is
+        // identical to the pre-map code.
+        let cfg = ClickLineConfig {
+            enabled: true,
+            count_off_bars: 1,
+            bpm: 127.0,
+            numerator: 4,
+            first_beat: ClickTone {
+                frequency_hz: 880.0,
+                gain: 0.8,
+            },
+            other_beats: ClickTone {
+                frequency_hz: 440.0,
+                gain: 0.6,
+            },
+        };
+        let line = ClickLine::from_maps(
+            cfg,
+            &[TempoChange {
+                at_beat: 0,
+                bpm: 127.0,
+            }],
+            &[MeterChange {
+                at_beat: 0,
+                numerator: 4,
+            }],
+        )
+        .unwrap();
+        // period = 2880000/127; the 4-beat pre-roll capture is
+        // 4 × trunc(period) = 4 × 22677 = 90708, while round would give 90709.
+        assert_eq!(line.capture_offset(), 90_708);
+        // A 2-bar run ends at ceil(8 × 2880000/127) = 181418; round gives
+        // 181417, so the `--bars` boundary must use `ceil`, not the beat frame.
+        assert_eq!(line.end_frame_of_bars(2), 181_418);
+        assert_eq!(line.frame_of_beat(8), 181_417);
     }
 
     #[test]

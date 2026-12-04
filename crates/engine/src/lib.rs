@@ -404,7 +404,7 @@ impl CarmaEngine {
         let mut line = None;
         if metronome_enabled {
             let click = Self::click_line_from_file(config_path)?;
-            engine.recording_offset = click.frame_of_beat(click.count_off_beats());
+            engine.recording_offset = click.capture_offset();
             let for_record = click.clone();
             engine.add_playback(Box::new(click));
             line = Some(for_record);
@@ -466,8 +466,11 @@ impl CarmaEngine {
                 count_off_bars: m.count_off_bars.unwrap_or(0),
                 first_beat: tone(m.first_beat, true),
                 other_beats: tone(m.other_beats, false),
-                bpm: m.bpm.unwrap_or(120.0),
-                numerator: m.numerator.unwrap_or(4),
+                // `from_maps` derives timing from the change maps; these two
+                // mirror the line's first segment for `ClickLine::new`-style
+                // callers (the override is already inside `tempo`).
+                bpm: tempo.first().map(|c| c.bpm).unwrap_or(120.0),
+                numerator: meter.first().map(|c| c.numerator).unwrap_or(4),
             },
             &tempo,
             &meter,
@@ -577,17 +580,22 @@ impl CarmaEngine {
                 })
             }
         };
+        let tempo = config.tempo_map();
+        let meter = config.meter_map();
         let line = ClickLine::from_maps(
             ClickLineConfig {
                 enabled,
                 count_off_bars: m.count_off_bars.unwrap_or(0),
                 first_beat: tone(m.first_beat, true)?,
                 other_beats: tone(m.other_beats, false)?,
-                bpm: m.bpm.unwrap_or(120.0),
-                numerator: m.numerator.unwrap_or(4),
+                // `from_maps` derives timing from the change maps; these two
+                // mirror the line's first segment for `ClickLine::new`-style
+                // callers.
+                bpm: tempo.first().map(|c| c.bpm).unwrap_or(120.0),
+                numerator: meter.first().map(|c| c.numerator).unwrap_or(4),
             },
-            &config.tempo_map(),
-            &config.meter_map(),
+            &tempo,
+            &meter,
         )
         .map_err(EngineError::Start)?;
         Ok(line)

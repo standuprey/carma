@@ -1,6 +1,7 @@
 {
   "version": 1,
-  "updated": "2026-12-03T03:16Z",
+  "updated": "2026-12-03T23:33Z",
+  "next": "Gate 3 changes requested: Code-review fixes applied: single-segment non-integer-bpm parity restored (capture_offset truncate, end_frame_of_bars ceil for constant lines), dev-turbo ticket reference removed from comments, engine config bpm/numerator now mirror the map. 74 tests green, clippy+fmt clean. Re-review optional.",
   "gates": {
     "G0": {
       "state": "approved",
@@ -16,12 +17,17 @@
   "tickets": {
     "00": {
       "status": "in_progress",
-      "next": "awaiting user acceptance of the local T0 changes; no /dt-check-merged (nothing merged)",
+      "next": "awaiting user acceptance of the local T0 changes; re-review optional via /dt-lane",
       "todo": [
-        "T0 code left uncommitted per workflow; hand-audit --bpm and a tempo-change project manually before accepting"
+        "Review fixes applied (G3 change): non-integer single-segment --bars/capture-offset parity restored, dev-turbo refs removed, engine map defaults mirror line. 74 tests green, clippy+fmt clean. Awaiting user acceptance of local T0 changes; hand-audit --bpm and a tempo-change project manually."
       ],
       "verification": "cargo test --workspace 73 green (metronome map_tests 4: tempo step / meter relocate / single-seg parity / bad-map fail-fast; config tempo+meter map parse; engine map-run + --bpm override). clippy clean for new code; fmt --check clean. Working tree, uncommitted.",
-      "updated": "2026-12-03T03:16Z"
+      "updated": "2026-12-03T23:33Z",
+      "acceptance": {
+        "state": "changes",
+        "at": "2026-12-03T23:33Z",
+        "note": "Code-review fixes applied: single-segment non-integer-bpm parity restored (capture_offset truncate, end_frame_of_bars ceil for constant lines), dev-turbo ticket reference removed from comments, engine config bpm/numerator now mirror the map. 74 tests green, clippy+fmt clean. Re-review optional."
+      }
     }
   }
 }
