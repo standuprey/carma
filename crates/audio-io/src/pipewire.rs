@@ -2,17 +2,26 @@
 //! device enumeration, both behind the `interfaces::AudioSource` trait and the
 //! small `Device` value type.
 //!
+//! The client keeps ONE long-lived session per process: a dedicated worker
+//! thread owns the main loop, context and core for the whole life of the
+//! process. A registry listener maintains a cached device snapshot as nodes
+//! appear and disappear (queries read that plain-data snapshot — no PipeWire
+//! object ever crosses threads), and capture/playback streams are created and
+//! driven on that same worker loop in response to commands posted by callers.
+//! Building the connection once instead of per call is what makes later live
+//! hot-swap work possible: the session already sees every node add/remove and
+//! can later rebind an in-flight stream to a re-plugged device.
+//!
 //! A capture source is push-based at the PipeWire boundary (callbacks deliver
 //! buffers on a real-time thread), but the `AudioSource` trait is pull-based
 //! (`read(&mut [f32])`). We bridge the two with a bounded FIFO: the PipeWire
 //! process callback appends interleaved f32 samples, and `read` drains them.
-//! A dedicated PipeWire worker thread owns the main loop for its whole life so
-//! nothing tied to the loop is ever moved between threads; a periodic timer
-//! observes the shared stop flag and quits the loop when the source is dropped.
+//! A periodic timer on the session loop also drains caller-posted stream
+//! commands (open/disconnect) and observes the shutdown flag.
 
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use interfaces::{AudioSource, OutputSink, CHANNELS, QUANTUM, SAMPLE_RATE};
@@ -40,6 +49,12 @@ pub struct Device {
     pub id: u32,
     /// Stable `node.name` (e.g. `alsa_input.pci-...`).
     pub name: String,
+    /// Stable logical identity for hot-swap matching, independent of the
+    /// transient registry id: the node's `object.path` (e.g.
+    /// `alsa:acp:Generic_1:2:capture`) when present, else the node name. A
+    /// device that is unplugged and replugged gets a new `id` but keeps this
+    /// key, which is what a later rebind step matches on.
+    pub key: String,
     /// Human-readable `node.description` (e.g. `Scarlett Solo USB`).
     pub description: String,
     /// Whether this node captures input or plays back output.
@@ -57,6 +72,14 @@ pub enum AudioIoError {
     PipeWire(String),
     #[error("timed out connecting to pipewire")]
     Timeout,
+}
+
+/// A device appearing on or disappearing from the graph, delivered to
+/// subscribers of [`PipeWireSession::subscribe`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeviceChange {
+    Added(Device),
+    Removed(Device),
 }
 
 /// Best-effort channel count from a PipeWire `format.dsp` string such as
@@ -131,157 +154,143 @@ fn channel_indices(position: &str, count: u32) -> Vec<u32> {
     }
 }
 
-/// Lists the available capture (`Audio/Source`) nodes in the PipeWire registry.
+/// Connects `stream` to the given node in `direction` at 48 kHz stereo F32LE.
+/// Serializes the `EnumFormat` pod here so the serialized bytes stay alive for
+/// the duration of the call (PipeWire's `connect` takes a slice of pod
+/// references into them).
+fn wire_stream(
+    stream: &pw::stream::Stream,
+    device_id: u32,
+    direction: pw::spa::utils::Direction,
+) -> Result<(), String> {
+    let mut audio_info = pw::spa::param::audio::AudioInfoRaw::new();
+    audio_info.set_format(pw::spa::param::audio::AudioFormat::F32LE);
+    audio_info.set_rate(SAMPLE_RATE);
+    audio_info.set_channels(CHANNELS as u32);
+    let format_object = pw::spa::pod::Object {
+        type_: pw::spa::utils::SpaTypes::ObjectParamFormat.as_raw(),
+        id: pw::spa::param::ParamType::EnumFormat.as_raw(),
+        properties: audio_info.into(),
+    };
+    let serialized: Vec<u8> = pw::spa::pod::serialize::PodSerializer::serialize(
+        std::io::Cursor::new(Vec::new()),
+        &pw::spa::pod::Value::Object(format_object),
+    )
+    .map_err(|e| format!("failed to serialize audio format: {e}"))?
+    .0
+    .into_inner();
+    let pod = pw::spa::pod::Pod::from_bytes(&serialized).ok_or("failed to encode audio format")?;
+    let mut params = [pod];
+    stream
+        .connect(
+            direction,
+            Some(device_id),
+            pw::stream::StreamFlags::AUTOCONNECT
+                | pw::stream::StreamFlags::MAP_BUFFERS
+                | pw::stream::StreamFlags::RT_PROCESS,
+            &mut params,
+        )
+        .map_err(|e| e.to_string())
+}
+
+/// One snapshot row: the public `Device` plus the media class (used only for
+/// source/sink filtering by the query functions) and the registry id it is
+/// keyed on for removal.
+struct SnapshotEntry {
+    registry_id: u32,
+    device: Device,
+    media_class: String,
+}
+
+/// Plain-data state shared between the session worker and caller threads:
+/// the cached device snapshot and the change-event subscribers. No PipeWire
+/// object lives here.
+struct SessionShared {
+    entries: Vec<SnapshotEntry>,
+    subscribers: Vec<crossbeam_channel::Sender<DeviceChange>>,
+}
+
+/// A command a caller posts to the session to open or close a stream; the
+/// worker drains the queue on its periodic timer and executes on its loop.
+enum StreamCommand {
+    ConnectCapture {
+        id: u64,
+        device: Device,
+        fifo: Arc<Mutex<VecDeque<f32>>>,
+        ready: mpsc::Sender<Result<(), String>>,
+    },
+    ConnectPlayback {
+        id: u64,
+        device: Device,
+        rx: crossbeam_channel::Receiver<Vec<f32>>,
+        ready: mpsc::Sender<Result<(), String>>,
+    },
+    Disconnect {
+        id: u64,
+    },
+}
+
+/// A live stream owned by the session worker thread; kept together so dropping
+/// it removes the process listener exactly with the stream.
+struct WorkerStream {
+    /// `StreamRc` owns its core reference, so it can be stored here without
+    /// carrying a borrow lifetime across the worker thread. Held for its whole
+    /// life so the stream stays connected; not read otherwise.
+    _stream: pw::stream::StreamRc,
+    _listener: Box<dyn std::any::Any>,
+}
+
+/// Streams currently open on the session loop, keyed by caller-assigned id.
+/// Confined to the worker thread (single-threaded `Rc` is fine).
+struct SessionWorker {
+    streams: HashMap<u64, WorkerStream>,
+}
+
+/// Number of session worker threads ever started; comparing the value across
+/// calls proves queries reuse the running session instead of reconnecting.
+static SESSION_START_COUNT: AtomicU64 = AtomicU64::new(0);
+
+/// The single long-lived PipeWire session for this process.
 ///
-/// Runs a short-lived main loop until the registry's initial burst has been
-/// received; returns nothing once the daemon is unreachable (which surfaces as
-/// [`AudioIoError::PipeWire`]).
-pub fn list_capture_devices() -> Result<Vec<Device>, AudioIoError> {
-    list_nodes(move |props| props.get(*pw::keys::MEDIA_CLASS) == Some("Audio/Source"))
+/// Owns the worker thread that runs the main loop, context and core. Callers
+/// hold an `Arc` handle; all interaction is either a query of the cached
+/// plain-data snapshot or a posted stream command. Dropping the last handle
+/// does not stop the worker — the session lives for the process's whole life
+/// (it is process-global through [`PipeWireSession::global`]).
+pub struct PipeWireSession {
+    /// Commands posted by caller threads, drained by the session worker.
+    commands: Arc<Mutex<VecDeque<StreamCommand>>>,
+    /// Cached device snapshot + change subscribers, shared with callers.
+    shared: Arc<Mutex<SessionShared>>,
+    /// Monotonic stream id allocator shared with callers.
+    next_stream_id: AtomicU64,
 }
 
-/// Lists every input and output node the PipeWire registry exposes, inputs
-/// first then outputs, so a command can present the full device surface.
-pub fn list_devices() -> Result<Vec<Device>, AudioIoError> {
-    let devices = list_nodes(move |props| {
-        let cls = props.get(*pw::keys::MEDIA_CLASS);
-        cls == Some("Audio/Source") || cls == Some("Audio/Sink")
-    });
-    // Stable ordering: inputs before outputs.
-    let mut all = devices?;
-    all.sort_by_key(|d| !matches!(d.direction, Direction::Input));
-    Ok(all)
-}
+impl PipeWireSession {
+    /// Starts the worker thread, connects the core and waits (up to five
+    /// seconds) for the registry's initial burst to populate the snapshot.
+    fn start() -> Result<Self, AudioIoError> {
+        SESSION_START_COUNT.fetch_add(1, Ordering::Relaxed);
 
-/// Collects every Node global in the registry that `filter` accepts.
-fn list_nodes<F>(filter: F) -> Result<Vec<Device>, AudioIoError>
-where
-    F: Fn(&pw::spa::utils::dict::DictRef) -> bool + 'static,
-{
-    pw::init();
-    let mainloop =
-        pw::main_loop::MainLoopRc::new(None).map_err(|e| AudioIoError::PipeWire(e.to_string()))?;
-    let context = pw::context::ContextRc::new(&mainloop, None)
-        .map_err(|e| AudioIoError::PipeWire(e.to_string()))?;
-    let core = context
-        .connect_rc(None)
-        .map_err(|e| AudioIoError::PipeWire(e.to_string()))?;
-    let registry = core
-        .get_registry_rc()
-        .map_err(|e| AudioIoError::PipeWire(e.to_string()))?;
-
-    let devices = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    let devices_cb = std::rc::Rc::clone(&devices);
-    let _registry_listener = registry
-        .add_listener_local()
-        .global(move |obj| {
-            if obj.type_ != pw::types::ObjectType::Node {
-                return;
-            }
-            let Some(props) = obj.props.as_ref() else {
-                return;
-            };
-            if !filter(props) {
-                return;
-            }
-            let name = props.get(*pw::keys::NODE_NAME).unwrap_or("").to_string();
-            let description = props
-                .get(*pw::keys::NODE_DESCRIPTION)
-                .unwrap_or(&name)
-                .to_string();
-            let media_class = props.get(*pw::keys::MEDIA_CLASS).unwrap_or("");
-            let direction = if media_class == "Audio/Sink" {
-                Direction::Output
-            } else {
-                Direction::Input
-            };
-            let count = channels_from_format(props.get(*pw::keys::FORMAT_DSP).unwrap_or(""));
-            devices_cb.borrow_mut().push(Device {
-                id: obj.id,
-                name,
-                description,
-                direction,
-                // Best-effort channel positions from the `audio.position` prop
-                // (e.g. "FL FR"); fall back to `1..=count` when unresolvable.
-                hardware_channels: channel_indices(
-                    props.get("audio.position").unwrap_or(""),
-                    count,
-                ),
-            });
-        })
-        .register();
-
-    let mainloop_weak = mainloop.downgrade();
-    let _core_listener = core
-        .add_listener_local()
-        .done(move |_id, _seq| {
-            if let Some(ml) = mainloop_weak.upgrade() {
-                ml.quit();
-            }
-        })
-        .register();
-    let _ = core.sync(0);
-
-    mainloop.run();
-
-    // The registry/core listeners still hold `Rc` clones, so clone the collected
-    // vector out and let the call return normally.
-    let out = devices.borrow().clone();
-    Ok(out)
-}
-
-/// Finds a capture source from a user-supplied selector.
-///
-/// Matches by substring against `node.description` first (the friendly name a
-/// user would type), falling back to an exact `node.name` match.
-pub fn find_capture_device(selector: &str) -> Result<Option<Device>, AudioIoError> {
-    let devices = list_capture_devices()?;
-    if let Some(device) = devices.iter().find(|d| d.description.contains(selector)) {
-        return Ok(Some(device.clone()));
-    }
-    Ok(devices.into_iter().find(|d| d.name == selector))
-}
-
-/// Resolves a selector to any Node by exact `node.name`, falling back to a
-/// substring match against `node.description`. Used to connect to non-device
-/// nodes (e.g. a loopback's output) for automated capture tests.
-pub fn find_node(selector: &str) -> Result<Option<Device>, AudioIoError> {
-    let nodes = list_nodes(|_| true)?;
-    if let Some(device) = nodes.iter().find(|d| d.name == selector) {
-        return Ok(Some(device.clone()));
-    }
-    Ok(nodes.into_iter().find(|d| d.description.contains(selector)))
-}
-
-/// A real capture source over libpipewire.
-///
-/// Owns a PipeWire worker thread that streams from the chosen device node into
-/// a bounded FIFO; `read` pops interleaved 48 kHz stereo f32 frames.
-pub struct PipeWireAudioSource {
-    fifo: Arc<Mutex<VecDeque<f32>>>,
-    channels: usize,
-    sample_rate: u32,
-    stop: Arc<AtomicBool>,
-    handle: Option<std::thread::JoinHandle<()>>,
-}
-
-impl PipeWireAudioSource {
-    /// Connects to a capture node `device` and starts streaming. Fails if the
-    /// PipeWire daemon is unreachable or the connection cannot be established.
-    pub fn new(device: &Device) -> Result<Self, AudioIoError> {
-        let fifo = Arc::new(Mutex::new(VecDeque::with_capacity(RING_CAPACITY)));
+        let commands = Arc::new(Mutex::new(VecDeque::new()));
+        let shared = Arc::new(Mutex::new(SessionShared {
+            entries: Vec::new(),
+            subscribers: Vec::new(),
+        }));
         let stop = Arc::new(AtomicBool::new(false));
-        let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+        let next_stream_id = AtomicU64::new(0);
+        let (session_ready_tx, session_ready_rx) = mpsc::channel::<Result<(), String>>();
 
-        let node_id = device.id;
-        let fifo_thread = Arc::clone(&fifo);
+        let commands_thread = Arc::clone(&commands);
+        let shared_thread = Arc::clone(&shared);
         let stop_thread = Arc::clone(&stop);
 
         let handle = std::thread::Builder::new()
-            .name("carma-pipewire".into())
+            .name("carma-pipewire-core".into())
             .spawn(move || {
-                let notify = |res: Result<(), String>| {
-                    let _ = ready_tx.send(res);
+                let early_tx = session_ready_tx.clone();
+                let notify = move |res: Result<(), String>| {
+                    let _ = early_tx.send(res);
                 };
 
                 pw::init();
@@ -306,108 +315,314 @@ impl PipeWireAudioSource {
                         return;
                     }
                 };
-
-                let props = pw::properties::properties! {
-                    *pw::keys::MEDIA_TYPE => "Audio",
-                    *pw::keys::MEDIA_CATEGORY => "Capture",
-                    *pw::keys::MEDIA_ROLE => "Music",
-                };
-                let stream = match pw::stream::StreamBox::new(&core, "carma-capture", props) {
-                    Ok(s) => s,
+                let registry = match core.get_registry_rc() {
+                    Ok(r) => r,
                     Err(e) => {
                         notify(Err(e.to_string()));
                         return;
                     }
                 };
 
-                let fifo_cb = Arc::clone(&fifo_thread);
-                let _listener = stream
-                    .add_local_listener_with_user_data(())
-                    .process(move |stream, _| {
-                        let Some(mut buffer) = stream.dequeue_buffer() else {
-                            return;
-                        };
-                        let datas = buffer.datas_mut();
-                        if datas.is_empty() {
+                // Streams created/dropped on this worker; confined to it.
+                let worker = std::rc::Rc::new(std::cell::RefCell::new(SessionWorker {
+                    streams: HashMap::new(),
+                }));
+                let worker_cb = std::rc::Rc::clone(&worker);
+                let worker_cb2 = std::rc::Rc::clone(&worker);
+
+                // The registry events maintain the cached device snapshot and
+                // fan each change out to subscribers.
+                let reg_shared_add = Arc::clone(&shared_thread);
+                let reg_shared_remove = Arc::clone(&shared_thread);
+                let _registry_listener = registry
+                    .add_listener_local()
+                    .global(move |obj| {
+                        if obj.type_ != pw::types::ObjectType::Node {
                             return;
                         }
-                        let data = &mut datas[0];
-                        let n_samples = data.chunk().size() as usize / std::mem::size_of::<f32>();
-                        let Some(bytes) = data.data() else {
+                        let Some(props) = obj.props.as_ref() else {
                             return;
                         };
-                        let mut fifo = fifo_cb.lock().unwrap();
-                        for i in 0..n_samples {
-                            let start = i * std::mem::size_of::<f32>();
-                            let end = start + std::mem::size_of::<f32>();
-                            let arr: [u8; 4] = bytes[start..end].try_into().unwrap();
-                            let sample = f32::from_le_bytes(arr);
-                            if fifo.len() >= RING_CAPACITY {
-                                fifo.pop_front();
+                        let name = props.get(*pw::keys::NODE_NAME).unwrap_or("").to_string();
+                        let description = props
+                            .get(*pw::keys::NODE_DESCRIPTION)
+                            .unwrap_or(&name)
+                            .to_string();
+                        let media_class =
+                            props.get(*pw::keys::MEDIA_CLASS).unwrap_or("").to_string();
+                        let direction = if media_class == "Audio/Sink" {
+                            Direction::Output
+                        } else {
+                            Direction::Input
+                        };
+                        let count =
+                            channels_from_format(props.get(*pw::keys::FORMAT_DSP).unwrap_or(""));
+                        // Stable hot-swap identity: object.path when present
+                        // (port-independent), else the node name.
+                        let key = props.get("object.path").unwrap_or("").to_string();
+                        let key = if key.is_empty() { name.clone() } else { key };
+                        let device = Device {
+                            id: obj.id,
+                            name,
+                            key,
+                            description,
+                            direction,
+                            // Best-effort channel positions from the
+                            // `audio.position` prop (e.g. "FL FR"); fall back
+                            // to `1..=count` when unresolvable.
+                            hardware_channels: channel_indices(
+                                props.get("audio.position").unwrap_or(""),
+                                count,
+                            ),
+                        };
+                        let change = DeviceChange::Added(device.clone());
+                        let mut s = reg_shared_add.lock().unwrap();
+                        if s.entries.iter().any(|e| e.registry_id == obj.id) {
+                            return;
+                        }
+                        s.entries.push(SnapshotEntry {
+                            registry_id: obj.id,
+                            device,
+                            media_class,
+                        });
+                        for sub in &s.subscribers {
+                            let _ = sub.try_send(change.clone());
+                        }
+                    })
+                    .global_remove(move |gid| {
+                        let mut s = reg_shared_remove.lock().unwrap();
+                        if let Some(pos) = s.entries.iter().position(|e| e.registry_id == gid) {
+                            let entry = s.entries.remove(pos);
+                            for sub in &s.subscribers {
+                                let _ = sub.try_send(DeviceChange::Removed(entry.device.clone()));
                             }
-                            fifo.push_back(sample);
                         }
                     })
                     .register();
 
-                let mut audio_info = pw::spa::param::audio::AudioInfoRaw::new();
-                audio_info.set_format(pw::spa::param::audio::AudioFormat::F32LE);
-                audio_info.set_rate(SAMPLE_RATE);
-                audio_info.set_channels(CHANNELS as u32);
-                let format_object = pw::spa::pod::Object {
-                    type_: pw::spa::utils::SpaTypes::ObjectParamFormat.as_raw(),
-                    id: pw::spa::param::ParamType::EnumFormat.as_raw(),
-                    properties: audio_info.into(),
-                };
-                let serialized: Vec<u8> = match pw::spa::pod::serialize::PodSerializer::serialize(
-                    std::io::Cursor::new(Vec::new()),
-                    &pw::spa::pod::Value::Object(format_object),
-                ) {
-                    Ok((cursor, _)) => cursor.into_inner(),
-                    Err(e) => {
-                        notify(Err(e.to_string()));
-                        return;
-                    }
-                };
-                let Some(format_pod) = pw::spa::pod::Pod::from_bytes(&serialized) else {
-                    notify(Err("failed to encode capture format".to_string()));
-                    return;
-                };
-                let mut params = [format_pod];
+                // The core's `done` marks the end of the initial registry
+                // burst; signal session readiness exactly once.
+                let ready_sent = Arc::new(AtomicBool::new(false));
+                let ready_done_tx = session_ready_tx;
+                let _core_listener = core
+                    .add_listener_local()
+                    .done(move |_id, _seq| {
+                        if !ready_sent.swap(true, Ordering::SeqCst) {
+                            let _ = ready_done_tx.send(Ok(()));
+                        }
+                    })
+                    .register();
+                let _ = core.sync(0);
 
-                if let Err(e) = stream.connect(
-                    pw::spa::utils::Direction::Input,
-                    Some(node_id),
-                    pw::stream::StreamFlags::AUTOCONNECT
-                        | pw::stream::StreamFlags::MAP_BUFFERS
-                        | pw::stream::StreamFlags::RT_PROCESS,
-                    &mut params,
-                ) {
-                    notify(Err(e.to_string()));
-                    return;
-                }
-
-                // Periodic timer observes the stop flag and quits the loop so
-                // the worker can end when the source is dropped.
+                // Periodic timer drains stream commands and observes the stop
+                // flag so the worker can end when asked.
+                let cmd_q = commands_thread;
                 let stop_cb = Arc::clone(&stop_thread);
-                let loop_quit = mainloop.clone();
+                let quit = mainloop.clone();
                 let loop_ref = mainloop.loop_();
-                let _timer = loop_ref.add_timer(move |_| {
+                let _cmd_timer = loop_ref.add_timer(move |_| {
+                    let cmds: Vec<StreamCommand> = {
+                        let mut q = cmd_q.lock().unwrap();
+                        q.drain(..).collect()
+                    };
+                    for cmd in cmds {
+                        match cmd {
+                            StreamCommand::ConnectCapture {
+                                id,
+                                device,
+                                fifo,
+                                ready,
+                            } => {
+                                let res = (|| -> Result<(), String> {
+                                    let props = pw::properties::properties! {
+                                        *pw::keys::MEDIA_TYPE => "Audio",
+                                        *pw::keys::MEDIA_CATEGORY => "Capture",
+                                        *pw::keys::MEDIA_ROLE => "Music",
+                                    };
+                                    let stream = pw::stream::StreamRc::new(
+                                        core.clone(),
+                                        "carma-capture",
+                                        props,
+                                    )
+                                    .map_err(|e| format!("stream: {e}"))?;
+                                    let fifo_cb = Arc::clone(&fifo);
+                                    let listener = stream
+                                        .add_local_listener_with_user_data(())
+                                        .process(move |stream, _| {
+                                            let Some(mut buffer) = stream.dequeue_buffer() else {
+                                                return;
+                                            };
+                                            let datas = buffer.datas_mut();
+                                            if datas.is_empty() {
+                                                return;
+                                            }
+                                            let data = &mut datas[0];
+                                            let n_samples = data.chunk().size() as usize
+                                                / std::mem::size_of::<f32>();
+                                            let Some(bytes) = data.data() else {
+                                                return;
+                                            };
+                                            let mut fifo = fifo_cb.lock().unwrap();
+                                            for i in 0..n_samples {
+                                                let start = i * std::mem::size_of::<f32>();
+                                                let end = start + std::mem::size_of::<f32>();
+                                                let arr: [u8; 4] =
+                                                    bytes[start..end].try_into().unwrap();
+                                                let sample = f32::from_le_bytes(arr);
+                                                if fifo.len() >= RING_CAPACITY {
+                                                    fifo.pop_front();
+                                                }
+                                                fifo.push_back(sample);
+                                            }
+                                        })
+                                        .register();
+                                    wire_stream(
+                                        &stream,
+                                        device.id,
+                                        pw::spa::utils::Direction::Input,
+                                    )?;
+                                    worker_cb.borrow_mut().streams.insert(
+                                        id,
+                                        WorkerStream {
+                                            _stream: stream,
+                                            _listener: Box::new(listener),
+                                        },
+                                    );
+                                    Ok(())
+                                })();
+                                let _ = ready.send(res);
+                            }
+                            StreamCommand::ConnectPlayback {
+                                id,
+                                device,
+                                rx,
+                                ready,
+                            } => {
+                                let res = (|| -> Result<(), String> {
+                                    let props = pw::properties::properties! {
+                                        *pw::keys::MEDIA_TYPE => "Audio",
+                                        *pw::keys::MEDIA_CATEGORY => "Playback",
+                                        *pw::keys::MEDIA_ROLE => "Music",
+                                    };
+                                    let stream = pw::stream::StreamRc::new(
+                                        core.clone(),
+                                        "carma-output",
+                                        props,
+                                    )
+                                    .map_err(|e| format!("stream: {e}"))?;
+                                    let rx_cb = rx;
+                                    // Blocks dequeued from the engine channel
+                                    // but not yet consumed by a process cycle:
+                                    // a block can straddle a cycle boundary
+                                    // and its tail must continue next cycle.
+                                    let mut leftover = Vec::<f32>::new();
+                                    let listener = stream
+                                        .add_local_listener_with_user_data(())
+                                        .process(move |stream, _| {
+                                            let Some(mut buffer) = stream.dequeue_buffer() else {
+                                                return;
+                                            };
+                                            // Write only `requested` frames so
+                                            // playback stays at minimal
+                                            // latency instead of over-committing
+                                            // the whole mapped buffer.
+                                            let requested = buffer.requested() as usize;
+                                            let datas = buffer.datas_mut();
+                                            let Some(data) = datas.first_mut() else {
+                                                return;
+                                            };
+                                            let stride = std::mem::size_of::<f32>() * CHANNELS;
+                                            let filled = match data.data() {
+                                                Some(slice) => {
+                                                    let cap = slice.len() / stride;
+                                                    let n_frames = if requested > 0 {
+                                                        requested.min(cap)
+                                                    } else {
+                                                        (QUANTUM as usize).min(cap)
+                                                    };
+                                                    let n_samples = n_frames * CHANNELS;
+                                                    let mut i = 0usize;
+                                                    loop {
+                                                        if leftover.is_empty() {
+                                                            match rx_cb.try_recv() {
+                                                                Ok(block) => leftover = block,
+                                                                Err(_) => break,
+                                                            }
+                                                        }
+                                                        if leftover.is_empty() {
+                                                            break;
+                                                        }
+                                                        let take =
+                                                            (n_samples - i).min(leftover.len());
+                                                        for sample in leftover.drain(..take) {
+                                                            let start =
+                                                                i * std::mem::size_of::<f32>();
+                                                            slice[start
+                                                                ..start
+                                                                    + std::mem::size_of::<f32>()]
+                                                                .copy_from_slice(
+                                                                    &sample.to_le_bytes(),
+                                                                );
+                                                            i += 1;
+                                                        }
+                                                        if i >= n_samples {
+                                                            break;
+                                                        }
+                                                    }
+                                                    while i < n_samples {
+                                                        let start = i * std::mem::size_of::<f32>();
+                                                        slice[start
+                                                            ..start + std::mem::size_of::<f32>()]
+                                                            .copy_from_slice(&0.0f32.to_le_bytes());
+                                                        i += 1;
+                                                    }
+                                                    i
+                                                }
+                                                None => 0,
+                                            };
+                                            let chunk = data.chunk_mut();
+                                            *chunk.offset_mut() = 0;
+                                            *chunk.stride_mut() = stride as i32;
+                                            *chunk.size_mut() =
+                                                (filled * std::mem::size_of::<f32>()) as u32;
+                                        })
+                                        .register();
+                                    wire_stream(
+                                        &stream,
+                                        device.id,
+                                        pw::spa::utils::Direction::Output,
+                                    )?;
+                                    worker_cb2.borrow_mut().streams.insert(
+                                        id,
+                                        WorkerStream {
+                                            _stream: stream,
+                                            _listener: Box::new(listener),
+                                        },
+                                    );
+                                    Ok(())
+                                })();
+                                let _ = ready.send(res);
+                            }
+                            StreamCommand::Disconnect { id } => {
+                                worker_cb2.borrow_mut().streams.remove(&id);
+                            }
+                        }
+                    }
                     if stop_cb.load(Ordering::Acquire) {
-                        loop_quit.quit();
+                        quit.quit();
                     }
                 });
-                let _ = _timer.update_timer(
-                    Some(Duration::from_millis(50)),
-                    Some(Duration::from_millis(50)),
+                // Arm the periodic stream-command dispatch tick.
+                let _ = _cmd_timer.update_timer(
+                    Some(Duration::from_millis(25)),
+                    Some(Duration::from_millis(25)),
                 );
 
-                notify(Ok(()));
                 mainloop.run();
             })
             .map_err(|e| AudioIoError::PipeWire(e.to_string()))?;
 
-        match ready_rx.recv_timeout(Duration::from_secs(5)) {
+        match session_ready_rx.recv_timeout(Duration::from_secs(5)) {
             Ok(Ok(())) => {}
             Ok(Err(e)) => {
                 stop.store(true, Ordering::Release);
@@ -422,11 +637,148 @@ impl PipeWireAudioSource {
         }
 
         Ok(Self {
+            commands,
+            shared,
+            next_stream_id,
+        })
+    }
+
+    /// Returns the process-global session, lazily started on first use and
+    /// cached (a failure is cached too, mirroring the old per-call behavior of
+    /// surfacing a daemon error to every caller).
+    fn global() -> Result<Arc<Self>, AudioIoError> {
+        static SESSION: OnceLock<Result<Arc<PipeWireSession>, AudioIoError>> = OnceLock::new();
+        match SESSION.get_or_init(|| Self::start().map(Arc::new)) {
+            Ok(arc) => Ok(Arc::clone(arc)),
+            Err(e) => Err(AudioIoError::PipeWire(e.to_string())),
+        }
+    }
+
+    /// Posts a stream command for the worker to execute on its loop.
+    fn post(&self, cmd: StreamCommand) {
+        self.commands.lock().unwrap().push_back(cmd);
+    }
+
+    /// Subscribes to device add/remove notifications. Events are delivered on
+    /// a bounded channel (`try_send`, dropping events when a subscriber lags).
+    pub fn subscribe() -> Result<crossbeam_channel::Receiver<DeviceChange>, AudioIoError> {
+        let session = Self::global()?;
+        let (tx, rx) = crossbeam_channel::bounded::<DeviceChange>(128);
+        session.shared.lock().unwrap().subscribers.push(tx);
+        Ok(rx)
+    }
+}
+
+/// How many session worker threads have been started so far; a stable value
+/// across repeated queries shows they reuse the running session.
+pub fn session_start_count() -> u64 {
+    SESSION_START_COUNT.load(Ordering::Relaxed)
+}
+
+/// Lists the available capture (`Audio/Source`) nodes currently on the graph.
+/// Reads the session's cached snapshot; fails only when the daemon cannot be
+/// reached ([`AudioIoError::PipeWire`]).
+pub fn list_capture_devices() -> Result<Vec<Device>, AudioIoError> {
+    let session = PipeWireSession::global()?;
+    let shared = session.shared.lock().unwrap();
+    Ok(shared
+        .entries
+        .iter()
+        .filter(|e| e.media_class == "Audio/Source")
+        .map(|e| e.device.clone())
+        .collect())
+}
+
+/// Lists every input and output node the session currently sees, inputs first
+/// then outputs, so a command can present the full device surface.
+pub fn list_devices() -> Result<Vec<Device>, AudioIoError> {
+    let session = PipeWireSession::global()?;
+    let mut all: Vec<Device> = session
+        .shared
+        .lock()
+        .unwrap()
+        .entries
+        .iter()
+        .filter(|e| e.media_class == "Audio/Source" || e.media_class == "Audio/Sink")
+        .map(|e| e.device.clone())
+        .collect();
+    // Stable ordering: inputs before outputs.
+    all.sort_by_key(|d| !matches!(d.direction, Direction::Input));
+    Ok(all)
+}
+
+/// Finds a capture source from a user-supplied selector.
+///
+/// Matches by substring against `node.description` first (the friendly name a
+/// user would type), falling back to an exact `node.name` match.
+pub fn find_capture_device(selector: &str) -> Result<Option<Device>, AudioIoError> {
+    let devices = list_capture_devices()?;
+    if let Some(device) = devices.iter().find(|d| d.description.contains(selector)) {
+        return Ok(Some(device.clone()));
+    }
+    Ok(devices.into_iter().find(|d| d.name == selector))
+}
+
+/// Resolves a selector to any Node by exact `node.name`, falling back to a
+/// substring match against `node.description`. Used to connect to non-device
+/// nodes (e.g. a loopback's output) for automated capture tests.
+pub fn find_node(selector: &str) -> Result<Option<Device>, AudioIoError> {
+    let session = PipeWireSession::global()?;
+    let nodes: Vec<Device> = session
+        .shared
+        .lock()
+        .unwrap()
+        .entries
+        .iter()
+        .map(|e| e.device.clone())
+        .collect();
+    if let Some(device) = nodes.iter().find(|d| d.name == selector) {
+        return Ok(Some(device.clone()));
+    }
+    Ok(nodes.into_iter().find(|d| d.description.contains(selector)))
+}
+
+/// A real capture source over libpipewire.
+///
+/// Backed by a capture stream opened on the shared [`PipeWireSession`]
+/// worker; the worker's process callback streams from the chosen device node
+/// into a bounded FIFO, and `read` pops interleaved 48 kHz stereo f32 frames.
+pub struct PipeWireAudioSource {
+    fifo: Arc<Mutex<VecDeque<f32>>>,
+    channels: usize,
+    sample_rate: u32,
+    session: Arc<PipeWireSession>,
+    stream_id: u64,
+}
+
+impl PipeWireAudioSource {
+    /// Opens a capture stream on the shared session for `device` and starts
+    /// streaming. Fails if the PipeWire daemon is unreachable or the
+    /// connection cannot be established.
+    pub fn new(device: &Device) -> Result<Self, AudioIoError> {
+        let session = PipeWireSession::global()?;
+        let fifo = Arc::new(Mutex::new(VecDeque::with_capacity(RING_CAPACITY)));
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+        let stream_id = session.next_stream_id.fetch_add(1, Ordering::Relaxed);
+        session.post(StreamCommand::ConnectCapture {
+            id: stream_id,
+            device: device.clone(),
+            fifo: Arc::clone(&fifo),
+            ready: ready_tx,
+        });
+
+        match ready_rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(AudioIoError::PipeWire(e)),
+            Err(_) => return Err(AudioIoError::Timeout),
+        }
+
+        Ok(Self {
             fifo,
             channels: CHANNELS,
             sample_rate: SAMPLE_RATE,
-            stop,
-            handle: Some(handle),
+            session,
+            stream_id,
         })
     }
 }
@@ -463,34 +815,33 @@ impl AudioSource for PipeWireAudioSource {
 
 impl Drop for PipeWireAudioSource {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
-        }
+        // Ask the session worker to disconnect the stream on its loop; the
+        // shared worker thread keeps running for the process's life.
+        self.session
+            .post(StreamCommand::Disconnect { id: self.stream_id });
     }
 }
 
 /// A real playback sink over libpipewire, behind the `interfaces::OutputSink`
 /// trait: the engine pushes interleaved f32 frames through `play` into a
-/// bounded, lock-free channel, and a worker thread's PipeWire stream drains it
-/// on the graph's real-time process callback (underruns fill with silence).
-/// The real-time callback never blocks: it only takes what the channel can
-/// hand over immediately (`try_recv`), padding any shortfall with silence, so
-/// producer contention cannot stall the audio thread. The worker owns the main
-/// loop for its whole life, mirroring [`PipeWireAudioSource`].
+/// bounded, lock-free channel, and the shared session worker's process
+/// callback drains it on the graph's real-time thread (underruns fill with
+/// silence). The real-time callback never blocks: it only takes what the
+/// channel can hand over immediately (`try_recv`), padding any shortfall with
+/// silence, so producer contention cannot stall the audio thread.
 pub struct PipeWireOutputSink {
     tx: Option<crossbeam_channel::Sender<Vec<f32>>>,
     channels: usize,
     sample_rate: u32,
-    stop: Arc<AtomicBool>,
-    handle: Option<std::thread::JoinHandle<()>>,
+    session: Arc<PipeWireSession>,
+    stream_id: u64,
     /// Frames this sink accepted through `play`; the summary the engine
     /// reports, real playback progress is the graph's.
     played: u64,
 }
 
 impl PipeWireOutputSink {
-    /// Connects a playback stream to the given output device node and starts
+    /// Opens a playback stream on the shared session for `device` and starts
     /// streaming. Fails if the PipeWire daemon is unreachable or the
     /// connection cannot be established.
     pub fn new(device: &Device) -> Result<Self, AudioIoError> {
@@ -500,219 +851,29 @@ impl PipeWireOutputSink {
         // Capacity is around a second of stereo audio at the streaming quantum.
         const RING_BLOCKS: usize = RING_CAPACITY / (QUANTUM as usize * CHANNELS);
         let (tx, rx) = crossbeam_channel::bounded::<Vec<f32>>(RING_BLOCKS);
-        let stop = Arc::new(AtomicBool::new(false));
+
+        let session = PipeWireSession::global()?;
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
-
-        let node_id = device.id;
-        let rx_cb = rx;
-        let stop_thread = Arc::clone(&stop);
-
-        let handle = std::thread::Builder::new()
-            .name("carma-pipewire-playback".into())
-            .spawn(move || {
-                let notify = |res: Result<(), String>| {
-                    let _ = ready_tx.send(res);
-                };
-
-                pw::init();
-                let mainloop = match pw::main_loop::MainLoopRc::new(None) {
-                    Ok(ml) => ml,
-                    Err(e) => {
-                        notify(Err(e.to_string()));
-                        return;
-                    }
-                };
-                let context = match pw::context::ContextRc::new(&mainloop, None) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        notify(Err(e.to_string()));
-                        return;
-                    }
-                };
-                let core = match context.connect_rc(None) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        notify(Err(e.to_string()));
-                        return;
-                    }
-                };
-
-                let props = pw::properties::properties! {
-                    *pw::keys::MEDIA_TYPE => "Audio",
-                    *pw::keys::MEDIA_CATEGORY => "Playback",
-                    *pw::keys::MEDIA_ROLE => "Music",
-                };
-                let stream = match pw::stream::StreamBox::new(&core, "carma-output", props) {
-                    Ok(s) => s,
-                    Err(e) => {
-                        notify(Err(e.to_string()));
-                        return;
-                    }
-                };
-
-                // Interleaved samples dequeued from the engine channel but not
-                // yet consumed by a process cycle: a block can straddle the
-                // cycle boundary, and its tail must continue into the next
-                // cycle instead of being dropped (each cycle commits exactly
-                // `requested` frames).
-                let mut leftover = Vec::<f32>::new();
-
-                let _listener = stream
-                    .add_local_listener_with_user_data(())
-                    .process(move |stream, _| {
-                        let Some(mut buffer) = stream.dequeue_buffer() else {
-                            return;
-                        };
-                        // Frames the graph scheduled for THIS process cycle. The
-                        // mapped buffer is much larger than the per-cycle quantum
-                        // (a whole buffer is ~256 ms here), so writing the whole
-                        // thing each cycle over-commits audio ahead of real time
-                        // and adds a loud output latency — echoing the input and
-                        // blurring the first beats. Write only `requested` frames
-                        // so the sink plays at minimal latency and keeps the
-                        // click cadence aligned with real playout.
-                        let requested = buffer.requested() as usize;
-                        let datas = buffer.datas_mut();
-                        let Some(data) = datas.first_mut() else {
-                            return;
-                        };
-                        let stride = std::mem::size_of::<f32>() * CHANNELS;
-                        let filled = match data.data() {
-                            Some(slice) => {
-                                // Cap at the mapped buffer; fall back to the
-                                // per-cycle quantum only if the graph reports
-                                // no request, never over-committing the whole
-                                // mapped buffer ahead of real time.
-                                let cap = slice.len() / stride;
-                                let n_frames = if requested > 0 {
-                                    requested.min(cap)
-                                } else {
-                                    (QUANTUM as usize).min(cap)
-                                };
-                                let n_samples = n_frames * CHANNELS;
-                                let mut i = 0usize;
-                                // Continue the previous cycle's partial block
-                                // first, then pull new blocks, so a block
-                                // spanning the cycle boundary carries its tail
-                                // into the next cycle instead of truncating it.
-                                loop {
-                                    if leftover.is_empty() {
-                                        match rx_cb.try_recv() {
-                                            Ok(block) => leftover = block,
-                                            Err(_) => break,
-                                        }
-                                    }
-                                    if leftover.is_empty() {
-                                        break;
-                                    }
-                                    let take = (n_samples - i).min(leftover.len());
-                                    for sample in leftover.drain(..take) {
-                                        let start = i * std::mem::size_of::<f32>();
-                                        slice[start..start + std::mem::size_of::<f32>()]
-                                            .copy_from_slice(&sample.to_le_bytes());
-                                        i += 1;
-                                    }
-                                    if i >= n_samples {
-                                        break;
-                                    }
-                                }
-                                while i < n_samples {
-                                    let start = i * std::mem::size_of::<f32>();
-                                    slice[start..start + std::mem::size_of::<f32>()]
-                                        .copy_from_slice(&0.0f32.to_le_bytes());
-                                    i += 1;
-                                }
-                                i
-                            }
-                            None => 0,
-                        };
-                        // Commit the produced audio to the graph: the chunk
-                        // carries the byte count, stride and offset of the valid
-                        // samples so the scheduler plays them in real time.
-                        let chunk = data.chunk_mut();
-                        *chunk.offset_mut() = 0;
-                        *chunk.stride_mut() = stride as i32;
-                        *chunk.size_mut() = (filled * std::mem::size_of::<f32>()) as u32;
-                    })
-                    .register();
-
-                let mut audio_info = pw::spa::param::audio::AudioInfoRaw::new();
-                audio_info.set_format(pw::spa::param::audio::AudioFormat::F32LE);
-                audio_info.set_rate(SAMPLE_RATE);
-                audio_info.set_channels(CHANNELS as u32);
-                let format_object = pw::spa::pod::Object {
-                    type_: pw::spa::utils::SpaTypes::ObjectParamFormat.as_raw(),
-                    id: pw::spa::param::ParamType::EnumFormat.as_raw(),
-                    properties: audio_info.into(),
-                };
-                let serialized: Vec<u8> = match pw::spa::pod::serialize::PodSerializer::serialize(
-                    std::io::Cursor::new(Vec::new()),
-                    &pw::spa::pod::Value::Object(format_object),
-                ) {
-                    Ok((cursor, _)) => cursor.into_inner(),
-                    Err(e) => {
-                        notify(Err(e.to_string()));
-                        return;
-                    }
-                };
-                let Some(format_pod) = pw::spa::pod::Pod::from_bytes(&serialized) else {
-                    notify(Err("failed to encode playback format".to_string()));
-                    return;
-                };
-                let mut params = [format_pod];
-
-                if let Err(e) = stream.connect(
-                    pw::spa::utils::Direction::Output,
-                    Some(node_id),
-                    pw::stream::StreamFlags::AUTOCONNECT
-                        | pw::stream::StreamFlags::MAP_BUFFERS
-                        | pw::stream::StreamFlags::RT_PROCESS,
-                    &mut params,
-                ) {
-                    notify(Err(e.to_string()));
-                    return;
-                }
-
-                // Periodic timer observes the shared stop flag and quits the
-                // loop so the worker can end when the sink is dropped.
-                let stop_cb = Arc::clone(&stop_thread);
-                let loop_quit = mainloop.clone();
-                let loop_ref = mainloop.loop_();
-                let _timer = loop_ref.add_timer(move |_| {
-                    if stop_cb.load(Ordering::Acquire) {
-                        loop_quit.quit();
-                    }
-                });
-                let _ = _timer.update_timer(
-                    Some(Duration::from_millis(50)),
-                    Some(Duration::from_millis(50)),
-                );
-
-                notify(Ok(()));
-                mainloop.run();
-            })
-            .map_err(|e| AudioIoError::PipeWire(e.to_string()))?;
+        let stream_id = session.next_stream_id.fetch_add(1, Ordering::Relaxed);
+        session.post(StreamCommand::ConnectPlayback {
+            id: stream_id,
+            device: device.clone(),
+            rx,
+            ready: ready_tx,
+        });
 
         match ready_rx.recv_timeout(Duration::from_secs(5)) {
             Ok(Ok(())) => {}
-            Ok(Err(e)) => {
-                stop.store(true, Ordering::Release);
-                let _ = handle.join();
-                return Err(AudioIoError::PipeWire(e));
-            }
-            Err(_) => {
-                stop.store(true, Ordering::Release);
-                let _ = handle.join();
-                return Err(AudioIoError::Timeout);
-            }
+            Ok(Err(e)) => return Err(AudioIoError::PipeWire(e)),
+            Err(_) => return Err(AudioIoError::Timeout),
         }
 
         Ok(Self {
             tx: Some(tx),
             channels: CHANNELS,
             sample_rate: SAMPLE_RATE,
-            stop,
-            handle: Some(handle),
+            session,
+            stream_id,
             played: 0,
         })
     }
@@ -751,10 +912,8 @@ impl OutputSink for PipeWireOutputSink {
 
 impl Drop for PipeWireOutputSink {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
-        }
+        self.session
+            .post(StreamCommand::Disconnect { id: self.stream_id });
     }
 }
 
@@ -811,6 +970,25 @@ mod tests {
             .unwrap_or(false)
     }
 
+    /// Drains the change channel up to a deadline, returning true once an event
+    /// of the wanted kind (`Added` when `want_added`) has been observed. The
+    /// shared session fans every graph change out to subscribers, so tests wait
+    /// for the specific transition instead of assuming a fixed channel order.
+    fn wait_for_change(rx: &crossbeam_channel::Receiver<DeviceChange>, want_added: bool) -> bool {
+        let deadline = std::time::Instant::now() + Duration::from_secs(4);
+        loop {
+            while let Ok(ev) = rx.try_recv() {
+                if matches!(ev, DeviceChange::Added(_)) == want_added {
+                    return true;
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     #[test]
     fn enumerates_capture_sources() {
         if !pipewire_available() {
@@ -852,6 +1030,134 @@ mod tests {
         assert!(find_capture_device("definitely-not-a-device-xyz")
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn session_reuses_connection_and_tracks_node_lifecycle() {
+        if !pipewire_available() {
+            eprintln!("skip: PipeWire daemon unreachable in this environment");
+            return;
+        }
+        for prog in ["pw-cli", "pw-loopback"] {
+            if !command_available(prog) {
+                eprintln!("skip: required tool '{prog}' not found");
+                return;
+            }
+        }
+
+        // Repeated queries must reuse the running session: no new connection.
+        let _ = list_capture_devices().unwrap();
+        let starts = session_start_count();
+        let _ = list_devices().unwrap();
+        let _ = find_node("Dummy-Driver").unwrap();
+        assert_eq!(
+            session_start_count(),
+            starts,
+            "listing must reuse the running session, not reconnect"
+        );
+
+        // Subscribe before any nodes change so add/remove events are observed.
+        let changes = PipeWireSession::subscribe().expect("subscribe to change events");
+
+        let uniq = std::process::id();
+        let sink_name = format!("carmrace_{uniq}");
+        let loop_name = format!("carmswaploop_{uniq}");
+        let loop_node = format!("output.{loop_name}");
+
+        let sink_created = std::process::Command::new("pw-cli")
+            .args([
+                "create-node",
+                "adapter",
+                &format!(
+                    "{{ factory.name=support.null-audio-sink, node.name={sink_name}, \
+                     media.class=Audio/Sink, audio.position=[FL FR] }}"
+                ),
+            ])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !sink_created {
+            eprintln!("skip: could not create a null-audio-sink node");
+            return;
+        }
+
+        let spawn_loop = |loop_name: &str| {
+            std::process::Command::new("pw-loopback")
+                .args(["--playback", &sink_name, "-n", loop_name])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("pw-loopback must spawn")
+        };
+        let poll_node = |selector: &str| {
+            for _ in 0..30 {
+                std::thread::sleep(Duration::from_millis(100));
+                if let Ok(Some(device)) = find_node(selector) {
+                    return Some(device);
+                }
+            }
+            None
+        };
+
+        let mut loopback = spawn_loop(&loop_name);
+        let Some(first) = poll_node(&loop_node) else {
+            eprintln!("skip: loopback node never appeared");
+            let _ = loopback.kill();
+            let _ = loopback.wait();
+            return;
+        };
+        let first_key = first.key.clone();
+        assert!(
+            !first_key.is_empty(),
+            "a device must carry a stable identity key"
+        );
+        assert!(
+            wait_for_change(&changes, true),
+            "creating a node must notify an add change"
+        );
+
+        // Remove, then re-create the same node: the stable key must match
+        // across the transient registry id change.
+        let _ = loopback.kill();
+        let _ = loopback.wait();
+        {
+            let mut gone = false;
+            for _ in 0..30 {
+                std::thread::sleep(Duration::from_millis(100));
+                if find_node(&loop_node).unwrap_or(None).is_none() {
+                    gone = true;
+                    break;
+                }
+            }
+            assert!(gone, "node must disappear after its client stops");
+        }
+        assert!(
+            wait_for_change(&changes, false),
+            "removing a node must notify a remove change"
+        );
+
+        let mut loopback = spawn_loop(&loop_name);
+        let Some(second) = poll_node(&loop_node) else {
+            eprintln!("skip: re-created loopback node never appeared");
+            let _ = loopback.kill();
+            let _ = loopback.wait();
+            return;
+        };
+        // The registry id is transient and may even be reused after removal; the
+        // stable key is the identity that must survive a replug.
+        assert_eq!(
+            second.key, first_key,
+            "the stable key must resolve across a replug"
+        );
+        assert!(
+            wait_for_change(&changes, true),
+            "re-plugging a node must notify an add change"
+        );
+
+        let _ = loopback.kill();
+        let _ = loopback.wait();
     }
 
     #[test]
