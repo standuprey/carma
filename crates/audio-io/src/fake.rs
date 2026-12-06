@@ -14,6 +14,7 @@ pub fn fake_devices() -> Vec<Device> {
         Device {
             id: 1,
             name: "fake-input-1".into(),
+            key: "fake-input-1".into(),
             description: "Fake Input 1".into(),
             direction: Direction::Input,
             hardware_channels: vec![2],
@@ -21,6 +22,7 @@ pub fn fake_devices() -> Vec<Device> {
         Device {
             id: 2,
             name: "fake-input-2".into(),
+            key: "fake-input-2".into(),
             description: "Fake Input 2".into(),
             direction: Direction::Input,
             hardware_channels: vec![1, 2],
@@ -28,6 +30,7 @@ pub fn fake_devices() -> Vec<Device> {
         Device {
             id: 3,
             name: "fake-headphones".into(),
+            key: "fake-headphones".into(),
             description: "Fake Headphones".into(),
             direction: Direction::Output,
             hardware_channels: vec![1, 2],
@@ -177,15 +180,18 @@ mod tests {
         let n = sink.play(&block);
         assert_eq!(n, 4);
         assert_eq!(sink.frames_played(), 4);
-        sink.play(&[0.0f32; 2]);
+        let block2 = vec![0.0f32; 2];
+        sink.play(&block2);
         assert_eq!(sink.frames_played(), 5);
-        assert_eq!(sink.recorded(), &[block, vec![0.0f32; 2]]);
+        assert_eq!(sink.recorded(), &[block, block2]);
     }
 
     #[test]
     fn mono_puts_signal_on_left_and_silence_on_right() {
         let mut s = FakeAudioSource::mono();
-        std::thread::sleep(Duration::from_millis(40));
+        // Backdate the clock so frames are due immediately, keeping the test
+        // deterministic instead of racing the wall clock.
+        s.started = Instant::now() - Duration::from_millis(40);
         let mut buf = [0.0f32; 7 * 2];
         let written = s.read(&mut buf);
         assert!(written > 0);
@@ -209,8 +215,8 @@ mod tests {
     #[test]
     fn emits_interleaved_scaled_wave_after_pacing() {
         let mut s = FakeAudioSource::new();
-        // Let real time catch up so a block is due.
-        std::thread::sleep(Duration::from_millis(40));
+        // Backdate the clock so a block is due immediately.
+        s.started = Instant::now() - Duration::from_millis(40);
         let mut buf = [0.0f32; 7 * 2];
         let written = s.read(&mut buf);
         assert!(written > 0);
