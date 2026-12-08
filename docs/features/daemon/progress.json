@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "updated": "2026-12-08T01:51Z",
+  "gates": {
+    "G0": {
+      "state": "approved",
+      "at": "2026-12-08T01:51Z",
+      "note": "Long-lived carma daemon: JSONL Unix socket (protocol + daemon crates), send record/stop/status + status snapshot, state/position/error events, signals, Scarlett verification; record/metronome unchanged."
+    },
+    "G2": {
+      "state": "approved",
+      "at": "2026-12-08T01:51Z",
+      "note": "Long-lived carma daemon: JSONL Unix socket (protocol + daemon crates), send record/stop/status + status snapshot, state/position/error events, signals, Scarlett verification; record/metronome unchanged."
+    }
+  },
+  "tickets": {
+    "00": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#24",
+          "url": "https://github.com/standuprey/carma/issues/24",
+          "state": "open"
+        }
+      ]
+    },
+    "01": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#25",
+          "url": "https://github.com/standuprey/carma/issues/25",
+          "state": "open"
+        }
+      ]
+    },
+    "02": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#26",
+          "url": "https://github.com/standuprey/carma/issues/26",
+          "state": "open"
+        }
+      ]
+    },
+    "03": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#27",
+          "url": "https://github.com/standuprey/carma/issues/27",
+          "state": "open"
+        }
+      ]
+    }
+  }
+}

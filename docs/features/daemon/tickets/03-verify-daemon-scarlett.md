@@ -1,0 +1,54 @@
+---
+id: "03"
+title: "Verify daemon takes on the Scarlett"
+kind: HITL
+blocked_by: ["02"]
+touches: [daemon, cli]
+verify: cli
+unsafe_with: []
+---
+
+## Outcome
+
+A human verifies the daemon path end-to-end on the real Scarlett Solo: the
+daemon runs, a take started via `carma send record` captures the guitar input
+with the metronome audible and the click absent from the WAV, `carma status`
+shows the position advancing live, and `carma send stop` finalizes a clean take
+into `media/`. This is the acceptance evidence fake-mode tests cannot produce.
+
+## Scope
+
+- Document the manual procedure (like `docs/test_recording.md` for v0)
+  covering: daemon start, socket path, `send record` on the Scarlett input with
+  headphones as output, live position via `carma status`, `send stop`, WAV
+  playback check, and the fail-fast cases.
+- Run the procedure and record observed results as acceptance evidence.
+
+## Example
+
+```text
+# pseudocode
+carma daemon -c projects/good_carma/project.json
+carma send record          # count-off clicks audible; position advances in `carma status`
+[play guitar]
+carma send stop            # take written to media/take_*.wav
+# play the WAV: guitar take, no metronome click
+# stop the daemon, then:
+carma send record          # exit nonzero, "no carma daemon on <path>"
+carma status               # exit nonzero, same
+```
+
+## Out of scope
+
+- Any code changes or bug fixes — findings are reported, not fixed here (fixes
+  become follow-up tickets if the epic is still open).
+
+## Done when
+
+- `carma daemon` + `carma status` show `idle`; `carma send record` starts the
+  take with count-off clicks audible through the headphones and the position
+  advancing in repeated `carma status` snapshots.
+- `carma send stop` yields a WAV in `media/` that plays back the guitar take
+  with no metronome click, and the take starts after the count-off.
+- With the daemon stopped, `carma send record` and `carma status` fail fast
+  with a clear error and a nonzero exit.
