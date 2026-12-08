@@ -68,3 +68,20 @@ carma send status                                  # same snapshot; id echoed
   exit nonzero with a clear message when no daemon is reachable.
 - A raw socket client's `status` request gets a response echoing `id`; an
   unknown command gets an `err` response echoing `id`; SIGINT removes the socket.
+
+## Requirement confirmation
+
+Confirmed with the user on 2026-12-08:
+
+- `status` returns the stable shape `{"state":"idle","position":0,"take":null}`
+  at daemon start (no take machinery yet; `position`/`take` stay daemon-held,
+  ticket 01 grows `written_frames`).
+- `carma daemon` runs in the foreground; no fork/daemonize in this epic —
+  backgrounding is the shell's job (`carma daemon &`, systemd, etc.).
+- `carma status` and `carma send status` print the response `result` as
+  compact single-line JSON on stdout and exit 0; with no daemon reachable they
+  exit nonzero with a clear stderr message (fail fast).
+- `-c/--config` defaults to `./project.json` like every other command.
+- `carma send` only implements `status` in this ticket; other commands are
+  usage errors (record/stop land in ticket 01).
+- SIGINT/SIGTERM exit the daemon cleanly and remove the socket file.

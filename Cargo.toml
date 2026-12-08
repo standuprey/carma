@@ -9,6 +9,8 @@ members = [
     "crates/recorder",
     "crates/engine",
     "crates/cli",
+    "crates/protocol",
+    "crates/daemon",
 ]
 
 [workspace.package]
@@ -24,3 +26,6 @@ engine = { path = "crates/engine" }
 serde_json = "1"
 config = { path = "crates/config" }
 metronome = { path = "crates/metronome" }
+protocol = { path = "crates/protocol" }
+daemon = { path = "crates/daemon" }
+serde = { version = "1", features = ["derive"] }

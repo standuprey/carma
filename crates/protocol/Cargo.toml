@@ -1,0 +1,9 @@
+[package]
+name = "protocol"
+version.workspace = true
+edition.workspace = true
+description = "carma daemon wire protocol: the JSONL envelope and the request/response/event message types"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
