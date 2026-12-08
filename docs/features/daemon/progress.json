@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-08T01:51Z",
+  "updated": "2026-12-08T02:30Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -15,14 +15,27 @@
   },
   "tickets": {
     "00": {
-      "status": "todo",
+      "claim": {
+        "owner": "01a2534b-e53a-75de-9f22-49fc0a618114",
+        "checkout": "/home/standup/Projects/carma",
+        "acquired": "2026-12-08T01:53Z"
+      },
+      "status": "in_progress",
+      "next": "verify: not started",
+      "todo": [
+        "scenarios green: 6 cli daemon integration tests + protocol/daemon unit tests; cargo test, clippy, fmt clean"
+      ],
+      "verification": "cargo test all green (6 daemon integration tests: bind+status id echo+reject stale+SIGINT removal, status/send status snapshot parity+fail-fast, second daemon refused, tmp fallback; plus protocol serde round trips and daemon respond unit tests) on the working tree; clippy --all-targets clean; cargo fmt --check clean",
+      "branch": "ticket/daemon-00",
       "issues": [
         {
           "ref": "#24",
           "url": "https://github.com/standuprey/carma/issues/24",
           "state": "open"
         }
-      ]
+      ],
+      "updated": "2026-12-08T02:30Z",
+      "worktree": "/home/standup/Projects/carma"
     },
     "01": {
       "status": "todo",

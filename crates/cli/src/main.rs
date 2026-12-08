@@ -20,6 +20,9 @@ USAGE:
                                                play the click to metronome.output.port until Ctrl-C
     carma config get [--config <file>] [<path>]  read a project JSON value
     carma config set <path> <value> [--config <file>]  write a project JSON value
+    carma daemon [-c <project.json>]           run the daemon until SIGINT/SIGTERM
+    carma status [-c <project.json>]           print the daemon's status snapshot
+    carma send <cmd> [-c <project.json>]       send one command to the daemon
 
 OPTIONS:
     -p, --port <input_port_id>  input port to capture from (default: first ports.inputs)
@@ -42,6 +45,9 @@ fn main() -> ExitCode {
         "record" => record(args),
         "metronome" => metronome(args),
         "config" => config(args),
+        "daemon" => daemon(args),
+        "status" => status(args),
+        "send" => send(args),
         "--help" | "-h" | "help" => {
             println!("{USAGE}");
             ExitCode::SUCCESS
@@ -50,6 +56,126 @@ fn main() -> ExitCode {
             eprintln!("unknown command: {other}\n\n{USAGE}");
             ExitCode::from(2)
         }
+    }
+}
+
+/// `carma daemon [-c <project.json>]`: runs the long-lived daemon in the
+/// foreground, binding the control socket and serving JSONL requests until
+/// SIGINT/SIGTERM. Fail-fast on a bad project file and on a second daemon
+/// already holding the project's socket.
+fn daemon(mut args: impl Iterator<Item = String>) -> ExitCode {
+    let mut config_path = PathBuf::from("project.json");
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-c" | "--config" => match args.next() {
+                Some(v) => config_path = PathBuf::from(v),
+                None => {
+                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--help" | "-h" => {
+                println!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            other => {
+                eprintln!("unknown option: {other}\n\n{USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+
+    let socket = match daemon::socket_path(&config_path) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("daemon failed: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut d = match daemon::Daemon::start(&config_path) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("daemon failed: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!("{}", socket.display());
+    match d.run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("daemon failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `carma status [-c <project.json>]`: prints the daemon's status snapshot
+/// (the `result` of the `status` request) as compact JSON, or fails fast
+/// without a daemon.
+fn status(args: impl Iterator<Item = String>) -> ExitCode {
+    let (file, positionals) = match split_config_args(args) {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
+    if positionals.len() > 1 {
+        eprintln!("unexpected extra argument: {}\n\n{USAGE}", positionals[1]);
+        return ExitCode::from(2);
+    }
+    match send_cmd(&file, "status") {
+        Ok(result) => {
+            println!("{result}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `carma send <cmd> [-c <project.json>]`: thin client forwarding one command
+/// to the running daemon and printing the response's `result`.
+fn send(mut args: impl Iterator<Item = String>) -> ExitCode {
+    let Some(cmd) = args.next() else {
+        eprintln!("missing command for send\n\n{USAGE}");
+        return ExitCode::from(2);
+    };
+    match cmd.as_str() {
+        "status" => status(args),
+        other => {
+            eprintln!("unknown send command: {other}\n\n{USAGE}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// Sends one `cmd` request to the daemon over the project's control socket
+/// and returns the `result` of its `ok` response. Fails fast with a clear
+/// message when no daemon is reachable.
+fn send_cmd(config_path: &std::path::Path, cmd: &str) -> Result<serde_json::Value, String> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+
+    let socket = daemon::socket_path(config_path).map_err(|e| e.to_string())?;
+    let mut stream = UnixStream::connect(&socket)
+        .map_err(|_| format!("no carma daemon on {}", socket.display()))?;
+    let id = format!("{}", std::process::id());
+    let request = protocol::Envelope::new(protocol::Message::Request {
+        id: id.clone(),
+        cmd: cmd.to_string(),
+    });
+    let line = serde_json::to_string(&request).map_err(|e| format!("encode request: {e}"))?;
+    writeln!(stream, "{line}").map_err(|e| format!("write request: {e}"))?;
+    let mut out = String::new();
+    BufReader::new(stream)
+        .read_line(&mut out)
+        .map_err(|e| format!("read response: {e}"))?;
+    let envelope: protocol::Envelope =
+        serde_json::from_str(&out).map_err(|e| format!("decode response: {e}"))?;
+    match envelope.message {
+        protocol::Message::Ok { id: rid, result } if rid == id => Ok(result),
+        protocol::Message::Err { error, .. } => Err(error),
+        _ => Err("daemon sent an unexpected response".to_string()),
     }
 }
 
