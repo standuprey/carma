@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "updated": "2026-12-08T23:43Z",
-  "next": "Gate 3 changes requested: Code fixes suggested (wire v not enforced); re-review optional",
+  "updated": "2026-12-08T23:45Z",
+  "next": "Gate 3: waiting for my decision (All review findings fixed and pushed (d7bdddc): wire v enforced, connection/line caps, ticket refs stripped. cargo test 93 green, clippy clean, fmt clean.)",
   "gates": {
     "G0": {
       "state": "approved",
@@ -16,15 +16,10 @@
   },
   "tickets": {
     "00": {
-      "claim": {
-        "owner": "01a25806-fe96-75de-9f22-49fe4536083b",
-        "checkout": "/home/standup/Projects/carma",
-        "acquired": "2026-12-08T23:43Z"
-      },
       "status": "review",
-      "next": "Gate 3 changes requested: Code fixes suggested (wire v not enforced); re-review optional",
+      "next": "Gate 3: waiting for the merge decision (All review findings fixed and pushed (d7bdddc): wire v enforced, connection/line caps, ticket refs stripped. cargo test 93 green, clippy clean, fmt clean.)",
       "todo": [
-        "review findings: reject/verify wire v in daemon+cli (should); optional: strip ticket refs from comments/PR title, cap connections + bound line length"
+        "review fixes applied: wire v enforced (daemon reject + client verify), connections+line capped, ticket refs stripped from comments and PR #28 title; cargo test 93 green, clippy clean, fmt clean"
       ],
       "verification": "cargo test 25/25 green (6 new cli daemon integration tests at crates/cli/tests/daemon.rs, protocol + daemon unit tests) at 676d012; cargo clippy --all-targets clean; cargo fmt --check clean",
       "branch": "ticket/daemon-00",
@@ -46,12 +41,12 @@
           "checked": "2026-12-08T23:39Z"
         }
       ],
-      "updated": "2026-12-08T23:43Z",
+      "updated": "2026-12-08T23:45Z",
       "worktree": "/home/standup/Projects/carma",
       "acceptance": {
-        "state": "changes",
-        "at": "2026-12-08T23:41Z",
-        "note": "Code fixes suggested (wire v not enforced); re-review optional"
+        "state": "pending",
+        "at": "2026-12-08T23:45Z",
+        "note": "All review findings fixed and pushed (d7bdddc): wire v enforced, connection/line caps, ticket refs stripped. cargo test 93 green, clippy clean, fmt clean."
       }
     },
     "01": {
