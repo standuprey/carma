@@ -1,0 +1,12 @@
+[package]
+name = "daemon"
+version.workspace = true
+edition.workspace = true
+description = "carma daemon library: Unix-socket JSONL server owning the engine plus its project context"
+
+[dependencies]
+config = { workspace = true }
+protocol = { workspace = true }
+serde_json.workspace = true
+ctrlc = "3"
+thiserror = "1"

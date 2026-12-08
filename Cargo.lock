@@ -134,8 +134,10 @@ name = "cli"
 version = "0.1.0"
 dependencies = [
  "config",
+ "daemon",
  "engine",
  "interfaces",
+ "protocol",
  "recorder",
  "serde_json",
 ]
@@ -187,6 +189,17 @@ dependencies = [
  "dispatch2",
  "nix",
  "windows-sys",
+]
+
+[[package]]
+name = "daemon"
+version = "0.1.0"
+dependencies = [
+ "config",
+ "ctrlc",
+ "protocol",
+ "serde_json",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -501,6 +514,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -583,6 +604,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
 dependencies = [
  "serde_core",
+ "serde_derive",
 ]
 
 [[package]]
