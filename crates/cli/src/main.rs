@@ -172,6 +172,12 @@ fn send_cmd(config_path: &std::path::Path, cmd: &str) -> Result<serde_json::Valu
         .map_err(|e| format!("read response: {e}"))?;
     let envelope: protocol::Envelope =
         serde_json::from_str(&out).map_err(|e| format!("decode response: {e}"))?;
+    if envelope.v != protocol::VERSION {
+        return Err(format!(
+            "daemon protocol version mismatch: got {}",
+            envelope.v
+        ));
+    }
     match envelope.message {
         protocol::Message::Ok { id: rid, result } if rid == id => Ok(result),
         protocol::Message::Err { error, .. } => Err(error),

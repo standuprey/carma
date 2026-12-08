@@ -1,6 +1,7 @@
 {
   "version": 1,
-  "updated": "2026-12-08T02:30Z",
+  "updated": "2026-12-08T23:43Z",
+  "next": "Gate 3 changes requested: Code fixes suggested (wire v not enforced); re-review optional",
   "gates": {
     "G0": {
       "state": "approved",
@@ -16,26 +17,42 @@
   "tickets": {
     "00": {
       "claim": {
-        "owner": "01a2534b-e53a-75de-9f22-49fc0a618114",
+        "owner": "01a25806-fe96-75de-9f22-49fe4536083b",
         "checkout": "/home/standup/Projects/carma",
-        "acquired": "2026-12-08T01:53Z"
+        "acquired": "2026-12-08T23:43Z"
       },
-      "status": "in_progress",
-      "next": "verify: not started",
+      "status": "review",
+      "next": "Gate 3 changes requested: Code fixes suggested (wire v not enforced); re-review optional",
       "todo": [
-        "scenarios green: 6 cli daemon integration tests + protocol/daemon unit tests; cargo test, clippy, fmt clean"
+        "review findings: reject/verify wire v in daemon+cli (should); optional: strip ticket refs from comments/PR title, cap connections + bound line length"
       ],
-      "verification": "cargo test all green (6 daemon integration tests: bind+status id echo+reject stale+SIGINT removal, status/send status snapshot parity+fail-fast, second daemon refused, tmp fallback; plus protocol serde round trips and daemon respond unit tests) on the working tree; clippy --all-targets clean; cargo fmt --check clean",
+      "verification": "cargo test 25/25 green (6 new cli daemon integration tests at crates/cli/tests/daemon.rs, protocol + daemon unit tests) at 676d012; cargo clippy --all-targets clean; cargo fmt --check clean",
       "branch": "ticket/daemon-00",
+      "prs": [
+        {
+          "number": 28,
+          "url": "https://github.com/standuprey/carma/pull/28",
+          "branch": "ticket/daemon-00",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-08T23:39Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#24",
           "url": "https://github.com/standuprey/carma/issues/24",
-          "state": "open"
+          "state": "open",
+          "checked": "2026-12-08T23:39Z"
         }
       ],
-      "updated": "2026-12-08T02:30Z",
-      "worktree": "/home/standup/Projects/carma"
+      "updated": "2026-12-08T23:43Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "changes",
+        "at": "2026-12-08T23:41Z",
+        "note": "Code fixes suggested (wire v not enforced); re-review optional"
+      }
     },
     "01": {
       "status": "todo",
@@ -43,7 +60,8 @@
         {
           "ref": "#25",
           "url": "https://github.com/standuprey/carma/issues/25",
-          "state": "open"
+          "state": "open",
+          "checked": "2026-12-08T23:39Z"
         }
       ]
     },
@@ -53,7 +71,8 @@
         {
           "ref": "#26",
           "url": "https://github.com/standuprey/carma/issues/26",
-          "state": "open"
+          "state": "open",
+          "checked": "2026-12-08T23:39Z"
         }
       ]
     },
@@ -63,7 +82,8 @@
         {
           "ref": "#27",
           "url": "https://github.com/standuprey/carma/issues/27",
-          "state": "open"
+          "state": "open",
+          "checked": "2026-12-08T23:39Z"
         }
       ]
     }

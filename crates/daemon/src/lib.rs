@@ -1,7 +1,7 @@
-//! The carma daemon: a long-lived process owning one `CarmaEngine` plus the
-//! project context, speaking the JSONL `protocol` over a Unix socket. Ticket
-//! 00 lands the socket server and the `status` command; record/stop and the
-//! event stream are later tickets.
+//! The carma daemon: a long-lived process speaking the JSONL `protocol` over
+//! a Unix socket. This change lands the socket server and the `status`
+//! command; record/stop and the event stream arrive later, at which point the
+//! daemon will own the engine and the project context.
 
 #![forbid(unsafe_code)]
 
@@ -12,10 +12,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use protocol::{Envelope, Message};
+use protocol::{Envelope, Message, VERSION};
 use serde_json::Value;
 
 pub use socket::socket_path;
@@ -37,7 +37,7 @@ pub enum DaemonError {
 
 /// The long-lived daemon: a bound control socket plus the quit flag the
 /// signal handler flips. The project context stays with the CLI (`-c`), which
-/// validates it up front; the engine is owned here from the record ticket on.
+/// validates it up front; the engine will be owned here once recording lands.
 pub struct Daemon {
     listener: UnixListener,
     socket_path: PathBuf,
@@ -98,19 +98,31 @@ impl Daemon {
 
     /// Serves the control socket until SIGINT/SIGTERM flips the quit flag,
     /// then removes the socket file so a later start rebinds cleanly. Each
-    /// connection is handled on its own thread; the accept loop stays
-    /// non-blocking so a signal ends the loop promptly.
+    /// connection is handled on its own thread, capped at `MAX_CONNECTIONS`;
+    /// the accept loop stays non-blocking so a signal ends the loop promptly.
     pub fn run(&mut self) -> Result<(), DaemonError> {
         self.listener
             .set_nonblocking(true)
             .map_err(|e| DaemonError::Io(format!("nonblocking: {e}")))?;
+        let active = Arc::new(AtomicUsize::new(0));
         loop {
             if self.quit.load(Ordering::Acquire) {
                 break;
             }
             match self.listener.accept() {
                 Ok((stream, _)) => {
-                    std::thread::spawn(move || handle_conn(stream));
+                    // Refuse once the cap is reached: close the connection
+                    // instead of spawning an unbounded number of threads.
+                    if active.load(Ordering::Acquire) >= MAX_CONNECTIONS {
+                        drop(stream);
+                        continue;
+                    }
+                    active.fetch_add(1, Ordering::AcqRel);
+                    let acting = Arc::clone(&active);
+                    std::thread::spawn(move || {
+                        handle_conn(stream);
+                        acting.fetch_sub(1, Ordering::Release);
+                    });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     std::thread::sleep(std::time::Duration::from_millis(50));
@@ -123,23 +135,73 @@ impl Daemon {
     }
 }
 
+/// Hard cap on concurrent control connections and on one request line. The
+/// daemon is a local control plane, but the caps keep a misbehaving client
+/// from exhausting threads or growing the daemon's memory with a single
+/// never-terminating line.
+const MAX_CONNECTIONS: usize = 64;
+const MAX_LINE: usize = 64 * 1024;
+
+/// One line read from a control connection.
+enum Line {
+    /// The complete line's payload (the trailing newline stripped).
+    Data(Vec<u8>),
+    /// End of input with no byte read.
+    Eof,
+    /// The line exceeded `MAX_LINE` bytes without a newline.
+    TooLong,
+}
+
+/// Reads one `\n`-terminated line of at most `MAX_LINE` bytes, so a client
+/// sending an unending line cannot grow the daemon's memory without bound.
+fn read_line<R: BufRead>(reader: &mut R) -> std::io::Result<Line> {
+    let mut out = Vec::new();
+    let mut chunk = [0u8; 1024];
+    loop {
+        let n = reader.read(&mut chunk)?;
+        if n == 0 {
+            return Ok(if out.is_empty() {
+                Line::Eof
+            } else {
+                Line::Data(out)
+            });
+        }
+        if let Some(pos) = chunk[..n].iter().position(|&b| b == b'\n') {
+            out.extend_from_slice(&chunk[..pos]);
+            return Ok(Line::Data(out));
+        }
+        out.extend_from_slice(&chunk[..n]);
+        if out.len() > MAX_LINE {
+            return Ok(Line::TooLong);
+        }
+    }
+}
+
 /// Serves one connection: reads one JSONL envelope per line, answers each
 /// request on the same stream, and stops when the client goes away. A line
 /// that is not a valid envelope gets an `err` without an id (there is none to
-/// echo), and the connection stays open.
+/// echo), and the connection stays open. A line under the wrong protocol
+/// version gets an `err` echoing the request's id when it has one.
 fn handle_conn(stream: UnixStream) {
     let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
     let mut writer = stream;
-    let mut line = String::new();
     loop {
-        line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) => break,
-            Ok(_) => {}
-            Err(_) => break,
-        }
+        let line = match read_line(&mut reader) {
+            Ok(Line::Eof) | Err(_) => break,
+            Ok(Line::TooLong) => {
+                if let Ok(text) = serde_json::to_string(&Envelope::new(Message::Err {
+                    id: None,
+                    error: "request line too long".into(),
+                })) {
+                    let _ = writeln!(writer, "{text}");
+                    let _ = writer.flush();
+                }
+                break;
+            }
+            Ok(Line::Data(payload)) => String::from_utf8_lossy(&payload).into_owned(),
+        };
         let response = match serde_json::from_str::<Envelope>(&line) {
-            Ok(env) => respond(env.message),
+            Ok(env) => respond_envelope(env),
             Err(_) => Envelope::new(Message::Err {
                 id: None,
                 error: "invalid request".into(),
@@ -149,6 +211,29 @@ fn handle_conn(stream: UnixStream) {
             let _ = writeln!(writer, "{text}");
             let _ = writer.flush();
         }
+    }
+}
+
+/// Checks the wire version, then maps the request to its response. A message
+/// under a version the daemon does not speak is refused with an `err`, echoing
+/// the request's id when the message carries one.
+fn respond_envelope(env: Envelope) -> Envelope {
+    if env.v != VERSION {
+        return Envelope::new(Message::Err {
+            id: message_id(&env.message),
+            error: format!("unsupported protocol version: {}", env.v),
+        });
+    }
+    respond(env.message)
+}
+
+/// Extracts a well-formed message's `id`, if it has one, so a version-mismatch
+/// error can echo it.
+fn message_id(msg: &Message) -> Option<String> {
+    match msg {
+        Message::Request { id, .. } | Message::Ok { id, .. } => Some(id.clone()),
+        Message::Err { id, .. } => id.clone(),
+        _ => None,
     }
 }
 
@@ -174,9 +259,9 @@ fn respond(msg: Message) -> Envelope {
     }
 }
 
-/// The daemon-held state snapshot. No take machinery exists yet (tickets
-/// 01/02), so the shape is the stable idle snapshot clients can parse: state,
-/// transport position in frames, and the current take (none while idle).
+/// The daemon-held state snapshot. No take machinery exists yet, so the shape
+/// is the stable idle snapshot clients can parse: state, transport position in
+/// frames, and the current take (none while idle).
 fn status_snapshot() -> Value {
     serde_json::json!({"state": "idle", "position": 0, "take": null})
 }
@@ -228,5 +313,34 @@ mod tests {
             }
             other => panic!("expected err, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn unsupported_protocol_version_answers_err_echoing_the_id() {
+        let env = respond_envelope(Envelope {
+            v: 999,
+            message: Message::Request {
+                id: "abc".into(),
+                cmd: "status".into(),
+            },
+        });
+        match env.message {
+            Message::Err { id, error } => {
+                assert_eq!(id.as_deref(), Some("abc"));
+                assert_eq!(error, "unsupported protocol version: 999");
+            }
+            other => panic!("expected err, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn read_line_bounds_and_strips_the_newline() {
+        let data: &[u8] = b"{\"v\":1}\n";
+        let mut reader = std::io::BufReader::new(data);
+        assert!(matches!(
+            read_line(&mut reader).unwrap(),
+            Line::Data(ref d) if d == b"{\"v\":1}"
+        ));
+        assert!(matches!(read_line(&mut reader).unwrap(), Line::Eof));
     }
 }
