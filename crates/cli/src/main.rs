@@ -22,7 +22,9 @@ USAGE:
     carma config set <path> <value> [--config <file>]  write a project JSON value
     carma daemon [-c <project.json>]           run the daemon until SIGINT/SIGTERM
     carma status [-c <project.json>]           print the daemon's status snapshot
-    carma send <cmd> [-c <project.json>]       send one command to the daemon
+    carma send record [-c <project.json>]      start a take on the daemon
+    carma send stop [-c <project.json>]        end the current take on the daemon
+    carma send status [-c <project.json>]      print the daemon's status snapshot
 
 OPTIONS:
     -p, --port <input_port_id>  input port to capture from (default: first ports.inputs)
@@ -134,7 +136,9 @@ fn status(args: impl Iterator<Item = String>) -> ExitCode {
 }
 
 /// `carma send <cmd> [-c <project.json>]`: thin client forwarding one command
-/// to the running daemon and printing the response's `result`.
+/// to the running daemon and printing the response's `result`. `record` starts
+/// a take (first input port, default `media/` destination), `stop` ends the
+/// current one; both fail fast without a daemon or on an `err` response.
 fn send(mut args: impl Iterator<Item = String>) -> ExitCode {
     let Some(cmd) = args.next() else {
         eprintln!("missing command for send\n\n{USAGE}");
@@ -142,9 +146,35 @@ fn send(mut args: impl Iterator<Item = String>) -> ExitCode {
     };
     match cmd.as_str() {
         "status" => status(args),
+        "record" => send_fixed("record", args),
+        "stop" => send_fixed("stop", args),
         other => {
             eprintln!("unknown send command: {other}\n\n{USAGE}");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// Sends a fixed command (no extra options) to the daemon, mirrors `carma
+/// status` argument handling (only the shared `-c/--config` override), and
+/// prints the response's `result` on success.
+fn send_fixed(cmd: &str, args: impl Iterator<Item = String>) -> ExitCode {
+    let (file, positionals) = match split_config_args(args) {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
+    if let Some(extra) = positionals.first() {
+        eprintln!("unexpected extra argument: {extra}\n\n{USAGE}");
+        return ExitCode::from(2);
+    }
+    match send_cmd(&file, cmd) {
+        Ok(result) => {
+            println!("{result}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
         }
     }
 }
