@@ -1,7 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-08T23:45Z",
-  "next": "Gate 3: waiting for my decision (All review findings fixed and pushed (d7bdddc): wire v enforced, connection/line caps, ticket refs stripped. cargo test 93 green, clippy clean, fmt clean.)",
+  "updated": "2026-12-09T01:21Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -16,11 +15,7 @@
   },
   "tickets": {
     "00": {
-      "status": "review",
-      "next": "Gate 3: waiting for the merge decision (All review findings fixed and pushed (d7bdddc): wire v enforced, connection/line caps, ticket refs stripped. cargo test 93 green, clippy clean, fmt clean.)",
-      "todo": [
-        "review fixes applied: wire v enforced (daemon reject + client verify), connections+line capped, ticket refs stripped from comments and PR #28 title; cargo test 93 green, clippy clean, fmt clean"
-      ],
+      "status": "done",
       "verification": "cargo test 25/25 green (6 new cli daemon integration tests at crates/cli/tests/daemon.rs, protocol + daemon unit tests) at 676d012; cargo clippy --all-targets clean; cargo fmt --check clean",
       "branch": "ticket/daemon-00",
       "prs": [
@@ -41,24 +36,36 @@
           "checked": "2026-12-08T23:39Z"
         }
       ],
-      "updated": "2026-12-08T23:45Z",
+      "updated": "2026-12-08T23:56Z",
       "worktree": "/home/standup/Projects/carma",
       "acceptance": {
-        "state": "pending",
-        "at": "2026-12-08T23:45Z",
-        "note": "All review findings fixed and pushed (d7bdddc): wire v enforced, connection/line caps, ticket refs stripped. cargo test 93 green, clippy clean, fmt clean."
+        "state": "approved",
+        "at": "2026-12-08T23:56Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
       }
     },
     "01": {
-      "status": "todo",
+      "claim": {
+        "owner": "01a25815-f979-75de-9f22-4a01c20a8698",
+        "checkout": "/home/standup/Projects/carma",
+        "acquired": "2026-12-08T23:56Z"
+      },
+      "status": "in_progress",
+      "next": "implement daemon record/stop/status with one in-memory take slot; add send record/stop to the CLI",
+      "todo": [
+        "9 scenarios in crates/cli/tests/daemon.rs fail for the right reason (unknown send command / idle snapshot)"
+      ],
+      "branch": "ticket/daemon-01",
       "issues": [
         {
           "ref": "#25",
           "url": "https://github.com/standuprey/carma/issues/25",
           "state": "open",
-          "checked": "2026-12-08T23:39Z"
+          "checked": "2026-12-08T23:56Z"
         }
-      ]
+      ],
+      "updated": "2026-12-09T01:21Z",
+      "worktree": "/home/standup/Projects/carma"
     },
     "02": {
       "status": "todo",
@@ -67,7 +74,7 @@
           "ref": "#26",
           "url": "https://github.com/standuprey/carma/issues/26",
           "state": "open",
-          "checked": "2026-12-08T23:39Z"
+          "checked": "2026-12-08T23:56Z"
         }
       ]
     },
@@ -78,7 +85,7 @@
           "ref": "#27",
           "url": "https://github.com/standuprey/carma/issues/27",
           "state": "open",
-          "checked": "2026-12-08T23:39Z"
+          "checked": "2026-12-08T23:56Z"
         }
       ]
     }
