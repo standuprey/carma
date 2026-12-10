@@ -721,3 +721,271 @@ fn sigterm_during_take_finalizes_wav_and_removes_socket() {
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+// --- Ticket 02: state / position / error events to subscribers ---
+
+/// A persistent control connection: writer for requests, reader for
+/// responses and events. The reader owns a buffer so lines are never lost
+/// between reads (a fresh BufReader per line would drop buffered bytes).
+struct ControlConn {
+    writer: UnixStream,
+    reader: BufReader<UnixStream>,
+}
+
+impl ControlConn {
+    fn connect(socket: &Path) -> Self {
+        let writer = UnixStream::connect(socket).expect("connect to control socket");
+        let reader = BufReader::new(writer.try_clone().expect("clone control stream"));
+        Self { writer, reader }
+    }
+
+    /// Sends one request and reads exactly one response (events stay queued
+    /// in `reader` for later reads).
+    fn request(&mut self, line: &str) -> serde_json::Value {
+        writeln!(self.writer, "{line}").unwrap();
+        let mut response = String::new();
+        self.reader.read_line(&mut response).expect("read response");
+        serde_json::from_str(response.trim()).expect("response is JSONL")
+    }
+
+    /// Reads the next line within `timeout`, or `None` on timeout/EOF.
+    fn read_event(&mut self, timeout: Duration) -> Option<serde_json::Value> {
+        self.reader
+            .get_ref()
+            .set_read_timeout(Some(timeout))
+            .unwrap();
+        let mut line = String::new();
+        match self.reader.read_line(&mut line) {
+            Ok(0) | Err(_) => None,
+            Ok(_) => serde_json::from_str(line.trim()).ok(),
+        }
+    }
+}
+
+#[test]
+fn subscribed_connection_receives_state_position_and_idle_events() {
+    let dir = scratch("events");
+    write_inputs_project(&dir);
+    let runtime = dir.join("runtime");
+    let socket = socket_path(&dir, &runtime);
+    let mut child = spawn_daemon(&dir, &runtime);
+    wait_for_socket(&socket);
+
+    let mut conn = ControlConn::connect(&socket);
+    let ok = conn.request(
+        r#"{"v":1,"id":"sub","type":"request","cmd":"subscribe","events":["state","position","error"]}"#,
+    );
+    assert_eq!(ok["type"], "ok");
+    assert_eq!(ok["id"], "sub");
+    assert_eq!(
+        ok["result"]["events"],
+        serde_json::json!(["state", "position", "error"])
+    );
+
+    // Take starts (via a separate client): the subscriber sees the recording
+    // transition and a throttled stream of position events (the supervisor
+    // and the record thread race, so the order of the first two events is not
+    // fixed); events carry no id.
+    let rec = carma(&dir, &runtime, &["send", "record"]);
+    assert!(rec.status.success(), "send record must exit 0");
+    let mut saw_state = false;
+    let mut frames = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !saw_state {
+        assert!(Instant::now() < deadline, "no state event arrived");
+        let event = conn
+            .read_event(Duration::from_secs(2))
+            .expect("event during start");
+        assert!(event.get("id").is_none(), "events carry no id");
+        match event["type"].as_str() {
+            Some("state") => {
+                assert_eq!(event["state"], "recording");
+                saw_state = true;
+            }
+            Some("position") => frames.push(event["frames"].as_u64().unwrap()),
+            other => panic!("unexpected event type {other:?}: {event}"),
+        }
+    }
+
+    // A ~1.1 s window of positions must contain between 10 and 30 events per
+    // second (the daemon samples the session clock at ~20 Hz).
+    let start = Instant::now();
+    while Instant::now() - start < Duration::from_millis(1100) {
+        match conn.read_event(Duration::from_millis(300)) {
+            Some(event) => {
+                assert_eq!(event["type"], "position", "unexpected event: {event}");
+                frames.push(event["frames"].as_u64().unwrap());
+            }
+            None => break,
+        }
+    }
+    let window = Instant::now() - start;
+    let rate = frames.len() as f64 / window.as_secs_f64();
+    assert!(
+        (10.0..=30.0).contains(&rate),
+        "position cadence must be 10-30 Hz, got {rate:.1} Hz ({:?} events in {:?})",
+        frames.len(),
+        window
+    );
+    assert!(frames.windows(2).all(|w| w[0] <= w[1]), "{frames:?}");
+    assert!(frames[frames.len() - 1] > frames[0], "{frames:?}");
+
+    // stop: the subscriber sees the idle transition (a position sampled just
+    // before the stop request may land first, so drain until the state event).
+    let stop = carma(&dir, &runtime, &["send", "stop"]);
+    assert!(stop.status.success(), "send stop must exit 0");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(Instant::now() < deadline, "no idle event arrived");
+        let event = conn
+            .read_event(Duration::from_secs(2))
+            .expect("event after stop");
+        if event["type"] == "state" && event["state"] == "idle" {
+            break;
+        }
+        assert_eq!(event["type"], "position", "unexpected event: {event}");
+    }
+
+    kill_int(&mut child);
+    wait_exit(&mut child);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn unsubscribed_connection_receives_no_events() {
+    let dir = scratch("noevents");
+    write_inputs_project(&dir);
+    let runtime = dir.join("runtime");
+    let socket = socket_path(&dir, &runtime);
+    let mut child = spawn_daemon(&dir, &runtime);
+    wait_for_socket(&socket);
+
+    // A connection that never subscribes: its own requests round-trip, and
+    // while a take runs (and a subscribed peer receives events) it gets none.
+    let mut plain = ControlConn::connect(&socket);
+    let mut subscribed = ControlConn::connect(&socket);
+    subscribed.request(
+        r#"{"v":1,"id":"sub","type":"request","cmd":"subscribe","events":["state","position"]}"#,
+    );
+
+    let rec = carma(&dir, &runtime, &["send", "record"]);
+    assert!(rec.status.success());
+
+    // The unsubscribed peer answers its own status request without any
+    // event lines interleaved.
+    let status = plain.request(r#"{"v":1,"id":"s","type":"request","cmd":"status"}"#);
+    assert_eq!(status["type"], "ok");
+    assert_eq!(status["result"]["state"], "recording");
+    assert!(
+        plain.read_event(Duration::from_millis(250)).is_none(),
+        "unsubscribed connection must receive no events"
+    );
+
+    // Meanwhile an event peek confirms the stream flows to subscribers.
+    let event = subscribed
+        .read_event(Duration::from_secs(5))
+        .expect("subscriber event");
+    assert!(matches!(
+        event["type"].as_str(),
+        Some("state") | Some("position")
+    ));
+
+    // After stop the unsubscribed peer still sees nothing.
+    let stop = carma(&dir, &runtime, &["send", "stop"]);
+    assert!(stop.status.success());
+    assert!(
+        plain.read_event(Duration::from_millis(250)).is_none(),
+        "unsubscribed connection must receive no events"
+    );
+
+    kill_int(&mut child);
+    wait_exit(&mut child);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn position_events_start_at_zero_during_count_off() {
+    let dir = scratch("prepos");
+    // One 0.5 s count-off bar at 480 bpm 4/4 = 24_000 frames of pre-roll.
+    write_metronome_project(&dir, 1);
+    let runtime = dir.join("runtime");
+    let socket = socket_path(&dir, &runtime);
+    let mut child = spawn_daemon(&dir, &runtime);
+    wait_for_socket(&socket);
+
+    let mut conn = ControlConn::connect(&socket);
+    conn.request(
+        r#"{"v":1,"id":"sub","type":"request","cmd":"subscribe","events":["state","position"]}"#,
+    );
+
+    let rec = carma(&dir, &runtime, &["send", "record"]);
+    assert!(rec.status.success());
+
+    // The first position events are inside the count-off pre-roll: the
+    // session clock counts pre-roll frames from 0, before any capture. The
+    // recording state event may be interleaved by the supervisor race, so
+    // collect until the first position arrives.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut first_frames = None;
+    while first_frames.is_none() {
+        assert!(Instant::now() < deadline, "no position event arrived");
+        let event = conn
+            .read_event(Duration::from_secs(2))
+            .expect("event during start");
+        match event["type"].as_str() {
+            Some("position") => first_frames = event["frames"].as_u64(),
+            Some("state") => assert_eq!(event["state"], "recording"),
+            other => panic!("unexpected event type {other:?}: {event}"),
+        }
+    }
+    let first_frames = first_frames.unwrap();
+    assert!(
+        first_frames < 24_000,
+        "first position must be in the pre-roll, got {first_frames}"
+    );
+
+    // The take then runs past the pre-roll: positions keep growing beyond the
+    // 24_000-frame count-off window.
+    let mut past_pre_roll = false;
+    let mut last = first_frames;
+    while Instant::now() < deadline {
+        let Some(event) = conn.read_event(Duration::from_millis(400)) else {
+            break;
+        };
+        assert_eq!(event["type"], "position", "unexpected event: {event}");
+        let frames = event["frames"].as_u64().unwrap();
+        assert!(
+            frames >= last,
+            "positions must not go backwards: {last} -> {frames}"
+        );
+        last = frames;
+        if frames >= 24_000 {
+            past_pre_roll = true;
+            break;
+        }
+    }
+    assert!(
+        past_pre_roll,
+        "positions must pass the 24_000-frame pre-roll"
+    );
+
+    let stop = carma(&dir, &runtime, &["send", "stop"]);
+    assert!(stop.status.success());
+    // Drain any trailing position sampled before the stop, then the idle
+    // state event must arrive.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(Instant::now() < deadline, "no idle event arrived");
+        let event = conn
+            .read_event(Duration::from_secs(2))
+            .expect("event after stop");
+        if event["type"] == "state" && event["state"] == "idle" {
+            break;
+        }
+        assert_eq!(event["type"], "position", "unexpected event: {event}");
+    }
+
+    kill_int(&mut child);
+    wait_exit(&mut child);
+    std::fs::remove_dir_all(&dir).ok();
+}

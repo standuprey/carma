@@ -193,6 +193,7 @@ fn send_cmd(config_path: &std::path::Path, cmd: &str) -> Result<serde_json::Valu
     let request = protocol::Envelope::new(protocol::Message::Request {
         id: id.clone(),
         cmd: cmd.to_string(),
+        events: None,
     });
     let line = serde_json::to_string(&request).map_err(|e| format!("encode request: {e}"))?;
     writeln!(stream, "{line}").map_err(|e| format!("write request: {e}"))?;
