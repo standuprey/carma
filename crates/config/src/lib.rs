@@ -4,11 +4,12 @@
 //! `metronome.output.port`, ...): object keys separated by `.`, array elements
 //! addressed with `[index]`.
 //!
-//! Broken down into three modules: `file` (the `FileConfig` document and the
+//! Broken down into four modules: `file` (the `FileConfig` document and the
 //! one-shot `get_value`/`set_value` commands behind `carma config get|set`),
-//! `path` (strict path parsing, navigation and bounded mutation) and
+//! `path` (strict path parsing, navigation and bounded mutation),
 //! `project` (`carma create` scaffolding: slug, base defaults, populated
-//! ports).
+//! ports) and `tracks` (typed readers for the track surface:
+//! sources/tracks/buses/playback and audio-tick position resolution).
 
 #![forbid(unsafe_code)]
 
@@ -16,7 +17,11 @@ mod file;
 mod metronome;
 mod path;
 mod project;
+mod tracks;
 
 pub use file::{get_value, set_value, FileConfig};
 pub use metronome::{MetronomeConfig, ToneConfig};
 pub use project::{create_project, slugify, CreateError, PortDirection, PortSpec};
+pub use tracks::{
+    BusConfig, ClipConfig, DocTiming, LoopConfig, PlaybackConfig, SourceConfig, TrackConfig,
+};

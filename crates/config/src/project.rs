@@ -105,9 +105,17 @@ fn port_json(spec: &PortSpec) -> Value {
     })
 }
 
+/// Ticks per second and quarter-note subdivisions of the audio-tick grid the
+/// track surface positions in (the `docs/project.json` timebase: every
+/// position lands on an exact 48 kHz frame since 282240000 / 48000 = 5880).
+const TICKS_PER_SECOND: u64 = 282_240_000;
+const SUBDIVISIONS_PER_QUARTER_NOTE: u64 = 960;
+
 /// Assembles the base project document from the confirmed defaults and a
 /// device surface: `folder` = the project directory, `ports.*` populated with
-/// generated ids, and `metronome.output.port` routed to the first output port.
+/// generated ids, the track surface scaffolded empty (`sources`/`tracks`
+/// empty, `playback` stopped at 0 with no loops), a Master bus routed to the
+/// first output port, and `metronome.output.port` routed to it as well.
 fn build_document(folder: &Path, devices: &[PortSpec]) -> Value {
     let inputs: Vec<Value> = devices
         .iter()
@@ -119,8 +127,8 @@ fn build_document(folder: &Path, devices: &[PortSpec]) -> Value {
         .filter(|d| d.direction == PortDirection::Output)
         .map(port_json)
         .collect();
-    // Generate the output ids up front so the metronome router can point at
-    // the first one, keeping the id consistent inside the document.
+    // Generate the output ids up front so the routers can point at the first
+    // one, keeping the id consistent inside the document.
     let first_output_id = outputs
         .first()
         .and_then(|p| p.get("id"))
@@ -131,10 +139,18 @@ fn build_document(folder: &Path, devices: &[PortSpec]) -> Value {
         "format": "carma.project",
         "version": { "major": 1, "minor": 0 },
         "sample_rate": 48000,
-        "ticks_per_second": 48000,
-        "subdivisions_per_quarter_note": 64,
+        "ticks_per_second": TICKS_PER_SECOND,
+        "subdivisions_per_quarter_note": SUBDIVISIONS_PER_QUARTER_NOTE,
         "folder": folder.display().to_string(),
         "ports": { "inputs": inputs, "outputs": outputs },
+        "sources": [],
+        "tracks": [],
+        "buses": [{
+            "id": uuid::Uuid::new_v4().simple().to_string(),
+            "name": "Master",
+            "channel": { "output": { "port": first_output_id } }
+        }],
+        "playback": { "start": { "audio": 0 }, "loops": [] },
         "metronome": {
             "enabled": false,
             "count_off_bars": 1,
@@ -204,6 +220,22 @@ mod tests {
         assert_eq!(doc["tempo"][0]["bpm"], 120.0);
         assert_eq!(doc["meter"][0]["numerator"], 4);
 
+        // The track surface is scaffolded on the audio-tick grid: empty blocks,
+        // a Master bus routed to the first output port, playback stopped at 0.
+        assert_eq!(doc["ticks_per_second"], 282_240_000);
+        assert_eq!(doc["subdivisions_per_quarter_note"], 960);
+        assert_eq!(doc["sources"], json!([]));
+        assert_eq!(doc["tracks"], json!([]));
+        assert_eq!(doc["playback"]["start"]["audio"], 0);
+        assert_eq!(doc["playback"]["loops"], json!([]));
+        let master = &doc["buses"][0];
+        assert_eq!(master["name"], "Master");
+        assert!(master["id"].as_str().is_some_and(|s| !s.is_empty()));
+        assert_eq!(
+            master["channel"]["output"]["port"],
+            doc["ports"]["outputs"][0]["id"]
+        );
+
         // A second create into the now non-empty dir fails without touching it.
         let err = create_project(&base, "Good Carma", &specs).unwrap_err();
         assert!(matches!(err, CreateError::NonEmpty(_)));
@@ -230,6 +262,12 @@ mod tests {
         assert_eq!(doc["ports"]["inputs"].as_array().unwrap().len(), 0);
         assert_eq!(doc["ports"]["outputs"].as_array().unwrap().len(), 0);
         assert_eq!(doc["metronome"]["output"]["port"], Value::Null);
+        // Without outputs the Master bus also routes nowhere.
+        assert_eq!(doc["buses"][0]["channel"]["output"]["port"], Value::Null);
+        assert_eq!(
+            doc["playback"],
+            json!({ "start": { "audio": 0 }, "loops": [] })
+        );
         std::fs::remove_dir_all(&base).ok();
     }
 }

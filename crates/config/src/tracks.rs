@@ -1,0 +1,462 @@
+//! Typed readers for the track surface: `sources[]`, `tracks[]` (with
+//! `clips`), `buses[]` and the `playback` block, plus audio-tick position
+//! resolution against the document's own `ticks_per_second`. Positions stay
+//! tick counts in the typed structs; callers resolve them to frames with
+//! [`FileConfig::tick_to_frame`], which is strict: a tick count that does not
+//! land on an exact frame is an error, never floored or rounded.
+
+#![forbid(unsafe_code)]
+
+use interfaces::Config;
+use serde_json::Value;
+
+use crate::file::FileConfig;
+
+/// The document timebase: sample rate and ticks per second, read from the
+/// project document itself (a pre-schema document at 48000 maps 1 tick = 1
+/// frame, exactly).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DocTiming {
+    pub sample_rate: u64,
+    pub ticks_per_second: u64,
+}
+
+/// One `sources[]` entry: the media catalog a clip's `content.source`
+/// references. Fields a caller needs are required; metadata stays optional
+/// (the file header is the truth at load time).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceConfig {
+    pub id: Option<String>,
+    pub path: String,
+    pub sample_rate: Option<u64>,
+    pub channels: Option<u64>,
+    pub frames: Option<u64>,
+}
+
+/// One `clips[]` entry inside a track: where on the timeline the content plays
+/// and how much of it. `position_ticks` is always present; the rest may be
+/// absent (an unusable clip is dropped by the reader, never an error).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClipConfig {
+    pub id: Option<String>,
+    pub position_ticks: u64,
+    pub length_ticks: Option<u64>,
+    /// The referenced `sources[]` id; a clip without it is dropped by the
+    /// reader (it has no content) so the field is always set.
+    pub source: String,
+    pub offset_ticks: Option<u64>,
+    pub fade_in_ticks: Option<u64>,
+}
+
+/// One `tracks[]` entry: channel gain (the per-line gain) and the output
+/// route (a bus id) at track level, plus the track's clips.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrackConfig {
+    pub id: Option<String>,
+    pub name: Option<String>,
+    pub gain: Option<f64>,
+    pub output_bus: Option<String>,
+    pub clips: Vec<ClipConfig>,
+}
+
+/// One `buses[]` entry: the route from a track's `output.bus` to an output
+/// port (`channel.output.port`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BusConfig {
+    pub id: Option<String>,
+    pub name: Option<String>,
+    pub gain: Option<f64>,
+    pub output_port: Option<String>,
+}
+
+/// One `playback.loops[]` entry: a transport-level loop region on the
+/// playback timeline. `repeat_count` is kept as a string (`"forever"` or an
+/// integer count serialized as text) so later consumers can distinguish an
+/// absent count from an unsupported one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoopConfig {
+    pub id: Option<String>,
+    pub start_ticks: u64,
+    pub end_ticks: u64,
+    pub repeat_count: Option<String>,
+    pub enabled: Option<bool>,
+}
+
+/// The `playback` block: where a playback session starts and which loop
+/// regions wrap it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlaybackConfig {
+    pub start_ticks: u64,
+    pub loops: Vec<LoopConfig>,
+}
+
+impl FileConfig {
+    /// Reads `sample_rate` and `ticks_per_second` from the document. A
+    /// missing `ticks_per_second` (or `sample_rate`) is refused with a
+    /// concrete error, never defaulted.
+    pub fn timing(&self) -> Result<DocTiming, String> {
+        let sample_rate = self
+            .get("sample_rate")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| "missing sample_rate".to_string())?;
+        let ticks_per_second = self
+            .get("ticks_per_second")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| "missing ticks_per_second".to_string())?;
+        Ok(DocTiming {
+            sample_rate,
+            ticks_per_second,
+        })
+    }
+
+    /// Resolves an audio-tick count to an exact frame count under the
+    /// document's own timing: `ticks × sample_rate / ticks_per_second`.
+    /// A count that is not an exact number of frames errors with the
+    /// offending value; nothing is floored or rounded.
+    pub fn tick_to_frame(&self, ticks: u64) -> Result<u64, String> {
+        let t = self.timing()?;
+        let num = u128::from(ticks) * u128::from(t.sample_rate);
+        let den = u128::from(t.ticks_per_second);
+        if num % den != 0 {
+            return Err(format!(
+                "audio position {ticks} is not an exact frame (ticks_per_second {})",
+                t.ticks_per_second
+            ));
+        }
+        Ok((num / den) as u64)
+    }
+
+    /// Reads `sources[]`; entries without a `path` are dropped.
+    pub fn sources(&self) -> Vec<SourceConfig> {
+        self.at_array("sources", SourceConfig::from_value)
+    }
+
+    /// Reads `tracks[]` (with their clips); clips without a `position` or a
+    /// `content.source` are dropped, tracks are kept even with no clips.
+    pub fn tracks(&self) -> Vec<TrackConfig> {
+        self.at_array("tracks", |e| {
+            let clips = e
+                .get("clips")
+                .and_then(Value::as_array)
+                .map(|arr| arr.iter().filter_map(ClipConfig::from_value).collect())
+                .unwrap_or_default();
+            Some(TrackConfig {
+                id: id_of(e),
+                name: e.get("name").and_then(Value::as_str).map(str::to_string),
+                gain: e
+                    .get("channel")
+                    .and_then(|c| c.get("gain"))
+                    .and_then(|g| g.get("value"))
+                    .and_then(Value::as_f64),
+                output_bus: e
+                    .get("channel")
+                    .and_then(|c| c.get("output"))
+                    .and_then(|o| o.get("bus"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                clips,
+            })
+        })
+    }
+
+    /// Reads `buses[]`; entries without an `id` are dropped.
+    pub fn buses(&self) -> Vec<BusConfig> {
+        self.at_array("buses", |e| {
+            let id = id_of(e)?;
+            Some(BusConfig {
+                id: Some(id),
+                name: e.get("name").and_then(Value::as_str).map(str::to_string),
+                gain: e
+                    .get("channel")
+                    .and_then(|c| c.get("gain"))
+                    .and_then(|g| g.get("value"))
+                    .and_then(Value::as_f64),
+                output_port: e
+                    .get("channel")
+                    .and_then(|c| c.get("output"))
+                    .and_then(|o| o.get("port"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            })
+        })
+    }
+
+    /// Reads the `playback` block; `start` defaults to 0, loop regions
+    /// without both `start` and `end` are dropped.
+    pub fn playback_config(&self) -> PlaybackConfig {
+        PlaybackConfig {
+            start_ticks: self
+                .get("playback.start.audio")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+            loops: self
+                .get("playback.loops")
+                .and_then(Value::as_array)
+                .map(|arr| arr.iter().filter_map(LoopConfig::from_value).collect())
+                .unwrap_or_default(),
+        }
+    }
+}
+
+/// Reads an entry's `id` string, if present.
+fn id_of(entry: &Value) -> Option<String> {
+    entry.get("id").and_then(Value::as_str).map(str::to_string)
+}
+
+impl SourceConfig {
+    fn from_value(entry: &Value) -> Option<SourceConfig> {
+        // A source without an id cannot be referenced by a clip's
+        // `content.source`; one without a path has no file. Either is
+        // dropped by the reader.
+        let id = id_of(entry)?;
+        Some(SourceConfig {
+            id: Some(id),
+            path: entry.get("path").and_then(Value::as_str)?.to_string(),
+            sample_rate: entry.get("sample_rate").and_then(Value::as_u64),
+            channels: entry.get("channels").and_then(Value::as_u64),
+            frames: entry.get("frames").and_then(Value::as_u64),
+        })
+    }
+}
+
+impl ClipConfig {
+    fn from_value(entry: &Value) -> Option<ClipConfig> {
+        let position_ticks = entry
+            .get("position")
+            .and_then(|p| p.get("audio"))?
+            .as_u64()?;
+        let source = entry
+            .get("content")
+            .and_then(|c| c.get("source"))
+            .and_then(Value::as_str)?
+            .to_string();
+        Some(ClipConfig {
+            id: id_of(entry),
+            position_ticks,
+            length_ticks: entry
+                .get("length")
+                .and_then(|l| l.get("audio"))
+                .and_then(Value::as_u64),
+            source,
+            offset_ticks: entry
+                .get("content")
+                .and_then(|c| c.get("offset"))
+                .and_then(Value::as_u64),
+            fade_in_ticks: entry
+                .get("fade_in")
+                .and_then(|f| f.get("length"))
+                .and_then(Value::as_u64),
+        })
+    }
+}
+
+impl LoopConfig {
+    fn from_value(entry: &Value) -> Option<LoopConfig> {
+        Some(LoopConfig {
+            id: id_of(entry),
+            start_ticks: entry.get("start").and_then(|s| s.get("audio"))?.as_u64()?,
+            end_ticks: entry.get("end").and_then(|e| e.get("audio"))?.as_u64()?,
+            repeat_count: match entry.get("repeat_count") {
+                Some(Value::String(s)) => Some(s.clone()),
+                Some(Value::Number(n)) => Some(n.to_string()),
+                _ => None,
+            },
+            enabled: entry.get("enabled").and_then(Value::as_bool),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn open_text(label: &str, text: &str) -> FileConfig {
+        let path =
+            std::env::temp_dir().join(format!("carma_trk_{label}_{}.json", std::process::id()));
+        std::fs::write(&path, text).unwrap();
+        let cfg = FileConfig::open(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        cfg
+    }
+
+    /// The canonical fixture: the `docs/project.json` track surface scaled to
+    /// a few entries.
+    fn fixture() -> &'static str {
+        r#"{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "subdivisions_per_quarter_note": 960,
+  "sources": [
+    { "id": "src-1", "path": "media/drums.wav", "sample_rate": 44100, "channels": 2, "frames": 441000 }
+  ],
+  "tracks": [
+    {
+      "id": "trk-1",
+      "name": "Drums",
+      "channel": { "gain": { "id": "g-1", "value": 0.8 }, "output": { "bus": "bus-master" } },
+      "clips": [
+        {
+          "id": "clip-1",
+          "position": { "audio": 282240000 },
+          "length": { "audio": 564480000 },
+          "content": { "type": "audio", "source": "src-1", "offset": 0 },
+          "fade_in": { "length": 2822400, "curve": "linear" }
+        }
+      ]
+    }
+  ],
+  "buses": [
+    { "id": "bus-master", "name": "Master", "channel": { "gain": { "id": "g-2", "value": 1.0 }, "output": { "port": "out-1" } } }
+  ],
+  "playback": {
+    "start": { "audio": 0 },
+    "loops": [
+      { "id": "loop-1", "start": { "audio": 282240000 }, "end": { "audio": 564480000 }, "repeat_count": "forever", "enabled": true }
+    ]
+  }
+}"#
+    }
+
+    #[test]
+    fn tick_to_frame_uses_the_documents_own_timing() {
+        let cfg = open_text("frames", fixture());
+        // 282240000 ticks @ 282240000 tps 48000 sr = exactly 48000 frames (1 s).
+        assert_eq!(cfg.tick_to_frame(282_240_000).unwrap(), 48_000);
+        assert_eq!(cfg.tick_to_frame(564_480_000).unwrap(), 96_000);
+        // Not an exact frame: refused, never rounded.
+        let err = cfg.tick_to_frame(282_240_001).unwrap_err();
+        assert!(err.contains("282240001"), "must name the value: {err}");
+
+        // A pre-schema document at 48000 tps maps 1 tick = 1 frame.
+        let old = open_text(
+            "old",
+            r#"{"sample_rate": 48000, "ticks_per_second": 48000, "tempo": [{"bpm": 120}]}"#,
+        );
+        assert_eq!(old.tick_to_frame(123).unwrap(), 123);
+    }
+
+    #[test]
+    fn timing_refuses_a_missing_ticks_per_second() {
+        let cfg = open_text(
+            "notps",
+            r#"{"sample_rate": 48000, "tempo": [{"bpm": 120}]}"#,
+        );
+        let err = cfg.timing().unwrap_err();
+        assert!(
+            err.contains("ticks_per_second"),
+            "must name the field: {err}"
+        );
+    }
+
+    #[test]
+    fn reads_sources_tracks_buses_and_playback() {
+        let cfg = open_text("read", fixture());
+
+        assert_eq!(
+            cfg.sources(),
+            vec![SourceConfig {
+                id: Some("src-1".into()),
+                path: "media/drums.wav".into(),
+                sample_rate: Some(44100),
+                channels: Some(2),
+                frames: Some(441_000),
+            }]
+        );
+
+        assert_eq!(
+            cfg.tracks(),
+            vec![TrackConfig {
+                id: Some("trk-1".into()),
+                name: Some("Drums".into()),
+                gain: Some(0.8),
+                output_bus: Some("bus-master".into()),
+                clips: vec![ClipConfig {
+                    id: Some("clip-1".into()),
+                    position_ticks: 282_240_000,
+                    length_ticks: Some(564_480_000),
+                    source: "src-1".into(),
+                    offset_ticks: Some(0),
+                    fade_in_ticks: Some(2_822_400),
+                }],
+            }]
+        );
+
+        assert_eq!(
+            cfg.buses(),
+            vec![BusConfig {
+                id: Some("bus-master".into()),
+                name: Some("Master".into()),
+                gain: Some(1.0),
+                output_port: Some("out-1".into()),
+            }]
+        );
+
+        assert_eq!(
+            cfg.playback_config(),
+            PlaybackConfig {
+                start_ticks: 0,
+                loops: vec![LoopConfig {
+                    id: Some("loop-1".into()),
+                    start_ticks: 282_240_000,
+                    end_ticks: 564_480_000,
+                    repeat_count: Some("forever".into()),
+                    enabled: Some(true),
+                }],
+            }
+        );
+    }
+
+    #[test]
+    fn empty_or_sparse_blocks_yield_empty_collections() {
+        let cfg = open_text(
+            "empty",
+            r#"{"sample_rate": 48000, "ticks_per_second": 282240000}"#,
+        );
+        assert!(cfg.sources().is_empty());
+        assert!(cfg.tracks().is_empty());
+        assert!(cfg.buses().is_empty());
+        assert_eq!(
+            cfg.playback_config(),
+            PlaybackConfig {
+                start_ticks: 0,
+                loops: Vec::new()
+            }
+        );
+    }
+
+    #[test]
+    fn unusable_entries_are_dropped_not_errors() {
+        let cfg = open_text(
+            "drop",
+            r#"{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "sources": [ { "path": "a.wav" }, { "id": "s", "path": "b.wav" } ],
+  "tracks": [
+    { "id": "t1", "clips": [ { "position": { "audio": 0 }, "content": { "source": "s" } } ] },
+    { "id": "t2", "name": "Empty" }
+  ],
+  "buses": [ { "id": "b1", "name": "Master" }, { "name": "No id" } ],
+  "playback": {
+    "loops": [ { "start": { "audio": 0 }, "end": { "audio": 282240000 }, "repeat_count": 3 } ]
+  }
+}"#,
+        );
+        // A source without a path is dropped; clips without position or
+        // content.source are dropped; a track without clips is kept.
+        assert_eq!(cfg.sources().len(), 1);
+        assert_eq!(cfg.sources()[0].id.as_deref(), Some("s"));
+        let tracks = cfg.tracks();
+        assert_eq!(tracks.len(), 2, "a clip-less track is still a track");
+        assert_eq!(tracks[0].clips.len(), 1);
+        assert!(tracks[1].clips.is_empty());
+        // A bus without an id is dropped.
+        assert_eq!(cfg.buses().len(), 1);
+        assert_eq!(cfg.buses()[0].id.as_deref(), Some("b1"));
+        // An integer repeat_count survives as text so an unsupported count
+        // can fail fast instead of silently meaning "forever".
+        let loops = cfg.playback_config().loops;
+        assert_eq!(loops.len(), 1);
+        assert_eq!(loops[0].repeat_count.as_deref(), Some("3"));
+    }
+}

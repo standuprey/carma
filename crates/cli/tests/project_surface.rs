@@ -100,8 +100,14 @@ fn create_good_carma_scaffolds_populated_project() {
     assert_eq!(project["format"], "carma.project");
     assert_eq!(project["version"]["major"], 1);
     assert_eq!(project["sample_rate"], 48_000);
-    assert_eq!(project["ticks_per_second"], 48_000);
-    assert_eq!(project["subdivisions_per_quarter_note"], 64);
+    assert_eq!(project["ticks_per_second"], 282_240_000);
+    assert_eq!(project["subdivisions_per_quarter_note"], 960);
+    // The track surface is scaffolded empty on the audio-tick grid.
+    assert_eq!(project["sources"], serde_json::json!([]));
+    assert_eq!(project["tracks"], serde_json::json!([]));
+    assert_eq!(project["playback"]["loops"], serde_json::json!([]));
+    assert_eq!(project["buses"][0]["name"], "Master");
+    // The scaffold remains the documented project document otherwise.
     assert_eq!(project["tempo"][0]["bpm"], 120.0);
     assert_eq!(project["meter"][0]["numerator"], 4);
     assert_eq!(project["meter"][0]["denominator"], 4);
@@ -133,9 +139,11 @@ fn create_good_carma_scaffolds_populated_project() {
         assert_eq!(port["direction"], "output");
     }
 
-    // The metronome routes to the first output port's generated id.
+    // The metronome and the Master bus both route to the first output port's
+    // generated id.
     let first_out = outputs[0]["id"].as_str().unwrap();
     assert_eq!(project["metronome"]["output"]["port"], first_out);
+    assert_eq!(project["buses"][0]["channel"]["output"]["port"], first_out);
 
     std::fs::remove_dir_all(&base).ok();
 }
