@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "updated": "2026-12-10T14:31Z",
+  "gates": {
+    "G0": {
+      "state": "approved",
+      "at": "2026-12-10T14:31Z",
+      "note": "Tracks and loops playback from project.json: vision schema (sources/tracks/clips/buses/playback, audio ticks), playback crate with offline resample-to-disk, send play session, exclusive slot, Scarlett verification."
+    },
+    "G2": {
+      "state": "approved",
+      "at": "2026-12-10T14:31Z",
+      "note": "Tracks and loops playback from project.json: vision schema (sources/tracks/clips/buses/playback, audio ticks), playback crate with offline resample-to-disk, send play session, exclusive slot, Scarlett verification."
+    }
+  },
+  "tickets": {
+    "00": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#32",
+          "url": "https://github.com/standuprey/carma/issues/32",
+          "state": "open"
+        }
+      ]
+    },
+    "01": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#33",
+          "url": "https://github.com/standuprey/carma/issues/33",
+          "state": "open"
+        }
+      ]
+    },
+    "02": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#34",
+          "url": "https://github.com/standuprey/carma/issues/34",
+          "state": "open"
+        }
+      ]
+    },
+    "03": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#35",
+          "url": "https://github.com/standuprey/carma/issues/35",
+          "state": "open"
+        }
+      ]
+    },
+    "04": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#36",
+          "url": "https://github.com/standuprey/carma/issues/36",
+          "state": "open"
+        }
+      ]
+    }
+  }
+}

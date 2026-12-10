@@ -5,4 +5,7 @@
 - we will need to explore some core module (like clock)
 - It will be audio multi channel and may evolve into accepting midi channels but that's not something to worry about now
 - The first deliverable will be a cli to record audio (I am using a focus scarlett solo)
+- Roadmap / Upcoming epics: `docs/directions.md`
+- History of closed epics: `docs/history.md`; per-epic detail: `docs/features/<slug>/` (`spec.md`, `progress.json`, `tickets/`)
+- Where the project stands: per-epic `progress.json` under `docs/features/*/` (gate + ticket status, verification) — read the newest closed one; the current epic is the first unbuilt entry in `docs/directions.md`
 
