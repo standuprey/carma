@@ -1,7 +1,8 @@
 //! The carma daemon: a long-lived process speaking the JSONL `protocol` over
 //! a Unix socket. It owns the engine and the project context: `record` plans
-//! and starts a take (`plan_record` semantics, first input port), `stop`
-//! finalizes it, and `status` reports the idle/recording snapshot with the
+//! and starts a take (`plan_record` semantics, the requested input port or
+//! the first one), `stop` finalizes it, and `status` reports the
+//! idle/recording snapshot with the
 //! growing session position. Connections that opt in with a `subscribe`
 //! request receive `state`, `position` (throttled 10-30 Hz) and `error`
 //! events while a take runs; async failures (e.g. disk full mid-take) surface
@@ -387,13 +388,18 @@ fn message_id(msg: &Message) -> Option<String> {
 /// request's id, and any non-request message is an `err` without an id.
 fn respond(msg: Message, shared: &ServerState, sub: Option<u64>) -> Envelope {
     match msg {
-        Message::Request { id, cmd, events } => match cmd.as_str() {
+        Message::Request {
+            id,
+            cmd,
+            events,
+            port,
+        } => match cmd.as_str() {
             "status" => Envelope::new(Message::Ok {
                 id,
                 result: status_snapshot(shared),
             }),
             "subscribe" => subscribe(shared, sub, id, events),
-            "record" => match take_record(shared) {
+            "record" => match take_record(shared, port) {
                 Ok(result) => {
                     broadcast(
                         shared,
@@ -581,13 +587,14 @@ fn sample_take(shared: &ServerState) {
 }
 
 /// Starts a take: re-opens the project file and plans it exactly like
-/// `carma record` (first input port, default `media/take_<timestamp>.wav`,
-/// count-off pre-roll and metronome line as configured), swaps in the
-/// injectable recorder factory when one was provided, then starts the engine
-/// and keeps it as the daemon's current take. Sync planning failures (bad
-/// project, no input port, unresolved metronome route) surface before
-/// anything starts. A second `record` while one take runs is refused.
-fn take_record(shared: &ServerState) -> Result<Value, String> {
+/// `carma record` (the requested input port or the first `ports.inputs`,
+/// default `media/take_<timestamp>.wav`, count-off pre-roll and metronome
+/// line as configured), swaps in the injectable recorder factory when one
+/// was provided, then starts the engine and keeps it as the daemon's current
+/// take. Sync planning failures (bad project, unknown or absent input port,
+/// unresolved metronome route) surface before anything starts. A second
+/// `record` while one take runs is refused.
+fn take_record(shared: &ServerState, port: Option<String>) -> Result<Value, String> {
     let mut slot = shared.take.lock().unwrap();
     if slot.is_some() {
         return Err("already recording".into());
@@ -597,7 +604,7 @@ fn take_record(shared: &ServerState) -> Result<Value, String> {
         Ok(other) => return Err(format!("unknown CARMA_CAPTURE value: {other}")),
         Err(_) => false,
     };
-    let plan = CarmaEngine::plan_record(&shared.config_path, None, None, fake)
+    let plan = CarmaEngine::plan_record(&shared.config_path, port.as_deref(), None, fake)
         .map_err(|e| e.to_string())?;
     let out_path = plan.out_path.clone();
     let mut engine = plan.engine;
@@ -733,6 +740,7 @@ mod tests {
                 id: "abc".into(),
                 cmd: "status".into(),
                 events: None,
+                port: None,
             },
             &shared,
             None,
@@ -754,6 +762,7 @@ mod tests {
                 id: "xyz".into(),
                 cmd: "bogus".into(),
                 events: None,
+                port: None,
             },
             &shared,
             None,
@@ -796,6 +805,7 @@ mod tests {
                     id: "abc".into(),
                     cmd: "status".into(),
                     events: None,
+                    port: None,
                 },
             },
             &shared,
@@ -818,6 +828,7 @@ mod tests {
                 id: "abc".into(),
                 cmd: "stop".into(),
                 events: None,
+                port: None,
             },
             &shared,
             None,
@@ -853,6 +864,7 @@ mod tests {
                 id: "abc".into(),
                 cmd: "record".into(),
                 events: None,
+                port: None,
             },
             &shared,
             None,
@@ -922,6 +934,7 @@ mod tests {
                 id: "sub".into(),
                 cmd: "subscribe".into(),
                 events: Some(vec!["state".into(), "position".into(), "error".into()]),
+                port: None,
             },
             &shared,
             Some(1),
@@ -959,6 +972,7 @@ mod tests {
                     id: "abc".into(),
                     cmd: "subscribe".into(),
                     events,
+                    port: None,
                 },
                 &shared,
                 Some(1),
@@ -1043,6 +1057,7 @@ mod tests {
                 id: "rec".into(),
                 cmd: "record".into(),
                 events: None,
+                port: None,
             },
             &shared,
             Some(1),
@@ -1071,6 +1086,7 @@ mod tests {
                 id: "stp".into(),
                 cmd: "stop".into(),
                 events: None,
+                port: None,
             },
             &shared,
             Some(1),
@@ -1130,6 +1146,7 @@ mod tests {
                 id: "rec".into(),
                 cmd: "record".into(),
                 events: None,
+                port: None,
             },
             &shared,
             Some(1),
@@ -1229,6 +1246,7 @@ mod tests {
                 id: "rec".into(),
                 cmd: "record".into(),
                 events: None,
+                port: None,
             },
             &shared,
             Some(1),
@@ -1261,6 +1279,7 @@ mod tests {
                 id: "stp".into(),
                 cmd: "stop".into(),
                 events: None,
+                port: None,
             },
             &shared,
             Some(1),

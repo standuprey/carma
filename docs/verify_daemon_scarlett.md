@@ -41,43 +41,29 @@ Find these two in the JSON list:
 If either is missing, stop: that interface is not exposed to PipeWire and
 routing to it will fail.
 
-## Step 1 — scaffold a fresh project and make the Scarlett its first input
+## Step 1 — scaffold a fresh project and read the input ids
 
 Port ids are project-local and generated at `carma create`, so read them from
-the generated file rather than hard-coding them.
+the project with `config get` rather than hard-coding them.
 
 ```sh
 ./carma create ~/carma-verify "Daemon Check"
+./carma config get ports.inputs --config ~/carma-verify/daemon_check/project.json
 ```
 
-Open `~/carma-verify/daemon_check/project.json`. The daemon records the
-project's *first* input port (there is no `-p` on `send record`), so
-`ports.inputs` must lead with the Scarlett:
-
-```json
-"ports": {
-  "inputs": [
-    {
-      "direction": "input",
-      "hardware_channels": [2],
-      "id": "<inst_line_input_id>",
-      "name": "Scarlett Solo (3rd Gen.) Input 2 Inst/Line"
-    }
-  ],
-  ...
-```
-
-If another input (for example the onboard microphone) comes first, edit
-`project.json`: move the Scarlett entry to the top of `ports.inputs` (or
-remove the other inputs) so it becomes `ports.inputs[0]`, and keep its `id`
-from the generated file.
+A fresh create lists every discovered input (the onboard microphones come
+before the Scarlett on this machine). The daemon records `ports.inputs[0]` by
+default, but `carma send record -p <id>` overrides the input, so no reorder is
+needed. Find the entry whose `name` is `Scarlett Solo (3rd Gen.) Input 2
+Inst/Line` in the output above and copy its `id` — that is `-p`'s value later.
 
 ## Step 2 — enable and route the metronome, set the tempo
 
-Note the `id` of the output whose `name` is
-`Scarlett Solo (3rd Gen.) Headphones / Line 1-2`. The default
-`metronome.output.port` points at the first discovered output (usually the
-onboard speaker), so route it to the headphones with `carma config set`,
+The Scarlett headphones entry sits in the same `carma config get ports` output
+from Step 1: find the output whose `name` is
+`Scarlett Solo (3rd Gen.) Headphones / Line 1-2` and copy its `id`. The
+default `metronome.output.port` points at the first discovered output (usually
+the onboard speaker), so route it to the headphones with `carma config set`,
 which takes a JSON value (quote string values with double quotes). From
 `target/release`, using the absolute project file:
 
@@ -124,10 +110,12 @@ show its full path.
 
 ## Step 4 — a measured take: count-off clicks, then position advancing live
 
-Start a wall-clock timer for N = 5 seconds, then start the take:
+Start a wall-clock timer for N = 5 seconds, then start the take, selecting
+the Scarlett Inst/Line input with `-p` (the project may list other inputs
+first):
 
 ```sh
-./carma send record -c ~/carma-verify/daemon_check/project.json
+./carma send record -p "<inst_line_input_id>" -c ~/carma-verify/daemon_check/project.json
 ```
 
 Expected:
@@ -208,9 +196,9 @@ no carma daemon on <socket path>
 Mark all passed:
 
 - [ ] Both Scarlett interfaces visible via `./carma devices`.
-- [ ] The Scarlett Inst/Line is `ports.inputs[0]` in the project so the daemon
-      records it; metronome enabled, routed to the Scarlett headphones at
-      120 bpm (Step 2 config confirmed).
+- [ ] `carma send record -p <inst_line_input_id>` routes the take to the
+      Scarlett Inst/Line; metronome enabled, routed to the Scarlett
+      headphones at 120 bpm (Step 2 config confirmed).
 - [ ] `carma daemon` + `carma status` show
       `{"state":"idle","position":0,"take":null}`.
 - [ ] `carma send record` plays the count-off clicks through the headphones;

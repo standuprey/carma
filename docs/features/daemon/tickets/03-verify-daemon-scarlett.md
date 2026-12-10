@@ -65,3 +65,10 @@ must be the first input, metronome enabled and routed to the Scarlett
 headphones), same pattern as the v0 doc. The human runs every command and
 reports observed results per step; observed evidence is recorded as acceptance
 evidence. Done when is the checklist above.
+
+Scope override (2026-12-10): by explicit user request, the ticket now also
+adds `carma send record -p <input_port_id>` (protocol `Request` gains an
+optional `port`; daemon `record` selects it via `plan_record`; the CLI parses
+`-p/--port` alongside `-c`). Additive and wire-compatible — a request without
+a port omits it. The doc's Step 1 no longer rewrites `ports.inputs`; the port
+id is read with `config get` and passed with `-p`.
