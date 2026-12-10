@@ -106,7 +106,8 @@ impl FileConfig {
 
     /// Maps an array value at `path` through a per-entry closure, collecting
     /// the `Some` results; missing or non-array values yield an empty vector.
-    fn at_array<T>(&self, path: &str, f: impl Fn(&Value) -> Option<T>) -> Vec<T> {
+    /// Shared with the track-surface readers (`tracks.rs`).
+    pub(crate) fn at_array<T>(&self, path: &str, f: impl Fn(&Value) -> Option<T>) -> Vec<T> {
         self.get(path)
             .and_then(Value::as_array)
             .map(|arr| arr.iter().filter_map(f).collect())

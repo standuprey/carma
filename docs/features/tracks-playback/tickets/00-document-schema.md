@@ -40,6 +40,13 @@ resolve {audio: 123}        @ new doc     -> err "position must be an exact fram
 ## Out of scope
 Playing anything; bus semantics beyond parsing; automation ids on gain/pan/mute.
 
+## Requirement confirmation
+Confirmed 2026-12: scope stands as written — scaffold tps 282240000/spqn 960 plus
+`buses: [Master → first output port]` and `playback: {start:{audio:0}, loops:[]}`;
+readers parse well-formed docs and error on non-frame positions and a missing
+`ticks_per_second`; pre-schema 48000-tps docs keep parsing with 1 tick = 1 frame;
+fake device surface keeps scaffolding.
+
 ## Done when
 - `create` writes the new scaffold; `carma config get` reads each new block.
 - A pre-schema 48000-tps project opens with ticks==frames and empty tracks/loops.
