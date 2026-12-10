@@ -152,6 +152,32 @@ impl CarmaEngine {
         )
     }
 
+    /// Replaces the recorder factory the next [`Engine::start`] will use, so
+    /// a supervisor (or test) can substitute a failing recorder on an engine
+    /// that was planned with the default WAV factory.
+    pub fn set_recorder_factory(&mut self, factory: RecorderFactory) {
+        self.recorder_factory = factory;
+    }
+
+    /// Frames the session clock has advanced since the take started, count-off
+    /// pre-roll included: the clock runs from the moment `start` begins,
+    /// through the pre-roll window and the take itself. Zero until a take
+    /// starts.
+    pub fn session_frames(&self) -> u64 {
+        self.clock.lock().unwrap().now()
+    }
+
+    /// The write error the current take stopped on, if the record worker ended
+    /// on one (e.g. disk full mid-take) before `stop` was called. Lets a
+    /// supervisor surface the failure and finalize without waiting for `stop`.
+    pub fn write_error(&self) -> Option<String> {
+        self.write_error
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|e| e.to_string())
+    }
+
     /// The default recorder factory: a real WAV file at the target path.
     fn default_recorder(path: &Path) -> Result<Box<dyn Recorder + Send>, RecorderError> {
         let r = WavRecorder::open(path, SAMPLE_RATE, CHANNELS as u16)?;
@@ -1028,6 +1054,46 @@ mod tests {
             "header frame count must match recorded duration"
         );
 
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn session_frames_counts_the_count_off_pre_roll() {
+        let path = std::env::temp_dir().join(format!("carma_session_{}.wav", std::process::id()));
+        let mut engine = CarmaEngine::new();
+        // A 0.5 s count-off pre-roll (half of the real-time 1 s pacing below).
+        engine.recording_offset = 24_000;
+        engine.start(&path).unwrap();
+
+        // Well inside the pre-roll: nothing captured yet, but the session
+        // clock has already advanced through pre-roll frames.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(
+            engine.status().written_frames,
+            0,
+            "pre-roll must not capture"
+        );
+        let pre_roll = engine.session_frames();
+        assert!(
+            pre_roll >= 10_000,
+            "session clock must count pre-roll frames, got {pre_roll}"
+        );
+
+        // Past the pre-roll, capture starts and the clock keeps counting.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while engine.status().written_frames == 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "capture must start after the pre-roll"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            engine.session_frames() > pre_roll,
+            "session clock must continue through the take"
+        );
+
+        engine.stop().unwrap();
         std::fs::remove_file(&path).ok();
     }
 
