@@ -1,0 +1,9 @@
+[package]
+name = "playback"
+version.workspace = true
+edition.workspace = true
+description = "disk-backed WAV playback lines and the document-to-lines builder"
+
+[dependencies]
+interfaces.workspace = true
+config.workspace = true
