@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-10T03:03Z",
+  "updated": "2026-12-10T04:23Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -98,14 +98,19 @@
       }
     },
     "03": {
-      "status": "in_progress",
-      "next": "user runs docs/verify_daemon_scarlett.md on the Scarlett and reports per-step results",
-      "todo": [
-        "user runs the procedure on the Scarlett and reports per-step results",
-        "record observed results as acceptance evidence and save verification"
-      ],
-      "verification": "doc-only change (docs/verify_daemon_scarlett.md + ticket requirement confirmation) at d9eac34; cargo test full workspace green: 25 suite results, 0 failed",
+      "status": "done",
+      "verification": "d677354: config set writes bare non-JSON values as strings (JSON parsed when valid); cli+config tests green, clippy/fmt clean. a07d6e4: -p on send record. a462e43: run sheet tempo[0].bpm. Workspace pass.",
       "branch": "ticket/daemon-03",
+      "prs": [
+        {
+          "number": 31,
+          "url": "https://github.com/standuprey/carma/pull/31",
+          "branch": "ticket/daemon-03",
+          "base": "master",
+          "state": "merged",
+          "checked": "2026-12-10T04:23Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#27",
@@ -114,8 +119,13 @@
           "checked": "2026-12-10T01:48Z"
         }
       ],
-      "updated": "2026-12-10T02:03Z",
-      "worktree": "/home/standup/Projects/carma"
+      "updated": "2026-12-10T04:23Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "approved",
+        "at": "2026-12-10T04:23Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
+      }
     }
   }
 }
