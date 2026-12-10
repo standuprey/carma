@@ -24,7 +24,9 @@ USAGE:
     carma status [-c <project.json>]           print the daemon's status snapshot
     carma send record [-p <input_port_id>] [-c <project.json>]
                                                start a take on the daemon
-    carma send stop [-c <project.json>]        end the current take on the daemon
+    carma send play [-c <project.json>]        play the project's clips to their resolved output
+                                               until stop
+    carma send stop [-c <project.json>]        end the current take or playback session
     carma send status [-c <project.json>]      print the daemon's status snapshot
 
 OPTIONS:
@@ -138,8 +140,9 @@ fn status(args: impl Iterator<Item = String>) -> ExitCode {
 
 /// `carma send <cmd> [-c <project.json>]`: thin client forwarding one command
 /// to the running daemon and printing the response's `result`. `record` starts
-/// a take (first input port, default `media/` destination), `stop` ends the
-/// current one; both fail fast without a daemon or on an `err` response.
+/// a take (first input port, default `media/` destination), `play` starts a
+/// clip-playback session, `stop` ends whatever is active; all fail fast
+/// without a daemon or on an `err` response.
 fn send(mut args: impl Iterator<Item = String>) -> ExitCode {
     let Some(cmd) = args.next() else {
         eprintln!("missing command for send\n\n{USAGE}");
@@ -148,6 +151,7 @@ fn send(mut args: impl Iterator<Item = String>) -> ExitCode {
     match cmd.as_str() {
         "status" => status(args),
         "record" => send_record(args),
+        "play" => send_fixed("play", args),
         "stop" => send_fixed("stop", args),
         other => {
             eprintln!("unknown send command: {other}\n\n{USAGE}");
