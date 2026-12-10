@@ -19,10 +19,11 @@ USAGE:
     carma metronome [--bpm <bpm>] [--bars <bars>] [-c <project.json>]
                                                play the click to metronome.output.port until Ctrl-C
     carma config get [--config <file>] [<path>]  read a project JSON value
-    carma config set <path> <value> [--config <file>]  write a project JSON value
+    carma config set <path> <value> [--config <file>]  write a value (JSON, or a bare string)
     carma daemon [-c <project.json>]           run the daemon until SIGINT/SIGTERM
     carma status [-c <project.json>]           print the daemon's status snapshot
-    carma send record [-c <project.json>]      start a take on the daemon
+    carma send record [-p <input_port_id>] [-c <project.json>]
+                                               start a take on the daemon
     carma send stop [-c <project.json>]        end the current take on the daemon
     carma send status [-c <project.json>]      print the daemon's status snapshot
 
@@ -123,7 +124,7 @@ fn status(args: impl Iterator<Item = String>) -> ExitCode {
         eprintln!("unexpected extra argument: {}\n\n{USAGE}", positionals[1]);
         return ExitCode::from(2);
     }
-    match send_cmd(&file, "status") {
+    match send_cmd(&file, "status", None) {
         Ok(result) => {
             println!("{result}");
             ExitCode::SUCCESS
@@ -146,11 +147,60 @@ fn send(mut args: impl Iterator<Item = String>) -> ExitCode {
     };
     match cmd.as_str() {
         "status" => status(args),
-        "record" => send_fixed("record", args),
+        "record" => send_record(args),
         "stop" => send_fixed("stop", args),
         other => {
             eprintln!("unknown send command: {other}\n\n{USAGE}");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// Sends `record` to the daemon, accepting the shared `-c/--config` override
+/// plus an explicit `-p/--port <id>` input port to capture, and prints the
+/// response's `result` on success. `-p` and `--config` may appear in any
+/// order; other options and stray positionals are usage errors. The daemon
+/// itself refuses an unknown port before anything starts.
+fn send_record(mut args: impl Iterator<Item = String>) -> ExitCode {
+    let mut file = PathBuf::from("project.json");
+    let mut port: Option<String> = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-c" | "--config" | "-p" | "--port" => match args.next() {
+                Some(v) => {
+                    if arg == "-c" || arg == "--config" {
+                        file = PathBuf::from(v);
+                    } else {
+                        port = Some(v);
+                    }
+                }
+                None => {
+                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--help" | "-h" => {
+                println!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            other if other.starts_with('-') => {
+                eprintln!("unknown option: {other}\n\n{USAGE}");
+                return ExitCode::from(2);
+            }
+            other => {
+                eprintln!("unexpected extra argument: {other}\n\n{USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    match send_cmd(&file, "record", port.as_deref()) {
+        Ok(result) => {
+            println!("{result}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
         }
     }
 }
@@ -167,7 +217,7 @@ fn send_fixed(cmd: &str, args: impl Iterator<Item = String>) -> ExitCode {
         eprintln!("unexpected extra argument: {extra}\n\n{USAGE}");
         return ExitCode::from(2);
     }
-    match send_cmd(&file, cmd) {
+    match send_cmd(&file, cmd, None) {
         Ok(result) => {
             println!("{result}");
             ExitCode::SUCCESS
@@ -180,9 +230,14 @@ fn send_fixed(cmd: &str, args: impl Iterator<Item = String>) -> ExitCode {
 }
 
 /// Sends one `cmd` request to the daemon over the project's control socket
-/// and returns the `result` of its `ok` response. Fails fast with a clear
-/// message when no daemon is reachable.
-fn send_cmd(config_path: &std::path::Path, cmd: &str) -> Result<serde_json::Value, String> {
+/// and returns the `result` of its `ok` response. `port` is the input-port
+/// id a `record` request wants to capture from; other commands pass `None`.
+/// Fails fast with a clear message when no daemon is reachable.
+fn send_cmd(
+    config_path: &std::path::Path,
+    cmd: &str,
+    port: Option<&str>,
+) -> Result<serde_json::Value, String> {
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixStream;
 
@@ -194,6 +249,7 @@ fn send_cmd(config_path: &std::path::Path, cmd: &str) -> Result<serde_json::Valu
         id: id.clone(),
         cmd: cmd.to_string(),
         events: None,
+        port: port.map(String::from),
     });
     let line = serde_json::to_string(&request).map_err(|e| format!("encode request: {e}"))?;
     writeln!(stream, "{line}").map_err(|e| format!("write request: {e}"))?;
@@ -587,9 +643,10 @@ fn handle_config_opt(
     }
 }
 
-/// `carma config set <path> <value> [--config <file>]`: parses `<value>` as
-/// JSON and writes it at dot+index `path`, persisting the change. A value that
-/// is not valid JSON is rejected.
+/// `carma config set <path> <value> [--config <file>]`: writes `<value>` at
+/// dot+index `path`, persisting the change. The value is parsed as JSON when
+/// it parses; otherwise the raw text is written as a string, so a plain id
+/// needs no quotes (a string with spaces still uses JSON quoting, `"…"`).
 fn config_set(args: impl Iterator<Item = String>) -> ExitCode {
     let (file, positionals) = match split_config_args(args) {
         Ok(p) => p,

@@ -521,6 +521,98 @@ fn send_stop_while_idle_is_refused() {
 }
 
 #[test]
+fn send_record_accepts_an_input_port_override() {
+    let dir = scratch("port");
+    write_inputs_project(&dir);
+    let runtime = dir.join("runtime");
+    let socket = socket_path(&dir, &runtime);
+    let mut child = spawn_daemon(&dir, &runtime);
+    wait_for_socket(&socket);
+
+    // `-p in-stereo` selects the second input (stereo). The fake stereo source
+    // puts the sine on both channels, so the take's right channel carries
+    // signal instead of staying silent like the default mono input would.
+    let rec = carma(&dir, &runtime, &["send", "record", "-p", "in-stereo"]);
+    assert!(
+        rec.status.success(),
+        "send record -p must exit 0: {}",
+        String::from_utf8_lossy(&rec.stderr)
+    );
+    let rec_json: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&rec.stdout).trim()).unwrap();
+    let out_path = rec_json["out"].as_str().expect("record result carries out");
+
+    let s = status_value(&dir, &runtime);
+    assert_eq!(s["state"], "recording");
+    assert_eq!(s["take"]["out"], out_path);
+
+    let stop = carma(&dir, &runtime, &["send", "stop"]);
+    assert!(
+        stop.status.success(),
+        "send stop must exit 0: {}",
+        String::from_utf8_lossy(&stop.stderr)
+    );
+    let samples = wav_samples(&dir.join(out_path));
+    assert!(
+        samples.chunks(2).any(|frame| frame[1].abs() > 0.5),
+        "the requested stereo input must not record a silent right channel"
+    );
+
+    kill_int(&mut child);
+    wait_exit(&mut child);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn send_record_with_unknown_port_fails_fast_and_stays_idle() {
+    let dir = scratch("badport");
+    write_inputs_project(&dir);
+    let runtime = dir.join("runtime");
+    let socket = socket_path(&dir, &runtime);
+    let mut child = spawn_daemon(&dir, &runtime);
+    wait_for_socket(&socket);
+
+    let out = carma(&dir, &runtime, &["send", "record", "-p", "nope"]);
+    assert!(
+        !out.status.success(),
+        "an unknown port id must fail the record"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("no input port with id nope"),
+        "must name the missing port: {stderr}"
+    );
+    assert_eq!(
+        status_value(&dir, &runtime),
+        serde_json::json!({"state": "idle", "position": 0, "take": null})
+    );
+
+    kill_int(&mut child);
+    wait_exit(&mut child);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn send_record_rejects_bad_option_usage() {
+    let dir = scratch("badopt");
+    write_project(&dir);
+    let runtime = dir.join("runtime");
+    // Option errors surface before any daemon is needed.
+    for (args, expect) in [
+        (&["send", "record", "-p"][..], "missing value for -p"),
+        (&["send", "record", "-d", "x"][..], "unknown option: -d"),
+    ] {
+        let out = carma(&dir, &runtime, args);
+        assert!(!out.status.success(), "{args:?} must be a usage error");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(expect),
+            "{args:?} must report {expect}: {stderr}"
+        );
+    }
+}
+
+#[test]
 fn send_record_reopens_the_project_file() {
     let dir = scratch("badproj");
     write_inputs_project(&dir);

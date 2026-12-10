@@ -42,13 +42,16 @@ impl Envelope {
 pub enum Message {
     /// A client command; the daemon echoes `id` in its response. The
     /// optional `events` list carries the event-name list of a `subscribe`
-    /// command; other commands omit it.
+    /// command, and the optional `port` an input-port id for commands that
+    /// capture (only `record` uses it today); other commands omit both.
     #[serde(rename = "request")]
     Request {
         id: String,
         cmd: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         events: Option<Vec<String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        port: Option<String>,
     },
     /// A successful response to a request, echoing its `id`.
     #[serde(rename = "ok")]
@@ -89,6 +92,7 @@ mod tests {
             id: "abc".into(),
             cmd: "status".into(),
             events: None,
+            port: None,
         });
         let text = serde_json::to_string(&env).unwrap();
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -140,6 +144,7 @@ mod tests {
             id: "abc".into(),
             cmd: "subscribe".into(),
             events: Some(vec!["state".into(), "position".into()]),
+            port: None,
         });
         let text = serde_json::to_string(&env).unwrap();
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -156,6 +161,33 @@ mod tests {
             plain.message,
             Message::Request { events: None, .. }
         ));
+    }
+
+    #[test]
+    fn record_request_carries_an_input_port() {
+        let env = Envelope::new(Message::Request {
+            id: "abc".into(),
+            cmd: "record".into(),
+            events: None,
+            port: Some("in-stereo".into()),
+        });
+        let value: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
+        assert_eq!(
+            value,
+            json!({"v":1,"type":"request","id":"abc","cmd":"record","port":"in-stereo"})
+        );
+        let back: Envelope = serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
+        assert_eq!(back, env);
+        // A request without a port omits it, staying wire-compatible.
+        assert!(!serde_json::to_string(&Envelope::new(Message::Request {
+            id: "abc".into(),
+            cmd: "record".into(),
+            events: None,
+            port: None,
+        }))
+        .unwrap()
+        .contains("\"port\""));
     }
 
     #[test]

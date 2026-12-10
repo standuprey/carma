@@ -66,15 +66,21 @@ pub fn get_value(file: &Path, path: Option<&str>) -> Result<Option<Value>, Confi
     Ok(navigate(&config.doc, &segs).cloned())
 }
 
-/// One-shot `carma config set`: parses `value` as JSON, validates `path`,
-/// writes the value into the document and persists the change. A non-JSON
-/// value and an invalid path are rejected before anything is written, so a
-/// failed set never leaves the file untouchable or invalid.
+/// One-shot `carma config set`: treats `value` as JSON when it parses, and as
+/// a bare string otherwise, validates `path`, writes the value into the
+/// document and persists the change. The JSON-first rule keeps typed writes
+/// (`true`, `480`, `[1,2]`) intact while a plain text value such as a port id
+/// no longer needs quotes; strings containing spaces still use JSON quoting
+/// (`"…"`). A bare hex id is not valid JSON and is written as a string. An
+/// invalid path is rejected before anything is written, so a failed set never
+/// leaves the file untouchable or invalid.
 pub fn set_value(file: &Path, path: &str, value: &str) -> Result<(), ConfigError> {
-    let value: Value =
-        serde_json::from_str(value).map_err(|e| ConfigError::InvalidJson(e.to_string()))?;
+    let parsed: Value = match serde_json::from_str(value) {
+        Ok(v) => v,
+        Err(_) => Value::String(value.to_string()),
+    };
     let mut config = FileConfig::open(file)?;
-    config.set(path, value)?;
+    config.set(path, parsed)?;
     config.save()
 }
 
@@ -179,15 +185,21 @@ mod tests {
             Some(Value::from(132.0))
         );
 
-        // A non-JSON value is rejected and the file is left untouched.
-        let before = std::fs::read_to_string(&file).unwrap();
-        assert!(matches!(
-            set_value(&file, "tempo[0].bpm", "{not json}"),
-            Err(ConfigError::InvalidJson(_))
-        ));
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+        // A value that is not JSON is written as a bare string, so a plain id
+        // needs no quotes; a string with spaces still uses JSON quoting.
+        set_value(&file, "name", "96FaB4aB--").unwrap();
+        assert_eq!(
+            get_value(&file, Some("name")).unwrap(),
+            Some(Value::String("96FaB4aB--".into()))
+        );
+        set_value(&file, "name", "\"Fake Headphones\"").unwrap();
+        assert_eq!(
+            get_value(&file, Some("name")).unwrap(),
+            Some(Value::String("Fake Headphones".into()))
+        );
 
         // An invalid path is rejected and the file is left untouched.
+        let before = std::fs::read_to_string(&file).unwrap();
         assert!(matches!(
             set_value(&file, "tempo[abc].bpm", "1"),
             Err(ConfigError::InvalidPath(_))

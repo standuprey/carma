@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-10T01:42Z",
+  "updated": "2026-12-10T03:03Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -68,17 +68,7 @@
       }
     },
     "02": {
-      "claim": {
-        "owner": "01a25d97-2271-75c4-ae6c-a604568f0ec0",
-        "checkout": "/home/standup/Projects/carma",
-        "acquired": "2026-12-10T01:42Z"
-      },
-      "status": "review",
-      "next": "PR #30 in review; after merge, ticket 03 (verify daemon takes on the Scarlett, HITL) takes over",
-      "todo": [
-        "interface change: message::Request gains optional events; cli and daemon Request constructions updated",
-        "daemon dev-dependency on recorder added for the disk-full seam test (FailAfterWriter + header read); paths outside touches: crates/daemon/Cargo.toml [dev-dependencies], crates/cli/src/main.rs Request construction, crates/cli/tests/daemon.rs"
-      ],
+      "status": "done",
       "verification": "cargo test full workspace 0 failed: protocol 11, engine 19 (+session_frames pre-roll accessor), daemon 14 (+5 event tests incl. disk-full seam), cli daemon 17 (+3: subscribed state/position/idle ~20Hz, unsubscribed none, count-off position from 0); clippy --all-targets clean; fmt --check clean; audio-io pipewire loopback test green this run (hardware-dependent, flaked once earlier)",
       "branch": "ticket/daemon-02",
       "prs": [
@@ -87,31 +77,45 @@
           "url": "https://github.com/standuprey/carma/pull/30",
           "branch": "ticket/daemon-02",
           "base": "master",
-          "state": "open",
-          "checked": "2026-12-10T01:35Z"
+          "state": "merged",
+          "checked": "2026-12-10T01:48Z"
         }
       ],
       "issues": [
         {
           "ref": "#26",
           "url": "https://github.com/standuprey/carma/issues/26",
-          "state": "open",
-          "checked": "2026-12-10T01:35Z"
+          "state": "closed",
+          "checked": "2026-12-10T01:48Z"
         }
       ],
-      "updated": "2026-12-10T01:42Z",
-      "worktree": "/home/standup/Projects/carma"
+      "updated": "2026-12-10T01:48Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "approved",
+        "at": "2026-12-10T01:48Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
+      }
     },
     "03": {
-      "status": "todo",
+      "status": "in_progress",
+      "next": "user runs docs/verify_daemon_scarlett.md on the Scarlett and reports per-step results",
+      "todo": [
+        "user runs the procedure on the Scarlett and reports per-step results",
+        "record observed results as acceptance evidence and save verification"
+      ],
+      "verification": "doc-only change (docs/verify_daemon_scarlett.md + ticket requirement confirmation) at d9eac34; cargo test full workspace green: 25 suite results, 0 failed",
+      "branch": "ticket/daemon-03",
       "issues": [
         {
           "ref": "#27",
           "url": "https://github.com/standuprey/carma/issues/27",
           "state": "open",
-          "checked": "2026-12-10T01:35Z"
+          "checked": "2026-12-10T01:48Z"
         }
-      ]
+      ],
+      "updated": "2026-12-10T02:03Z",
+      "worktree": "/home/standup/Projects/carma"
     }
   }
 }
