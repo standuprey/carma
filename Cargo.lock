@@ -197,6 +197,8 @@ version = "0.1.0"
 dependencies = [
  "config",
  "ctrlc",
+ "engine",
+ "interfaces",
  "protocol",
  "serde_json",
  "thiserror 1.0.69",

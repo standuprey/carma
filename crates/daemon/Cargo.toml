@@ -7,6 +7,8 @@ description = "carma daemon library: Unix-socket JSONL server owning the engine 
 [dependencies]
 config = { workspace = true }
 protocol = { workspace = true }
+engine = { workspace = true }
+interfaces = { workspace = true }
 serde_json.workspace = true
-ctrlc = "3"
+ctrlc = { version = "3", features = ["termination"] }
 thiserror = "1"
