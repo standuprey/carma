@@ -234,33 +234,61 @@ enum Line {
     Data(Vec<u8>),
     /// End of input with no byte read.
     Eof,
+    /// A nonblocking connection had no bytes waiting; poll again later.
+    Idle,
     /// The line exceeded `MAX_LINE` bytes without a newline.
     TooLong,
 }
 
-/// Reads one `\n`-terminated line of at most `MAX_LINE` bytes, so a client
-/// sending an unending line cannot grow the daemon's memory without bound.
-fn read_line<R: BufRead>(reader: &mut R) -> std::io::Result<Line> {
-    let mut out = Vec::new();
+/// Reads the next `\n`-terminated line into `pending`, so a client sending
+/// an unending line cannot grow the daemon's memory without bound. `pending`
+/// carries any partial line across calls: a nonblocking connection with no
+/// bytes waiting returns `Idle` without losing the bytes already read, so a
+/// client that sends half a line then pauses is not disconnected.
+fn read_line<R: BufRead>(reader: &mut R, pending: &mut Vec<u8>) -> std::io::Result<Line> {
     let mut chunk = [0u8; 1024];
     loop {
-        let n = reader.read(&mut chunk)?;
+        let n = match reader.read(&mut chunk) {
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(Line::Idle),
+            Err(e) => return Err(e),
+        };
         if n == 0 {
-            return Ok(if out.is_empty() {
+            return Ok(if pending.is_empty() {
                 Line::Eof
             } else {
-                Line::Data(out)
+                Line::Data(std::mem::take(pending))
             });
         }
         if let Some(pos) = chunk[..n].iter().position(|&b| b == b'\n') {
-            out.extend_from_slice(&chunk[..pos]);
-            return Ok(Line::Data(out));
+            pending.extend_from_slice(&chunk[..pos]);
+            return Ok(Line::Data(std::mem::take(pending)));
         }
-        out.extend_from_slice(&chunk[..n]);
-        if out.len() > MAX_LINE {
+        pending.extend_from_slice(&chunk[..n]);
+        if pending.len() > MAX_LINE {
             return Ok(Line::TooLong);
         }
     }
+}
+
+/// Writes one JSONL response, retrying briefly while the peer's socket
+/// buffer is full so a slow-but-alive reader still gets its reply; a peer
+/// that stays full longer is dropped by the caller. Responses are written
+/// under the connection's writer lock, so they can never interleave with
+/// broadcasts.
+fn write_response(writer: &mut UnixStream, text: &str) -> std::io::Result<()> {
+    for _ in 0..5 {
+        match writeln!(writer, "{text}").and_then(|_| writer.flush()) {
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            other => return other,
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::WouldBlock,
+        "peer not reading responses",
+    ))
 }
 
 /// Serves one connection: reads one JSONL envelope per line, answers each
@@ -272,6 +300,13 @@ fn read_line<R: BufRead>(reader: &mut R) -> std::io::Result<Line> {
 /// one. Every connection registers as a subscriber on connect (event list
 /// empty until a `subscribe` request sets it) and is deregistered on exit.
 fn handle_conn(stream: UnixStream, shared: Arc<ServerState>) {
+    // The connection is polled, not blocked on: a broadcast must never wait
+    // on a subscriber that stopped reading, so a full socket buffer is a
+    // subscription-drop condition for that client rather than a daemon-wide
+    // stall. Reads and writes share this nonblocking socket; responses to a
+    // slow peer are retried briefly, events broadcast to a full buffer are
+    // dropped with the subscription.
+    let _ = stream.set_nonblocking(true);
     let writer = Arc::new(Mutex::new(stream));
     let mut reader = BufReader::new(writer.lock().unwrap().try_clone().expect("clone stream"));
     let id = shared.next_sub.fetch_add(1, Ordering::Relaxed);
@@ -280,8 +315,15 @@ fn handle_conn(stream: UnixStream, shared: Arc<ServerState>) {
         events: Vec::new(),
         writer: Arc::clone(&writer),
     });
+    let mut pending: Vec<u8> = Vec::new();
     loop {
-        let line = match read_line(&mut reader) {
+        let line = match read_line(&mut reader, &mut pending) {
+            Ok(Line::Idle) => {
+                // No request bytes waiting; back off so an idle connection
+                // does not spin the CPU.
+                std::thread::sleep(Duration::from_millis(2));
+                continue;
+            }
             Ok(Line::Eof) | Err(_) => break,
             Ok(Line::TooLong) => {
                 if let Ok(text) = serde_json::to_string(&Envelope::new(Message::Err {
@@ -289,8 +331,7 @@ fn handle_conn(stream: UnixStream, shared: Arc<ServerState>) {
                     error: "request line too long".into(),
                 })) {
                     let mut w = writer.lock().unwrap();
-                    let _ = writeln!(w, "{text}");
-                    let _ = w.flush();
+                    let _ = write_response(&mut w, &text);
                 }
                 break;
             }
@@ -305,8 +346,11 @@ fn handle_conn(stream: UnixStream, shared: Arc<ServerState>) {
         };
         if let Ok(text) = serde_json::to_string(&response) {
             let mut w = writer.lock().unwrap();
-            let _ = writeln!(w, "{text}");
-            let _ = w.flush();
+            if write_response(&mut w, &text).is_err() {
+                // A peer that cannot take a response (buffer full for too
+                // long, or gone) cannot be served; drop the connection.
+                break;
+            }
         }
     }
     shared.subscribers.lock().unwrap().retain(|s| s.id != id);
@@ -365,7 +409,7 @@ fn respond(msg: Message, shared: &ServerState, sub: Option<u64>) -> Envelope {
                 }),
             },
             "stop" => match take_stop(shared) {
-                Ok(result) => {
+                StopResult::Ok(result) => {
                     broadcast(
                         shared,
                         &Message::State {
@@ -374,9 +418,36 @@ fn respond(msg: Message, shared: &ServerState, sub: Option<u64>) -> Envelope {
                     );
                     Envelope::new(Message::Ok { id, result })
                 }
-                Err(error) => Envelope::new(Message::Err {
-                    id: Some(id),
+                StopResult::Failed {
                     error,
+                    write_failure,
+                } => {
+                    // The slot was emptied, so the daemon is idle now and
+                    // subscribers must not stay stuck on "recording": a take
+                    // that had already died on an async write error also gets
+                    // the `error` event before the idle transition.
+                    if write_failure {
+                        broadcast(
+                            shared,
+                            &Message::Error {
+                                error: error.clone(),
+                            },
+                        );
+                    }
+                    broadcast(
+                        shared,
+                        &Message::State {
+                            state: "idle".into(),
+                        },
+                    );
+                    Envelope::new(Message::Err {
+                        id: Some(id),
+                        error,
+                    })
+                }
+                StopResult::NotRecording => Envelope::new(Message::Err {
+                    id: Some(id),
+                    error: "not recording".into(),
                 }),
             },
             other => Envelope::new(Message::Err {
@@ -448,14 +519,24 @@ fn broadcast(shared: &ServerState, message: &Message) {
     let Ok(text) = serde_json::to_string(&Envelope::new(message.clone())) else {
         return;
     };
-    let subs = shared.subscribers.lock().unwrap();
+    let mut subs = shared.subscribers.lock().unwrap();
+    // A subscriber must keep up with the live stream: one that stops reading
+    // fills its socket buffer, and waiting on it would stall every broadcast
+    // (and the supervisor sampling the accept loop paces). A write failure
+    // therefore drops it from the stream.
+    let mut drop: Vec<u64> = Vec::new();
     for sub in subs.iter() {
         if !sub.events.iter().any(|e| e == name) {
             continue;
         }
         let mut w = sub.writer.lock().unwrap();
-        let _ = writeln!(w, "{text}");
-        let _ = w.flush();
+        let delivered = writeln!(w, "{text}").and_then(|_| w.flush());
+        if delivered.is_err() {
+            drop.push(sub.id);
+        }
+    }
+    if !drop.is_empty() {
+        subs.retain(|s| !drop.contains(&s.id));
     }
 }
 
@@ -534,18 +615,43 @@ fn take_record(shared: &ServerState) -> Result<Value, String> {
     Ok(json!({ "out": out_path }))
 }
 
+/// Outcome of a `stop` request.
+enum StopResult {
+    /// The take finalized cleanly; the written frame count went into `result`.
+    Ok(Value),
+    /// The take slot was emptied but finalizing it surfaced a failure that
+    /// `error` names. `write_failure` says the take had already died on an
+    /// async write error (disk full mid-take), which subscribers must hear
+    /// as an `error` event before the idle transition.
+    Failed { error: String, write_failure: bool },
+    /// No take was active; refused without any state change.
+    NotRecording,
+}
+
 /// Finalizes the active take and reports the written frames. Idle daemons
-/// refuse with `not recording`; an engine that stopped on a mid-take write
-/// error surfaces it here after finalizing the partial WAV.
-fn take_stop(shared: &ServerState) -> Result<Value, String> {
+/// refuse with `NotRecording`; an engine that stopped on a mid-take write
+/// error surfaces it here as `Failed` after finalizing the partial WAV.
+fn take_stop(shared: &ServerState) -> StopResult {
     let mut slot = shared.take.lock().unwrap();
     let Some(active) = slot.take() else {
-        return Err("not recording".into());
+        return StopResult::NotRecording;
     };
     let mut engine = active.engine;
-    engine.stop().map_err(|e| e.to_string())?;
-    let frames = engine.status().written_frames;
-    Ok(json!({ "written_frames": frames }))
+    // `write_error` is only ever set by the record worker when it died on an
+    // async write failure, and only cleared by `stop`; check it before
+    // finalizing so a failure surfaced here is told apart from a clean stop
+    // when the take end is announced to subscribers.
+    let write_failure = engine.write_error().is_some();
+    match engine.stop() {
+        Ok(()) => {
+            let frames = engine.status().written_frames;
+            StopResult::Ok(json!({ "written_frames": frames }))
+        }
+        Err(e) => StopResult::Failed {
+            error: e.to_string(),
+            write_failure,
+        },
+    }
 }
 
 /// The daemon-held state snapshot: `state` is `recording` while a take runs
@@ -769,11 +875,41 @@ mod tests {
     fn read_line_bounds_and_strips_the_newline() {
         let data: &[u8] = b"{\"v\":1}\n";
         let mut reader = std::io::BufReader::new(data);
+        let mut pending = Vec::new();
         assert!(matches!(
-            read_line(&mut reader).unwrap(),
+            read_line(&mut reader, &mut pending).unwrap(),
             Line::Data(ref d) if d == b"{\"v\":1}"
         ));
-        assert!(matches!(read_line(&mut reader).unwrap(), Line::Eof));
+        assert!(matches!(
+            read_line(&mut reader, &mut pending).unwrap(),
+            Line::Eof
+        ));
+    }
+
+    #[test]
+    fn read_line_keeps_partial_lines_across_idle_polls() {
+        // A client sends half of a request, waits (the daemon sees a
+        // WouldBlock and returns Idle), then completes it: the bytes in
+        // flight must not be lost, and the connection must not be dropped.
+        let (mut tx, rx) = UnixStream::pair().unwrap();
+        tx.set_nonblocking(true).unwrap();
+        rx.set_nonblocking(true).unwrap();
+        let mut reader = BufReader::new(rx);
+        let mut pending: Vec<u8> = Vec::new();
+
+        tx.write_all(b"{\"v\":1,\"id\":\"abc\",\"ty").unwrap();
+        assert!(matches!(
+            read_line(&mut reader, &mut pending).unwrap(),
+            Line::Idle
+        ));
+
+        tx.write_all(b"pe\":\"request\",\"cmd\":\"status\"}\n")
+            .unwrap();
+        assert!(matches!(
+            read_line(&mut reader, &mut pending).unwrap(),
+            Line::Data(ref d) if d == b"{\"v\":1,\"id\":\"abc\",\"type\":\"request\",\"cmd\":\"status\"}"
+        ));
+        assert!(pending.is_empty(), "pending must reset after a line");
     }
 
     // --- Ticket 02: state / position / error events to subscribers ---
@@ -1040,5 +1176,158 @@ mod tests {
         assert_eq!(u64::from(h.num_frames), 300);
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn stop_of_a_take_that_died_on_disk_full_broadcasts_error_then_idle() {
+        // The write error races the supervisor: the worker dies, and `stop`
+        // is the request that empties the slot before a supervisor tick runs.
+        // The stop path itself must announce the failure and the idle
+        // transition, or subscribers stay stuck on "recording".
+        std::env::set_var("CARMA_CAPTURE", "fake");
+        use recorder::testing::FailAfterWriter;
+        use recorder::WavRecorder;
+        use std::io::ErrorKind;
+
+        let dir =
+            std::env::temp_dir().join(format!("carma_daemon_stopfail_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("project.json"),
+            r#"{
+              "ports": {
+                "inputs": [
+                  {"id": "in-mono", "name": "Fake Input 1", "direction": "input", "hardware_channels": [2]}
+                ],
+                "outputs": [
+                  {"id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2]}
+                ]
+              }
+            }"#,
+        )
+        .unwrap();
+
+        let budget = 300 * 2 * 3;
+        let factory: ServerRecorderFactory = Arc::new(move |path| {
+            let file = std::fs::File::create(path).map_err(|e| RecorderError::Io(e.to_string()))?;
+            let writer = FailAfterWriter::new(
+                file,
+                budget,
+                std::io::Error::new(ErrorKind::StorageFull, "no space left on device"),
+            );
+            let r = WavRecorder::from_writer(writer, 48_000, 2)?;
+            Ok(Box::new(r) as Box<dyn Recorder + Send>)
+        });
+        let (mut shared, client) = subscriber_state(&["error", "state"]);
+        shared.config_path = dir.join("project.json");
+        shared.recorder_factory = Some(factory);
+        let mut reader = event_reader(&client);
+
+        let env = respond(
+            Message::Request {
+                id: "rec".into(),
+                cmd: "record".into(),
+                events: None,
+            },
+            &shared,
+            Some(1),
+        );
+        assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+        let recording = read_event(&mut reader);
+        assert_eq!(recording["type"], "state");
+        assert_eq!(recording["state"], "recording");
+
+        // Wait for the worker to die on the write error; the supervisor tick
+        // never runs in this test, so the slot stays occupied until `stop`.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !shared
+            .take
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|t| t.engine.write_error().is_some())
+            .unwrap_or(false)
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "worker never hit the write error"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let env = respond(
+            Message::Request {
+                id: "stp".into(),
+                cmd: "stop".into(),
+                events: None,
+            },
+            &shared,
+            Some(1),
+        );
+        assert!(matches!(env.message, Message::Err { .. }), "{env:?}");
+
+        let error = read_event(&mut reader);
+        assert_eq!(error["type"], "error");
+        assert!(
+            error["error"].as_str().unwrap().contains("disk full"),
+            "error must name the failure: {error}"
+        );
+        let idle = read_event(&mut reader);
+        assert_eq!(idle["type"], "state");
+        assert_eq!(idle["state"], "idle");
+
+        // The partial WAV was finalized like the supervisor path does.
+        let media = dir.join("media");
+        let wavs: Vec<_> = std::fs::read_dir(&media)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("wav"))
+            .collect();
+        assert_eq!(wavs.len(), 1, "one partial take: {wavs:?}");
+        let h = recorder::read_wav_header(&wavs[0]).unwrap();
+        assert_eq!(u64::from(h.num_frames), 300);
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn broadcast_drops_a_subscriber_that_cannot_take_writes() {
+        let (shared, client) = subscriber_state(&["state"]);
+        // A second subscriber whose peer end is gone: writes to it fail, and
+        // the broadcast must drop it instead of stalling on it.
+        let (dead_tx, dead_rx) = UnixStream::pair().unwrap();
+        drop(dead_rx);
+        shared.subscribers.lock().unwrap().push(Subscriber {
+            id: 2,
+            events: vec!["state".into()],
+            writer: Arc::new(Mutex::new(dead_tx)),
+        });
+
+        broadcast(
+            &shared,
+            &Message::State {
+                state: "recording".into(),
+            },
+        );
+
+        let ids: Vec<u64> = shared
+            .subscribers
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(
+            ids,
+            vec![1],
+            "unwritable subscriber must be dropped: {ids:?}"
+        );
+
+        // The healthy subscriber still received the event.
+        let mut reader = event_reader(&client);
+        let event = read_event(&mut reader);
+        assert_eq!(event["type"], "state");
+        assert_eq!(event["state"], "recording");
     }
 }
