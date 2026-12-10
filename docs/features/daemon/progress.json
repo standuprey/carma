@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-09T01:21Z",
+  "updated": "2026-12-10T01:42Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -45,13 +45,7 @@
       }
     },
     "01": {
-      "claim": {
-        "owner": "01a25815-f979-75de-9f22-4a01c20a8698",
-        "checkout": "/home/standup/Projects/carma",
-        "acquired": "2026-12-08T23:56Z"
-      },
-      "status": "in_progress",
-      "next": "implement daemon record/stop/status with one in-memory take slot; add send record/stop to the CLI",
+      "status": "done",
       "todo": [
         "9 scenarios in crates/cli/tests/daemon.rs fail for the right reason (unknown send command / idle snapshot)"
       ],
@@ -64,19 +58,49 @@
           "checked": "2026-12-08T23:56Z"
         }
       ],
-      "updated": "2026-12-09T01:21Z",
-      "worktree": "/home/standup/Projects/carma"
+      "updated": "2026-12-10T00:45Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "approved",
+        "forced": true,
+        "at": "2026-12-10T00:45Z",
+        "note": "done"
+      }
     },
     "02": {
-      "status": "todo",
+      "claim": {
+        "owner": "01a25d97-2271-75c4-ae6c-a604568f0ec0",
+        "checkout": "/home/standup/Projects/carma",
+        "acquired": "2026-12-10T01:42Z"
+      },
+      "status": "review",
+      "next": "PR #30 in review; after merge, ticket 03 (verify daemon takes on the Scarlett, HITL) takes over",
+      "todo": [
+        "interface change: message::Request gains optional events; cli and daemon Request constructions updated",
+        "daemon dev-dependency on recorder added for the disk-full seam test (FailAfterWriter + header read); paths outside touches: crates/daemon/Cargo.toml [dev-dependencies], crates/cli/src/main.rs Request construction, crates/cli/tests/daemon.rs"
+      ],
+      "verification": "cargo test full workspace 0 failed: protocol 11, engine 19 (+session_frames pre-roll accessor), daemon 14 (+5 event tests incl. disk-full seam), cli daemon 17 (+3: subscribed state/position/idle ~20Hz, unsubscribed none, count-off position from 0); clippy --all-targets clean; fmt --check clean; audio-io pipewire loopback test green this run (hardware-dependent, flaked once earlier)",
+      "branch": "ticket/daemon-02",
+      "prs": [
+        {
+          "number": 30,
+          "url": "https://github.com/standuprey/carma/pull/30",
+          "branch": "ticket/daemon-02",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-10T01:35Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#26",
           "url": "https://github.com/standuprey/carma/issues/26",
           "state": "open",
-          "checked": "2026-12-08T23:56Z"
+          "checked": "2026-12-10T01:35Z"
         }
-      ]
+      ],
+      "updated": "2026-12-10T01:42Z",
+      "worktree": "/home/standup/Projects/carma"
     },
     "03": {
       "status": "todo",
@@ -85,7 +109,7 @@
           "ref": "#27",
           "url": "https://github.com/standuprey/carma/issues/27",
           "state": "open",
-          "checked": "2026-12-08T23:56Z"
+          "checked": "2026-12-10T01:35Z"
         }
       ]
     }

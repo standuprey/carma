@@ -64,3 +64,22 @@ send {"cmd":"stop"}
 - A take with an induced write failure emits one `error` event whose reason
   names the failure, state returns to `idle`, and the partial WAV is finalized.
 - `hotplug` exists as a documented event type and no code path produces it.
+
+## Requirement confirmation
+
+Confirmed 2026-12-10 (session 01a25d65). Two settled decisions:
+
+- `subscribe` validates its event list: an empty/absent list is refused with
+  `subscribe requires at least one event`, and an unknown name with
+  `unknown event: <name>`. `hotplug` is subscribable (declared by the
+  protocol, never emitted in this epic).
+- Events are a live stream, not a snapshot: a connection subscribing
+  mid-take receives only events emitted after its subscribe request, with no
+  immediate current-state echo.
+
+Scope and acceptance as written above; in particular the daemon samples the
+session clock (count-off included) at ~20 Hz (10-30 Hz contract) while a
+take runs, `position` events start at 0 during the count-off pre-roll,
+non-subscribers receive no events, and an async write failure emits one
+`error` event (naming the failure), finalizes the partial WAV and returns
+the daemon to idle.
