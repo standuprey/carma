@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-10T14:31Z",
+  "updated": "2026-12-10T14:55Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -15,14 +15,32 @@
   },
   "tickets": {
     "00": {
-      "status": "todo",
+      "status": "review",
+      "next": "PR #37 in review",
+      "todo": [
+        "none"
+      ],
+      "verification": "cargo test green at 7648dda (config 24 incl. new tracks tests; cli project_surface 6); clippy 0 warnings; fmt clean; manual smoke: create + config get returns new tick constants, empty tracks/sources, Master bus port == metronome port. PR #37 open",
+      "branch": "ticket/tracks-playback-00",
+      "prs": [
+        {
+          "number": 37,
+          "url": "https://github.com/standuprey/carma/pull/37",
+          "branch": "ticket/tracks-playback-00",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-10T14:39Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#32",
           "url": "https://github.com/standuprey/carma/issues/32",
           "state": "open"
         }
-      ]
+      ],
+      "updated": "2026-12-10T14:39Z",
+      "worktree": "/home/standup/Projects/carma"
     },
     "01": {
       "status": "todo",
