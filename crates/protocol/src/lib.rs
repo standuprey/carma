@@ -40,9 +40,16 @@ impl Envelope {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum Message {
-    /// A client command; the daemon echoes `id` in its response.
+    /// A client command; the daemon echoes `id` in its response. The
+    /// optional `events` list carries the event-name list of a `subscribe`
+    /// command; other commands omit it.
     #[serde(rename = "request")]
-    Request { id: String, cmd: String },
+    Request {
+        id: String,
+        cmd: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        events: Option<Vec<String>>,
+    },
     /// A successful response to a request, echoing its `id`.
     #[serde(rename = "ok")]
     Ok { id: String, result: Value },
@@ -81,6 +88,7 @@ mod tests {
         let env = Envelope::new(Message::Request {
             id: "abc".into(),
             cmd: "status".into(),
+            events: None,
         });
         let text = serde_json::to_string(&env).unwrap();
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -124,6 +132,30 @@ mod tests {
         let text = serde_json::to_string(&no_id).unwrap();
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(value, json!({"v":1,"type":"err","error":"invalid request"}));
+    }
+
+    #[test]
+    fn subscribe_request_carries_an_event_list() {
+        let env = Envelope::new(Message::Request {
+            id: "abc".into(),
+            cmd: "subscribe".into(),
+            events: Some(vec!["state".into(), "position".into()]),
+        });
+        let text = serde_json::to_string(&env).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            value,
+            json!({"v":1,"type":"request","id":"abc","cmd":"subscribe","events":["state","position"]})
+        );
+
+        // Requests without an event list stay wire-identical to the
+        // documented envelope and parse back with `events: None`.
+        let plain: Envelope =
+            serde_json::from_str(r#"{"v":1,"type":"request","id":"abc","cmd":"status"}"#).unwrap();
+        assert!(matches!(
+            plain.message,
+            Message::Request { events: None, .. }
+        ));
     }
 
     #[test]
