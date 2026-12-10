@@ -66,9 +66,16 @@ headphones), same pattern as the v0 doc. The human runs every command and
 reports observed results per step; observed evidence is recorded as acceptance
 evidence. Done when is the checklist above.
 
-Scope override (2026-12-10): by explicit user request, the ticket now also
-adds `carma send record -p <input_port_id>` (protocol `Request` gains an
-optional `port`; daemon `record` selects it via `plan_record`; the CLI parses
-`-p/--port` alongside `-c`). Additive and wire-compatible — a request without
-a port omits it. The doc's Step 1 no longer rewrites `ports.inputs`; the port
-id is read with `config get` and passed with `-p`.
+Scope overrides (2026-12-10), each by explicit user request:
+- `carma send record -p <input_port_id>`: protocol `Request` gains an optional
+  `port` field; daemon `record` selects it via `plan_record`; the CLI parses
+  `-p/--port` alongside `-c`. Additive and wire-compatible — a request
+  without a port omits it. The doc's Step 1 no longer rewrites `ports.inputs`;
+  the port id is read with `config get` and passed with `-p`.
+- `carma config set <path> <value>` treats a non-JSON value as a bare string
+  (JSON when it parses), so a port id needs no quotes; a value with spaces
+  still uses JSON quoting. `docs/test_recording.md` (v0) still documents the
+  now-wrong `tempo.0.bpm` dot-index form.
+- The run sheet uses bracket-index `tempo[0].bpm` (dot `tempo.0.bpm` wrote an
+  object key that replaced the `tempo` array and failed the engine with
+  "empty tempo map").
