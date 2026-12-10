@@ -70,7 +70,7 @@ which takes a JSON value (quote string values with double quotes). From
 ```sh
 ./carma config set metronome.enabled true --config ~/carma-verify/daemon_check/project.json
 ./carma config set metronome.output.port "<headphone_output_id>" --config ~/carma-verify/daemon_check/project.json
-./carma config set tempo.0.bpm 120.0 --config ~/carma-verify/daemon_check/project.json
+./carma config set tempo[0].bpm 120.0 --config ~/carma-verify/daemon_check/project.json
 ```
 
 Double-check the route:
