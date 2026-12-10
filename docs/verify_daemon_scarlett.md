@@ -63,15 +63,18 @@ The Scarlett headphones entry sits in the same `carma config get ports` output
 from Step 1: find the output whose `name` is
 `Scarlett Solo (3rd Gen.) Headphones / Line 1-2` and copy its `id`. The
 default `metronome.output.port` points at the first discovered output (usually
-the onboard speaker), so route it to the headphones with `carma config set`,
-which takes a JSON value (quote string values with double quotes). From
-`target/release`, using the absolute project file:
+the onboard speaker), so route it to the headphones. From `target/release`,
+using the absolute project file:
 
 ```sh
 ./carma config set metronome.enabled true --config ~/carma-verify/daemon_check/project.json
-./carma config set metronome.output.port "<headphone_output_id>" --config ~/carma-verify/daemon_check/project.json
+./carma config set metronome.output.port <headphone_output_id> --config ~/carma-verify/daemon_check/project.json
 ./carma config set tempo[0].bpm 120.0 --config ~/carma-verify/daemon_check/project.json
 ```
+
+`config set` takes JSON when the value parses and a bare string otherwise, so
+the hex id needs no quotes (a value with spaces still uses JSON quoting,
+`"…"`).
 
 Double-check the route:
 

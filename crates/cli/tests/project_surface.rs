@@ -189,10 +189,20 @@ fn config_set_then_get_round_trips_and_stays_valid_json() {
     let get = carma(&dir, &["config", "get", "tempo[0].bpm"]);
     assert_eq!(String::from_utf8_lossy(&get.stdout).trim(), "132.0");
 
-    // The file must still parse as JSON and the change must be persisted.
+    // A bare (non-JSON) value is written as a string, so an id needs no quotes.
+    let set = carma(&dir, &["config", "set", "name", "96FaB4aB--"]);
+    assert!(set.status.success(), "bare string set must exit 0");
+    let get = carma(&dir, &["config", "get", "name"]);
+    assert_eq!(
+        String::from_utf8_lossy(&get.stdout).trim(),
+        "\"96FaB4aB--\""
+    );
+
+    // The file must still parse as JSON and the changes must persist.
     let text = std::fs::read_to_string(dir.join("project.json")).unwrap();
     let project: serde_json::Value = serde_json::from_str(&text).expect("file stays valid JSON");
     assert_eq!(project["tempo"][0]["bpm"], 132.0);
+    assert_eq!(project["name"], "96FaB4aB--");
 
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -210,22 +220,27 @@ fn config_get_with_no_project_file_errors() {
 }
 
 #[test]
-fn config_set_rejects_invalid_json_value() {
-    let dir = scratch("cfginvalid");
+fn config_set_accepts_quoted_strings_with_spaces() {
+    let dir = scratch("cfgstr");
     std::fs::write(
         dir.join("project.json"),
         r#"{"tempo":[{"at":{"beats":0},"bpm":120.0}]}"#,
     )
     .unwrap();
-    let out = carma(&dir, &["config", "set", "tempo[0].bpm", "{not json}"]);
-    assert!(!out.status.success(), "a non-JSON value must be rejected");
 
-    // The rejected set must not have written a partial/invalid file.
-    let text = std::fs::read_to_string(dir.join("project.json")).unwrap();
-    assert!(
-        serde_json::from_str::<serde_json::Value>(&text).is_ok(),
-        "file must remain valid after a rejected set"
+    // JSON-quoted strings, including ones with spaces, still work as before.
+    let set = carma(&dir, &["config", "set", "name", "\"Fake Headphones\""]);
+    assert!(set.status.success(), "quoted string set must exit 0");
+    let get = carma(&dir, &["config", "get", "name"]);
+    assert_eq!(
+        String::from_utf8_lossy(&get.stdout).trim(),
+        "\"Fake Headphones\""
     );
+
+    // The file must stay valid JSON and the value must be the plain string.
+    let text = std::fs::read_to_string(dir.join("project.json")).unwrap();
+    let project: serde_json::Value = serde_json::from_str(&text).expect("file stays valid JSON");
+    assert_eq!(project["name"], "Fake Headphones");
 
     std::fs::remove_dir_all(&dir).ok();
 }

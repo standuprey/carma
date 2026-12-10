@@ -19,7 +19,7 @@ USAGE:
     carma metronome [--bpm <bpm>] [--bars <bars>] [-c <project.json>]
                                                play the click to metronome.output.port until Ctrl-C
     carma config get [--config <file>] [<path>]  read a project JSON value
-    carma config set <path> <value> [--config <file>]  write a project JSON value
+    carma config set <path> <value> [--config <file>]  write a value (JSON, or a bare string)
     carma daemon [-c <project.json>]           run the daemon until SIGINT/SIGTERM
     carma status [-c <project.json>]           print the daemon's status snapshot
     carma send record [-p <input_port_id>] [-c <project.json>]
@@ -643,9 +643,10 @@ fn handle_config_opt(
     }
 }
 
-/// `carma config set <path> <value> [--config <file>]`: parses `<value>` as
-/// JSON and writes it at dot+index `path`, persisting the change. A value that
-/// is not valid JSON is rejected.
+/// `carma config set <path> <value> [--config <file>]`: writes `<value>` at
+/// dot+index `path`, persisting the change. The value is parsed as JSON when
+/// it parses; otherwise the raw text is written as a string, so a plain id
+/// needs no quotes (a string with spaces still uses JSON quoting, `"…"`).
 fn config_set(args: impl Iterator<Item = String>) -> ExitCode {
     let (file, positionals) = match split_config_args(args) {
         Ok(p) => p,
