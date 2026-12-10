@@ -12,3 +12,6 @@ interfaces = { workspace = true }
 serde_json.workspace = true
 ctrlc = { version = "3", features = ["termination"] }
 thiserror = "1"
+
+[dev-dependencies]
+recorder = { workspace = true }

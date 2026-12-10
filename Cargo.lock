@@ -200,6 +200,7 @@ dependencies = [
  "engine",
  "interfaces",
  "protocol",
+ "recorder",
  "serde_json",
  "thiserror 1.0.69",
 ]
