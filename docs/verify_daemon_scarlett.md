@@ -69,12 +69,14 @@ using the absolute project file:
 ```sh
 ./carma config set metronome.enabled true --config ~/carma-verify/daemon_check/project.json
 ./carma config set metronome.output.port <headphone_output_id> --config ~/carma-verify/daemon_check/project.json
-./carma config set tempo[0].bpm 120.0 --config ~/carma-verify/daemon_check/project.json
+./carma config set 'tempo[0].bpm' 120.0 --config ~/carma-verify/daemon_check/project.json
 ```
 
 `config set` takes JSON when the value parses and a bare string otherwise, so
 the hex id needs no quotes (a value with spaces still uses JSON quoting,
-`"…"`).
+`"…"`). The `'tempo[0].bpm'` path is single-quoted because zsh treats the
+brackets as a filename glob; skipping the set is fine since `carma create`
+already scaffolds 120 bpm.
 
 Double-check the route:
 
