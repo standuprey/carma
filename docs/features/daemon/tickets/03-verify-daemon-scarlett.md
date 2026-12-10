@@ -52,3 +52,16 @@ carma status               # exit nonzero, same
   with no metronome click, and the take starts after the count-off.
 - With the daemon stopped, `carma send record` and `carma status` fail fast
   with a clear error and a nonzero exit.
+
+## Requirement confirmation
+
+Confirmed 2026-12-10: deliverable is a new manual procedure doc
+`docs/verify_daemon_scarlett.md` mirroring `docs/test_recording.md` (daemon
+start, socket path, `send record` on the Scarlett Inst/Line with headphones as
+output, live `carma status` position, `send stop`, WAV playback check, and the
+fail-fast cases with the daemon stopped). Zero code changes; findings become
+follow-up tickets. Prep uses a fresh project created on this machine (Scarlett
+must be the first input, metronome enabled and routed to the Scarlett
+headphones), same pattern as the v0 doc. The human runs every command and
+reports observed results per step; observed evidence is recorded as acceptance
+evidence. Done when is the checklist above.
