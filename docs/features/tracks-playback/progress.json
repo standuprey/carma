@@ -1,7 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-11T00:29Z",
-  "next": "Gate 3 changes requested: Code review: one should (record-path clip/metronome port mismatch) + nits; re-review optional after fixes",
+  "updated": "2026-12-11T01:16Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -45,36 +44,59 @@
       }
     },
     "01": {
-      "status": "in_progress",
-      "next": "/dt-check-merged",
-      "verification": "cargo test green at 4ea1f28 after review fixes (engine adds plan_record single-output-port regression test, 20 engine tests; all 28 targets green); clippy 0 warnings; fmt clean. PR #38 updated",
+      "status": "done",
+      "verification": "cargo test green at 6fe3a88 (147 targets, 0 failed; pipewire live-tone tests gated behind --ignored); clippy 0 warnings; fmt clean. PR #38 open; review fixes + fake-surface refactor pushed",
       "branch": "ticket/tracks-playback-01",
+      "prs": [
+        {
+          "number": 38,
+          "url": "https://github.com/standuprey/carma/pull/38",
+          "branch": "ticket/tracks-playback-01",
+          "base": "master",
+          "state": "merged",
+          "checked": "2026-12-11T00:43Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#33",
           "url": "https://github.com/standuprey/carma/issues/33",
-          "state": "open",
-          "checked": "2026-12-11T00:24Z"
+          "state": "closed",
+          "checked": "2026-12-11T00:43Z"
         }
       ],
-      "updated": "2026-12-11T00:29Z",
+      "updated": "2026-12-11T00:43Z",
       "acceptance": {
-        "state": "changes",
-        "at": "2026-12-11T00:27Z",
-        "note": "Code review: one should (record-path clip/metronome port mismatch) + nits; re-review optional after fixes"
+        "state": "approved",
+        "at": "2026-12-11T00:43Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
       },
       "worktree": "/home/standup/Projects/carma"
     },
     "02": {
-      "status": "todo",
+      "claim": {
+        "owner": "01a2628d-fe44-72c8-89a5-9780346d1a1b",
+        "checkout": "/home/standup/Projects/carma",
+        "acquired": "2026-12-11T00:43Z"
+      },
+      "status": "in_progress",
+      "next": "implement carma import: symphonia decode + windowed-sinc resampler + CLI command + sources[] append; scenarios in cli/tests/import.rs and playback unit tests",
+      "todo": [
+        "add symphonia dep (mp3, aiff features) to playback",
+        "reword non-48k errors to point at carma import (playback + play.rs scenario)",
+        "generate small mp3/ogg/flac/aiff fixtures with ffmpeg for cli tests"
+      ],
+      "branch": "ticket/tracks-playback-02",
       "issues": [
         {
           "ref": "#34",
           "url": "https://github.com/standuprey/carma/issues/34",
           "state": "open",
-          "checked": "2026-12-11T00:24Z"
+          "checked": "2026-12-11T00:43Z"
         }
-      ]
+      ],
+      "updated": "2026-12-11T01:16Z",
+      "worktree": "/home/standup/Projects/carma"
     },
     "03": {
       "status": "todo",
@@ -83,7 +105,7 @@
           "ref": "#35",
           "url": "https://github.com/standuprey/carma/issues/35",
           "state": "open",
-          "checked": "2026-12-11T00:24Z"
+          "checked": "2026-12-11T00:43Z"
         }
       ]
     },
@@ -94,7 +116,7 @@
           "ref": "#36",
           "url": "https://github.com/standuprey/carma/issues/36",
           "state": "open",
-          "checked": "2026-12-11T00:24Z"
+          "checked": "2026-12-11T00:43Z"
         }
       ]
     }
