@@ -47,6 +47,8 @@ pub enum DaemonError {
     NoSlug(String),
     #[error("cannot install signal handler: {0}")]
     Signal(String),
+    #[error("config error: {0}")]
+    Configure(String),
 }
 
 /// The long-lived daemon: a bound control socket plus the quit flag the
@@ -63,12 +65,17 @@ pub struct Daemon {
 /// project path the daemon validates at start, the single take slot
 /// (`record` refuses while it is occupied, `stop` empties it), the event
 /// subscriber registry (each connection registers on connect and is dropped
-/// on disconnect), and the injectable recorder factory.
+/// on disconnect), the injectable recorder factory, and the capture-surface
+/// mode resolved once from the environment at start.
 struct ServerState {
     config_path: PathBuf,
     take: Mutex<Option<ActiveSession>>,
     subscribers: Mutex<Vec<Subscriber>>,
     next_sub: AtomicU64,
+    /// True when every device resolves against the fake surface
+    /// (`CARMA_CAPTURE=fake`), so record/play run without a PipeWire daemon.
+    /// Resolved once at daemon start; never re-read per request.
+    fake_mode: bool,
     recorder_factory: Option<ServerRecorderFactory>,
 }
 
@@ -156,11 +163,25 @@ impl Daemon {
         // finalized before the daemon exits.
         ctrlc::set_handler(move || flag.store(true, Ordering::Release))
             .map_err(|e| DaemonError::Signal(e.to_string()))?;
+        // One decision point for the capture surface: `CARMA_CAPTURE=fake`
+        // stands every device in for headless tests. Resolved here (a bad
+        // value fails fast at startup) and threaded into the planners, so the
+        // request handlers never touch the environment.
+        let fake_mode = match std::env::var("CARMA_CAPTURE") {
+            Ok(v) if v == "fake" => true,
+            Err(_) => false,
+            Ok(other) => {
+                return Err(DaemonError::Configure(format!(
+                    "unknown CARMA_CAPTURE value: {other}"
+                )));
+            }
+        };
         let shared = Arc::new(ServerState {
             config_path: config.to_path_buf(),
             take: Mutex::new(None),
             subscribers: Mutex::new(Vec::new()),
             next_sub: AtomicU64::new(0),
+            fake_mode,
             recorder_factory,
         });
         Ok(Self {
@@ -644,13 +665,9 @@ fn take_record(shared: &ServerState, port: Option<String>) -> Result<Value, Stri
         }
         .into());
     }
-    let fake = match std::env::var("CARMA_CAPTURE") {
-        Ok(v) if v == "fake" => true,
-        Ok(other) => return Err(format!("unknown CARMA_CAPTURE value: {other}")),
-        Err(_) => false,
-    };
-    let plan = CarmaEngine::plan_record(&shared.config_path, port.as_deref(), None, fake)
-        .map_err(|e| e.to_string())?;
+    let plan =
+        CarmaEngine::plan_record(&shared.config_path, port.as_deref(), None, shared.fake_mode)
+            .map_err(|e| e.to_string())?;
     let out_path = plan.out_path.clone();
     let mut engine = plan.engine;
     if let Some(factory) = &shared.recorder_factory {
@@ -694,12 +711,8 @@ fn take_play(shared: &ServerState) -> Result<Value, String> {
         }
         .into());
     }
-    let fake = match std::env::var("CARMA_CAPTURE") {
-        Ok(v) if v == "fake" => true,
-        Ok(other) => return Err(format!("unknown CARMA_CAPTURE value: {other}")),
-        Err(_) => false,
-    };
-    let plan = CarmaEngine::plan_playback(&shared.config_path, fake).map_err(|e| e.to_string())?;
+    let plan = CarmaEngine::plan_playback(&shared.config_path, shared.fake_mode)
+        .map_err(|e| e.to_string())?;
     let line_count = plan.lines.len();
     let mut engine = plan.engine;
     engine.run_playback(plan.lines).map_err(|e| e.to_string())?;
@@ -805,6 +818,7 @@ mod tests {
             take: Mutex::new(None),
             subscribers: Mutex::new(Vec::new()),
             next_sub: AtomicU64::new(0),
+            fake_mode: false,
             recorder_factory: None,
         }
     }
@@ -822,6 +836,7 @@ mod tests {
                 writer: Arc::new(Mutex::new(server)),
             }]),
             next_sub: AtomicU64::new(2),
+            fake_mode: false,
             recorder_factory: None,
         };
         (state, client)
@@ -972,6 +987,7 @@ mod tests {
             })),
             subscribers: Mutex::new(Vec::new()),
             next_sub: AtomicU64::new(0),
+            fake_mode: false,
             recorder_factory: None,
         };
 
@@ -1141,7 +1157,6 @@ mod tests {
 
     #[test]
     fn position_and_state_events_flow_to_subscribers_while_a_take_runs() {
-        std::env::set_var("CARMA_CAPTURE", "fake");
         let dir = std::env::temp_dir().join(format!("carma_daemon_evts_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1163,6 +1178,7 @@ mod tests {
         let shared = {
             let mut s = shared;
             s.config_path = dir.join("project.json");
+            s.fake_mode = true;
             s
         };
         let mut reader = event_reader(&client);
@@ -1217,7 +1233,6 @@ mod tests {
 
     #[test]
     fn disk_full_take_broadcasts_error_then_idle_and_finalizes_the_wav() {
-        std::env::set_var("CARMA_CAPTURE", "fake");
         use recorder::testing::FailAfterWriter;
         use recorder::WavRecorder;
         use std::io::ErrorKind;
@@ -1255,6 +1270,7 @@ mod tests {
         let (mut shared, client) = subscriber_state(&["error", "state"]);
         shared.config_path = dir.join("project.json");
         shared.recorder_factory = Some(factory);
+        shared.fake_mode = true;
         let mut reader = event_reader(&client);
 
         let env = respond(
@@ -1317,7 +1333,6 @@ mod tests {
         // is the request that empties the slot before a supervisor tick runs.
         // The stop path itself must announce the failure and the idle
         // transition, or subscribers stay stuck on "recording".
-        std::env::set_var("CARMA_CAPTURE", "fake");
         use recorder::testing::FailAfterWriter;
         use recorder::WavRecorder;
         use std::io::ErrorKind;
@@ -1355,6 +1370,7 @@ mod tests {
         let (mut shared, client) = subscriber_state(&["error", "state"]);
         shared.config_path = dir.join("project.json");
         shared.recorder_factory = Some(factory);
+        shared.fake_mode = true;
         let mut reader = event_reader(&client);
 
         let env = respond(
