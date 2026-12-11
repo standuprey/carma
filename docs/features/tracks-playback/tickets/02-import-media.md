@@ -3,7 +3,7 @@ id: "02"
 title: "carma import: convert and register audio files in media/"
 kind: AFK
 blocked_by: ["01"]
-touches: [playback, recorder, cli, config]
+touches: [playback, recorder, cli, config, wav, import]
 verify: cli
 unsafe_with: ["03"]
 ---
@@ -24,9 +24,13 @@ non-48 kHz source still fails session planning fast, and its error now points
 at `carma import`.
 
 ## Scope
+- New `crates/wav` (WAV/RIFF header parse + f32 sample decode, shared by
+  playback and import) and `crates/import` (offline conversion) crates;
+  `crates/playback` keeps the streaming 48 kHz source and reads headers via
+  `wav`.
 - Windowed-sinc resampler (short tap count, one-shot, any input rate → 48 kHz)
   and 24-bit PCM writing via the recorder crate's `WavRecorder` path, in
-  `crates/playback`.
+  `crates/import`.
 - Compressed-audio decoding via `symphonia` (mp3, ogg/vorbis, flac, aiff):
   probe + decode to interleaved f32 at the file's native rate and channel
   count, then resample when the rate differs.

@@ -83,10 +83,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// `carma daemon [-c <project.json>]`: runs the long-lived daemon in the
-/// foreground, binding the control socket and serving JSONL requests until
-/// SIGINT/SIGTERM. Fail-fast on a bad project file and on a second daemon
-/// already holding the project's socket.
 /// `carma import <file>... [-c <project.json>]`: converts each input audio
 /// file — a WAV at any supported coding/rate, or a compressed format
 /// (mp3, ogg/vorbis, flac, aiff) — into `<project>/media/` as a 48 kHz /
@@ -94,7 +90,7 @@ fn main() -> ExitCode {
 /// per import. An input that already is a 48k/24-bit WAV is copied without
 /// re-encoding. Names keep the input basename (`-1`, `-2` … on collision;
 /// `-48k` when the input already lives in `media/`). Runs in-process like
-/// `create`/`config`, never through the daemon; a corrosive or undecodable
+/// `create`/`config`, never through the daemon; a corrupt or undecodable
 /// input fails the whole import with a message naming it, and the document
 /// stays untouched.
 fn import_audio(mut args: impl Iterator<Item = String>) -> ExitCode {
@@ -149,6 +145,10 @@ fn import_audio(mut args: impl Iterator<Item = String>) -> ExitCode {
     }
 }
 
+/// `carma daemon [-c <project.json>]`: runs the long-lived daemon in the
+/// foreground, binding the control socket and serving JSONL requests until
+/// SIGINT/SIGTERM. Fail-fast on a bad project file and on a second daemon
+/// already holding the project's socket.
 fn daemon(mut args: impl Iterator<Item = String>) -> ExitCode {
     let mut config_path = PathBuf::from("project.json");
     while let Some(arg) = args.next() {

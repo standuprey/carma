@@ -1,6 +1,7 @@
 {
   "version": 1,
-  "updated": "2026-12-11T01:27Z",
+  "updated": "2026-12-11T02:39Z",
+  "next": "Gate 3 changes requested: Code review: 3 nits (main.rs doc placement; ticket Scope/touches vs wav+import split; unused aiff/ogg fixtures). Verdict merge after fixes; re-review optional",
   "gates": {
     "G0": {
       "state": "approved",
@@ -74,9 +75,17 @@
       "worktree": "/home/standup/Projects/carma"
     },
     "02": {
+      "claim": {
+        "owner": "01a262f5-98b7-72c8-89a5-978213a38060",
+        "checkout": "/home/standup/Projects/carma",
+        "acquired": "2026-12-11T02:39Z"
+      },
       "status": "review",
-      "next": "/dt-review tracks-playback 02",
-      "verification": "cargo test green at 1c76cd5 (153 passed, 0 failed; 5 cli import scenarios + playback resampler pitch + reworded non-48k tests); clippy 0 warnings; fmt clean. PR #40 open for review",
+      "next": "Gate 3 changes requested: Code review: 3 nits (main.rs doc placement; ticket Scope/touches vs wav+import split; unused aiff/ogg fixtures). Verdict merge after fixes; re-review optional",
+      "todo": [
+        "Review nits: (1) main.rs daemon doc comment sits above fn import_audio, daemon undocumented; (2) ticket Scope/touches not updated for wav+import crate split; (3) tone44.aiff/ogg fixtures unused, ogg/aiff untested"
+      ],
+      "verification": "cargo test green at 2325cf0 (154 passed, 0 failed; new wav+import crates; 5 cli import scenarios + conversion pitch check moved to import + wav round-trip test); clippy 0 warnings; fmt clean. PR #40: module split (wav + import crates, playback reduced) pushed",
       "branch": "ticket/tracks-playback-02",
       "prs": [
         {
@@ -85,7 +94,7 @@
           "branch": "ticket/tracks-playback-02",
           "base": "master",
           "state": "open",
-          "checked": "2026-12-11T01:27Z"
+          "checked": "2026-12-11T02:36Z"
         }
       ],
       "issues": [
@@ -93,11 +102,16 @@
           "ref": "#34",
           "url": "https://github.com/standuprey/carma/issues/34",
           "state": "open",
-          "checked": "2026-12-11T00:43Z"
+          "checked": "2026-12-11T02:36Z"
         }
       ],
-      "updated": "2026-12-11T01:27Z",
-      "worktree": "/home/standup/Projects/carma"
+      "updated": "2026-12-11T02:39Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "changes",
+        "at": "2026-12-11T02:38Z",
+        "note": "Code review: 3 nits (main.rs doc placement; ticket Scope/touches vs wav+import split; unused aiff/ogg fixtures). Verdict merge after fixes; re-review optional"
+      }
     },
     "03": {
       "status": "todo",
@@ -106,7 +120,7 @@
           "ref": "#35",
           "url": "https://github.com/standuprey/carma/issues/35",
           "state": "open",
-          "checked": "2026-12-11T00:43Z"
+          "checked": "2026-12-11T02:36Z"
         }
       ]
     },
@@ -117,7 +131,7 @@
           "ref": "#36",
           "url": "https://github.com/standuprey/carma/issues/36",
           "state": "open",
-          "checked": "2026-12-11T00:43Z"
+          "checked": "2026-12-11T02:36Z"
         }
       ]
     }
