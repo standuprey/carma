@@ -14,6 +14,7 @@ engine = { workspace = true }
 config = { workspace = true }
 protocol = { workspace = true }
 daemon = { workspace = true }
+import = { workspace = true }
 serde_json.workspace = true
 
 [dev-dependencies]

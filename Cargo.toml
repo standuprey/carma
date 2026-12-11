@@ -12,6 +12,8 @@ members = [
     "crates/protocol",
     "crates/daemon",
     "crates/playback",
+    "crates/wav",
+    "crates/import",
 ]
 
 [workspace.package]
@@ -30,4 +32,6 @@ metronome = { path = "crates/metronome" }
 protocol = { path = "crates/protocol" }
 daemon = { path = "crates/daemon" }
 playback = { path = "crates/playback" }
+wav = { path = "crates/wav" }
+import = { path = "crates/import" }
 serde = { version = "1", features = ["derive"] }

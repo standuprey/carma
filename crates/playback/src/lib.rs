@@ -1,11 +1,12 @@
 //! Disk-backed WAV playback lines and the document→lines builder.
 //!
 //! [`WavSource`] validates a WAV header at open (16/24-bit PCM and 32-bit
-//! IEEE float, 48 kHz, mono or stereo) and stays disk-backed: each render
-//! window seeks and reads only the frames in that window, so an arbitrarily
-//! long source never loads into memory. [`ClipLine`] places a source on the
-//! session timeline at a document position and length, scaled by the track
-//! gain, as an `interfaces::PlaybackSource`.
+//! IEEE float, 48 kHz, mono or stereo; header parsing via the `wav` crate)
+//! and stays disk-backed: each render window seeks and reads only the frames
+//! in that window, so an arbitrarily long source never loads into memory.
+//! [`ClipLine`] places a source on the session timeline at a document
+//! position and length, scaled by the track gain, as an
+//! `interfaces::PlaybackSource`.
 //!
 //! [`build_lines`] walks `tracks[].clips[]`, resolving each clip's
 //! `content.source` against `sources[]` and the output route
@@ -14,6 +15,9 @@
 //! missing source id, an unreadable or non-48k file, a clip without a
 //! `length`, a track without a bus, a bus without a port — fails before
 //! anything starts.
+//!
+//! Sessions never resample: a non-48 kHz source fails at plan time and the
+//! error names `carma import` (media conversion lives in the `import` crate).
 
 #![forbid(unsafe_code)]
 
@@ -23,6 +27,7 @@ use std::path::Path;
 
 use config::FileConfig;
 use interfaces::{PlaybackSource, CHANNELS, SAMPLE_RATE};
+use wav::{decode_sample, parse_wav, validate_coding};
 
 /// A disk-backed WAV source validated at open. The file stays open and the
 /// reader seeks to each requested span, so only the rendered window ever
@@ -43,110 +48,32 @@ pub struct WavSource {
 }
 
 impl WavSource {
-    /// Opens `path` and validates the header. Errors on a missing file, a
-    /// file that is not a WAV, an unsupported format/bit depth/channel count
-    /// or a sample rate other than 48 kHz — the last with the "resample
-    /// required" error this ticket owns (ticket 02 lands the resampler).
+    /// Opens `path` and validates the header: a missing file, a file that is
+    /// not a WAV, an unsupported format/bit depth/channel count or a sample
+    /// rate other than 48 kHz all fail. The rate gate is a session invariant
+    /// (the playback timeline is 48 kHz); conversion happens only through
+    /// the `import` crate, so the error names `carma import`.
     pub fn open(path: &Path) -> Result<Self, String> {
-        let mut file = File::open(path)
+        let wav = parse_wav(path)?;
+        validate_coding(path, &wav)?;
+        if wav.sample_rate != SAMPLE_RATE {
+            return Err(format!(
+                "sample rate {} is not 48000; run `carma import` on {} first",
+                wav.sample_rate,
+                path.display()
+            ));
+        }
+        let file = File::open(path)
             .map_err(|e| format!("cannot open source file {}: {e}", path.display()))?;
-        let mut head = [0u8; 12];
-        file.read_exact(&mut head)
-            .map_err(|e| format!("cannot read source header {}: {e}", path.display()))?;
-        if &head[0..4] != b"RIFF" || &head[8..12] != b"WAVE" {
-            return Err(format!("{} is not a WAV file", path.display()));
-        }
-
-        // Walk the chunks from offset 12: `fmt ` carries the coding, `data`
-        // the payload offset and byte count, anything else is skipped.
-        let mut format: Option<u16> = None;
-        let mut bits: Option<u16> = None;
-        let mut channels: Option<u16> = None;
-        let mut sample_rate: Option<u32> = None;
-        let mut data_start: Option<u64> = None;
-        let mut data_bytes = 0u64;
-        let mut pos = 12u64;
-        loop {
-            file.seek(SeekFrom::Start(pos))
-                .map_err(|e| format!("cannot read source header {}: {e}", path.display()))?;
-            let mut id = [0u8; 4];
-            if file
-                .read_exact(&mut id)
-                .map_err(|e| format!("cannot read source header {}: {e}", path.display()))
-                .is_err()
-            {
-                break;
-            }
-            let mut size = [0u8; 4];
-            file.read_exact(&mut size)
-                .map_err(|e| format!("cannot read source header {}: {e}", path.display()))?;
-            let size = u64::from(u32::from_le_bytes(size));
-            match &id {
-                b"fmt " => {
-                    // A well-formed fmt chunk is at least 16 bytes; encoders may
-                    // pad it (e.g. 18 or 40 bytes with extra fields).
-                    let mut fmt = [0u8; 16];
-                    file.read_exact(&mut fmt)
-                        .map_err(|_| format!("{} has a malformed fmt chunk", path.display()))?;
-                    format = Some(u16::from_le_bytes([fmt[0], fmt[1]]));
-                    channels = Some(u16::from_le_bytes([fmt[2], fmt[3]]));
-                    sample_rate = Some(u32::from_le_bytes([fmt[4], fmt[5], fmt[6], fmt[7]]));
-                    bits = Some(u16::from_le_bytes([fmt[14], fmt[15]]));
-                }
-                b"data" => {
-                    data_start = Some(pos + 8);
-                    data_bytes = size;
-                }
-                _ => {}
-            }
-            pos += 8 + size + (size % 2);
-        }
-
-        let format = format.ok_or_else(|| format!("{} has no fmt chunk", path.display()))?;
-        let bits = bits.unwrap_or(0);
-        let channels = channels.ok_or_else(|| format!("{} has no fmt chunk", path.display()))?;
-        let sample_rate =
-            sample_rate.ok_or_else(|| format!("{} has no fmt chunk", path.display()))?;
-        let data_start =
-            data_start.ok_or_else(|| format!("{} has no data chunk", path.display()))?;
-        if format == 1 && !(bits == 16 || bits == 24) {
-            return Err(format!(
-                "{} uses unsupported PCM bit depth {bits} (16-bit or 24-bit only)",
-                path.display()
-            ));
-        }
-        if format == 3 && bits != 32 {
-            return Err(format!(
-                "{} uses unsupported float bit depth {bits} (32-bit float only)",
-                path.display()
-            ));
-        }
-        if format != 1 && format != 3 {
-            return Err(format!(
-                "{} uses unsupported WAV format {format} (PCM or IEEE float only)",
-                path.display()
-            ));
-        }
-        if sample_rate != SAMPLE_RATE {
-            return Err(format!(
-                "sample rate {sample_rate} requires the built-in resampler (ticket 02): resample required"
-            ));
-        }
-        if channels != 1 && channels != 2 {
-            return Err(format!(
-                "{} uses unsupported channel count {channels} (mono or stereo only)",
-                path.display()
-            ));
-        }
-        let bytes_per_sample = u64::from(bits / 8);
-        let frames = data_bytes / (u64::from(channels) * bytes_per_sample);
+        let bytes_per_sample = u64::from(wav.bits / 8);
+        let frames = wav.data_bytes / (u64::from(wav.channels) * bytes_per_sample);
         Ok(Self {
             file,
-            format,
-            bits,
-            channels,
-            sample_rate,
-            data_start,
+            format: wav.format,
+            bits: wav.bits,
+            channels: wav.channels,
+            sample_rate: wav.sample_rate,
+            data_start: wav.data_start,
             frames,
             raw: Vec::new(),
         })
@@ -197,28 +124,9 @@ impl WavSource {
 
     /// One sample in little-endian source encoding, scaled to `[-1, 1]`.
     fn decode(&self, bytes: &[u8]) -> Result<f32, String> {
-        match (self.format, self.bits) {
-            (1, 16) => {
-                let raw = i16::from_le_bytes(bytes[..2].try_into().expect("16-bit sample"));
-                Ok(f32::from(raw) / 32_768.0)
-            }
-            (1, 24) => {
-                let mut raw =
-                    i32::from(bytes[0]) | (i32::from(bytes[1]) << 8) | (i32::from(bytes[2]) << 16);
-                if raw & 0x80_0000 != 0 {
-                    raw -= 0x100_0000;
-                }
-                Ok(raw as f32 / 8_388_608.0)
-            }
-            (3, 32) => Ok(f32::from_le_bytes(
-                bytes[..4].try_into().expect("float sample"),
-            )),
-            _ => unreachable!("open validates the format and bit depth"),
-        }
+        decode_sample(self.format, self.bits, bytes)
     }
 }
-
-/// One configured clip rendered on the session timeline: the source content
 /// from `source_offset` plays at session position `start` for `length`
 /// frames, scaled by the track gain. Frames outside the clip render silent.
 pub struct ClipLine {
@@ -537,7 +445,7 @@ mod tests {
     }
 
     #[test]
-    fn non_48k_source_fails_with_the_resample_required_error() {
+    fn non_48k_source_fails_and_points_at_carma_import() {
         let dir = temp_dir("rate");
         write_wav(
             &dir.join("s44.wav"),
@@ -545,12 +453,12 @@ mod tests {
         );
         let err = expect_err(WavSource::open(&dir.join("s44.wav")), "non-48k open");
         assert!(
-            err.contains("sample rate 44100 requires the built-in resampler"),
-            "must name the rate and the ticket: {err}"
+            err.contains("sample rate 44100 is not 48000"),
+            "must name the rate: {err}"
         );
         assert!(
-            err.contains("resample required"),
-            "must carry the phrase: {err}"
+            err.contains("carma import"),
+            "must point at the conversion command: {err}"
         );
         std::fs::remove_dir_all(&dir).ok();
     }

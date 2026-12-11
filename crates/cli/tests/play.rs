@@ -394,8 +394,11 @@ fn send_play_a_missing_source_file_fails_before_the_session_starts() {
 }
 
 #[test]
-fn send_play_a_non_48k_source_fails_with_resample_required() {
+fn send_play_a_non_48k_source_fails_and_points_at_carma_import() {
     let dir = scratch("resample");
+    // Sessions play on the 48 kHz timeline only: a stale 44.1 kHz file fails
+    // fast, and the error tells the user the conversion happens through
+    // `carma import`, never at session start.
     write_wav_custom(&dir.join("media/tone.wav"), 44_100);
     write_clip_project(&dir, 0, 282_240_000, "out-main");
     let runtime = dir.join("runtime");
@@ -407,12 +410,12 @@ fn send_play_a_non_48k_source_fails_with_resample_required() {
     assert!(!out.status.success(), "play with a 44.1k source must fail");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("sample rate 44100 requires the built-in resampler"),
-        "must name the rate and the ticket: {stderr}"
+        stderr.contains("sample rate 44100 is not 48000"),
+        "must name the rate: {stderr}"
     );
     assert!(
-        stderr.contains("resample required"),
-        "must carry the required phrase: {stderr}"
+        stderr.contains("carma import"),
+        "must point at the import command: {stderr}"
     );
     assert_eq!(
         status_value(&dir, &runtime),
