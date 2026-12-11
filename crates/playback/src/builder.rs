@@ -1,0 +1,257 @@
+//! Building clip lines from a document.
+//!
+//! [`build_lines`] walks `tracks[].clips[]`, resolving each clip's
+//! `content.source` against `sources[]` and the output route
+//! track→`channel.output.bus`→`buses[].channel.output.port`. Every line must
+//! resolve to the same output port (one sink per project); any miss fails
+//! before anything starts.
+
+use std::path::Path;
+
+use config::FileConfig;
+use interfaces::PlaybackSource;
+
+use crate::clip::ClipLine;
+use crate::loop_region::LoopSection;
+use crate::wav::WavSource;
+
+/// The result of [`build_lines`]: the rendered lines plus the single output
+/// port they all route to (`None` when there are no lines, so a clipless
+/// project is a legal silent session).
+pub struct BuiltLines {
+    pub lines: Vec<Box<dyn PlaybackSource + Send>>,
+    pub output_port: Option<String>,
+}
+
+/// Walks `tracks[].clips[]` and builds one [`ClipLine`] per clip, resolving
+/// each `content.source` against `sources[]` and the output route
+/// track→`channel.output.bus`→`buses[].channel.output.port`. All lines must
+/// resolve to the same port (one sink per project). Any miss — unknown source
+/// id, missing file, non-48k source, clip without a `length`, track without a
+/// bus, unknown bus, bus without an output port, clips on multiple ports —
+/// is an error before anything starts. Audio-tick positions resolve strictly;
+/// a count that does not land on an exact frame is an error, never floored.
+///
+/// `sections` carries the document's enabled loop sections for a playback
+/// session (each line folds its content against them while one is active);
+/// a take passes `None` and every line stays linear at its absolute position.
+pub fn build_lines(
+    config: &FileConfig,
+    base: &Path,
+    sections: Option<&[LoopSection]>,
+) -> Result<BuiltLines, String> {
+    let sources = config.sources();
+    let buses = config.buses();
+    let mut lines: Vec<Box<dyn PlaybackSource + Send>> = Vec::new();
+    let mut output_port: Option<String> = None;
+    for track in config.tracks() {
+        if track.clips.is_empty() {
+            continue;
+        }
+        let track_label = track
+            .id
+            .as_deref()
+            .unwrap_or_else(|| track.name.as_deref().unwrap_or("<unnamed>"));
+        let bus_id = track
+            .output_bus
+            .as_deref()
+            .ok_or_else(|| format!("track {track_label} has clips but no output bus"))?;
+        let bus = buses
+            .iter()
+            .find(|b| b.id.as_deref() == Some(bus_id))
+            .ok_or_else(|| format!("track {track_label} routes to unknown bus {bus_id}"))?;
+        let port = bus
+            .output_port
+            .as_deref()
+            .ok_or_else(|| format!("bus {bus_id} has no output port"))?;
+        match &output_port {
+            Some(existing) if existing != port => {
+                return Err(format!(
+                    "clips route to multiple output ports: {existing} and {port}"
+                ));
+            }
+            _ => output_port = Some(port.to_string()),
+        }
+        let gain = track.gain.unwrap_or(1.0) as f32;
+        for clip in &track.clips {
+            let label = clip.id.as_deref().unwrap_or("<unnamed>");
+            let length_ticks = clip
+                .length_ticks
+                .ok_or_else(|| format!("clip {label} has no length"))?;
+            let src = sources
+                .iter()
+                .find(|s| s.id.as_deref() == Some(clip.source.as_str()))
+                .ok_or_else(|| format!("clip {label} references unknown source {}", clip.source))?;
+            let start = config
+                .tick_to_frame(clip.position_ticks)
+                .map_err(|e| format!("clip {label}: {e}"))?;
+            let length = config
+                .tick_to_frame(length_ticks)
+                .map_err(|e| format!("clip {label}: {e}"))?;
+            let source_offset = match clip.offset_ticks {
+                Some(t) => config
+                    .tick_to_frame(t)
+                    .map_err(|e| format!("clip {label}: {e}"))?,
+                None => 0,
+            };
+            let wav = WavSource::open(&base.join(&src.path))?;
+            // A known length clamps at the source end; an offset beyond the
+            // source renders nothing.
+            let avail = wav.frames().saturating_sub(source_offset);
+            lines.push(Box::new(ClipLine {
+                source: wav,
+                start,
+                length: length.min(avail),
+                source_offset,
+                gain,
+                sections: sections.unwrap_or(&[]).to_vec(),
+            }) as Box<dyn PlaybackSource + Send>);
+        }
+    }
+    Ok(BuiltLines { lines, output_port })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::{constant24, expect_err, open, temp_dir};
+
+    #[test]
+    fn builder_resolves_lines_and_reports_the_single_output_port() {
+        let dir = temp_dir("build");
+        constant24(&dir, "media/tone.wav", 48000, 0.25);
+        let config = open(&dir, "media/tone.wav");
+        let built = build_lines(&config, &dir, None).unwrap();
+        assert_eq!(built.output_port.as_deref(), Some("out-1"));
+        assert_eq!(built.lines.len(), 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn builder_fails_fast_on_every_route_or_content_miss() {
+        let dir = temp_dir("misses");
+        constant24(&dir, "media/tone.wav", 48000, 0.25);
+
+        // Clip without length.
+        let no_len = dir.join("nolength.json");
+        std::fs::write(
+            &no_len,
+            r#"{"sample_rate":48000,"ticks_per_second":282240000,"sources":[{"id":"src-1","path":"media/tone.wav"}],
+  "tracks":[{"id":"trk-1","channel":{"output":{"bus":"bus-master"}},"clips":[
+    {"id":"clip-1","position":{"audio":0},"content":{"type":"audio","source":"src-1"}}
+  ]}],
+  "buses":[{"id":"bus-master","channel":{"output":{"port":"out-1"}}}]}"#,
+        )
+        .unwrap();
+        let err = expect_err(
+            build_lines(&FileConfig::open(&no_len).unwrap(), &dir, None),
+            "clip without length",
+        );
+        assert!(err.contains("clip clip-1 has no length"), "got: {err}");
+
+        // Unknown source id.
+        let bad_src = dir.join("badsrc.json");
+        std::fs::write(
+            &bad_src,
+            r#"{"sample_rate":48000,"ticks_per_second":282240000,"sources":[{"id":"src-1","path":"media/tone.wav"}],
+  "tracks":[{"id":"trk-1","channel":{"output":{"bus":"bus-master"}},"clips":[
+    {"id":"clip-1","position":{"audio":0},"length":{"audio":5880},"content":{"type":"audio","source":"src-9"}}
+  ]}],
+  "buses":[{"id":"bus-master","channel":{"output":{"port":"out-1"}}}]}"#,
+        )
+        .unwrap();
+        let err = expect_err(
+            build_lines(&FileConfig::open(&bad_src).unwrap(), &dir, None),
+            "unknown source",
+        );
+        assert!(
+            err.contains("references unknown source src-9"),
+            "got: {err}"
+        );
+
+        // Track with clips but no bus.
+        let no_bus = dir.join("nobus.json");
+        std::fs::write(
+            &no_bus,
+            r#"{"sample_rate":48000,"ticks_per_second":282240000,"sources":[{"id":"src-1","path":"media/tone.wav"}],
+  "tracks":[{"id":"trk-1","clips":[
+    {"id":"clip-1","position":{"audio":0},"length":{"audio":5880},"content":{"type":"audio","source":"src-1"}}
+  ]}]}"#,
+        )
+        .unwrap();
+        let err = expect_err(
+            build_lines(&FileConfig::open(&no_bus).unwrap(), &dir, None),
+            "track without bus",
+        );
+        assert!(err.contains("has clips but no output bus"), "got: {err}");
+
+        // Bus without an output port.
+        let no_port = dir.join("noport.json");
+        std::fs::write(
+            &no_port,
+            r#"{"sample_rate":48000,"ticks_per_second":282240000,"sources":[{"id":"src-1","path":"media/tone.wav"}],
+  "tracks":[{"id":"trk-1","channel":{"output":{"bus":"bus-master"}},"clips":[
+    {"id":"clip-1","position":{"audio":0},"length":{"audio":5880},"content":{"type":"audio","source":"src-1"}}
+  ]}],
+  "buses":[{"id":"bus-master","channel":{}}]}"#,
+        )
+        .unwrap();
+        let err = expect_err(
+            build_lines(&FileConfig::open(&no_port).unwrap(), &dir, None),
+            "bus without port",
+        );
+        assert!(
+            err.contains("bus bus-master has no output port"),
+            "got: {err}"
+        );
+
+        // Two tracks routing to different ports.
+        let two_ports = dir.join("twoports.json");
+        std::fs::write(
+            &two_ports,
+            r#"{"sample_rate":48000,"ticks_per_second":282240000,"sources":[{"id":"src-1","path":"media/tone.wav"}],
+  "tracks":[
+    {"id":"trk-1","channel":{"output":{"bus":"bus-a"}},"clips":[
+      {"id":"clip-1","position":{"audio":0},"length":{"audio":5880},"content":{"type":"audio","source":"src-1"}}
+    ]},
+    {"id":"trk-2","channel":{"output":{"bus":"bus-b"}},"clips":[
+      {"id":"clip-2","position":{"audio":58800},"length":{"audio":5880},"content":{"type":"audio","source":"src-1"}}
+    ]}
+  ],
+  "buses":[
+    {"id":"bus-a","channel":{"output":{"port":"out-1"}}},
+    {"id":"bus-b","channel":{"output":{"port":"out-2"}}}
+  ]}"#,
+        )
+        .unwrap();
+        let err = expect_err(
+            build_lines(&FileConfig::open(&two_ports).unwrap(), &dir, None),
+            "multiple ports",
+        );
+        assert!(
+            err.contains("clips route to multiple output ports: out-1 and out-2"),
+            "got: {err}"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn builder_returns_no_port_for_a_clipless_document() {
+        let dir = temp_dir("empty");
+        std::fs::write(
+            dir.join("project.json"),
+            r#"{"sample_rate":48000,"ticks_per_second":282240000,"sources":[],"tracks":[],"buses":[]}"#,
+        )
+        .unwrap();
+        let built = build_lines(
+            &FileConfig::open(&dir.join("project.json")).unwrap(),
+            &dir,
+            None,
+        )
+        .unwrap();
+        assert!(built.lines.is_empty());
+        assert!(built.output_port.is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

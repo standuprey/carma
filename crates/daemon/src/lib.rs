@@ -1232,6 +1232,132 @@ mod tests {
     }
 
     #[test]
+    fn position_events_report_the_cycling_position_inside_a_loop() {
+        // A forever loop section [0, 4128) makes the daemon's position events
+        // cycle inside the section instead of growing past its end.
+        let dir = std::env::temp_dir().join(format!("carma_daemon_loop_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut tone = Vec::new();
+        for _ in 0..4128 * 2 {
+            tone.extend_from_slice(&0.25f32.to_le_bytes());
+        }
+        std::fs::write(
+            dir.join("project.json"),
+            r#"{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {
+    "outputs": [
+      {"id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2]}
+    ]
+  },
+  "sources": [ { "id": "src-1", "path": "media/tone.wav", "sample_rate": 48000, "channels": 2 } ],
+  "tracks": [
+    {
+      "id": "trk-1",
+      "channel": { "gain": { "value": 1.0 }, "output": { "bus": "bus-master" } },
+      "clips": [
+        {
+          "id": "clip-1",
+          "position": { "audio": 0 },
+          "length": { "audio": 24272640 },
+          "content": { "type": "audio", "source": "src-1", "offset": 0 }
+        }
+      ]
+    }
+  ],
+  "playback": {
+    "start": { "audio": 0 },
+    "loops": [
+      { "id": "loop-1", "start": { "audio": 0 }, "end": { "audio": 24272640 }, "repeat_count": "forever", "enabled": true }
+    ]
+  },
+  "buses": [
+    { "id": "bus-master", "name": "Master", "channel": { "output": { "port": "out-main" } } }
+  ]
+}"#,
+        )
+        .unwrap();
+        // A float32 48k stereo WAV head (no RIFF decode needed by the test,
+        // only by `send play`, which this scenario never reaches).
+        let mut head = Vec::new();
+        head.extend_from_slice(b"RIFF");
+        head.extend_from_slice(&(36 + tone.len() as u32).to_le_bytes());
+        head.extend_from_slice(b"WAVE");
+        head.extend_from_slice(b"fmt ");
+        head.extend_from_slice(&16u32.to_le_bytes());
+        head.extend_from_slice(&3u16.to_le_bytes());
+        head.extend_from_slice(&2u16.to_le_bytes());
+        head.extend_from_slice(&48000u32.to_le_bytes());
+        head.extend_from_slice(&(48000u32 * 2 * 4).to_le_bytes());
+        head.extend_from_slice(&8u16.to_le_bytes());
+        head.extend_from_slice(&32u16.to_le_bytes());
+        head.extend_from_slice(b"data");
+        head.extend_from_slice(&(tone.len() as u32).to_le_bytes());
+        let mut file = vec![0u8; 0];
+        file.extend_from_slice(&head);
+        file.extend_from_slice(&tone);
+        std::fs::create_dir_all(dir.join("media")).unwrap();
+        std::fs::write(dir.join("media/tone.wav"), file).unwrap();
+
+        let (mut shared, client) = subscriber_state(&["state", "position"]);
+        shared.config_path = dir.join("project.json");
+        shared.fake_mode = true;
+        let mut reader = event_reader(&client);
+
+        let env = respond(
+            Message::Request {
+                id: "pl".into(),
+                cmd: "play".into(),
+                events: None,
+                port: None,
+            },
+            &shared,
+            Some(1),
+        );
+        assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+        let state = read_event(&mut reader);
+        assert_eq!(state["type"], "state");
+        assert_eq!(state["state"], "playing");
+
+        // Supervisor ticks: every position event lies inside the section.
+        let mut frames = Vec::new();
+        for _ in 0..6 {
+            sample_take(&shared);
+            let event = read_event(&mut reader);
+            assert_eq!(event["type"], "position");
+            frames.push(event["frames"].as_u64().unwrap());
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        assert!(
+            frames.iter().all(|&f| f < 4128),
+            "positions must cycle inside the section, got {frames:?}"
+        );
+        assert!(
+            frames.iter().any(|&f| f > 0),
+            "positions must advance, got {frames:?}"
+        );
+
+        let env = respond(
+            Message::Request {
+                id: "st".into(),
+                cmd: "stop".into(),
+                events: None,
+                port: None,
+            },
+            &shared,
+            Some(1),
+        );
+        assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+        let idle = read_event(&mut reader);
+        assert_eq!(idle["type"], "state");
+        assert_eq!(idle["state"], "idle");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn disk_full_take_broadcasts_error_then_idle_and_finalizes_the_wav() {
         use recorder::testing::FailAfterWriter;
         use recorder::WavRecorder;

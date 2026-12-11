@@ -1,7 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-11T02:39Z",
-  "next": "Gate 3 changes requested: Code review: 3 nits (main.rs doc placement; ticket Scope/touches vs wav+import split; unused aiff/ogg fixtures). Verdict merge after fixes; re-review optional",
+  "updated": "2026-12-11T03:17Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -75,16 +74,7 @@
       "worktree": "/home/standup/Projects/carma"
     },
     "02": {
-      "claim": {
-        "owner": "01a262f5-98b7-72c8-89a5-978213a38060",
-        "checkout": "/home/standup/Projects/carma",
-        "acquired": "2026-12-11T02:39Z"
-      },
-      "status": "review",
-      "next": "Gate 3 changes requested: Code review: 3 nits (main.rs doc placement; ticket Scope/touches vs wav+import split; unused aiff/ogg fixtures). Verdict merge after fixes; re-review optional",
-      "todo": [
-        "Review nits: (1) main.rs daemon doc comment sits above fn import_audio, daemon undocumented; (2) ticket Scope/touches not updated for wav+import crate split; (3) tone44.aiff/ogg fixtures unused, ogg/aiff untested"
-      ],
+      "status": "done",
       "verification": "cargo test green at 2325cf0 (154 passed, 0 failed; new wav+import crates; 5 cli import scenarios + conversion pitch check moved to import + wav round-trip test); clippy 0 warnings; fmt clean. PR #40: module split (wav + import crates, playback reduced) pushed",
       "branch": "ticket/tracks-playback-02",
       "prs": [
@@ -105,24 +95,34 @@
           "checked": "2026-12-11T02:36Z"
         }
       ],
-      "updated": "2026-12-11T02:39Z",
+      "updated": "2026-12-11T02:42Z",
       "worktree": "/home/standup/Projects/carma",
       "acceptance": {
-        "state": "changes",
-        "at": "2026-12-11T02:38Z",
-        "note": "Code review: 3 nits (main.rs doc placement; ticket Scope/touches vs wav+import split; unused aiff/ogg fixtures). Verdict merge after fixes; re-review optional"
+        "state": "approved",
+        "at": "2026-12-11T02:42Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
       }
     },
     "03": {
-      "status": "todo",
+      "claim": {
+        "owner": "01a262fa-a37f-72c8-89a5-97859cf77705",
+        "checkout": "/home/standup/Projects/carma",
+        "acquired": "2026-12-11T02:42Z"
+      },
+      "status": "in_progress",
+      "next": "all scenarios green; commit, push, open PR for review",
+      "verification": "cargo test green (136 passed, 0 failed); clippy 0; fmt clean. Loops: linear walk, sections in doc order, int count = N passes then linear, forever never leaves, disabled skipped, plan-time validation. New scenarios: playback 3, engine 5, daemon 1, cli 4 (exact-cycle no drift, crossing continuity, count-then-linear, 2 sections, take linear, folded position events)",
+      "branch": "ticket/tracks-playback-03",
       "issues": [
         {
           "ref": "#35",
           "url": "https://github.com/standuprey/carma/issues/35",
           "state": "open",
-          "checked": "2026-12-11T02:36Z"
+          "checked": "2026-12-11T02:42Z"
         }
-      ]
+      ],
+      "updated": "2026-12-11T03:17Z",
+      "worktree": "/home/standup/Projects/carma"
     },
     "04": {
       "status": "todo",
@@ -131,7 +131,7 @@
           "ref": "#36",
           "url": "https://github.com/standuprey/carma/issues/36",
           "state": "open",
-          "checked": "2026-12-11T02:36Z"
+          "checked": "2026-12-11T02:42Z"
         }
       ]
     }

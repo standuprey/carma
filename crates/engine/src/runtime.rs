@@ -1,0 +1,398 @@
+//! Running sessions on a wired engine: the take/metronome record workers and
+//! the playback worker, plus the small accessors the daemon and the CLI drive
+//! live status from (`session_frames`, `sink_frames_played`, `write_error`).
+
+use std::path::Path;
+use std::sync::atomic::Ordering;
+use std::sync::{mpsc, Arc};
+
+use interfaces::{Clock, Engine, EngineError, PlaybackSource, CHANNELS, QUANTUM, SAMPLE_RATE};
+use metronome::ClickLine;
+
+use crate::CarmaEngine;
+
+impl CarmaEngine {
+    /// Registers a rendered line (e.g. the metronome click) on the playback
+    /// timeline: during a take it is mixed into the output sink at its
+    /// sample-accurate clock positions, independent of what is recorded.
+    pub fn add_playback(&mut self, line: Box<dyn PlaybackSource + Send>) {
+        self.playback.lock().unwrap().push(line);
+    }
+
+    /// Total frames the output sink has accepted so far; lets callers and
+    /// tests confirm rendered audio reached the playback path.
+    pub fn sink_frames_played(&self) -> u64 {
+        self.sink.lock().unwrap().frames_played()
+    }
+
+    /// Frames the session clock has advanced since the take or playback
+    /// session started, count-off pre-roll included: the clock runs from the
+    /// moment `start` begins, through the pre-roll window and the take itself.
+    /// Zero until a session starts. During a playback session an active loop
+    /// section folds the reported value into the section's cycling range
+    /// (`start..end`), so status and `position` events show the wrapped
+    /// position; takes stay linear (they never set loop sections).
+    pub fn session_frames(&self) -> u64 {
+        let now = self.clock.lock().unwrap().now();
+        let sections = self.loop_sections.lock().unwrap();
+        playback::folded_position(&sections, now).unwrap_or(now)
+    }
+
+    /// Sets the loop sections the next [`CarmaEngine::run_playback`] session
+    /// renders against (resolved and validated by `plan_playback`; the record
+    /// path never calls this, so takes stay linear). Replaces the previous
+    /// session's sections.
+    pub fn set_loop_sections(&mut self, sections: Vec<playback::LoopSection>) {
+        *self.loop_sections.lock().unwrap() = sections;
+    }
+
+    /// The write error the current take stopped on, if the record worker ended
+    /// on one (e.g. disk full mid-take) before `stop` was called. Lets a
+    /// supervisor surface the failure and finalize without waiting for `stop`.
+    pub fn write_error(&self) -> Option<String> {
+        self.write_error
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|e| e.to_string())
+    }
+
+    /// Renders one metronome beat from a project file and plays its click
+    /// through the output sink. Returns the sink's total frames played, so a
+    /// caller (or test) can confirm the beat audio reached the playback path:
+    /// config → metronome → sink, the shared audio route.
+    pub fn render_beat(&mut self, file: &Path) -> Result<u64, EngineError> {
+        let mut line = Self::click_line_from_file(file)?;
+        let frames = line.click_frames() as usize;
+        let mut out = vec![0.0f32; frames * CHANNELS];
+        line.render(0, &mut out);
+        self.sink.lock().unwrap().play(&out);
+        Ok(self.sink.lock().unwrap().frames_played())
+    }
+
+    /// Records continuously until Ctrl-C or until the take ends on a write
+    /// error (e.g. disk full), then finalizes and surfaces the outcome.
+    /// Installs the process-wide Ctrl-C handler and blocks until either
+    /// happens.
+    pub fn record_until_signal(&mut self, out_path: &Path) -> Result<(), EngineError> {
+        self.record_with_metronome(out_path, None, None)
+    }
+
+    /// Records a project take until Ctrl-C or a terminating write error,
+    /// honoring the engine's count-off capture offset. When the metronome click
+    /// line is present, its tempo/meter map drives a live per-beat callback
+    /// invoked once per beat: `.` for other beats, `|` for the downbeat once
+    /// recording has started, and `\` for the downbeat while still inside the
+    /// count-off pre-roll, so it is visually obvious when the count-off ends
+    /// and the take begins. The callback runs on the calling thread and
+    /// receives `(downbeat, in_count_off)`. The callback is invoked during the
+    /// count-off pre-roll.
+    pub fn record_with_metronome(
+        &mut self,
+        out_path: &Path,
+        line: Option<&ClickLine>,
+        per_beat: Option<Box<dyn FnMut(bool, bool) + Send>>,
+    ) -> Result<(), EngineError> {
+        self.start(out_path)?;
+        let (tx, rx) = mpsc::channel::<()>();
+        let signaler = tx.clone();
+        ctrlc::set_handler(move || {
+            let _ = signaler.send(());
+        })
+        .map_err(|e| {
+            // Recording already began; stop cleanly so the worker exits and the
+            // WAV is finalized to a valid file before we report the error.
+            let _ = self.stop();
+            EngineError::Start(format!("cannot install signal handler: {e}"))
+        })?;
+        // Keep the sender alive so `rx` does not close while recording.
+        let _alive = tx;
+        // Wait for Ctrl-C, but also end promptly when the record worker stops
+        // on a write error: the take is over and the caller must learn it
+        // failed instead of hanging until another signal.
+        self.wait_for_stop_with_beats(&rx, line, per_beat);
+        self.stop()
+    }
+
+    /// Plays the metronome click through the engine's output sink with no
+    /// recording, paced to wall clock so the click stays sample-accurate,
+    /// until Ctrl-C (an indefinite run) or after `bars` whole bars. When
+    /// `per_beat` is given it is invoked once per rendered beat as
+    /// `(downbeat, false)` (the count-off flag is unused here: a standalone
+    /// metronome has no recording phase). A bars-limited run exits on its own
+    /// and installs no process-wide signal handler, keeping deterministic
+    /// tests independent of the global SIGINT handler.
+    pub fn run_metronome(
+        &mut self,
+        mut line: ClickLine,
+        bars: Option<u64>,
+        mut per_beat: Option<Box<dyn FnMut(bool, bool) + Send>>,
+    ) -> Result<(), EngineError> {
+        use std::time::{Duration, Instant};
+
+        // A bars-limited run ends at the first frame at or beyond `bars` whole
+        // bars under the tempo/meter maps (a changing bar length is summed),
+        // rather than assuming a single fixed beat period.
+        let total = match bars {
+            Some(b) if b > 0 => line.end_frame_of_bars(b),
+            _ => u64::MAX,
+        };
+        let rx = if bars.is_none() {
+            let (tx, rx) = mpsc::channel::<()>();
+            let signaler = tx.clone();
+            ctrlc::set_handler(move || {
+                let _ = signaler.send(());
+            })
+            .map_err(|e| EngineError::Start(format!("cannot install signal handler: {e}")))?;
+            // Keep the sender alive so `rx` stays open while playing.
+            let _alive = tx;
+            Some(rx)
+        } else {
+            None
+        };
+
+        let started = Instant::now();
+        let mut position = 0u64;
+        let mut rendered = 0u64;
+        let mut last_beat = -1i64;
+        loop {
+            if let Some(rx) = &rx {
+                if rx.try_recv().is_ok() {
+                    break;
+                }
+            }
+            if position >= total {
+                break;
+            }
+            let target = (started.elapsed().as_secs_f64() * SAMPLE_RATE as f64) as u64;
+            if target <= rendered {
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            }
+            // Clamp to the run's total so a `--bars`-limited run ends exactly on
+            // the last bar boundary instead of rendering up to one quantum past
+            // it (for an indefinite run `total` is `u64::MAX`, so this is a no-op).
+            let n = (target - rendered)
+                .min(QUANTUM as u64)
+                .min(total.saturating_sub(position));
+            let mut buf = vec![0.0f32; n as usize * CHANNELS];
+            line.render(position, &mut buf);
+            self.sink.lock().unwrap().play(&buf);
+            position = position.wrapping_add(n);
+            rendered = rendered.wrapping_add(n);
+            if let Some(cb) = per_beat.as_mut() {
+                // Count a beat only once its start frame lies strictly inside what
+                // was rendered, so a bars-limited run's boundary beat (whose click
+                // is not played) is not labelled as if it had sounded. The grid
+                // and downbeat follow the tempo/meter maps.
+                let now_k = line.beat_at_frame(position.saturating_sub(1)) as i64;
+                while last_beat < now_k {
+                    last_beat += 1;
+                    cb(line.is_downbeat(last_beat as u64), false);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs a playback session over `lines`, paced by wall clock like
+    /// [`CarmaEngine::run_metronome`]: a worker renders the lines into the
+    /// engine's output sink in quantum windows and advances the session clock
+    /// so `status` and the daemon's position events grow. The worker stops on
+    /// its own when [`CarmaEngine::stop_playback`] flips the flag — no signal
+    /// is involved. Zero lines is a legal (silent) session: the clock still
+    /// advances, the sink gets nothing. The lines replace the engine's
+    /// playback timeline for the session's duration.
+    ///
+    /// When loop sections are set, each window is split into sub-windows at
+    /// the section boundaries (entry, seam, count end) and every sub-window
+    /// renders at its folded position (`folded_position`), so a window
+    /// crossing a section's end frames the tail then the head of the section
+    /// contiguously inside the one sink block the window renders.
+    pub fn run_playback(
+        &mut self,
+        lines: Vec<Box<dyn PlaybackSource + Send>>,
+    ) -> Result<(), EngineError> {
+        // One session per engine: a playback run and a take are exclusive
+        // here (the daemon enforces the same on its single slot).
+        if self.recording.load(Ordering::Acquire) || self.playing.load(Ordering::Acquire) {
+            return Err(EngineError::Start("already playing".into()));
+        }
+        *self.playback.lock().unwrap() = lines;
+        self.clock.lock().unwrap().reset();
+        self.playing.store(true, Ordering::Release);
+
+        let playback = Arc::clone(&self.playback);
+        let sink = Arc::clone(&self.sink);
+        let clock = Arc::clone(&self.clock);
+        let playing = Arc::clone(&self.playing);
+        let sections = Arc::clone(&self.loop_sections);
+        let handle = std::thread::spawn(move || {
+            use std::time::{Duration, Instant};
+            let started = Instant::now();
+            let mut rendered = 0u64;
+            let mut buf = vec![0.0f32; QUANTUM as usize * CHANNELS];
+            let mut scratch = vec![0.0f32; QUANTUM as usize * CHANNELS];
+            loop {
+                if !playing.load(Ordering::Acquire) {
+                    break;
+                }
+                let target = (started.elapsed().as_secs_f64() * SAMPLE_RATE as f64) as u64;
+                if target <= rendered {
+                    std::thread::sleep(Duration::from_millis(1));
+                    continue;
+                }
+                let n = (target - rendered).min(QUANTUM as u64) as usize;
+                let resolved = sections.lock().unwrap().clone();
+                let mut lines = playback.lock().unwrap();
+                if !lines.is_empty() {
+                    let (mix, scratch) = (&mut buf[..n * CHANNELS], &mut scratch[..n * CHANNELS]);
+                    mix.fill(0.0);
+                    // Render the window one folded sub-window at a time: each
+                    // chunk stays inside a single mode (linear walk, or one
+                    // uninterrupted lap of a section), so a window crossing a
+                    // section's end still reaches the sink as one contiguous
+                    // block.
+                    let window_end = rendered.wrapping_add(n as u64);
+                    let mut w = rendered;
+                    while w < window_end {
+                        let (fold, chunk_end) = render_chunk(&resolved, w, window_end);
+                        let c = (chunk_end - w) as usize;
+                        let out_first = (w - rendered) as usize * CHANNELS;
+                        let chunk = &mut mix[out_first..out_first + c * CHANNELS];
+                        for line in lines.iter_mut() {
+                            scratch.fill(0.0);
+                            line.render(fold.unwrap_or(w), &mut scratch[..c * CHANNELS]);
+                            for (m, s) in chunk.iter_mut().zip(scratch[..c * CHANNELS].iter()) {
+                                *m += s;
+                            }
+                        }
+                        w = chunk_end;
+                    }
+                    drop(lines);
+                    sink.lock().unwrap().play(mix);
+                } else {
+                    drop(lines);
+                }
+                clock.lock().unwrap().advance(n as u64);
+                rendered = rendered.wrapping_add(n as u64);
+            }
+        });
+        self.handle = Some(handle);
+        Ok(())
+    }
+
+    /// Stops a playback session started by [`CarmaEngine::run_playback`]:
+    /// flips the worker's flag and joins it so the rendered position (the
+    /// session clock) settles at its final value. A no-op when nothing is
+    /// playing.
+    pub fn stop_playback(&mut self) {
+        if !self.playing.load(Ordering::Acquire) {
+            return;
+        }
+        self.playing.store(false, Ordering::Release);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+
+    /// Blocks until the take ends: Ctrl-C (a message on `rx`), a write error
+    /// in the record worker, or an external stop. When `beat_period > 0`, also
+    /// invokes `per_beat` once per beat as `(downbeat, in_count_off)`. Count-off
+    /// beats are timed by real elapsed time over the pre-roll window so the
+    /// indicator keeps pace with the clicks being played; recording beats are
+    /// emitted only once backed by captured frames so the indicator never runs
+    /// ahead of the take.
+    pub(crate) fn wait_for_stop_with_beats(
+        &self,
+        rx: &mpsc::Receiver<()>,
+        line: Option<&ClickLine>,
+        mut per_beat: Option<Box<dyn FnMut(bool, bool) + Send>>,
+    ) {
+        let started = std::time::Instant::now();
+        // Count-off pacing uses the tempo in effect at beat 0 (the first
+        // segment); the grid and downbeat cadence come from the click line's
+        // maps, so the indicator follows tempo/meter changes.
+        let count_off_beats = line.map_or(0, |l| l.count_off_beats()) as i64;
+        let beat_period = line.map_or(0, |l| l.period().max(1.0) as u64);
+        let mut count_off_printed: i64 = -1;
+        let mut take_printed: i64 = -1;
+        let mut saw_capture = false;
+        loop {
+            if rx
+                .recv_timeout(std::time::Duration::from_millis(50))
+                .is_ok()
+            {
+                return;
+            }
+            let w = self.frames.load(Ordering::Relaxed);
+            // Before the first recorded frame the count-off pre-roll is still
+            // running; after it the take beats are shown.
+            if w > 0 {
+                saw_capture = true;
+            }
+            if beat_period > 0 {
+                if let (Some(l), Some(cb)) = (line, per_beat.as_mut()) {
+                    if saw_capture {
+                        // Recording: print beats backed by captured frames, so
+                        // the indicator never runs ahead of the take.
+                        let k = l.beat_at_frame(w) as i64;
+                        while take_printed < k {
+                            take_printed += 1;
+                            cb(l.is_downbeat(take_printed as u64), false);
+                        }
+                    } else if count_off_beats > 0 {
+                        // Count-off: tick beats by real elapsed time so the
+                        // indicator keeps pace with the clicks being played.
+                        let beats_due = (started.elapsed().as_secs_f64() * SAMPLE_RATE as f64
+                            / beat_period as f64) as i64;
+                        let end = beats_due.min(count_off_beats - 1);
+                        while count_off_printed < end {
+                            count_off_printed += 1;
+                            cb(l.is_downbeat(count_off_printed as u64), true);
+                        }
+                    }
+                }
+            }
+            if self.write_error.lock().unwrap().is_some() || !self.recording.load(Ordering::Acquire)
+            {
+                return;
+            }
+        }
+    }
+}
+
+/// The next render chunk of a playback window starting at walk position `p`
+/// (within `end`, the window's exclusive end): a mode change ends the chunk —
+/// a section's entry, its seam, the end of a finite count, or the window end.
+/// `folded` is `Some` when the chunk renders inside an active section (the
+/// position lines must render at) and `None` for the linear walk. Sections
+/// come from `playback::resolve_loops`, which guarantees disjoint ranges with
+/// `end > start`.
+fn render_chunk(sections: &[playback::LoopSection], p: u64, end: u64) -> (Option<u64>, u64) {
+    if let Some(sec) = playback::active_section(sections, p) {
+        let len = sec.end - sec.start;
+        let rel = p - sec.start;
+        // The folded position lines render at is the same [`playback::folded_position`]
+        // session status reports, so the rendered audio and the reported
+        // position are guaranteed to agree.
+        let fold = playback::folded_position(sections, p).expect("p is inside an active section");
+        // The seam closes this lap; a finite count's end closes the section
+        // (for a `forever` section only the seam matters).
+        let lap_end = sec.start.saturating_add((rel / len + 1) * len);
+        let exit = match sec.passes {
+            Some(n) => sec.start.saturating_add(n * len),
+            None => u64::MAX,
+        };
+        (Some(fold), end.min(lap_end).min(exit))
+    } else {
+        // Linear walk until the next section starts.
+        let next = sections
+            .iter()
+            .map(|s| s.start)
+            .filter(|&s| s > p)
+            .min()
+            .unwrap_or(u64::MAX);
+        (None, end.min(next))
+    }
+}
