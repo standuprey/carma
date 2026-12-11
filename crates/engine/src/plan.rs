@@ -1,0 +1,442 @@
+//! Planning a session from a project file: `record`, `metronome`, and
+//! `send play`. Each plan loads and validates the document, resolves its
+//! output route against `ports.outputs`, and wires the engine before anything
+//! starts, so any miss fails fast.
+
+use std::path::{Path, PathBuf};
+
+use audio_io::{Direction, FakeOutputSink, PipeWireOutputSink};
+use interfaces::{Config, EngineError, PlaybackSource, TempoChange};
+use metronome::{ClickLine, ClickLineConfig, ClickTone};
+use serde_json::Value;
+
+use crate::{CarmaEngine, MetronomePlan, PlaybackPlan, ProjectRecord};
+
+/// Built-in metronome tone defaults (the project's canonical click) used when
+/// a `metronome` block omits tones — e.g. a disabled block, which the
+/// standalone metronome still plays as a route check.
+const DEFAULT_DOWNBEAT_HZ: f64 = 880.0;
+const DEFAULT_DOWNBEAT_GAIN: f64 = 0.8;
+const DEFAULT_OTHER_HZ: f64 = 440.0;
+const DEFAULT_OTHER_GAIN: f64 = 0.6;
+
+impl CarmaEngine {
+    /// Scaffolds a new project at `<base>/<slug>/project.json`. Device
+    /// enumeration is best-effort: a missing PipeWire daemon still produces a
+    /// usable project with empty ports, per the confirmed behaviour.
+    pub fn create_project(base: &Path, name: &str) -> Result<PathBuf, EngineError> {
+        let devices = Self::list_devices().unwrap_or_default();
+        let specs = devices
+            .iter()
+            .map(|d| config::PortSpec {
+                name: d.description.clone(),
+                channels: d.hardware_channels.clone(),
+                direction: match d.direction {
+                    audio_io::Direction::Input => config::PortDirection::Input,
+                    audio_io::Direction::Output => config::PortDirection::Output,
+                },
+            })
+            .collect::<Vec<_>>();
+        config::create_project(base, name, &specs).map_err(|e| EngineError::Start(e.to_string()))
+    }
+
+    /// Resolves a `carma record` take inside a project: loads the project file,
+    /// selects the input port (`-p` id or the first input), derives the output
+    /// path (`-o` override or `<project_dir>/media/take_<timestamp>.wav`, the
+    /// `media/` folder created on demand) and, when the metronome is enabled,
+    /// builds a click line (strict and fail-fast on malformed tempo/meter/
+    /// metronome fields), resolves the `metronome.output.port` against
+    /// `ports.outputs` and wires the output sink. `fake` stands in every device
+    /// with the fake surface (`CARMA_CAPTURE=fake`). Errors outside a project,
+    /// with no input ports, or on an unresolved port fail before any recording.
+    pub fn plan_record(
+        config_path: &Path,
+        input_port_id: Option<&str>,
+        out_override: Option<&Path>,
+        fake: bool,
+    ) -> Result<ProjectRecord, EngineError> {
+        let config = config::FileConfig::open(config_path)
+            .map_err(|e| EngineError::Start(format!("not a project: {e}")))?;
+
+        // Resolve the capture port from `ports.inputs`: the `-p` id, or the
+        // first input port when none is given.
+        let inputs = config
+            .get("ports.inputs")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let selected = match input_port_id {
+            Some(id) => inputs
+                .iter()
+                .find(|p| p.get("id").and_then(Value::as_str) == Some(id))
+                .cloned()
+                .ok_or_else(|| EngineError::Start(format!("no input port with id {id}")))?,
+            None => inputs
+                .first()
+                .cloned()
+                .ok_or_else(|| EngineError::Start("project has no input ports".into()))?,
+        };
+        let input_name = selected
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let input_channels = selected
+            .get("hardware_channels")
+            .and_then(Value::as_array)
+            .map(|a| a.len())
+            .unwrap_or(0);
+
+        // Output location: the `-o` override, else `<project_dir>/media/<take>`.
+        let project_dir = config_path.parent().unwrap_or(Path::new("."));
+        let out_path = match out_override {
+            Some(p) => p.to_path_buf(),
+            None => {
+                let media = project_dir.join("media");
+                std::fs::create_dir_all(&media)
+                    .map_err(|e| EngineError::Start(format!("media: {e}")))?;
+                media.join(Self::take_name())
+            }
+        };
+        // Ensure an explicit `-o` parent exists (a bare filename's empty parent
+        // is the working directory and needs no creation).
+        if let Some(dir) = out_path.parent() {
+            if !dir.as_os_str().is_empty() {
+                std::fs::create_dir_all(dir)
+                    .map_err(|e| EngineError::Start(format!("output dir: {e}")))?;
+            }
+        }
+
+        let metronome_enabled = config
+            .get("metronome.enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        // Clip lines: the same lines a standalone `send play` session renders,
+        // so a take mixes click + clips into one output sink. Any miss
+        // (missing source, non-48k file, clip without length, broken or
+        // multi-port route) fails the take before anything starts; the route
+        // they resolve to is also the take's output route when the metronome
+        // is off. A take never loops: no loop sections, so clips stay at
+        // their absolute positions (and loop regions are not even validated).
+        let built =
+            playback::build_lines(&config, project_dir, None).map_err(EngineError::Start)?;
+
+        // A take mixes the click and every clip into its single output sink,
+        // so when the metronome is on and clips exist their ports must agree;
+        // a clip routed anywhere else would silently play on the wrong output.
+        // Checked before any device resolves (an absent metronome port is left
+        // for the route resolution below to report).
+        if metronome_enabled {
+            if let (Some(clip_port), Some(met_id)) = (
+                built.output_port.as_deref(),
+                config.get("metronome.output.port").and_then(Value::as_str),
+            ) {
+                if clip_port != met_id {
+                    return Err(EngineError::Start(format!(
+                        "clips route to output port {clip_port} but the metronome routes to {met_id}; a take needs a single output port"
+                    )));
+                }
+            }
+        }
+
+        // Resolve the input and (when enabled) output devices up front so any
+        // bad id / unresolved port fails fast before a sink is opened.
+        let input_dev = Self::resolve_port_device(&input_name, Direction::Input, fake)?
+            .ok_or_else(|| {
+                EngineError::Start(format!("no capture device for input port {input_name}"))
+            })?;
+        let output_dev = if metronome_enabled {
+            let out_id = config.get("metronome.output.port").and_then(Value::as_str);
+            let out_name = match out_id {
+                Some(id) => Self::output_port_name(&config, id, "metronome output port")?,
+                None => {
+                    return Err(EngineError::Start(
+                        "metronome output port is missing or not in ports.outputs".into(),
+                    ));
+                }
+            };
+            Some(
+                Self::resolve_port_device(&out_name, Direction::Output, fake)?.ok_or_else(
+                    || EngineError::Start(format!("no playback device for output port {out_name}")),
+                )?,
+            )
+        } else if let Some(port) = built.output_port.as_deref() {
+            // The metronome is off but clips exist: the take still plays its
+            // clips, so its sink resolves the route the clips resolve to.
+            Some(Self::resolve_clip_output_route(&config, port, fake)?)
+        } else {
+            None
+        };
+
+        let mut engine = if fake {
+            Self::fake_record(input_channels == 1)
+        } else {
+            Self::for_ports(input_dev, output_dev)?
+        };
+
+        let mut line = None;
+        if metronome_enabled {
+            let click = Self::click_line_from_file(config_path)?;
+            engine.recording_offset = click.capture_offset();
+            let for_record = click.clone();
+            engine.add_playback(Box::new(click));
+            line = Some(for_record);
+        }
+        // Clips ride the same playback timeline as the click, starting at
+        // their document position from session frame 0 (the count-off
+        // pre-roll does not delay them).
+        for clip in built.lines {
+            engine.add_playback(clip);
+        }
+
+        Ok(ProjectRecord {
+            engine,
+            out_path,
+            input_port_name: input_name,
+            line,
+        })
+    }
+
+    /// Plans a standalone `carma metronome` run from a project file: loads the
+    /// project, resolves the `metronome.output.port` against `ports.outputs`
+    /// (fail-fast like `record` on a bad file or an unresolved route), builds a
+    /// click line that always plays — regardless of `metronome.enabled`, since
+    /// this command exists to verify the click route — and wires the output
+    /// sink. `bpm_override` replaces `tempo[0].bpm`; a disabled/absent
+    /// `metronome` block falls back to the built-in downbeat/other-beat tones.
+    /// `fake` stands in every device with the fake surface
+    /// (`CARMA_CAPTURE=fake`) so command-boundary scenarios run without a
+    /// PipeWire daemon.
+    pub fn plan_metronome(
+        config_path: &Path,
+        bpm_override: Option<f64>,
+        fake: bool,
+    ) -> Result<MetronomePlan, EngineError> {
+        let config = config::FileConfig::open(config_path)
+            .map_err(|e| EngineError::Start(format!("not a project: {e}")))?;
+        let m = config.metronome_config();
+        // A standalone run force-plays even a disabled block: absent tone
+        // fields fall back to the built-in clicks (the `metronome_config` reader
+        // leaves field-level defaults to this caller).
+        let tone = |tc: config::ToneConfig, first: bool| -> ClickTone {
+            ClickTone {
+                frequency_hz: tc.frequency_hz.unwrap_or(if first {
+                    DEFAULT_DOWNBEAT_HZ
+                } else {
+                    DEFAULT_OTHER_HZ
+                }),
+                gain: tc.gain.unwrap_or(if first {
+                    DEFAULT_DOWNBEAT_GAIN
+                } else {
+                    DEFAULT_OTHER_GAIN
+                }) as f32,
+            }
+        };
+        let mut tempo = config.tempo_map();
+        let meter = config.meter_map();
+        if let Some(bpm) = bpm_override {
+            // `--bpm` auditions a single constant tempo, replacing the tempo map
+            // but keeping the meter map (it overrides only the tempo axis).
+            tempo = vec![TempoChange { at_beat: 0, bpm }];
+        }
+        let line = ClickLine::from_maps(
+            ClickLineConfig {
+                enabled: true,
+                count_off_bars: m.count_off_bars.unwrap_or(0),
+                first_beat: tone(m.first_beat, true),
+                other_beats: tone(m.other_beats, false),
+                // `from_maps` derives timing from the change maps; these two
+                // mirror the line's first segment for `ClickLine::new`-style
+                // callers (the override is already inside `tempo`).
+                bpm: tempo.first().map(|c| c.bpm).unwrap_or(120.0),
+                numerator: meter.first().map(|c| c.numerator).unwrap_or(4),
+            },
+            &tempo,
+            &meter,
+        )
+        .map_err(EngineError::Start)?;
+
+        // Resolve the routed output device up front so any bad id / missing
+        // route fails fast before a sink is opened (port-by-id resolution and
+        // the device lookup stay here: they reach into `audio-io`, not the JSON
+        // paths, so they are engine orchestration, not config reading).
+        let out_id = m.output_port.as_deref();
+        let out_name = match out_id {
+            Some(id) => Self::output_port_name(&config, id, "metronome output port")?,
+            None => {
+                return Err(EngineError::Start(
+                    "metronome output port is missing or not in ports.outputs".into(),
+                ));
+            }
+        };
+        let out_dev =
+            Self::resolve_port_device(&out_name, Direction::Output, fake)?.ok_or_else(|| {
+                EngineError::Start(format!("no playback device for output port {out_name}"))
+            })?;
+
+        let engine = if fake {
+            Self::with_sink(Box::new(FakeOutputSink::new()))
+        } else {
+            let sink = PipeWireOutputSink::new(&out_dev)
+                .map_err(|e| EngineError::Start(format!("pipewire: {e}")))?;
+            Self::with_sink(Box::new(sink))
+        };
+        Ok(MetronomePlan { engine, line })
+    }
+
+    /// Plans a `carma send play` session from a project file: loads the
+    /// document, resolves and validates the enabled `playback.loops` regions
+    /// (each becomes a looping section), builds the clip lines (each folds
+    /// its content against the sections) and resolves the output device every
+    /// line routes to. Any miss fails before anything starts — a missing
+    /// source file, a non-48k source, a clip without a `length`, a broken or
+    /// multi-port route, an unresolved port, or a malformed enabled loop (a
+    /// bad `repeat_count`, `end <= start`, overlapping regions). Zero lines is
+    /// a legal silent session: no route exists then, so a fake sink is used
+    /// and no device is opened. `fake` stands in every device with the fake
+    /// surface (`CARMA_CAPTURE=fake`), so command-boundary scenarios run
+    /// without a PipeWire daemon.
+    pub fn plan_playback(config_path: &Path, fake: bool) -> Result<PlaybackPlan, EngineError> {
+        let config = config::FileConfig::open(config_path)
+            .map_err(|e| EngineError::Start(format!("not a project: {e}")))?;
+        let base = config_path.parent().unwrap_or(Path::new("."));
+        let sections = playback::resolve_loops(&config).map_err(EngineError::Start)?;
+        let built =
+            playback::build_lines(&config, base, Some(&sections)).map_err(EngineError::Start)?;
+        let mut engine = match built.output_port.as_deref() {
+            Some(port_id) => {
+                // Resolve the routed port id through `ports.outputs` to the
+                // device its name names, up front so a bad id or a device no
+                // port answers fails fast, like `record` and the metronome do.
+                let dev = Self::resolve_clip_output_route(&config, port_id, fake)?;
+                if fake {
+                    Self::with_sink(Box::new(FakeOutputSink::new()))
+                } else {
+                    let sink = PipeWireOutputSink::new(&dev)
+                        .map_err(|e| EngineError::Start(format!("pipewire: {e}")))?;
+                    Self::with_sink(Box::new(sink))
+                }
+            }
+            None => Self::with_sink(Box::new(FakeOutputSink::new())),
+        };
+        engine.set_loop_sections(sections);
+        Ok(PlaybackPlan {
+            engine,
+            lines: built.lines,
+        })
+    }
+
+    /// A timestamped default take name (`take_<UTC-%Y%m%d_%H%M%S>.wav`) so
+    /// repeat recordings never overwrite each other.
+    pub(crate) fn take_name() -> PathBuf {
+        const SECS_PER_DAY: i64 = 86_400;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let days = now.div_euclid(SECS_PER_DAY);
+        let secs_of_day = now.rem_euclid(SECS_PER_DAY);
+        let (y, mo, d) = civil_from_days(days);
+        let (hh, mi, ss) = (
+            secs_of_day / 3600,
+            (secs_of_day % 3600) / 60,
+            secs_of_day % 60,
+        );
+        PathBuf::from(format!(
+            "take_{:04}{:02}{:02}_{:02}{:02}{:02}.wav",
+            y, mo, d, hh, mi, ss
+        ))
+    }
+
+    /// Builds a metronome click line from a project file: reads `metronome.*`
+    /// (tone frequencies/gains, count-off bars, enabled flag), `tempo[0].bpm`
+    /// and `meter[0].numerator` (all via the config crate's typed
+    /// [`config::FileConfig::metronome_config`] reader). Tempo and meter fields
+    /// must exist and be well-formed; an absent `metronome` block or
+    /// `enabled:false` produces a silent line.
+    pub(crate) fn click_line_from_file(file: &Path) -> Result<ClickLine, EngineError> {
+        let config = config::FileConfig::open(file)
+            .map_err(|e| EngineError::Start(format!("config: {e}")))?;
+        let m = config.metronome_config();
+        let enabled = m.enabled.unwrap_or(false);
+        // Fail fast on malformed tone fields when the metronome is actually
+        // enabled (ticket requirement); a disabled or absent `metronome` block
+        // renders a silent line and imposes no tone requirements.
+        let tone = |tc: config::ToneConfig, first: bool| -> Result<ClickTone, EngineError> {
+            let field = if first { "first_beat" } else { "other_beats" };
+            if enabled {
+                let frequency_hz = tc.frequency_hz.ok_or_else(|| {
+                    EngineError::Start(format!("missing metronome.{field}.frequency_hz"))
+                })?;
+                let gain = tc
+                    .gain
+                    .ok_or_else(|| EngineError::Start(format!("missing metronome.{field}.gain")))?
+                    as f32;
+                Ok(ClickTone { frequency_hz, gain })
+            } else {
+                Ok(ClickTone {
+                    frequency_hz: tc.frequency_hz.unwrap_or(if first {
+                        DEFAULT_DOWNBEAT_HZ
+                    } else {
+                        DEFAULT_OTHER_HZ
+                    }),
+                    gain: tc.gain.unwrap_or(if first {
+                        DEFAULT_DOWNBEAT_GAIN
+                    } else {
+                        DEFAULT_OTHER_GAIN
+                    }) as f32,
+                })
+            }
+        };
+        let tempo = config.tempo_map();
+        let meter = config.meter_map();
+        let line = ClickLine::from_maps(
+            ClickLineConfig {
+                enabled,
+                count_off_bars: m.count_off_bars.unwrap_or(0),
+                first_beat: tone(m.first_beat, true)?,
+                other_beats: tone(m.other_beats, false)?,
+                // `from_maps` derives timing from the change maps; these two
+                // mirror the line's first segment for `ClickLine::new`-style
+                // callers.
+                bpm: tempo.first().map(|c| c.bpm).unwrap_or(120.0),
+                numerator: meter.first().map(|c| c.numerator).unwrap_or(4),
+            },
+            &tempo,
+            &meter,
+        )
+        .map_err(EngineError::Start)?;
+        Ok(line)
+    }
+
+    /// The project's metronome as a playback line, ready to be registered with
+    /// [`CarmaEngine::add_playback`]; errors on a missing or malformed
+    /// `tempo[0].bpm` / `meter[0].numerator` and, when the metronome is
+    /// enabled, on malformed `metronome.first_beat`/`other_beats` tones; an
+    /// absent `metronome` block or `enabled:false` produces a silent line.
+    pub fn metronome_line(file: &Path) -> Result<Box<dyn PlaybackSource + Send>, EngineError> {
+        Ok(Box::new(Self::click_line_from_file(file)?))
+    }
+}
+
+/// Converts a count of days since the Unix epoch into a (year, month, day)
+/// civil date in the proleptic Gregorian calendar (Howard Hinnant's
+/// `civil_from_days`), so the default take name is a timestamp independent of
+/// any locale or timezone crate.
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as i64;
+    let m = if mp < 10 {
+        mp as i64 + 3
+    } else {
+        mp as i64 - 9
+    };
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
