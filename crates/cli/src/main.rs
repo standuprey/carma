@@ -20,6 +20,8 @@ USAGE:
                                                play the click to metronome.output.port until Ctrl-C
     carma config get [--config <file>] [<path>]  read a project JSON value
     carma config set <path> <value> [--config <file>]  write a value (JSON, or a bare string)
+    carma import <file>... [-c <project.json>] convert audio files into media/ as 48 kHz 24-bit
+                                               WAV and register them as sources
     carma daemon [-c <project.json>]           run the daemon until SIGINT/SIGTERM
     carma status [-c <project.json>]           print the daemon's status snapshot
     carma send record [-p <input_port_id>] [-c <project.json>]
@@ -66,6 +68,7 @@ fn main() -> ExitCode {
         "record" => record(args),
         "metronome" => metronome(args),
         "config" => config(args),
+        "import" => import_audio(args),
         "daemon" => daemon(args),
         "status" => status(args),
         "send" => send(args),
@@ -84,6 +87,68 @@ fn main() -> ExitCode {
 /// foreground, binding the control socket and serving JSONL requests until
 /// SIGINT/SIGTERM. Fail-fast on a bad project file and on a second daemon
 /// already holding the project's socket.
+/// `carma import <file>... [-c <project.json>]`: converts each input audio
+/// file — a WAV at any supported coding/rate, or a compressed format
+/// (mp3, ogg/vorbis, flac, aiff) — into `<project>/media/` as a 48 kHz /
+/// 24-bit PCM WAV, appends one `sources[]` entry per file and prints a line
+/// per import. An input that already is a 48k/24-bit WAV is copied without
+/// re-encoding. Names keep the input basename (`-1`, `-2` … on collision;
+/// `-48k` when the input already lives in `media/`). Runs in-process like
+/// `create`/`config`, never through the daemon; a corrosive or undecodable
+/// input fails the whole import with a message naming it, and the document
+/// stays untouched.
+fn import_audio(mut args: impl Iterator<Item = String>) -> ExitCode {
+    let mut config_path = PathBuf::from("project.json");
+    let mut files: Vec<PathBuf> = Vec::new();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-c" | "--config" => match args.next() {
+                Some(v) => config_path = PathBuf::from(v),
+                None => {
+                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--help" | "-h" => {
+                println!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            other if other.starts_with('-') => {
+                eprintln!("unknown option: {other}\n\n{USAGE}");
+                return ExitCode::from(2);
+            }
+            other => files.push(PathBuf::from(other)),
+        }
+    }
+    if files.is_empty() {
+        eprintln!("import needs at least one file\n\n{USAGE}");
+        return ExitCode::from(2);
+    }
+
+    match playback::import_audio(&config_path, &files) {
+        Ok(imported) => {
+            for r in imported {
+                if r.converted {
+                    println!(
+                        "imported {} (converted: {} Hz -> {} Hz, 24-bit)",
+                        r.path, r.input_rate, r.sample_rate
+                    );
+                } else {
+                    println!(
+                        "imported {} (copied: already {} Hz 24-bit PCM)",
+                        r.path, r.sample_rate
+                    );
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("import failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn daemon(mut args: impl Iterator<Item = String>) -> ExitCode {
     let mut config_path = PathBuf::from("project.json");
     while let Some(arg) = args.next() {
