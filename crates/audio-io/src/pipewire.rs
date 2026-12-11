@@ -1032,7 +1032,10 @@ mod tests {
             .is_none());
     }
 
+    // Live-PipeWire integration: creates and removes real graph nodes. Gated
+    // behind `--ignored` so a plain `cargo test` stays offline and silent.
     #[test]
+    #[ignore]
     fn session_reuses_connection_and_tracks_node_lifecycle() {
         if !pipewire_available() {
             eprintln!("skip: PipeWire daemon unreachable in this environment");
@@ -1160,7 +1163,11 @@ mod tests {
         let _ = loopback.wait();
     }
 
+    // Live-PipeWire integration: pushes a 440 Hz tone through a real output
+    // sink into a loopback so the graph plays it in real time. Gated behind
+    // `--ignored` so a plain `cargo test` makes no sound and touches no device.
     #[test]
+    #[ignore]
     fn output_sink_plays_the_stream_to_a_loopback_capture() {
         if !pipewire_available() {
             eprintln!("skip: PipeWire daemon unreachable in this environment");
@@ -1353,7 +1360,11 @@ mod tests {
         );
     }
 
+    // Live-PipeWire integration: feeds a tone with `pw-cat` and captures it
+    // from a real loopback source. Gated behind `--ignored` so a plain
+    // `cargo test` stays silent and offline.
     #[test]
+    #[ignore]
     fn captures_frames_from_loopback_signal() {
         if !pipewire_available() {
             eprintln!("skip: PipeWire daemon unreachable in this environment");
