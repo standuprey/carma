@@ -127,6 +127,95 @@ impl WavSource {
         decode_sample(self.format, self.bits, bytes)
     }
 }
+/// One validated, enabled `playback.loops` region resolved to frames: a
+/// looping section on a playback session's timeline. While the session walk
+/// is inside the section it cycles within `[start, end)`, `passes` times
+/// total (`None` = `"forever"`, the session never leaves); afterwards the
+/// walk continues linearly past `end`. Resolved from the document by
+/// [`resolve_loops`]; sections never overlap and always satisfy
+/// `end > start`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoopSection {
+    /// First frame of the section on the document timeline.
+    pub start: u64,
+    /// First frame past the section (exclusive end).
+    pub end: u64,
+    /// Total passes of `[start, end)`; `None` loops forever.
+    pub passes: Option<u64>,
+}
+
+/// Maps a session walk position to the position it renders at: inside an
+/// active section this is the cycling position (`start..end`, repeatedly),
+/// outside every active section the walk itself. A section is active from its
+/// `start` through `passes` laps (`None` never ends); a position before the
+/// first section, between sections or past a finished count is linear.
+/// Returns the position a line renders at (`None` = linear walk position).
+pub fn folded_position(sections: &[LoopSection], position: u64) -> Option<u64> {
+    for s in sections {
+        if position >= s.start {
+            let len = s.end - s.start;
+            match s.passes {
+                Some(n) if position >= s.start.saturating_add(n * len) => continue,
+                _ => return Some(s.start + (position - s.start) % len),
+            }
+        }
+    }
+    None
+}
+
+/// Resolves and validates the document's enabled `playback.loops` regions
+/// into [`LoopSection`]s, in document order. Strict, fail-fast rules (a
+/// playback session honors them before anything starts; a take never reads
+/// loops): an enabled region's `repeat_count` must be `"forever"` or an
+/// integer `>= 1` (absent, zero or junk counts error), `end` must strictly
+/// exceed `start`, and enabled regions must not overlap. Disabled regions
+/// (`enabled: false`) are ignored entirely — not even validated. An absent
+/// `enabled` counts as enabled.
+pub fn resolve_loops(config: &FileConfig) -> Result<Vec<LoopSection>, String> {
+    let loops = config.playback_config().loops;
+    let mut sections: Vec<LoopSection> = Vec::new();
+    for l in &loops {
+        if l.enabled == Some(false) {
+            continue;
+        }
+        let label = l.id.as_deref().unwrap_or("<unnamed>");
+        let passes = match l.repeat_count.as_deref() {
+            Some("forever") => None,
+            Some(count) => match count.parse::<u64>() {
+                Ok(n) if n >= 1 => Some(n),
+                _ => {
+                    return Err(format!(
+                        "loop {label}: repeat_count must be \"forever\" or an integer >= 1, got \"{count}\""
+                    ));
+                }
+            },
+            None => {
+                return Err(format!(
+                    "loop {label}: repeat_count must be \"forever\" or an integer >= 1"
+                ));
+            }
+        };
+        let start = config
+            .tick_to_frame(l.start_ticks)
+            .map_err(|e| format!("loop {label}: {e}"))?;
+        let end = config
+            .tick_to_frame(l.end_ticks)
+            .map_err(|e| format!("loop {label}: {e}"))?;
+        if end <= start {
+            return Err(format!(
+                "loop {label}: end must be after start (end {end}, start {start})"
+            ));
+        }
+        if sections.iter().any(|s| start < s.end && s.start < end) {
+            return Err(format!(
+                "loop {label}: enabled loop regions must not overlap"
+            ));
+        }
+        sections.push(LoopSection { start, end, passes });
+    }
+    Ok(sections)
+}
+
 /// from `source_offset` plays at session position `start` for `length`
 /// frames, scaled by the track gain. Frames outside the clip render silent.
 pub struct ClipLine {
@@ -140,6 +229,13 @@ pub struct ClipLine {
     source_offset: u64,
     /// `track.channel.gain.value`.
     gain: f32,
+    /// Looping sections this clip was built for. While a section is active the
+    /// engine hands the clip *folded* positions inside the section's range;
+    /// the clip renders the section's slice of its content, folding content
+    /// that crosses the section's end back to the section's head. Empty in a
+    /// take (never pushed to the playback plan) or in a document without
+    /// enabled loops: the clip always renders at its absolute position.
+    sections: Vec<LoopSection>,
 }
 
 impl PlaybackSource for ClipLine {
@@ -149,6 +245,72 @@ impl PlaybackSource for ClipLine {
         if frames == 0 {
             return;
         }
+        if self.sections.is_empty() {
+            self.render_span(position, out);
+            return;
+        }
+        // The caller hands a folded position while a section is active: it lies
+        // inside exactly one section's range (sections do not overlap), and the
+        // clip renders that section's slice of its content. Outside every
+        // section the walk is linear and the position is the absolute one.
+        // Copy the section out so the renders below can borrow the clip
+        // mutably (a `LoopSection` is tiny and Copy).
+        let Some(sec) = self
+            .sections
+            .iter()
+            .copied()
+            .find(|s| position >= s.start && position < s.end)
+        else {
+            self.render_span(position, out);
+            return;
+        };
+        // A clip starting at or after the section's end never sounds while the
+        // section loops; its content resumes with the later linear walk.
+        if self.start >= sec.end {
+            return;
+        }
+        // Slice pass: the clip's own content at the sweep position.
+        self.render_span(position, out);
+        // Fold pass: only a clip that starts inside the section has a tail —
+        // content past the section's end maps back to the section's head. The
+        // re-based source start is `start - len` (content `d = position + len`).
+        if self.start < sec.start {
+            return;
+        }
+        let len = sec.end - sec.start;
+        // Folded positions `[sec.start, start)` hold the tail; the re-based
+        // span also needs `position + len < start + length` (content within the
+        // clip) and `position + len >= start` (content at or after the start,
+        // implied by the lower bound below).
+        let low = position.max(sec.start).max(self.start.saturating_sub(len));
+        let high = position
+            .saturating_add(frames as u64)
+            .min(self.start)
+            .min(self.start.saturating_add(self.length).saturating_sub(len));
+        if low >= high {
+            return;
+        }
+        let out_first = (low - position) as usize * CHANNELS;
+        let n = (high - low) as usize;
+        let src_first = self.source_offset + (low + len) - self.start;
+        let span = &mut out[out_first..out_first + n * CHANNELS];
+        if self.source.read_frames(src_first, n, span).is_err() {
+            span.fill(0.0);
+            return;
+        }
+        if self.gain != 1.0 {
+            for s in span.iter_mut() {
+                *s *= self.gain;
+            }
+        }
+    }
+}
+
+impl ClipLine {
+    /// Renders the clip's content at its absolute position for window
+    /// `[position, position + out.len() / CHANNELS)`, scaled by the gain.
+    fn render_span(&mut self, position: u64, out: &mut [f32]) {
+        let frames = out.len() / CHANNELS;
         // Overlap of the window [position, position+frames) with the clip
         // [start, start+length); nothing outside renders.
         let a = position.max(self.start);
@@ -192,7 +354,14 @@ pub struct BuiltLines {
 /// bus, unknown bus, bus without an output port, clips on multiple ports —
 /// is an error before anything starts. Audio-tick positions resolve strictly;
 /// a count that does not land on an exact frame is an error, never floored.
-pub fn build_lines(config: &FileConfig, base: &Path) -> Result<BuiltLines, String> {
+/// `sections` carries the document's enabled loop sections for a playback
+/// session (each line folds its content against them while one is active);
+/// a take passes `None` and every line stays linear at its absolute position.
+pub fn build_lines(
+    config: &FileConfig,
+    base: &Path,
+    sections: Option<&[LoopSection]>,
+) -> Result<BuiltLines, String> {
     let sources = config.sources();
     let buses = config.buses();
     let mut lines: Vec<Box<dyn PlaybackSource + Send>> = Vec::new();
@@ -257,6 +426,7 @@ pub fn build_lines(config: &FileConfig, base: &Path) -> Result<BuiltLines, Strin
                 length: length.min(avail),
                 source_offset,
                 gain,
+                sections: sections.unwrap_or(&[]).to_vec(),
             }) as Box<dyn PlaybackSource + Send>);
         }
     }
@@ -487,6 +657,7 @@ mod tests {
             length: 50,
             source_offset: 0,
             gain: 0.5,
+            sections: vec![],
         };
         // Window [50, 250): clip covers timeline [100, 150), which lands on
         // out frames [50, 100).
@@ -514,6 +685,7 @@ mod tests {
             length: 500,
             source_offset: 1000,
             gain: 1.0,
+            sections: vec![],
         };
         let mut out = vec![0.0f32; 500 * 2];
         line.render(0, &mut out);
@@ -529,7 +701,7 @@ mod tests {
         let dir = temp_dir("build");
         constant24(&dir, "media/tone.wav", 48000, 0.25);
         let config = open(&dir, "media/tone.wav");
-        let built = build_lines(&config, &dir).unwrap();
+        let built = build_lines(&config, &dir, None).unwrap();
         assert_eq!(built.output_port.as_deref(), Some("out-1"));
         assert_eq!(built.lines.len(), 1);
         std::fs::remove_dir_all(&dir).ok();
@@ -552,7 +724,7 @@ mod tests {
         )
         .unwrap();
         let err = expect_err(
-            build_lines(&FileConfig::open(&no_len).unwrap(), &dir),
+            build_lines(&FileConfig::open(&no_len).unwrap(), &dir, None),
             "clip without length",
         );
         assert!(err.contains("clip clip-1 has no length"), "got: {err}");
@@ -569,7 +741,7 @@ mod tests {
         )
         .unwrap();
         let err = expect_err(
-            build_lines(&FileConfig::open(&bad_src).unwrap(), &dir),
+            build_lines(&FileConfig::open(&bad_src).unwrap(), &dir, None),
             "unknown source",
         );
         assert!(
@@ -588,7 +760,7 @@ mod tests {
         )
         .unwrap();
         let err = expect_err(
-            build_lines(&FileConfig::open(&no_bus).unwrap(), &dir),
+            build_lines(&FileConfig::open(&no_bus).unwrap(), &dir, None),
             "track without bus",
         );
         assert!(err.contains("has clips but no output bus"), "got: {err}");
@@ -605,7 +777,7 @@ mod tests {
         )
         .unwrap();
         let err = expect_err(
-            build_lines(&FileConfig::open(&no_port).unwrap(), &dir),
+            build_lines(&FileConfig::open(&no_port).unwrap(), &dir, None),
             "bus without port",
         );
         assert!(
@@ -633,7 +805,7 @@ mod tests {
         )
         .unwrap();
         let err = expect_err(
-            build_lines(&FileConfig::open(&two_ports).unwrap(), &dir),
+            build_lines(&FileConfig::open(&two_ports).unwrap(), &dir, None),
             "multiple ports",
         );
         assert!(
@@ -652,10 +824,280 @@ mod tests {
             r#"{"sample_rate":48000,"ticks_per_second":282240000,"sources":[],"tracks":[],"buses":[]}"#,
         )
         .unwrap();
-        let built =
-            build_lines(&FileConfig::open(&dir.join("project.json")).unwrap(), &dir).unwrap();
+        let built = build_lines(
+            &FileConfig::open(&dir.join("project.json")).unwrap(),
+            &dir,
+            None,
+        )
+        .unwrap();
         assert!(built.lines.is_empty());
         assert!(built.output_port.is_none());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    // --- Ticket 03: looping sections ---
+
+    /// A document with one `playback.loops` array, plus empty track surface.
+    fn loops_doc(loops_json: &str) -> String {
+        format!(
+            r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "sources": [],
+  "tracks": [],
+  "buses": [],
+  "playback": {{ "loops": {loops_json} }}
+}}"#
+        )
+    }
+
+    fn open_loops(loops_json: &str) -> FileConfig {
+        let path = std::env::temp_dir().join(format!(
+            "carma_playback_loops_{}_{}.json",
+            loops_json.len(),
+            std::process::id()
+        ));
+        std::fs::write(&path, loops_doc(loops_json)).unwrap();
+        let cfg = FileConfig::open(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        cfg
+    }
+
+    #[test]
+    fn resolve_loops_keeps_enabled_sections_in_document_order() {
+        // Two enabled loops (a forever region and an integer-count region in
+        // its numeric spelling), a disabled region with a junk count and a
+        // disabled degenerate region: both disabled ones are ignored entirely
+        // and the two enabled ones resolve in document order. 141120000 ticks
+        // @ 282240000 tps = 0.5 s = 24000 frames.
+        let cfg = open_loops(
+            r#"[
+          { "id": "a", "start": {"audio": 0}, "end": {"audio": 141120000}, "repeat_count": "forever", "enabled": true },
+          { "id": "b", "start": {"audio": 141120000}, "end": {"audio": 282240000}, "repeat_count": 3, "enabled": true },
+          { "id": "bad", "start": {"audio": 0}, "end": {"audio": 282240000}, "repeat_count": "bogus", "enabled": false },
+          { "id": "deg", "start": {"audio": 0}, "end": {"audio": 0}, "repeat_count": "forever", "enabled": false }
+        ]"#,
+        );
+        let loops = resolve_loops(&cfg).unwrap();
+        assert_eq!(loops.len(), 2, "disabled regions must be ignored");
+        assert_eq!(
+            loops[0],
+            LoopSection {
+                start: 0,
+                end: 24000,
+                passes: None
+            }
+        );
+        assert_eq!(
+            loops[1],
+            LoopSection {
+                start: 24000,
+                end: 48000,
+                passes: Some(3)
+            }
+        );
+    }
+
+    #[test]
+    fn resolve_loops_fails_fast_on_bad_counts_and_ranges() {
+        // 5880 ticks = 1 frame; enabled entries must carry a usable
+        // repeat_count, a strictly increasing range and no overlaps.
+        for (label, loops_json, needle) in [
+            (
+                "absent count",
+                r#"[ { "start": {"audio":0}, "end": {"audio":5880}, "enabled": true } ]"#,
+                "repeat_count",
+            ),
+            (
+                "zero count",
+                r#"[ { "start": {"audio":0}, "end": {"audio":5880}, "repeat_count": "0", "enabled": true } ]"#,
+                "repeat_count",
+            ),
+            (
+                "junk count",
+                r#"[ { "start": {"audio":0}, "end": {"audio":5880}, "repeat_count": "x", "enabled": true } ]"#,
+                "repeat_count",
+            ),
+            (
+                "zero-length section",
+                r#"[ { "start": {"audio":0}, "end": {"audio":0}, "repeat_count": "forever", "enabled": true } ]"#,
+                "end",
+            ),
+            (
+                "backwards section",
+                r#"[ { "start": {"audio":5880}, "end": {"audio":0}, "repeat_count": "forever", "enabled": true } ]"#,
+                "end",
+            ),
+            (
+                "overlapping sections",
+                r#"[ { "start": {"audio":0}, "end": {"audio":11760}, "repeat_count": "forever", "enabled": true },
+                    { "start": {"audio":5880}, "end": {"audio":17640}, "repeat_count": "forever", "enabled": true } ]"#,
+                "must not overlap",
+            ),
+        ] {
+            let cfg = open_loops(loops_json);
+            let err = match resolve_loops(&cfg) {
+                Ok(_) => panic!("{label} must fail"),
+                Err(e) => e,
+            };
+            assert!(
+                err.contains(needle),
+                "{label}: error must mention {needle:?}: {err}"
+            );
+        }
+    }
+
+    /// A ramp source helper: `frames` of `value * ((i mod period) / period)`,
+    /// per-frame distinct within `period` so any seam restart shows.
+    fn ramp_wav(path: &Path, frames: usize, period: usize, value: f32) {
+        let mut vals: Vec<f32> = Vec::with_capacity(frames * 2);
+        for i in 0..frames {
+            let v = value * ((i % period) as f32 / period as f32);
+            vals.extend_from_slice(&[v, v]);
+        }
+        write_wav(path, &wav_bytes(1, 24, 2, 48_000, &vals));
+    }
+
+    #[test]
+    fn clip_line_folds_a_crossing_clip_continuous_across_the_seam() {
+        let dir = temp_dir("foldline");
+        // 12000-frame ramp; clip at 23000 for 12000 frames crosses the
+        // section end 24000: slice [23000, 24000) = source 0..1000, tail
+        // [0, 11000) = source 1000..12000, gap [11000, 23000) silent.
+        let path = dir.join("ramp.wav");
+        ramp_wav(&path, 12000, 12000, 1.0);
+        let mut line = ClipLine {
+            source: WavSource::open(&path).unwrap(),
+            start: 23000,
+            length: 12000,
+            source_offset: 0,
+            gain: 1.0,
+            sections: vec![LoopSection {
+                start: 0,
+                end: 24000,
+                passes: None,
+            }],
+        };
+
+        // Slice content at fast positions: window 23500..24000 is source
+        // 500..1000.
+        let mut out = vec![0.0f32; 500 * 2];
+        line.render(23500, &mut out);
+        for f in 0..500 {
+            let want = (f + 500) as f32 / 12000.0;
+            assert!(
+                (out[f * 2] - want).abs() < 1e-4 && (out[f * 2 + 1] - want).abs() < 1e-4,
+                "slice frame {f}: {} vs {want}",
+                out[f * 2]
+            );
+        }
+
+        // Folded tail content at early folded positions: window 50..550 is
+        // source 1050..1550 (the clip's tail past the section end, folded
+        // back by one section length).
+        out.fill(0.0);
+        line.render(50, &mut out);
+        for f in 0..500 {
+            let want = (f + 1050) as f32 / 12000.0;
+            assert!(
+                (out[f * 2] - want).abs() < 1e-4,
+                "tail frame {f}: {} vs {want}",
+                out[f * 2]
+            );
+        }
+
+        // The gap between the tail and the slice renders silent.
+        out.fill(0.0);
+        line.render(12000, &mut out);
+        assert!(
+            out.iter().all(|s| s.abs() < 1e-6),
+            "the gap must stay silent"
+        );
+
+        // Across the seam itself the source continues: slice 23950..24000
+        // (source 950..1000) followed by folded 0..50 (source 1000..1050).
+        let mut a = vec![0.0f32; 50 * 2];
+        let mut b = vec![0.0f32; 50 * 2];
+        line.render(23950, &mut a);
+        line.render(0, &mut b);
+        let mut joined = vec![0.0f32; 100 * 2];
+        joined[..50 * 2].copy_from_slice(&a);
+        joined[50 * 2..].copy_from_slice(&b);
+        for f in 0..100 {
+            let want = (f + 950) as f32 / 12000.0;
+            assert!(
+                (joined[f * 2] - want).abs() < 1e-4,
+                "seam frame {f}: {} vs {want}",
+                joined[f * 2]
+            );
+        }
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn clip_line_starting_at_or_after_the_section_end_never_sounds_in_the_loop() {
+        let dir = temp_dir("foldbeyond");
+        ramp_wav(&dir.join("ramp.wav"), 12000, 12000, 0.5);
+        let mut line = ClipLine {
+            source: WavSource::open(&dir.join("ramp.wav")).unwrap(),
+            start: 30000,
+            length: 12000,
+            source_offset: 0,
+            gain: 1.0,
+            sections: vec![LoopSection {
+                start: 0,
+                end: 24000,
+                passes: None,
+            }],
+        };
+        // No folded position inside [0, 24000) may sound: the clip starts at
+        // or after the section end and its content only ever plays linearly
+        // after the section finishes.
+        for position in [0u64, 20000, 23000, 23990] {
+            let mut out = vec![0.0f32; 100 * 2];
+            line.render(position, &mut out);
+            assert!(
+                out.iter().all(|s| s.abs() < 1e-6),
+                "position {position} must stay silent"
+            );
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn folded_position_cycles_inside_a_section_and_stays_linear_outside() {
+        // [0, 4800) for 3 passes, then [4800, 9600) forever.
+        let sections = vec![
+            LoopSection {
+                start: 0,
+                end: 4800,
+                passes: Some(3),
+            },
+            LoopSection {
+                start: 4800,
+                end: 9600,
+                passes: None,
+            },
+        ];
+        // First section, lap 2.
+        assert_eq!(folded_position(&sections, 4799), Some(4799));
+        assert_eq!(folded_position(&sections, 4800), Some(0));
+        assert_eq!(folded_position(&sections, 9599), Some(4799));
+        // The first section still runs its third lap at 9600..14400.
+        assert_eq!(folded_position(&sections, 9600), Some(0));
+        assert_eq!(folded_position(&sections, 14_399), Some(4799));
+        assert_eq!(folded_position(&sections, 14_400), Some(4800));
+        // Before any section the walk is linear.
+        assert_eq!(folded_position(&sections, 0), Some(0));
+        // A finished count is linear past the section end.
+        let finished = vec![LoopSection {
+            start: 0,
+            end: 4800,
+            passes: Some(1),
+        }];
+        assert_eq!(folded_position(&finished, 4799), Some(4799));
+        assert_eq!(folded_position(&finished, 4800), None);
+        assert_eq!(folded_position(&finished, 10_000), None);
     }
 }
