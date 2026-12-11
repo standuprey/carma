@@ -1103,10 +1103,13 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 /// come from `playback::resolve_loops`, which guarantees disjoint ranges with
 /// `end > start`.
 fn render_chunk(sections: &[playback::LoopSection], p: u64, end: u64) -> (Option<u64>, u64) {
-    if let Some(sec) = active_section(sections, p) {
+    if let Some(sec) = playback::active_section(sections, p) {
         let len = sec.end - sec.start;
         let rel = p - sec.start;
-        let fold = sec.start + rel % len;
+        // The folded position lines render at is the same [`playback::folded_position`]
+        // session status reports, so the rendered audio and the reported
+        // position are guaranteed to agree.
+        let fold = playback::folded_position(sections, p).expect("p is inside an active section");
         // The seam closes this lap; a finite count's end closes the section
         // (for a `forever` section only the seam matters).
         let lap_end = sec.start.saturating_add((rel / len + 1) * len);
@@ -1125,19 +1128,6 @@ fn render_chunk(sections: &[playback::LoopSection], p: u64, end: u64) -> (Option
             .unwrap_or(u64::MAX);
         (None, end.min(next))
     }
-}
-
-/// The section whose looping window contains walk position `p`, if any.
-/// Sections are disjoint, so at most one matches; a position before the first
-/// section, between sections or past a finished count is linear.
-fn active_section(sections: &[playback::LoopSection], p: u64) -> Option<&playback::LoopSection> {
-    sections.iter().find(|s| match s.passes {
-        Some(n) => {
-            let len = s.end - s.start;
-            p >= s.start && p < s.start.saturating_add(n * len)
-        }
-        None => p >= s.start,
-    })
 }
 
 impl Engine for CarmaEngine {
@@ -2483,6 +2473,85 @@ mod tests {
             (stream[23_999 * CHANNELS] - 999.0 / 6000.0).abs() < 1e-3
                 && (stream[24_000 * CHANNELS] - 1000.0 / 6000.0).abs() < 1e-3,
             "the clip's source must continue across the wrap"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn playback_clip_starting_before_a_section_stays_continuous_across_the_wrap() {
+        let dir = std::env::temp_dir().join(format!("carma_loopbefore_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A section [1000, 6000) forever. The clip starts at 0 (before the
+        // section) for 8000 frames, crossing the section end 6000: the wrap is
+        // continuous — overhang content source 6000..8000 folds onto the fold
+        // positions [1000, 3000), the clip's slice source 3000..6000 plays on
+        // [3000, 6000), and source 0..999 renders linearly before the section.
+        write_pattern_wav(&dir.join("media/tone.wav"), 8000, 8000, 1.0);
+        write_clip_project_loops(
+            &dir,
+            "media/tone.wav",
+            0,
+            8000,
+            1.0,
+            &loop_entry(1000, 6000, "forever", true),
+        );
+
+        let records = Arc::new(Mutex::new(Vec::new()));
+        let mut engine = CarmaEngine::with_parts(
+            Box::new(FakeAudioSource::new()),
+            Box::new(RecordingSink::new(Arc::clone(&records))),
+            Box::new(|path| {
+                let r = WavRecorder::open(path, SAMPLE_RATE, CHANNELS as u16)?;
+                Ok(Box::new(r) as Box<dyn Recorder + Send>)
+            }),
+        );
+        let config = config::FileConfig::open(&dir.join("project.json")).unwrap();
+        let sections = playback::resolve_loops(&config).unwrap();
+        engine.set_loop_sections(sections.clone());
+        let built = playback::build_lines(&config, &dir, Some(&sections)).unwrap();
+        engine.run_playback(built.lines).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while engine.sink_frames_played() < 72_000 {
+            assert!(std::time::Instant::now() < deadline, "worker stalled");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        engine.stop_playback();
+
+        let stream = records.lock().unwrap().clone();
+        let frames = stream.len() / CHANNELS;
+        for f in 0..frames {
+            // Walk positions [0, 1000) are the pre-section linear lead-in:
+            // the clip plays its own content source f. From the section start
+            // the loop folds each walk position into the section.
+            let want = if f < 1000 {
+                f as f32 / 8000.0
+            } else {
+                let r = 1000 + (f - 1000) % 5000;
+                if r < 3000 {
+                    // Fold positions: the overhang tail source 6000..8000.
+                    (r + 5000) as f32 / 8000.0
+                } else {
+                    // Linear slice: the clip's own content source 3000..6000.
+                    r as f32 / 8000.0
+                }
+            };
+            assert!(
+                (stream[f * CHANNELS] - want).abs() < 1e-3,
+                "frame {f}: {} vs {want}",
+                stream[f * CHANNELS]
+            );
+        }
+        // The wrap itself continues the clip's source: fold 5999 (source 5999)
+        // then the section head fold 1000 is source 6000 (source r + 5000).
+        assert!(
+            (stream[5999 * CHANNELS] - 5999.0 / 8000.0).abs() < 1e-3
+                && (stream[6000 * CHANNELS] - (1000 + 5000) as f32 / 8000.0).abs() < 1e-3,
+            "the clip's source must continue across the wrap: 5999={} (want {}), 6000={} (want {})",
+            stream[5999 * CHANNELS],
+            5999.0 / 8000.0,
+            stream[6000 * CHANNELS],
+            (1000 + 5000) as f32 / 8000.0
         );
 
         std::fs::remove_dir_all(&dir).ok();

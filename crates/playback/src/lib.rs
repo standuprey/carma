@@ -149,18 +149,27 @@ pub struct LoopSection {
 /// outside every active section the walk itself. A section is active from its
 /// `start` through `passes` laps (`None` never ends); a position before the
 /// first section, between sections or past a finished count is linear.
-/// Returns the position a line renders at (`None` = linear walk position).
-pub fn folded_position(sections: &[LoopSection], position: u64) -> Option<u64> {
-    for s in sections {
-        if position >= s.start {
+/// The section whose looping window contains walk position `p`, if any. A
+/// section is active from its `start` through `passes` laps (`None` never
+/// ends); a position before the first section, between sections or past a
+/// finished count is linear (`None`). Sections are disjoint, so at most one
+/// matches.
+pub fn active_section(sections: &[LoopSection], p: u64) -> Option<&LoopSection> {
+    sections.iter().find(|s| match s.passes {
+        Some(n) => {
             let len = s.end - s.start;
-            match s.passes {
-                Some(n) if position >= s.start.saturating_add(n * len) => continue,
-                _ => return Some(s.start + (position - s.start) % len),
-            }
+            p >= s.start && p < s.start.saturating_add(n * len)
         }
-    }
-    None
+        None => p >= s.start,
+    })
+}
+
+/// Returns the position a line renders at (`None` = linear walk position):
+/// inside an active section the cyclic position `start..end`, otherwise the
+/// walk itself. Determined by the same [`active_section`] the renderer uses,
+/// so the reported position and the rendered audio can never disagree.
+pub fn folded_position(sections: &[LoopSection], position: u64) -> Option<u64> {
+    active_section(sections, position).map(|s| s.start + (position - s.start) % (s.end - s.start))
 }
 
 /// Resolves and validates the document's enabled `playback.loops` regions
@@ -271,21 +280,23 @@ impl PlaybackSource for ClipLine {
         }
         // Slice pass: the clip's own content at the sweep position.
         self.render_span(position, out);
-        // Fold pass: only a clip that starts inside the section has a tail —
-        // content past the section's end maps back to the section's head. The
-        // re-based source start is `start - len` (content `d = position + len`).
-        if self.start < sec.start {
-            return;
-        }
+        // Fold pass: content past the section's end maps back to the section's
+        // head (the re-based source start is `start - len`, content at walk
+        // `d = position + len`). The fold zone is the window's overlap with
+        // `[start - len, start + length - len)`, the section positions whose
+        // walk `position + len` is still inside the clip; it covers clips that
+        // start before the section too, and it **overwrites** the slice (the
+        // two are alternatives for the same section positions, never summed) so
+        // the wrap is continuous regardless of where the clip starts.
         let len = sec.end - sec.start;
-        // Folded positions `[sec.start, start)` hold the tail; the re-based
-        // span also needs `position + len < start + length` (content within the
-        // clip) and `position + len >= start` (content at or after the start,
-        // implied by the lower bound below).
+        // Also within the section and inside the clip's overhang: the span
+        // needs `position + len >= start` (implied by the lower bound below)
+        // and `position + len < start + length` (the upper bound, via
+        // `start + length - len`).
         let low = position.max(sec.start).max(self.start.saturating_sub(len));
         let high = position
             .saturating_add(frames as u64)
-            .min(self.start)
+            .min(sec.end)
             .min(self.start.saturating_add(self.length).saturating_sub(len));
         if low >= high {
             return;
@@ -1062,6 +1073,87 @@ mod tests {
                 "position {position} must stay silent"
             );
         }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn clip_starting_before_the_section_folds_its_overhang_across_the_wrap() {
+        let dir = temp_dir("foldbefore");
+        // Section [1000, 6000) forever. Clip starts at 0 (before the section
+        // start) for 8000 frames, crossing the section end 6000: the wrap must
+        // stay continuous — overhang content 6000..8000 folds back onto the
+        // section head [1000, 3000) and the clip's earlier slice plays linearly
+        // afterwards, never double-rendered.
+        ramp_wav(&dir.join("ramp.wav"), 8000, 8000, 1.0);
+        let mut line = ClipLine {
+            source: WavSource::open(&dir.join("ramp.wav")).unwrap(),
+            start: 0,
+            length: 8000,
+            source_offset: 0,
+            gain: 1.0,
+            sections: vec![LoopSection {
+                start: 1000,
+                end: 6000,
+                passes: None,
+            }],
+        };
+
+        // Right after the wrap (folded position 1000, following section end
+        // 5999) the content must be the overhang tail: source 6000, contiguous
+        // with source 5999 at section end.
+        let mut out = vec![0.0f32; 100 * 2];
+        line.render(1000, &mut out);
+        for f in 0..100 {
+            let want = (f + 6000) as f32 / 8000.0;
+            assert!(
+                (out[f * 2] - want).abs() < 1e-4,
+                "tail frame {f}: {} vs {want}",
+                out[f * 2]
+            );
+        }
+
+        // The overhang ends at folded position 3000 (content 8000); afterwards
+        // the clip's linear content resumes at source 3000.
+        out.fill(0.0);
+        line.render(3000, &mut out);
+        for f in 0..100 {
+            let want = (f + 3000) as f32 / 8000.0;
+            assert!(
+                (out[f * 2] - want).abs() < 1e-4,
+                "slice frame {f}: {} vs {want}",
+                out[f * 2]
+            );
+        }
+        line.render(1500, &mut out);
+        for f in 0..100 {
+            let want = (f + 6500) as f32 / 8000.0;
+            assert!(
+                (out[f * 2] - want).abs() < 1e-4,
+                "overhang frame {f}: {} vs {want}",
+                out[f * 2]
+            );
+        }
+
+        // Across the seam the source continues: slice 5999..6000 then folded
+        // 0..N (source 6000..).
+        let mut a = vec![0.0f32; 2];
+        let mut b = vec![0.0f32; 10 * 2];
+        line.render(5999, &mut a);
+        line.render(1000, &mut b);
+        assert!(
+            (a[0] - 5999.0 / 8000.0).abs() < 1e-4,
+            "slice 5999: {}",
+            a[0]
+        );
+        for f in 0..10 {
+            let want = (f + 6000) as f32 / 8000.0;
+            assert!(
+                (b[f * 2] - want).abs() < 1e-4,
+                "fold 1000+f: {} vs {want}",
+                b[f * 2]
+            );
+        }
+
         std::fs::remove_dir_all(&dir).ok();
     }
 
