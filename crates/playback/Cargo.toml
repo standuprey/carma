@@ -2,11 +2,9 @@
 name = "playback"
 version.workspace = true
 edition.workspace = true
-description = "disk-backed WAV playback lines, the document-to-lines builder, and media import/conversion"
+description = "disk-backed 48 kHz WAV playback lines and the document-to-lines builder"
 
 [dependencies]
 interfaces.workspace = true
 config.workspace = true
-recorder.workspace = true
-serde_json.workspace = true
-symphonia = { version = "0.6", default-features = false, features = ["mp3", "aiff", "flac", "ogg", "vorbis", "pcm", "wav"] }
+wav.workspace = true

@@ -125,7 +125,7 @@ fn import_audio(mut args: impl Iterator<Item = String>) -> ExitCode {
         return ExitCode::from(2);
     }
 
-    match playback::import_audio(&config_path, &files) {
+    match import::import_audio(&config_path, &files) {
         Ok(imported) => {
             for r in imported {
                 if r.converted {

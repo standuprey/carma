@@ -1,0 +1,7 @@
+[package]
+name = "wav"
+version.workspace = true
+edition.workspace = true
+description = "WAV/RIFF container read: header parsing and f32 sample decode"
+
+[dependencies]

@@ -148,8 +148,8 @@ dependencies = [
  "config",
  "daemon",
  "engine",
+ "import",
  "interfaces",
- "playback",
  "protocol",
  "recorder",
  "serde_json",
@@ -331,6 +331,18 @@ name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
+
+[[package]]
+name = "import"
+version = "0.1.0"
+dependencies = [
+ "config",
+ "interfaces",
+ "recorder",
+ "serde_json",
+ "symphonia",
+ "wav",
+]
 
 [[package]]
 name = "indexmap"
@@ -563,9 +575,7 @@ version = "0.1.0"
 dependencies = [
  "config",
  "interfaces",
- "recorder",
- "serde_json",
- "symphonia",
+ "wav",
 ]
 
 [[package]]
@@ -1058,6 +1068,10 @@ checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
 ]
+
+[[package]]
+name = "wav"
+version = "0.1.0"
 
 [[package]]
 name = "windows-link"

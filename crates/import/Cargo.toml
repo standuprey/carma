@@ -1,0 +1,13 @@
+[package]
+name = "import"
+version.workspace = true
+edition.workspace = true
+description = "offline media import and conversion: WAV/compressed inputs to 48 kHz 24-bit PCM WAV in a project"
+
+[dependencies]
+interfaces.workspace = true
+config.workspace = true
+recorder.workspace = true
+wav.workspace = true
+serde_json.workspace = true
+symphonia = { version = "0.6", default-features = false, features = ["mp3", "aiff", "flac", "ogg", "vorbis", "pcm", "wav"] }
