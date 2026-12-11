@@ -48,6 +48,13 @@ pub struct CarmaEngine {
     /// playback session never run on the same engine at once.
     playing: Arc<AtomicBool>,
     handle: Option<std::thread::JoinHandle<()>>,
+    /// The document's enabled loop sections for the current playback session
+    /// (empty for takes and for playback sessions without `playback.loops`).
+    /// The playback worker folds its render windows against them, and
+    /// [`CarmaEngine::session_frames`] reports the cycling position while one
+    /// is active. Set by [`CarmaEngine::set_loop_sections`] before
+    /// [`CarmaEngine::run_playback`], never by the record path.
+    loop_sections: Arc<Mutex<Vec<playback::LoopSection>>>,
     /// Frames of capture discarded before recording starts (the count-off
     /// pre-roll). Clicks still play to the sink across this window.
     recording_offset: u64,
@@ -173,9 +180,22 @@ impl CarmaEngine {
     /// Frames the session clock has advanced since the take or playback
     /// session started, count-off pre-roll included: the clock runs from the
     /// moment `start` begins, through the pre-roll window and the take itself.
-    /// Zero until a session starts.
+    /// Zero until a session starts. During a playback session an active loop
+    /// section folds the reported value into the section's cycling range
+    /// (`start..end`), so status and `position` events show the wrapped
+    /// position; takes stay linear (they never set loop sections).
     pub fn session_frames(&self) -> u64 {
-        self.clock.lock().unwrap().now()
+        let now = self.clock.lock().unwrap().now();
+        let sections = self.loop_sections.lock().unwrap();
+        playback::folded_position(&sections, now).unwrap_or(now)
+    }
+
+    /// Sets the loop sections the next [`CarmaEngine::run_playback`] session
+    /// renders against (resolved and validated by `plan_playback`; the record
+    /// path never calls this, so takes stay linear). Replaces the previous
+    /// session's sections.
+    pub fn set_loop_sections(&mut self, sections: Vec<playback::LoopSection>) {
+        *self.loop_sections.lock().unwrap() = sections;
     }
 
     /// The write error the current take stopped on, if the record worker ended
@@ -268,6 +288,7 @@ impl CarmaEngine {
             recording: Arc::new(AtomicBool::new(false)),
             playing: Arc::new(AtomicBool::new(false)),
             handle: None,
+            loop_sections: Arc::new(Mutex::new(Vec::new())),
             recording_offset: 0,
         }
     }
@@ -446,8 +467,10 @@ impl CarmaEngine {
         // (missing source, non-48k file, clip without length, broken or
         // multi-port route) fails the take before anything starts; the route
         // they resolve to is also the take's output route when the metronome
-        // is off.
-        let built = playback::build_lines(&config, project_dir).map_err(EngineError::Start)?;
+        // is off. A take never loops: no loop sections, so clips stay at
+        // their absolute positions (and loop regions are not even validated).
+        let built =
+            playback::build_lines(&config, project_dir, None).map_err(EngineError::Start)?;
 
         // A take mixes the click and every clip into its single output sink,
         // so when the metronome is on and clips exist their ports must agree;
@@ -613,20 +636,25 @@ impl CarmaEngine {
     }
 
     /// Plans a `carma send play` session from a project file: loads the
-    /// document, builds the clip lines and resolves the output device every
+    /// document, resolves and validates the enabled `playback.loops` regions
+    /// (each becomes a looping section), builds the clip lines (each folds
+    /// its content against the sections) and resolves the output device every
     /// line routes to. Any miss fails before anything starts — a missing
     /// source file, a non-48k source, a clip without a `length`, a broken or
-    /// multi-port route, an unresolved port. Zero lines is a legal silent
-    /// session: no route exists then, so a fake sink is used and no device is
-    /// opened. `fake` stands in every device with the fake surface
-    /// (`CARMA_CAPTURE=fake`), so command-boundary scenarios run without a
-    /// PipeWire daemon.
+    /// multi-port route, an unresolved port, or a malformed enabled loop (a
+    /// bad `repeat_count`, `end <= start`, overlapping regions). Zero lines is
+    /// a legal silent session: no route exists then, so a fake sink is used
+    /// and no device is opened. `fake` stands in every device with the fake
+    /// surface (`CARMA_CAPTURE=fake`), so command-boundary scenarios run
+    /// without a PipeWire daemon.
     pub fn plan_playback(config_path: &Path, fake: bool) -> Result<PlaybackPlan, EngineError> {
         let config = config::FileConfig::open(config_path)
             .map_err(|e| EngineError::Start(format!("not a project: {e}")))?;
         let base = config_path.parent().unwrap_or(Path::new("."));
-        let built = playback::build_lines(&config, base).map_err(EngineError::Start)?;
-        let engine = match built.output_port.as_deref() {
+        let sections = playback::resolve_loops(&config).map_err(EngineError::Start)?;
+        let built =
+            playback::build_lines(&config, base, Some(&sections)).map_err(EngineError::Start)?;
+        let mut engine = match built.output_port.as_deref() {
             Some(port_id) => {
                 // Resolve the routed port id through `ports.outputs` to the
                 // device its name names, up front so a bad id or a device no
@@ -642,6 +670,7 @@ impl CarmaEngine {
             }
             None => Self::with_sink(Box::new(FakeOutputSink::new())),
         };
+        engine.set_loop_sections(sections);
         Ok(PlaybackPlan {
             engine,
             lines: built.lines,
@@ -886,6 +915,12 @@ impl CarmaEngine {
     /// is involved. Zero lines is a legal (silent) session: the clock still
     /// advances, the sink gets nothing. The lines replace the engine's
     /// playback timeline for the session's duration.
+    ///
+    /// When loop sections are set, each window is split into sub-windows at
+    /// the section boundaries (entry, seam, count end) and every sub-window
+    /// renders at its folded position (`folded_position`), so a window
+    /// crossing a section's end frames the tail then the head of the section
+    /// contiguously inside the one sink block the window renders.
     pub fn run_playback(
         &mut self,
         lines: Vec<Box<dyn PlaybackSource + Send>>,
@@ -903,6 +938,7 @@ impl CarmaEngine {
         let sink = Arc::clone(&self.sink);
         let clock = Arc::clone(&self.clock);
         let playing = Arc::clone(&self.playing);
+        let sections = Arc::clone(&self.loop_sections);
         let handle = std::thread::spawn(move || {
             use std::time::{Duration, Instant};
             let started = Instant::now();
@@ -919,19 +955,31 @@ impl CarmaEngine {
                     continue;
                 }
                 let n = (target - rendered).min(QUANTUM as u64) as usize;
+                let resolved = sections.lock().unwrap().clone();
                 let mut lines = playback.lock().unwrap();
                 if !lines.is_empty() {
-                    // Every line renders into a scratch buffer and accumulates
-                    // into the mix, exactly like the record worker does for a
-                    // take.
                     let (mix, scratch) = (&mut buf[..n * CHANNELS], &mut scratch[..n * CHANNELS]);
                     mix.fill(0.0);
-                    for line in lines.iter_mut() {
-                        scratch.fill(0.0);
-                        line.render(rendered, scratch);
-                        for (m, s) in mix.iter_mut().zip(scratch.iter()) {
-                            *m += s;
+                    // Render the window one folded sub-window at a time: each
+                    // chunk stays inside a single mode (linear walk, or one
+                    // uninterrupted lap of a section), so a window crossing a
+                    // section's end still reaches the sink as one contiguous
+                    // block.
+                    let window_end = rendered.wrapping_add(n as u64);
+                    let mut w = rendered;
+                    while w < window_end {
+                        let (fold, chunk_end) = render_chunk(&resolved, w, window_end);
+                        let c = (chunk_end - w) as usize;
+                        let out_first = (w - rendered) as usize * CHANNELS;
+                        let chunk = &mut mix[out_first..out_first + c * CHANNELS];
+                        for line in lines.iter_mut() {
+                            scratch.fill(0.0);
+                            line.render(fold.unwrap_or(w), &mut scratch[..c * CHANNELS]);
+                            for (m, s) in chunk.iter_mut().zip(scratch[..c * CHANNELS].iter()) {
+                                *m += s;
+                            }
                         }
+                        w = chunk_end;
                     }
                     drop(lines);
                     sink.lock().unwrap().play(mix);
@@ -1045,6 +1093,51 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
         mp as i64 - 9
     };
     (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// The next render chunk of a playback window starting at walk position `p`
+/// (within `end`, the window's exclusive end): a mode change ends the chunk —
+/// a section's entry, its seam, the end of a finite count, or the window end.
+/// `folded` is `Some` when the chunk renders inside an active section (the
+/// position lines must render at) and `None` for the linear walk. Sections
+/// come from `playback::resolve_loops`, which guarantees disjoint ranges with
+/// `end > start`.
+fn render_chunk(sections: &[playback::LoopSection], p: u64, end: u64) -> (Option<u64>, u64) {
+    if let Some(sec) = active_section(sections, p) {
+        let len = sec.end - sec.start;
+        let rel = p - sec.start;
+        let fold = sec.start + rel % len;
+        // The seam closes this lap; a finite count's end closes the section
+        // (for a `forever` section only the seam matters).
+        let lap_end = sec.start.saturating_add((rel / len + 1) * len);
+        let exit = match sec.passes {
+            Some(n) => sec.start.saturating_add(n * len),
+            None => u64::MAX,
+        };
+        (Some(fold), end.min(lap_end).min(exit))
+    } else {
+        // Linear walk until the next section starts.
+        let next = sections
+            .iter()
+            .map(|s| s.start)
+            .filter(|&s| s > p)
+            .min()
+            .unwrap_or(u64::MAX);
+        (None, end.min(next))
+    }
+}
+
+/// The section whose looping window contains walk position `p`, if any.
+/// Sections are disjoint, so at most one matches; a position before the first
+/// section, between sections or past a finished count is linear.
+fn active_section(sections: &[playback::LoopSection], p: u64) -> Option<&playback::LoopSection> {
+    sections.iter().find(|s| match s.passes {
+        Some(n) => {
+            let len = s.end - s.start;
+            p >= s.start && p < s.start.saturating_add(n * len)
+        }
+        None => p >= s.start,
+    })
 }
 
 impl Engine for CarmaEngine {
@@ -1858,7 +1951,7 @@ mod tests {
         write_constant_wav(&dir.join("media/tone.wav"), 48_000, 0.25);
         write_clip_project(&dir, "media/tone.wav", 48_000, 24_000, 0.5);
         let config = config::FileConfig::open(&dir.join("project.json")).unwrap();
-        let built = playback::build_lines(&config, &dir).unwrap();
+        let built = playback::build_lines(&config, &dir, None).unwrap();
 
         let records = Arc::new(Mutex::new(Vec::new()));
         let mut engine = CarmaEngine::with_parts(
@@ -1951,7 +2044,7 @@ mod tests {
         .unwrap();
 
         let config = config::FileConfig::open(&dir.join("project.json")).unwrap();
-        let mut built = playback::build_lines(&config, &dir).unwrap();
+        let mut built = playback::build_lines(&config, &dir, None).unwrap();
         assert_eq!(built.lines.len(), 1);
 
         // Two seconds of 1 kHz input at 120 bpm: four beats, one clip.
@@ -2148,6 +2241,421 @@ mod tests {
             "--bpm must ignore the tempo map's change, got {played}"
         );
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    // --- Loop regions (ticket 03): looping sections on playback sessions ---
+
+    /// A per-frame-distinct ramp WAV: `value * ((i mod period) / period)`, so
+    /// any seam restart, gap or drift in the sink shows as a value mismatch.
+    fn write_pattern_wav(path: &Path, frames: usize, period: usize, value: f32) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        let mut r = WavRecorder::open(path, SAMPLE_RATE, CHANNELS as u16).unwrap();
+        let mut left = frames;
+        let mut i = 0usize;
+        while left > 0 {
+            let n = left.min(4096);
+            let mut buf = Vec::with_capacity(n * 2);
+            for _ in 0..n {
+                let v = value * ((i % period) as f32 / period as f32);
+                buf.extend_from_slice(&[v, v]);
+                i += 1;
+            }
+            r.push(&buf).unwrap();
+            left -= n;
+        }
+        r.finalize().unwrap();
+    }
+
+    /// The canonical clip project plus a `playback.loops` block (in tick
+    /// units: 5880 ticks = 1 frame).
+    fn write_clip_project_loops(
+        dir: &Path,
+        source: &str,
+        start_frames: u64,
+        length_frames: u64,
+        gain: f64,
+        loops_json: &str,
+    ) {
+        std::fs::write(
+            dir.join("project.json"),
+            format!(
+                r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ] }},
+  "sources": [ {{ "id": "src-1", "path": "{source}" }} ],
+  "tracks": [
+    {{
+      "id": "trk-1",
+      "channel": {{ "gain": {{ "id": "g-1", "value": {gain} }}, "output": {{ "bus": "bus-master" }} }},
+      "clips": [
+        {{
+          "id": "clip-1",
+          "position": {{ "audio": {} }},
+          "length": {{ "audio": {} }},
+          "content": {{ "type": "audio", "source": "src-1", "offset": 0 }}
+        }}
+      ]
+    }}
+  ],
+  "playback": {{ "start": {{ "audio": 0 }}, "loops": [ {loops_json} ] }},
+  "buses": [
+    {{ "id": "bus-master", "name": "Master", "channel": {{ "output": {{ "port": "out-main" }} }} }}
+  ]
+}}"#,
+                // The loop block uses the same frame-based tick mapping
+                // helper as the clips, so both stay readable in frames.
+                ticks(start_frames),
+                ticks(length_frames)
+            ),
+        )
+        .unwrap();
+    }
+
+    /// A `playback.loops[]` entry in tick units for
+    /// [`write_clip_project_loops`] (5880 ticks = 1 frame).
+    fn loop_entry(start_frames: u64, end_frames: u64, count: &str, enabled: bool) -> String {
+        format!(
+            "{{ \"start\": {{ \"audio\": {} }}, \"end\": {{ \"audio\": {} }}, \"repeat_count\": \"{count}\", \"enabled\": {enabled} }}",
+            ticks(start_frames),
+            ticks(end_frames)
+        )
+    }
+
+    #[test]
+    fn playback_forever_loop_cycles_the_region_exactly_with_no_drift_or_gap() {
+        let dir = std::env::temp_dir().join(format!("carma_loopfill_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A 0.125 s region filled by one clip; source is a per-frame ramp so
+        // any gap or drift shows as a value mismatch.
+        write_pattern_wav(&dir.join("media/tone.wav"), 6000, 6000, 1.0);
+        write_clip_project_loops(
+            &dir,
+            "media/tone.wav",
+            0,
+            6000,
+            1.0,
+            &loop_entry(0, 6000, "forever", true),
+        );
+
+        let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+        let mut engine = plan.engine;
+        engine.run_playback(plan.lines).unwrap();
+
+        // Let several laps render (>= 1 s) and sample the reported position
+        // while playing: it must stay inside the section's range, cycling.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut reported = Vec::new();
+        loop {
+            let played = engine.sink_frames_played();
+            reported.push(engine.session_frames());
+            if played >= 48_000 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "playback worker stalled at {played}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let played = engine.sink_frames_played();
+        engine.stop_playback();
+
+        assert!(
+            played >= 48_000,
+            "sink must receive several laps, got {played}"
+        );
+        assert!(
+            reported.iter().all(|&p| p < 6000),
+            "reported position must cycle inside the section: {reported:?}"
+        );
+
+        // The sink is the folded content: frame f of the region = source
+        // frame f mod 6000, lap after lap; the frame right after the seam is
+        // source frame 0 (no gap, no extra silence) and the whole stream
+        // matches the pattern with no drift. Re-run the session over a
+        // RecordingSink to assert the exact stream.
+        let expect = |f: u64| (f % 6000) as f32 / 6000.0;
+        let records = Arc::new(Mutex::new(Vec::new()));
+        let mut engine = CarmaEngine::with_parts(
+            Box::new(FakeAudioSource::new()),
+            Box::new(RecordingSink::new(Arc::clone(&records))),
+            Box::new(|path| {
+                let r = WavRecorder::open(path, SAMPLE_RATE, CHANNELS as u16)?;
+                Ok(Box::new(r) as Box<dyn Recorder + Send>)
+            }),
+        );
+        let config = config::FileConfig::open(&dir.join("project.json")).unwrap();
+        let sections = playback::resolve_loops(&config).unwrap();
+        engine.set_loop_sections(sections.clone());
+        let built = playback::build_lines(&config, &dir, Some(&sections)).unwrap();
+        engine.run_playback(built.lines).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while engine.sink_frames_played() < 24_000 {
+            assert!(std::time::Instant::now() < deadline, "worker stalled");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        engine.stop_playback();
+        let stream = records.lock().unwrap().clone();
+        let frames = stream.len() / CHANNELS;
+        assert!(
+            frames >= 24_000,
+            "must render a full lap plus, got {frames}"
+        );
+        for f in 0..frames {
+            let want = expect(f as u64);
+            assert!(
+                (stream[f * CHANNELS] - want).abs() < 1e-3
+                    && (stream[f * CHANNELS + 1] - want).abs() < 1e-3,
+                "sink frame {f}: {} vs {want}",
+                stream[f * CHANNELS]
+            );
+        }
+        assert!(
+            (expect(6000) - 0.0).abs() < 1e-9,
+            "the seam must restart at source frame 0"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn playback_crossing_clip_stays_continuous_across_the_wrap() {
+        let dir = std::env::temp_dir().join(format!("carma_loopx_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Region [0, 24000); clip at 23000 for 6000 frames crosses the end:
+        // folds [0, 5000) carry source 1000..6000 (the tail), folds
+        // [23000, 24000) source 0..1000, everything else silent.
+        write_pattern_wav(&dir.join("media/tone.wav"), 6000, 6000, 1.0);
+        write_clip_project_loops(
+            &dir,
+            "media/tone.wav",
+            23000,
+            6000,
+            1.0,
+            &loop_entry(0, 24000, "forever", true),
+        );
+
+        let records = Arc::new(Mutex::new(Vec::new()));
+        let mut engine = CarmaEngine::with_parts(
+            Box::new(FakeAudioSource::new()),
+            Box::new(RecordingSink::new(Arc::clone(&records))),
+            Box::new(|path| {
+                let r = WavRecorder::open(path, SAMPLE_RATE, CHANNELS as u16)?;
+                Ok(Box::new(r) as Box<dyn Recorder + Send>)
+            }),
+        );
+        let config = config::FileConfig::open(&dir.join("project.json")).unwrap();
+        let sections = playback::resolve_loops(&config).unwrap();
+        engine.set_loop_sections(sections.clone());
+        let built = playback::build_lines(&config, &dir, Some(&sections)).unwrap();
+        engine.run_playback(built.lines).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while engine.sink_frames_played() < 72_000 {
+            assert!(std::time::Instant::now() < deadline, "worker stalled");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        engine.stop_playback();
+
+        let stream = records.lock().unwrap().clone();
+        let frames = stream.len() / CHANNELS;
+        for f in 0..frames {
+            let fm = (f as u64) % 24000;
+            let want = if fm < 5000 {
+                (fm + 1000) as f32 / 6000.0
+            } else if fm >= 23000 {
+                (fm - 23000) as f32 / 6000.0
+            } else {
+                0.0
+            };
+            assert!(
+                (stream[f * CHANNELS] - want).abs() < 1e-3,
+                "frame {f}: {} vs {want}",
+                stream[f * CHANNELS]
+            );
+        }
+        // The wrap itself is continuous within the clip's source: fold 23999
+        // holds source 999 and fold 0 source 1000 (no restart of the clip).
+        assert!(
+            (stream[23_999 * CHANNELS] - 999.0 / 6000.0).abs() < 1e-3
+                && (stream[24_000 * CHANNELS] - 1000.0 / 6000.0).abs() < 1e-3,
+            "the clip's source must continue across the wrap"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn playback_integer_repeat_count_continues_linearly_after_the_section() {
+        let dir = std::env::temp_dir().join(format!("carma_loopn_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Region [0, 2400) for 3 total passes = 7200 frames, then linear.
+        write_constant_wav(&dir.join("media/tone.wav"), 2400, 0.25);
+        write_clip_project_loops(
+            &dir,
+            "media/tone.wav",
+            0,
+            2400,
+            1.0,
+            &loop_entry(0, 2400, "3", true),
+        );
+
+        let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+        let mut engine = plan.engine;
+        engine.run_playback(plan.lines).unwrap();
+
+        // After the 3 passes the reported position stops cycling and grows
+        // past the section end: wall time ~0.15 s, so 2 s is plenty.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut saw_cycling = false;
+        loop {
+            let p = engine.session_frames();
+            if p > 7200 {
+                break;
+            }
+            if p > 100 && p < 2400 {
+                saw_cycling = true;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "position never left the section, last {p}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            saw_cycling,
+            "must have cycled inside the section before leaving"
+        );
+        engine.stop_playback();
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn playback_two_sections_in_document_order_continue_linearly_after() {
+        let dir = std::env::temp_dir().join(format!("carma_loopsecs_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Section A [0, 1200) for 2 passes then B [1200, 2400) for 3 passes:
+        // 4 sections' worth = 4800 frames of looping, then the walk is linear.
+        write_constant_wav(&dir.join("media/tone.wav"), 1200, 0.25);
+        write_clip_project_loops(
+            &dir,
+            "media/tone.wav",
+            0,
+            1200,
+            1.0,
+            &format!(
+                "{}, {}",
+                loop_entry(0, 1200, "2", true),
+                loop_entry(1200, 2400, "3", true)
+            ),
+        );
+
+        let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+        let mut engine = plan.engine;
+        engine.run_playback(plan.lines).unwrap();
+
+        // 2*1200 + 3*1200 = 6000 frames of looping (~0.125 s); after that the
+        // reported position grows linearly past 6000.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if engine.session_frames() > 6000 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "sections never finished",
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        engine.stop_playback();
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_take_ignores_loop_regions_and_renders_clips_linearly() {
+        let dir = std::env::temp_dir().join(format!("carma_looptake_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        write_pattern_wav(&dir.join("media/tone.wav"), 6000, 6000, 1.0);
+        std::fs::write(
+            dir.join("project.json"),
+            format!(
+                r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {{
+    "inputs": [ {{ "id": "in-mono", "name": "Fake Input 1", "hardware_channels": [2] }} ],
+    "outputs": [ {{ "id": "out-main", "name": "Fake Headphones", "hardware_channels": [2] }} ]
+  }},
+  "sources": [ {{ "id": "src-1", "path": "media/tone.wav" }} ],
+  "tracks": [
+    {{
+      "id": "trk-1",
+      "channel": {{ "gain": {{ "value": 1.0 }}, "output": {{ "bus": "bus-master" }} }},
+      "clips": [
+        {{
+          "id": "clip-1",
+          "position": {{ "audio": {} }},
+          "length": {{ "audio": {} }},
+          "content": {{ "type": "audio", "source": "src-1", "offset": 0 }}
+        }}
+      ]
+    }}
+  ],
+  "playback": {{ "start": {{ "audio": 0 }}, "loops": [ {} ] }},
+  "buses": [
+    {{ "id": "bus-master", "name": "Master", "channel": {{ "output": {{ "port": "out-main" }} }} }}
+  ]
+}}"#,
+                ticks(48_000),
+                ticks(60_000),
+                loop_entry(0, 2400, "forever", true)
+            ),
+        )
+        .unwrap();
+
+        // A 2.5 s take: the clip at 1 s must play at its absolute position
+        // (60 s long source, looped region be damned) — the sink stays silent
+        // for the first second and holds the clip after.
+        let records = Arc::new(Mutex::new(Vec::new()));
+        let mut engine = CarmaEngine::with_parts(
+            Box::new(BurstSource::new(2 * 48_000 + 20_000)),
+            Box::new(RecordingSink::new(Arc::clone(&records))),
+            Box::new(|path| {
+                let r = WavRecorder::open(path, SAMPLE_RATE, CHANNELS as u16)?;
+                Ok(Box::new(r) as Box<dyn Recorder + Send>)
+            }),
+        );
+        let path = std::env::temp_dir().join(format!("carma_looptake_{}.wav", std::process::id()));
+        engine.start(&path).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while engine.status().written_frames < 100_000 {
+            assert!(std::time::Instant::now() < deadline, "take worker stalled");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        engine.stop().unwrap();
+
+        let stream = records.lock().unwrap().clone();
+        let frames = stream.len() / CHANNELS;
+        for f in 0..((48_000 + 1000) as usize).min(frames) {
+            let want = if f < 48_000 {
+                0.0
+            } else {
+                let fm = (f - 48_000) as u64;
+                fm as f32 / 6000.0
+            };
+            assert!(
+                (stream[f * CHANNELS] - want).abs() < 1e-3,
+                "take frame {f}: {} vs {want}",
+                stream[f * CHANNELS]
+            );
+        }
+
+        std::fs::remove_file(&path).ok();
         std::fs::remove_dir_all(&dir).ok();
     }
 }
