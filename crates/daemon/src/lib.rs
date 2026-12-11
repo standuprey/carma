@@ -436,7 +436,7 @@ fn respond(msg: Message, shared: &ServerState, sub: Option<u64>) -> Envelope {
                 result: status_snapshot(shared),
             }),
             "subscribe" => subscribe(shared, sub, id, events),
-            "record" => match take_record(shared, port) {
+            "record" => match session_record(shared, port) {
                 Ok(result) => {
                     broadcast(
                         shared,
@@ -451,7 +451,7 @@ fn respond(msg: Message, shared: &ServerState, sub: Option<u64>) -> Envelope {
                     error,
                 }),
             },
-            "play" => match take_play(shared) {
+            "play" => match session_play(shared) {
                 Ok(result) => {
                     broadcast(
                         shared,
@@ -466,7 +466,7 @@ fn respond(msg: Message, shared: &ServerState, sub: Option<u64>) -> Envelope {
                     error,
                 }),
             },
-            "stop" => match take_stop(shared) {
+            "stop" => match session_stop(shared) {
                 StopResult::Ok(result) => {
                     broadcast(
                         shared,
@@ -648,7 +648,7 @@ fn sample_take(shared: &ServerState) {
 /// unresolved route) surface before anything starts. A second
 /// `record` while any session runs is refused: `"already playing"` while a
 /// playback session is active, `"already recording"` while a take is.
-fn take_record(shared: &ServerState, port: Option<String>) -> Result<Value, String> {
+fn session_record(shared: &ServerState, port: Option<String>) -> Result<Value, String> {
     let mut slot = shared.take.lock().unwrap();
     if slot.is_some() {
         let playing = matches!(
@@ -694,7 +694,7 @@ fn take_record(shared: &ServerState, port: Option<String>) -> Result<Value, Stri
 /// recording"`). Zero lines is a legal silent session. Sync planning
 /// failures (bad project, missing source, non-48k source, clip without
 /// length, unresolved route) surface before anything starts.
-fn take_play(shared: &ServerState) -> Result<Value, String> {
+fn session_play(shared: &ServerState) -> Result<Value, String> {
     let mut slot = shared.take.lock().unwrap();
     if slot.is_some() {
         let playing = matches!(
@@ -742,7 +742,7 @@ enum StopResult {
 /// and reports where the session clock stopped. Idle daemons
 /// refuse with `NotActive`; an engine that stopped on a mid-take write
 /// error surfaces it here as `Failed` after finalizing the partial WAV.
-fn take_stop(shared: &ServerState) -> StopResult {
+fn session_stop(shared: &ServerState) -> StopResult {
     let mut slot = shared.take.lock().unwrap();
     let Some(active) = slot.take() else {
         return StopResult::NotActive;
