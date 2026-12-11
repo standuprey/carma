@@ -1,6 +1,7 @@
 {
   "version": 1,
-  "updated": "2026-12-10T14:55Z",
+  "updated": "2026-12-11T00:29Z",
+  "next": "Gate 3 changes requested: Code review: one should (record-path clip/metronome port mismatch) + nits; re-review optional after fixes",
   "gates": {
     "G0": {
       "state": "approved",
@@ -15,11 +16,7 @@
   },
   "tickets": {
     "00": {
-      "status": "review",
-      "next": "PR #37 in review",
-      "todo": [
-        "none"
-      ],
+      "status": "done",
       "verification": "cargo test green at 7648dda (config 24 incl. new tracks tests; cli project_surface 6); clippy 0 warnings; fmt clean; manual smoke: create + config get returns new tick constants, empty tracks/sources, Master bus port == metronome port. PR #37 open",
       "branch": "ticket/tracks-playback-00",
       "prs": [
@@ -39,18 +36,34 @@
           "state": "open"
         }
       ],
-      "updated": "2026-12-10T14:39Z",
-      "worktree": "/home/standup/Projects/carma"
+      "updated": "2026-12-11T00:24Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "approved",
+        "at": "2026-12-11T00:24Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
+      }
     },
     "01": {
-      "status": "todo",
+      "status": "in_progress",
+      "next": "/dt-check-merged",
+      "verification": "cargo test green at 4ea1f28 after review fixes (engine adds plan_record single-output-port regression test, 20 engine tests; all 28 targets green); clippy 0 warnings; fmt clean. PR #38 updated",
+      "branch": "ticket/tracks-playback-01",
       "issues": [
         {
           "ref": "#33",
           "url": "https://github.com/standuprey/carma/issues/33",
-          "state": "open"
+          "state": "open",
+          "checked": "2026-12-11T00:24Z"
         }
-      ]
+      ],
+      "updated": "2026-12-11T00:29Z",
+      "acceptance": {
+        "state": "changes",
+        "at": "2026-12-11T00:27Z",
+        "note": "Code review: one should (record-path clip/metronome port mismatch) + nits; re-review optional after fixes"
+      },
+      "worktree": "/home/standup/Projects/carma"
     },
     "02": {
       "status": "todo",
@@ -58,7 +71,8 @@
         {
           "ref": "#34",
           "url": "https://github.com/standuprey/carma/issues/34",
-          "state": "open"
+          "state": "open",
+          "checked": "2026-12-11T00:24Z"
         }
       ]
     },
@@ -68,7 +82,8 @@
         {
           "ref": "#35",
           "url": "https://github.com/standuprey/carma/issues/35",
-          "state": "open"
+          "state": "open",
+          "checked": "2026-12-11T00:24Z"
         }
       ]
     },
@@ -78,7 +93,8 @@
         {
           "ref": "#36",
           "url": "https://github.com/standuprey/carma/issues/36",
-          "state": "open"
+          "state": "open",
+          "checked": "2026-12-11T00:24Z"
         }
       ]
     }

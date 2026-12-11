@@ -1,12 +1,13 @@
 //! The carma daemon: a long-lived process speaking the JSONL `protocol` over
 //! a Unix socket. It owns the engine and the project context: `record` plans
 //! and starts a take (`plan_record` semantics, the requested input port or
-//! the first one), `stop` finalizes it, and `status` reports the
-//! idle/recording snapshot with the
+//! the first one), `play` plans and starts a clip-playback session, `stop`
+//! ends whichever is active, and `status` reports the idle/recording/playing
+//! snapshot with the
 //! growing session position. Connections that opt in with a `subscribe`
 //! request receive `state`, `position` (throttled 10-30 Hz) and `error`
-//! events while a take runs; async failures (e.g. disk full mid-take) surface
-//! as an `error` event and return the daemon to idle.
+//! events while a session runs; async failures (e.g. disk full mid-take)
+//! surface as an `error` event and return the daemon to idle.
 
 #![forbid(unsafe_code)]
 
@@ -46,6 +47,8 @@ pub enum DaemonError {
     NoSlug(String),
     #[error("cannot install signal handler: {0}")]
     Signal(String),
+    #[error("config error: {0}")]
+    Configure(String),
 }
 
 /// The long-lived daemon: a bound control socket plus the quit flag the
@@ -62,12 +65,17 @@ pub struct Daemon {
 /// project path the daemon validates at start, the single take slot
 /// (`record` refuses while it is occupied, `stop` empties it), the event
 /// subscriber registry (each connection registers on connect and is dropped
-/// on disconnect), and the injectable recorder factory.
+/// on disconnect), the injectable recorder factory, and the capture-surface
+/// mode resolved once from the environment at start.
 struct ServerState {
     config_path: PathBuf,
-    take: Mutex<Option<ActiveTake>>,
+    take: Mutex<Option<ActiveSession>>,
     subscribers: Mutex<Vec<Subscriber>>,
     next_sub: AtomicU64,
+    /// True when every device resolves against the fake surface
+    /// (`CARMA_CAPTURE=fake`), so record/play run without a PipeWire daemon.
+    /// Resolved once at daemon start; never re-read per request.
+    fake_mode: bool,
     recorder_factory: Option<ServerRecorderFactory>,
 }
 
@@ -80,12 +88,21 @@ struct Subscriber {
     writer: Arc<Mutex<UnixStream>>,
 }
 
-/// The daemon's one in-memory take: the running engine plus the destination it
-/// was started on, so `stop` finalizes it and `status` reports its frame
-/// count and output path.
-struct ActiveTake {
+/// The daemon's one active session: a recording take (an engine capturing to
+/// an output path) or a playback session (an engine rendering clip lines to
+/// its sink). The single slot makes `record` and `play` mutually exclusive;
+/// `stop` ends whichever is active.
+struct ActiveSession {
     engine: CarmaEngine,
-    out_path: PathBuf,
+    kind: TakeKind,
+}
+
+/// Which session occupies the daemon's single slot.
+enum TakeKind {
+    /// A take capturing input to `out_path`.
+    Recording { out_path: PathBuf },
+    /// A `send play` session rendering the project's clip lines.
+    Playing,
 }
 
 impl Daemon {
@@ -146,11 +163,25 @@ impl Daemon {
         // finalized before the daemon exits.
         ctrlc::set_handler(move || flag.store(true, Ordering::Release))
             .map_err(|e| DaemonError::Signal(e.to_string()))?;
+        // One decision point for the capture surface: `CARMA_CAPTURE=fake`
+        // stands every device in for headless tests. Resolved here (a bad
+        // value fails fast at startup) and threaded into the planners, so the
+        // request handlers never touch the environment.
+        let fake_mode = match std::env::var("CARMA_CAPTURE") {
+            Ok(v) if v == "fake" => true,
+            Err(_) => false,
+            Ok(other) => {
+                return Err(DaemonError::Configure(format!(
+                    "unknown CARMA_CAPTURE value: {other}"
+                )));
+            }
+        };
         let shared = Arc::new(ServerState {
             config_path: config.to_path_buf(),
             take: Mutex::new(None),
             subscribers: Mutex::new(Vec::new()),
             next_sub: AtomicU64::new(0),
+            fake_mode,
             recorder_factory,
         });
         Ok(Self {
@@ -205,11 +236,17 @@ impl Daemon {
                 last_sample = Instant::now();
             }
         }
-        // A take still running when the signal arrived must be finalized so the
-        // WAV is left valid, not truncated mid-write.
+        // A session still running when the signal arrived must be finalized:
+        // a take's WAV must be left valid, not truncated mid-write; a
+        // playback worker must be stopped so the daemon can exit.
         if let Some(active) = self.shared.take.lock().unwrap().take() {
             let mut engine = active.engine;
-            let _ = engine.stop();
+            match active.kind {
+                TakeKind::Recording { .. } => {
+                    let _ = engine.stop();
+                }
+                TakeKind::Playing => engine.stop_playback(),
+            }
             broadcast(
                 &self.shared,
                 &Message::State {
@@ -399,7 +436,7 @@ fn respond(msg: Message, shared: &ServerState, sub: Option<u64>) -> Envelope {
                 result: status_snapshot(shared),
             }),
             "subscribe" => subscribe(shared, sub, id, events),
-            "record" => match take_record(shared, port) {
+            "record" => match session_record(shared, port) {
                 Ok(result) => {
                     broadcast(
                         shared,
@@ -414,7 +451,22 @@ fn respond(msg: Message, shared: &ServerState, sub: Option<u64>) -> Envelope {
                     error,
                 }),
             },
-            "stop" => match take_stop(shared) {
+            "play" => match session_play(shared) {
+                Ok(result) => {
+                    broadcast(
+                        shared,
+                        &Message::State {
+                            state: "playing".into(),
+                        },
+                    );
+                    Envelope::new(Message::Ok { id, result })
+                }
+                Err(error) => Envelope::new(Message::Err {
+                    id: Some(id),
+                    error,
+                }),
+            },
+            "stop" => match session_stop(shared) {
                 StopResult::Ok(result) => {
                     broadcast(
                         shared,
@@ -451,9 +503,9 @@ fn respond(msg: Message, shared: &ServerState, sub: Option<u64>) -> Envelope {
                         error,
                     })
                 }
-                StopResult::NotRecording => Envelope::new(Message::Err {
+                StopResult::NotActive => Envelope::new(Message::Err {
                     id: Some(id),
-                    error: "not recording".into(),
+                    error: "not recording or playing".into(),
                 }),
             },
             other => Envelope::new(Message::Err {
@@ -588,24 +640,34 @@ fn sample_take(shared: &ServerState) {
 
 /// Starts a take: re-opens the project file and plans it exactly like
 /// `carma record` (the requested input port or the first `ports.inputs`,
-/// default `media/take_<timestamp>.wav`, count-off pre-roll and metronome
-/// line as configured), swaps in the injectable recorder factory when one
+/// default `media/take_<timestamp>.wav`, count-off pre-roll, metronome line
+/// and clip lines as configured), swaps in the injectable recorder factory
+/// when one
 /// was provided, then starts the engine and keeps it as the daemon's current
 /// take. Sync planning failures (bad project, unknown or absent input port,
-/// unresolved metronome route) surface before anything starts. A second
-/// `record` while one take runs is refused.
-fn take_record(shared: &ServerState, port: Option<String>) -> Result<Value, String> {
+/// unresolved route) surface before anything starts. A second
+/// `record` while any session runs is refused: `"already playing"` while a
+/// playback session is active, `"already recording"` while a take is.
+fn session_record(shared: &ServerState, port: Option<String>) -> Result<Value, String> {
     let mut slot = shared.take.lock().unwrap();
     if slot.is_some() {
-        return Err("already recording".into());
+        let playing = matches!(
+            slot.as_ref(),
+            Some(ActiveSession {
+                kind: TakeKind::Playing,
+                ..
+            })
+        );
+        return Err(if playing {
+            "already playing"
+        } else {
+            "already recording"
+        }
+        .into());
     }
-    let fake = match std::env::var("CARMA_CAPTURE") {
-        Ok(v) if v == "fake" => true,
-        Ok(other) => return Err(format!("unknown CARMA_CAPTURE value: {other}")),
-        Err(_) => false,
-    };
-    let plan = CarmaEngine::plan_record(&shared.config_path, port.as_deref(), None, fake)
-        .map_err(|e| e.to_string())?;
+    let plan =
+        CarmaEngine::plan_record(&shared.config_path, port.as_deref(), None, shared.fake_mode)
+            .map_err(|e| e.to_string())?;
     let out_path = plan.out_path.clone();
     let mut engine = plan.engine;
     if let Some(factory) = &shared.recorder_factory {
@@ -615,65 +677,130 @@ fn take_record(shared: &ServerState, port: Option<String>) -> Result<Value, Stri
     if let Err(e) = engine.start(&out_path) {
         return Err(e.to_string());
     }
-    *slot = Some(ActiveTake {
+    *slot = Some(ActiveSession {
         engine,
-        out_path: out_path.clone(),
+        kind: TakeKind::Recording {
+            out_path: out_path.clone(),
+        },
     });
     Ok(json!({ "out": out_path }))
 }
 
+/// Starts a playback session: plans the project's clip lines exactly like
+/// `carma send play` (output route resolved from the document, fake surface
+/// under `CARMA_CAPTURE=fake`) and runs them on the engine's playback
+/// worker, kept as the daemon's single active slot. `record` while playing
+/// and a second `play` are refused (`"already playing"` / `"already
+/// recording"`). Zero lines is a legal silent session. Sync planning
+/// failures (bad project, missing source, non-48k source, clip without
+/// length, unresolved route) surface before anything starts.
+fn session_play(shared: &ServerState) -> Result<Value, String> {
+    let mut slot = shared.take.lock().unwrap();
+    if slot.is_some() {
+        let playing = matches!(
+            slot.as_ref(),
+            Some(ActiveSession {
+                kind: TakeKind::Playing,
+                ..
+            })
+        );
+        return Err(if playing {
+            "already playing"
+        } else {
+            "already recording"
+        }
+        .into());
+    }
+    let plan = CarmaEngine::plan_playback(&shared.config_path, shared.fake_mode)
+        .map_err(|e| e.to_string())?;
+    let line_count = plan.lines.len();
+    let mut engine = plan.engine;
+    engine.run_playback(plan.lines).map_err(|e| e.to_string())?;
+    *slot = Some(ActiveSession {
+        engine,
+        kind: TakeKind::Playing,
+    });
+    Ok(json!({ "lines": line_count }))
+}
+
 /// Outcome of a `stop` request.
 enum StopResult {
-    /// The take finalized cleanly; the written frame count went into `result`.
+    /// The session ended cleanly; the written frame count or the playback
+    /// position went into `result`.
     Ok(Value),
-    /// The take slot was emptied but finalizing it surfaced a failure that
+    /// The session slot was emptied but finalizing it surfaced a failure that
     /// `error` names. `write_failure` says the take had already died on an
     /// async write error (disk full mid-take), which subscribers must hear
     /// as an `error` event before the idle transition.
     Failed { error: String, write_failure: bool },
-    /// No take was active; refused without any state change.
-    NotRecording,
+    /// No session was active; refused without any state change.
+    NotActive,
 }
 
-/// Finalizes the active take and reports the written frames. Idle daemons
-/// refuse with `NotRecording`; an engine that stopped on a mid-take write
+/// Ends the active session and reports its position: a take finalizes and
+/// reports the written frames, a playback session stops its wall-clock worker
+/// and reports where the session clock stopped. Idle daemons
+/// refuse with `NotActive`; an engine that stopped on a mid-take write
 /// error surfaces it here as `Failed` after finalizing the partial WAV.
-fn take_stop(shared: &ServerState) -> StopResult {
+fn session_stop(shared: &ServerState) -> StopResult {
     let mut slot = shared.take.lock().unwrap();
     let Some(active) = slot.take() else {
-        return StopResult::NotRecording;
+        return StopResult::NotActive;
     };
     let mut engine = active.engine;
-    // `write_error` is only ever set by the record worker when it died on an
-    // async write failure, and only cleared by `stop`; check it before
-    // finalizing so a failure surfaced here is told apart from a clean stop
-    // when the take end is announced to subscribers.
-    let write_failure = engine.write_error().is_some();
-    match engine.stop() {
-        Ok(()) => {
-            let frames = engine.status().written_frames;
-            StopResult::Ok(json!({ "written_frames": frames }))
+    match active.kind {
+        TakeKind::Recording { .. } => {
+            // `write_error` is only ever set by the record worker when it died
+            // on an async write failure, and only cleared by `stop`; check it
+            // before finalizing so a failure surfaced here is told apart from a
+            // clean stop when the take end is announced to subscribers.
+            let write_failure = engine.write_error().is_some();
+            match engine.stop() {
+                Ok(()) => {
+                    let frames = engine.status().written_frames;
+                    StopResult::Ok(json!({ "written_frames": frames }))
+                }
+                Err(e) => StopResult::Failed {
+                    error: e.to_string(),
+                    write_failure,
+                },
+            }
         }
-        Err(e) => StopResult::Failed {
-            error: e.to_string(),
-            write_failure,
-        },
+        TakeKind::Playing => {
+            // Playback ends without a recorder: stop the wall-clock worker and
+            // report the final session position.
+            engine.stop_playback();
+            let position = engine.session_frames();
+            StopResult::Ok(json!({ "position": position }))
+        }
     }
 }
 
-/// The daemon-held state snapshot: `state` is `recording` while a take runs
-/// (`idle` otherwise), `position` is the session clock frame count (count-off
+/// The daemon-held state snapshot: `state` is `recording` while a take runs,
+/// `playing` while a playback session runs, and `idle` otherwise; `position`
+/// is the session clock frame count (count-off
 /// pre-roll included, so status shows pre-roll frames like position events
 /// do), and `take` carries the destination path of the active take (`null`
-/// while idle).
+/// while idle or playing).
 fn status_snapshot(shared: &ServerState) -> Value {
     let slot = shared.take.lock().unwrap();
     match &*slot {
         None => json!({ "state": "idle", "position": 0, "take": null }),
-        Some(active) => json!({
+        Some(ActiveSession {
+            engine,
+            kind: TakeKind::Recording { out_path },
+        }) => json!({
             "state": "recording",
-            "position": active.engine.session_frames(),
-            "take": { "out": active.out_path },
+            "position": engine.session_frames(),
+            "take": { "out": out_path },
+        }),
+        Some(ActiveSession {
+            engine,
+            kind: TakeKind::Playing,
+        }) => json!({
+            "state": "playing",
+            "position": engine.session_frames(),
+            "take": null,
         }),
     }
 }
@@ -691,6 +818,7 @@ mod tests {
             take: Mutex::new(None),
             subscribers: Mutex::new(Vec::new()),
             next_sub: AtomicU64::new(0),
+            fake_mode: false,
             recorder_factory: None,
         }
     }
@@ -708,6 +836,7 @@ mod tests {
                 writer: Arc::new(Mutex::new(server)),
             }]),
             next_sub: AtomicU64::new(2),
+            fake_mode: false,
             recorder_factory: None,
         };
         (state, client)
@@ -821,7 +950,7 @@ mod tests {
     }
 
     #[test]
-    fn stop_with_no_take_answers_not_recording() {
+    fn stop_with_no_session_answers_not_recording_or_playing() {
         let shared = idle_state();
         let env = respond(
             Message::Request {
@@ -836,7 +965,7 @@ mod tests {
         match env.message {
             Message::Err { id, error } => {
                 assert_eq!(id.as_deref(), Some("abc"));
-                assert_eq!(error, "not recording");
+                assert_eq!(error, "not recording or playing");
             }
             other => panic!("expected err, got {other:?}"),
         }
@@ -850,12 +979,15 @@ mod tests {
         engine.start(&out).unwrap();
         let shared = ServerState {
             config_path: PathBuf::from("project.json"),
-            take: Mutex::new(Some(ActiveTake {
+            take: Mutex::new(Some(ActiveSession {
                 engine,
-                out_path: out.clone(),
+                kind: TakeKind::Recording {
+                    out_path: out.clone(),
+                },
             })),
             subscribers: Mutex::new(Vec::new()),
             next_sub: AtomicU64::new(0),
+            fake_mode: false,
             recorder_factory: None,
         };
 
@@ -1025,7 +1157,6 @@ mod tests {
 
     #[test]
     fn position_and_state_events_flow_to_subscribers_while_a_take_runs() {
-        std::env::set_var("CARMA_CAPTURE", "fake");
         let dir = std::env::temp_dir().join(format!("carma_daemon_evts_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1047,6 +1178,7 @@ mod tests {
         let shared = {
             let mut s = shared;
             s.config_path = dir.join("project.json");
+            s.fake_mode = true;
             s
         };
         let mut reader = event_reader(&client);
@@ -1101,7 +1233,6 @@ mod tests {
 
     #[test]
     fn disk_full_take_broadcasts_error_then_idle_and_finalizes_the_wav() {
-        std::env::set_var("CARMA_CAPTURE", "fake");
         use recorder::testing::FailAfterWriter;
         use recorder::WavRecorder;
         use std::io::ErrorKind;
@@ -1139,6 +1270,7 @@ mod tests {
         let (mut shared, client) = subscriber_state(&["error", "state"]);
         shared.config_path = dir.join("project.json");
         shared.recorder_factory = Some(factory);
+        shared.fake_mode = true;
         let mut reader = event_reader(&client);
 
         let env = respond(
@@ -1201,7 +1333,6 @@ mod tests {
         // is the request that empties the slot before a supervisor tick runs.
         // The stop path itself must announce the failure and the idle
         // transition, or subscribers stay stuck on "recording".
-        std::env::set_var("CARMA_CAPTURE", "fake");
         use recorder::testing::FailAfterWriter;
         use recorder::WavRecorder;
         use std::io::ErrorKind;
@@ -1239,6 +1370,7 @@ mod tests {
         let (mut shared, client) = subscriber_state(&["error", "state"]);
         shared.config_path = dir.join("project.json");
         shared.recorder_factory = Some(factory);
+        shared.fake_mode = true;
         let mut reader = event_reader(&client);
 
         let env = respond(

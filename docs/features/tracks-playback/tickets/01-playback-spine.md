@@ -56,6 +56,31 @@ carma send play          -> err "sample rate 44100 requires the built-in resampl
 Resampling (ticket 02), loop-region wrapping (ticket 03), pause, moving the
 start position, per-line output routes.
 
+## Requirement confirmation
+
+Confirmed with the session owner on 2026-12-10, before implementation:
+
+- Coverage: wall-clock playback via `carma send play` / `send stop` through the
+daemon; `status`/`state`/`position` events while playing, returning to idle on
+stop; takes mix click + clips; 48k sources only.
+- The non-48k error carries both the example wording and the required phrase:
+  `sample rate <rate> requires the built-in resampler (ticket 02): resample
+  required`.
+- One sink per project: all rendered lines (click and clips) play to the
+  take's single output sink. A clip route resolving to a different port than
+  `metronome.output.port` is tolerated (not refused, never routed per-line).
+  When the metronome is disabled but clips exist, the take's sink resolves
+  from the route the clips resolve to.
+- A clip without `length` is a plan-time error, never defaulted. A known
+  length clamps at the source end. `fade_in` is ignored in this ticket.
+- Exclusivity: `record` while playing and a second `play` error
+  `"already playing"`; `play` while recording errors `"already recording"`;
+  stop while idle errors `"not recording or playing"` (replaces the old
+  `"not recording"`).
+- Bus gain does not apply; only `track.channel.gain.value` scales clips.
+- `send play` result is `{"lines": N}` (resolved clip lines; 0 is a legal
+  silent session); stop while playing returns `{"position": <frames>}`.
+
 ## Done when
 - Fake-sink integration (`CARMA_CAPTURE=fake`): a fixture 48k 24-bit stereo
   clip recorded via `WavRecorder` reaches the sink at the clip gain; a clip at

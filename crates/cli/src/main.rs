@@ -24,7 +24,9 @@ USAGE:
     carma status [-c <project.json>]           print the daemon's status snapshot
     carma send record [-p <input_port_id>] [-c <project.json>]
                                                start a take on the daemon
-    carma send stop [-c <project.json>]        end the current take on the daemon
+    carma send play [-c <project.json>]        play the project's clips to their resolved output
+                                               until stop
+    carma send stop [-c <project.json>]        end the current take or playback session
     carma send status [-c <project.json>]      print the daemon's status snapshot
 
 OPTIONS:
@@ -34,6 +36,22 @@ OPTIONS:
     --bars <bars>               stop after this many whole bars (default: until Ctrl-C)
     -c, --config <file>         project file to read/write (default: project.json)
 ";
+
+/// One decision point for the test capture surface: `CARMA_CAPTURE=fake` swaps
+/// every device for the built-in fake source and sink so the CLI's project
+/// scenarios run headless without hardware or a PipeWire daemon. Never the
+/// default; a bad value fails fast. Shared by every command that records or
+/// plays, so the env is read here alone.
+fn capture_fake() -> Result<bool, ExitCode> {
+    match std::env::var("CARMA_CAPTURE") {
+        Ok(v) if v == "fake" => Ok(true),
+        Ok(other) => {
+            eprintln!("unknown CARMA_CAPTURE value: {other}");
+            Err(ExitCode::from(2))
+        }
+        Err(_) => Ok(false),
+    }
+}
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
@@ -138,8 +156,9 @@ fn status(args: impl Iterator<Item = String>) -> ExitCode {
 
 /// `carma send <cmd> [-c <project.json>]`: thin client forwarding one command
 /// to the running daemon and printing the response's `result`. `record` starts
-/// a take (first input port, default `media/` destination), `stop` ends the
-/// current one; both fail fast without a daemon or on an `err` response.
+/// a take (first input port, default `media/` destination), `play` starts a
+/// clip-playback session, `stop` ends whatever is active; all fail fast
+/// without a daemon or on an `err` response.
 fn send(mut args: impl Iterator<Item = String>) -> ExitCode {
     let Some(cmd) = args.next() else {
         eprintln!("missing command for send\n\n{USAGE}");
@@ -148,6 +167,7 @@ fn send(mut args: impl Iterator<Item = String>) -> ExitCode {
     match cmd.as_str() {
         "status" => status(args),
         "record" => send_record(args),
+        "play" => send_fixed("play", args),
         "stop" => send_fixed("stop", args),
         other => {
             eprintln!("unknown send command: {other}\n\n{USAGE}");
@@ -359,17 +379,12 @@ fn record(mut args: impl Iterator<Item = String>) -> ExitCode {
         }
     }
 
-    // Test-only capture hook: records from the built-in fake source and sink
-    // so the CLI's project-record scenarios run without hardware or a PipeWire
-    // daemon. Port routing still validates against the project file. Never the
-    // default.
-    let fake_capture = match std::env::var("CARMA_CAPTURE") {
-        Ok(v) if v == "fake" => true,
-        Ok(other) => {
-            eprintln!("unknown CARMA_CAPTURE value: {other}");
-            return ExitCode::from(2);
-        }
-        Err(_) => false,
+    // Test-only capture hook (see [`capture_fake`]): the built-in fake source
+    // and sink stand in for every device so the project-record scenarios run
+    // without hardware. Port routing still validates against the project file.
+    let fake_capture = match capture_fake() {
+        Ok(b) => b,
+        Err(code) => return code,
     };
 
     let plan =
@@ -492,16 +507,11 @@ fn metronome(mut args: impl Iterator<Item = String>) -> ExitCode {
         }
     }
 
-    // Test-only capture hook, shared with `record`: swaps every device for the
-    // fake surface so the standalone-metronome scenarios run without hardware
-    // or a PipeWire daemon. Never the default.
-    let fake_capture = match std::env::var("CARMA_CAPTURE") {
-        Ok(v) if v == "fake" => true,
-        Ok(other) => {
-            eprintln!("unknown CARMA_CAPTURE value: {other}");
-            return ExitCode::from(2);
-        }
-        Err(_) => false,
+    // Test-only capture hook (see [`capture_fake`]): swap every device for the
+    // fake surface so the standalone-metronome scenarios run without hardware.
+    let fake_capture = match capture_fake() {
+        Ok(b) => b,
+        Err(code) => return code,
     };
 
     let plan = match CarmaEngine::plan_metronome(&config_path, bpm, fake_capture) {

@@ -44,6 +44,9 @@ pub struct CarmaEngine {
     stop: Arc<AtomicBool>,
     frames: Arc<AtomicU64>,
     recording: Arc<AtomicBool>,
+    /// Set while a [`CarmaEngine::run_playback`] session runs; a take and a
+    /// playback session never run on the same engine at once.
+    playing: Arc<AtomicBool>,
     handle: Option<std::thread::JoinHandle<()>>,
     /// Frames of capture discarded before recording starts (the count-off
     /// pre-roll). Clicks still play to the sink across this window.
@@ -77,6 +80,14 @@ const DEFAULT_OTHER_GAIN: f64 = 0.6;
 pub struct MetronomePlan {
     pub engine: CarmaEngine,
     pub line: ClickLine,
+}
+
+/// A fully-resolved `send play` session: the wired engine (its sink is the
+/// device every clip line routes to, or the fake sink in fake mode) plus the
+/// lines to run with [`CarmaEngine::run_playback`].
+pub struct PlaybackPlan {
+    pub engine: CarmaEngine,
+    pub lines: Vec<Box<dyn PlaybackSource + Send>>,
 }
 
 impl Default for CarmaEngine {
@@ -159,10 +170,10 @@ impl CarmaEngine {
         self.recorder_factory = factory;
     }
 
-    /// Frames the session clock has advanced since the take started, count-off
-    /// pre-roll included: the clock runs from the moment `start` begins,
-    /// through the pre-roll window and the take itself. Zero until a take
-    /// starts.
+    /// Frames the session clock has advanced since the take or playback
+    /// session started, count-off pre-roll included: the clock runs from the
+    /// moment `start` begins, through the pre-roll window and the take itself.
+    /// Zero until a session starts.
     pub fn session_frames(&self) -> u64 {
         self.clock.lock().unwrap().now()
     }
@@ -255,6 +266,7 @@ impl CarmaEngine {
             stop: Arc::new(AtomicBool::new(false)),
             frames: Arc::new(AtomicU64::new(0)),
             recording: Arc::new(AtomicBool::new(false)),
+            playing: Arc::new(AtomicBool::new(false)),
             handle: None,
             recording_offset: 0,
         }
@@ -290,6 +302,52 @@ impl CarmaEngine {
             })
             .collect::<Vec<_>>();
         config::create_project(base, name, &specs).map_err(|e| EngineError::Start(e.to_string()))
+    }
+
+    /// Resolves a routed output port id (a clip bus's
+    /// `channel.output.port` or `metronome.output.port`) to an output
+    /// [`Device`]: the id must name an entry in `ports.outputs` (the port id is
+    /// the document's routing key; the entry's `name` is the device it routes
+    /// to), and that device must exist on the fake or real surface. Both
+    /// misses fail fast with distinct messages, mirroring the metronome
+    /// route's resolution.
+    /// The friendly device name a routed output port id maps to via
+    /// `ports.outputs` (the id is the document's routing key; the entry's
+    /// `name` is the device it routes to). Errors with the given route label
+    /// naming the id when no output port has it, so the shared lookup keeps
+    /// each caller's distinct message.
+    fn output_port_name(
+        config: &config::FileConfig,
+        id: &str,
+        label: &str,
+    ) -> Result<String, EngineError> {
+        let outputs = config
+            .get("ports.outputs")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let out_port = outputs
+            .iter()
+            .find(|p| p.get("id").and_then(Value::as_str) == Some(id))
+            .ok_or_else(|| {
+                EngineError::Start(format!("{label} {id} is missing or not in ports.outputs"))
+            })?;
+        Ok(out_port
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string())
+    }
+
+    fn resolve_clip_output_route(
+        config: &config::FileConfig,
+        port_id: &str,
+        fake: bool,
+    ) -> Result<Device, EngineError> {
+        let out_name = Self::output_port_name(config, port_id, "clip output port")?;
+        Self::resolve_port_device(&out_name, Direction::Output, fake)?.ok_or_else(|| {
+            EngineError::Start(format!("no playback device for output port {out_name}"))
+        })
     }
 
     /// Resolves a port's friendly name to a [`Device`] of `direction`, against
@@ -383,6 +441,32 @@ impl CarmaEngine {
             .and_then(Value::as_bool)
             .unwrap_or(false);
 
+        // Clip lines: the same lines a standalone `send play` session renders,
+        // so a take mixes click + clips into one output sink. Any miss
+        // (missing source, non-48k file, clip without length, broken or
+        // multi-port route) fails the take before anything starts; the route
+        // they resolve to is also the take's output route when the metronome
+        // is off.
+        let built = playback::build_lines(&config, project_dir).map_err(EngineError::Start)?;
+
+        // A take mixes the click and every clip into its single output sink,
+        // so when the metronome is on and clips exist their ports must agree;
+        // a clip routed anywhere else would silently play on the wrong output.
+        // Checked before any device resolves (an absent metronome port is left
+        // for the route resolution below to report).
+        if metronome_enabled {
+            if let (Some(clip_port), Some(met_id)) = (
+                built.output_port.as_deref(),
+                config.get("metronome.output.port").and_then(Value::as_str),
+            ) {
+                if clip_port != met_id {
+                    return Err(EngineError::Start(format!(
+                        "clips route to output port {clip_port} but the metronome routes to {met_id}; a take needs a single output port"
+                    )));
+                }
+            }
+        }
+
         // Resolve the input and (when enabled) output devices up front so any
         // bad id / unresolved port fails fast before a sink is opened.
         let input_dev = Self::resolve_port_device(&input_name, Direction::Input, fake)?
@@ -391,32 +475,23 @@ impl CarmaEngine {
             })?;
         let output_dev = if metronome_enabled {
             let out_id = config.get("metronome.output.port").and_then(Value::as_str);
-            let outputs = config
-                .get("ports.outputs")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            let out_port = out_id
-                .and_then(|id| {
-                    outputs
-                        .iter()
-                        .find(|p| p.get("id").and_then(Value::as_str) == Some(id))
-                })
-                .cloned()
-                .ok_or_else(|| {
-                    EngineError::Start(
+            let out_name = match out_id {
+                Some(id) => Self::output_port_name(&config, id, "metronome output port")?,
+                None => {
+                    return Err(EngineError::Start(
                         "metronome output port is missing or not in ports.outputs".into(),
-                    )
-                })?;
-            let out_name = out_port
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+                    ));
+                }
+            };
             Some(
-                Self::resolve_port_device(out_name, Direction::Output, fake)?.ok_or_else(|| {
-                    EngineError::Start(format!("no playback device for output port {out_name}"))
-                })?,
+                Self::resolve_port_device(&out_name, Direction::Output, fake)?.ok_or_else(
+                    || EngineError::Start(format!("no playback device for output port {out_name}")),
+                )?,
             )
+        } else if let Some(port) = built.output_port.as_deref() {
+            // The metronome is off but clips exist: the take still plays its
+            // clips, so its sink resolves the route the clips resolve to.
+            Some(Self::resolve_clip_output_route(&config, port, fake)?)
         } else {
             None
         };
@@ -434,6 +509,12 @@ impl CarmaEngine {
             let for_record = click.clone();
             engine.add_playback(Box::new(click));
             line = Some(for_record);
+        }
+        // Clips ride the same playback timeline as the click, starting at
+        // their document position from session frame 0 (the count-off
+        // pre-roll does not delay them).
+        for clip in built.lines {
+            engine.add_playback(clip);
         }
 
         Ok(ProjectRecord {
@@ -508,29 +589,16 @@ impl CarmaEngine {
         // the device lookup stay here: they reach into `audio-io`, not the JSON
         // paths, so they are engine orchestration, not config reading).
         let out_id = m.output_port.as_deref();
-        let outputs = config
-            .get("ports.outputs")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let out_port = out_id
-            .and_then(|id| {
-                outputs
-                    .iter()
-                    .find(|p| p.get("id").and_then(Value::as_str) == Some(id))
-            })
-            .cloned()
-            .ok_or_else(|| {
-                EngineError::Start(
+        let out_name = match out_id {
+            Some(id) => Self::output_port_name(&config, id, "metronome output port")?,
+            None => {
+                return Err(EngineError::Start(
                     "metronome output port is missing or not in ports.outputs".into(),
-                )
-            })?;
-        let out_name = out_port
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+                ));
+            }
+        };
         let out_dev =
-            Self::resolve_port_device(out_name, Direction::Output, fake)?.ok_or_else(|| {
+            Self::resolve_port_device(&out_name, Direction::Output, fake)?.ok_or_else(|| {
                 EngineError::Start(format!("no playback device for output port {out_name}"))
             })?;
 
@@ -542,6 +610,42 @@ impl CarmaEngine {
             Self::with_sink(Box::new(sink))
         };
         Ok(MetronomePlan { engine, line })
+    }
+
+    /// Plans a `carma send play` session from a project file: loads the
+    /// document, builds the clip lines and resolves the output device every
+    /// line routes to. Any miss fails before anything starts — a missing
+    /// source file, a non-48k source, a clip without a `length`, a broken or
+    /// multi-port route, an unresolved port. Zero lines is a legal silent
+    /// session: no route exists then, so a fake sink is used and no device is
+    /// opened. `fake` stands in every device with the fake surface
+    /// (`CARMA_CAPTURE=fake`), so command-boundary scenarios run without a
+    /// PipeWire daemon.
+    pub fn plan_playback(config_path: &Path, fake: bool) -> Result<PlaybackPlan, EngineError> {
+        let config = config::FileConfig::open(config_path)
+            .map_err(|e| EngineError::Start(format!("not a project: {e}")))?;
+        let base = config_path.parent().unwrap_or(Path::new("."));
+        let built = playback::build_lines(&config, base).map_err(EngineError::Start)?;
+        let engine = match built.output_port.as_deref() {
+            Some(port_id) => {
+                // Resolve the routed port id through `ports.outputs` to the
+                // device its name names, up front so a bad id or a device no
+                // port answers fails fast, like `record` and the metronome do.
+                let dev = Self::resolve_clip_output_route(&config, port_id, fake)?;
+                if fake {
+                    Self::with_sink(Box::new(FakeOutputSink::new()))
+                } else {
+                    let sink = PipeWireOutputSink::new(&dev)
+                        .map_err(|e| EngineError::Start(format!("pipewire: {e}")))?;
+                    Self::with_sink(Box::new(sink))
+                }
+            }
+            None => Self::with_sink(Box::new(FakeOutputSink::new())),
+        };
+        Ok(PlaybackPlan {
+            engine,
+            lines: built.lines,
+        })
     }
 
     /// A timestamped default take name (`take_<UTC-%Y%m%d_%H%M%S>.wav`) so
@@ -772,6 +876,88 @@ impl CarmaEngine {
             }
         }
         Ok(())
+    }
+
+    /// Runs a playback session over `lines`, paced by wall clock like
+    /// [`CarmaEngine::run_metronome`]: a worker renders the lines into the
+    /// engine's output sink in quantum windows and advances the session clock
+    /// so `status` and the daemon's position events grow. The worker stops on
+    /// its own when [`CarmaEngine::stop_playback`] flips the flag — no signal
+    /// is involved. Zero lines is a legal (silent) session: the clock still
+    /// advances, the sink gets nothing. The lines replace the engine's
+    /// playback timeline for the session's duration.
+    pub fn run_playback(
+        &mut self,
+        lines: Vec<Box<dyn PlaybackSource + Send>>,
+    ) -> Result<(), EngineError> {
+        // One session per engine: a playback run and a take are exclusive
+        // here (the daemon enforces the same on its single slot).
+        if self.recording.load(Ordering::Acquire) || self.playing.load(Ordering::Acquire) {
+            return Err(EngineError::Start("already playing".into()));
+        }
+        *self.playback.lock().unwrap() = lines;
+        self.clock.lock().unwrap().reset();
+        self.playing.store(true, Ordering::Release);
+
+        let playback = Arc::clone(&self.playback);
+        let sink = Arc::clone(&self.sink);
+        let clock = Arc::clone(&self.clock);
+        let playing = Arc::clone(&self.playing);
+        let handle = std::thread::spawn(move || {
+            use std::time::{Duration, Instant};
+            let started = Instant::now();
+            let mut rendered = 0u64;
+            let mut buf = vec![0.0f32; QUANTUM as usize * CHANNELS];
+            let mut scratch = vec![0.0f32; QUANTUM as usize * CHANNELS];
+            loop {
+                if !playing.load(Ordering::Acquire) {
+                    break;
+                }
+                let target = (started.elapsed().as_secs_f64() * SAMPLE_RATE as f64) as u64;
+                if target <= rendered {
+                    std::thread::sleep(Duration::from_millis(1));
+                    continue;
+                }
+                let n = (target - rendered).min(QUANTUM as u64) as usize;
+                let mut lines = playback.lock().unwrap();
+                if !lines.is_empty() {
+                    // Every line renders into a scratch buffer and accumulates
+                    // into the mix, exactly like the record worker does for a
+                    // take.
+                    let (mix, scratch) = (&mut buf[..n * CHANNELS], &mut scratch[..n * CHANNELS]);
+                    mix.fill(0.0);
+                    for line in lines.iter_mut() {
+                        scratch.fill(0.0);
+                        line.render(rendered, scratch);
+                        for (m, s) in mix.iter_mut().zip(scratch.iter()) {
+                            *m += s;
+                        }
+                    }
+                    drop(lines);
+                    sink.lock().unwrap().play(mix);
+                } else {
+                    drop(lines);
+                }
+                clock.lock().unwrap().advance(n as u64);
+                rendered = rendered.wrapping_add(n as u64);
+            }
+        });
+        self.handle = Some(handle);
+        Ok(())
+    }
+
+    /// Stops a playback session started by [`CarmaEngine::run_playback`]:
+    /// flips the worker's flag and joins it so the rendered position (the
+    /// session clock) settles at its final value. A no-op when nothing is
+    /// playing.
+    pub fn stop_playback(&mut self) {
+        if !self.playing.load(Ordering::Acquire) {
+            return;
+        }
+        self.playing.store(false, Ordering::Release);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
     }
 
     /// Blocks until the take ends: Ctrl-C (a message on `rx`), a write error
@@ -1545,6 +1731,396 @@ mod tests {
         assert_eq!(
             played, 18_000,
             "a one-bar run must follow the tempo change, got {played}"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    // --- Track playback (ticket 01): clip sessions and takes with clips ---
+
+    /// Frames → audio ticks at the canonical 282240000 ticks_per_second.
+    fn ticks(frames: u64) -> u64 {
+        frames * 5880
+    }
+
+    /// Writes a constant-amplitude 48k 24-bit stereo WAV fixture `frames`
+    /// long at `value` per channel.
+    fn write_constant_wav(path: &Path, frames: usize, value: f32) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        let mut r = WavRecorder::open(path, SAMPLE_RATE, CHANNELS as u16).unwrap();
+        let mut left = frames;
+        while left > 0 {
+            let n = left.min(4096);
+            let mut buf = Vec::with_capacity(n * 2);
+            for _ in 0..n {
+                buf.extend_from_slice(&[value, value]);
+            }
+            r.push(&buf).unwrap();
+            left -= n;
+        }
+        r.finalize().unwrap();
+    }
+
+    /// A project with one source, one track with one clip (at `start_frames`
+    /// for `length_frames` at `gain`) and a Master bus to the "out-main"
+    /// output port, plus the ports surface.
+    fn write_clip_project(
+        dir: &Path,
+        source: &str,
+        start_frames: u64,
+        length_frames: u64,
+        gain: f64,
+    ) {
+        std::fs::write(
+            dir.join("project.json"),
+            format!(
+                r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ] }},
+  "sources": [ {{ "id": "src-1", "path": "{source}" }} ],
+  "tracks": [
+    {{
+      "id": "trk-1",
+      "channel": {{ "gain": {{ "id": "g-1", "value": {gain} }}, "output": {{ "bus": "bus-master" }} }},
+      "clips": [
+        {{
+          "id": "clip-1",
+          "position": {{ "audio": {} }},
+          "length": {{ "audio": {} }},
+          "content": {{ "type": "audio", "source": "src-1", "offset": 0 }}
+        }}
+      ]
+    }}
+  ],
+  "buses": [
+    {{ "id": "bus-master", "name": "Master", "channel": {{ "output": {{ "port": "out-main" }} }} }}
+  ]
+}}"#,
+                ticks(start_frames),
+                ticks(length_frames)
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn playback_plan_runs_the_clip_session_into_the_sink() {
+        let dir = std::env::temp_dir().join(format!("carma_planplay_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        write_constant_wav(&dir.join("media/tone.wav"), 48_000, 0.25);
+        write_clip_project(&dir, "media/tone.wav", 0, 48_000, 0.5);
+
+        let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+        assert_eq!(plan.lines.len(), 1, "one clip resolves to one line");
+        let mut engine = plan.engine;
+        assert_eq!(
+            engine.sink_frames_played(),
+            0,
+            "nothing plays before the session"
+        );
+
+        engine.run_playback(plan.lines).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while engine.sink_frames_played() < 1000 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "playback worker stalled"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let played = engine.sink_frames_played();
+        let position = engine.session_frames();
+        assert!(played > 1000, "the sink must receive frames, got {played}");
+        assert!(
+            position > 1000,
+            "the session clock must grow, got {position}"
+        );
+
+        engine.stop_playback();
+        assert!(
+            engine.session_frames() >= position,
+            "stopping settles the session clock"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn playback_mixes_clip_content_at_gain_with_silence_before_position() {
+        let dir = std::env::temp_dir().join(format!("carma_playcontent_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A constant 0.25 clip: at position 1 s (48000 frames), 0.5 s long,
+        // gain 0.5 → the sink must hold silence for the first second, then
+        // 0.125 until 1.5 s.
+        write_constant_wav(&dir.join("media/tone.wav"), 48_000, 0.25);
+        write_clip_project(&dir, "media/tone.wav", 48_000, 24_000, 0.5);
+        let config = config::FileConfig::open(&dir.join("project.json")).unwrap();
+        let built = playback::build_lines(&config, &dir).unwrap();
+
+        let records = Arc::new(Mutex::new(Vec::new()));
+        let mut engine = CarmaEngine::with_parts(
+            Box::new(FakeAudioSource::new()),
+            Box::new(RecordingSink::new(Arc::clone(&records))),
+            Box::new(|path| {
+                let r = WavRecorder::open(path, SAMPLE_RATE, CHANNELS as u16)?;
+                Ok(Box::new(r) as Box<dyn Recorder + Send>)
+            }),
+        );
+        engine.run_playback(built.lines).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while engine.sink_frames_played() < 74_000 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "playback worker stalled"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        engine.stop_playback();
+
+        let stream = records.lock().unwrap().clone();
+        let frames = stream.len() / CHANNELS;
+        assert!(
+            frames >= 72_000,
+            "must render past the clip end, got {frames}"
+        );
+        assert!(
+            mono(&stream, 0, 47_000).iter().all(|x| x.abs() < 1e-6),
+            "the sink must stay silent for 1 s before the clip"
+        );
+        let region = mono(&stream, 48_000, 24_000);
+        for (i, x) in region.iter().enumerate() {
+            assert!(
+                (x - 0.125).abs() < 1e-3,
+                "clip frame {i} must reach the sink at the gain: {x}"
+            );
+        }
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn take_mixes_click_and_clip_into_the_sink_but_the_wav_stays_pure_input() {
+        let dir = std::env::temp_dir().join(format!("carma_takemix_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        write_constant_wav(&dir.join("media/tone.wav"), 48_000, 0.25);
+        std::fs::write(
+            dir.join("project.json"),
+            format!(
+                r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {{
+    "inputs": [ {{ "id": "in-mono", "name": "Fake Input 1" }} ],
+    "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ]
+  }},
+  "metronome": {{
+    "enabled": true,
+    "count_off_bars": 0,
+    "first_beat": {{"frequency_hz": 880, "gain": 0.8}},
+    "other_beats": {{"frequency_hz": 440, "gain": 0.6}},
+    "output": {{"port": "out-main"}}
+  }},
+  "tempo": [{{"at": {{"beats": 0}}, "bpm": 120.0}}],
+  "meter": [{{"at": {{"beats": 0}}, "numerator": 4, "denominator": 4}}],
+  "sources": [ {{ "id": "src-1", "path": "media/tone.wav" }} ],
+  "tracks": [
+    {{
+      "id": "trk-1",
+      "channel": {{ "gain": {{ "value": 1.0 }}, "output": {{ "bus": "bus-master" }} }},
+      "clips": [
+        {{
+          "id": "clip-1",
+          "position": {{ "audio": {} }},
+          "length": {{ "audio": {} }},
+          "content": {{ "type": "audio", "source": "src-1", "offset": 0 }}
+        }}
+      ]
+    }}
+  ],
+  "buses": [
+    {{ "id": "bus-master", "name": "Master", "channel": {{ "output": {{ "port": "out-main" }} }} }}
+  ]
+}}"#,
+                ticks(0),
+                ticks(48_000)
+            ),
+        )
+        .unwrap();
+
+        let config = config::FileConfig::open(&dir.join("project.json")).unwrap();
+        let mut built = playback::build_lines(&config, &dir).unwrap();
+        assert_eq!(built.lines.len(), 1);
+
+        // Two seconds of 1 kHz input at 120 bpm: four beats, one clip.
+        let total = 8 * 24_000;
+        let records = Arc::new(Mutex::new(Vec::new()));
+        let mut engine = CarmaEngine::with_parts(
+            Box::new(BurstSource::new(total)),
+            Box::new(RecordingSink::new(Arc::clone(&records))),
+            Box::new(|path| {
+                let r = WavRecorder::open(path, SAMPLE_RATE, CHANNELS as u16)?;
+                Ok(Box::new(r) as Box<dyn Recorder + Send>)
+            }),
+        );
+        engine.add_playback(Box::new(ClickLine::new(ClickLineConfig {
+            enabled: true,
+            count_off_bars: 0,
+            bpm: 120.0,
+            numerator: 4,
+            first_beat: ClickTone {
+                frequency_hz: 880.0,
+                gain: 0.8,
+            },
+            other_beats: ClickTone {
+                frequency_hz: 440.0,
+                gain: 0.6,
+            },
+        })));
+        engine.add_playback(built.lines.remove(0));
+
+        let path = std::env::temp_dir().join(format!("carma_takemix_{}.wav", std::process::id()));
+        engine.start(&path).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while engine.status().written_frames < total - 2048 {
+            assert!(std::time::Instant::now() < deadline, "worker stalled");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        engine.stop().unwrap();
+
+        // The sink carried both lines: the clip's constant at its own frames
+        // and the clicks on top of it at every beat.
+        let stream = records.lock().unwrap().clone();
+        assert_eq!(stream.len() / CHANNELS, total as usize);
+        // Between beat 0's click (0..2400) and beat 1 (24000) the sink holds
+        // only the clip: 0.25 untouched.
+        let gap = mono(&stream, 12_000, 1000);
+        assert!(
+            gap.iter().all(|x| (x - 0.25).abs() < 1e-4),
+            "the clip must play between clicks"
+        );
+        for k in 0..4 {
+            let head = mono(&stream, k * 24_000, 2_400);
+            assert!(
+                head.iter().any(|x| *x > 0.4),
+                "beat {k} must add its click to the clip"
+            );
+        }
+
+        // The take's WAV holds only the captured 1 kHz input: neither the
+        // click nor the clip may leak into the recording.
+        let wav = read_wav_samples(&path);
+        assert_eq!(wav.len(), total as usize * CHANNELS);
+        for (f, &sample) in wav.iter().enumerate() {
+            let frame = (f / CHANNELS) as f64;
+            let expected =
+                (2.0 * std::f64::consts::PI * 1000.0 * frame / SAMPLE_RATE as f64).sin() as f32;
+            assert!(
+                (sample - expected).abs() < 1e-4,
+                "frame {f} is not the pure input signal (clip or click leaked?)"
+            );
+        }
+
+        std::fs::remove_file(&path).ok();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn plan_record_fails_fast_when_a_clip_source_is_missing() {
+        let dir = std::env::temp_dir().join(format!("carma_planmiss_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        write_clip_project(&dir, "media/missing.wav", 0, 48_000, 1.0);
+        // The project has no metronome and no input port except the fake
+        // surface's; the missing clip source must fail the take before any
+        // input port or route check matters.
+        std::fs::write(
+            dir.join("project.json"),
+            std::fs::read_to_string(dir.join("project.json")).unwrap()
+                .replacen(
+                    "\"ports\": { \"outputs\":",
+                    "\"ports\": { \"inputs\": [ { \"id\": \"in-mono\", \"name\": \"Fake Input 1\" } ], \"outputs\":",
+                    1,
+                ),
+        )
+        .unwrap();
+
+        let err = match CarmaEngine::plan_record(&dir.join("project.json"), None, None, true) {
+            Ok(_) => panic!("planning must fail on a missing clip source"),
+            Err(e) => e.to_string(),
+        };
+        assert!(
+            err.contains("cannot open source file"),
+            "must name the missing file: {err}"
+        );
+        let wavs = std::fs::read_dir(dir.join("media"))
+            .map(|it| it.count())
+            .unwrap_or(0);
+        assert_eq!(wavs, 0, "no take may be written when planning fails");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn plan_record_refuses_clips_routed_to_a_different_port_than_the_metronome() {
+        let dir = std::env::temp_dir().join(format!("carma_planport_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        write_constant_wav(&dir.join("media/tone.wav"), 48_000, 0.25);
+        std::fs::write(
+            dir.join("project.json"),
+            r#"{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {
+    "inputs": [ { "id": "in-mono", "name": "Fake Input 1" } ],
+    "outputs": [
+      { "id": "out-main", "name": "Fake Headphones" },
+      { "id": "out-other", "name": "Fake Speakers" }
+    ]
+  },
+  "metronome": {
+    "enabled": true,
+    "count_off_bars": 0,
+    "first_beat": {"frequency_hz": 880, "gain": 0.8},
+    "other_beats": {"frequency_hz": 440, "gain": 0.6},
+    "output": {"port": "out-main"}
+  },
+  "tempo": [{"at": {"beats": 0}, "bpm": 120.0}],
+  "meter": [{"at": {"beats": 0}, "numerator": 4, "denominator": 4}],
+  "sources": [ { "id": "src-1", "path": "media/tone.wav" } ],
+  "tracks": [
+    {
+      "id": "trk-1",
+      "channel": { "gain": { "value": 1.0 }, "output": { "bus": "bus-master" } },
+      "clips": [
+        {
+          "id": "clip-1",
+          "position": { "audio": 0 },
+          "length": { "audio": 282240000 },
+          "content": { "type": "audio", "source": "src-1", "offset": 0 }
+        }
+      ]
+    }
+  ],
+  "buses": [
+    { "id": "bus-master", "name": "Master", "channel": { "output": { "port": "out-other" } } }
+  ]
+}"#,
+        )
+        .unwrap();
+
+        let err = match CarmaEngine::plan_record(&dir.join("project.json"), None, None, true) {
+            Ok(_) => panic!("a take mixing a click and clips on different ports must fail"),
+            Err(e) => e.to_string(),
+        };
+        assert!(
+            err.contains("needs a single output port"),
+            "must name the single-port requirement: {err}"
+        );
+        assert!(
+            err.contains("out-other") && err.contains("out-main"),
+            "must name both conflicting ports: {err}"
         );
 
         std::fs::remove_dir_all(&dir).ok();
