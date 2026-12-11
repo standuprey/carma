@@ -311,11 +311,16 @@ impl CarmaEngine {
     /// to), and that device must exist on the fake or real surface. Both
     /// misses fail fast with distinct messages, mirroring the metronome
     /// route's resolution.
-    fn resolve_clip_output_route(
+    /// The friendly device name a routed output port id maps to via
+    /// `ports.outputs` (the id is the document's routing key; the entry's
+    /// `name` is the device it routes to). Errors with the given route label
+    /// naming the id when no output port has it, so the shared lookup keeps
+    /// each caller's distinct message.
+    fn output_port_name(
         config: &config::FileConfig,
-        port_id: &str,
-        fake: bool,
-    ) -> Result<Device, EngineError> {
+        id: &str,
+        label: &str,
+    ) -> Result<String, EngineError> {
         let outputs = config
             .get("ports.outputs")
             .and_then(Value::as_array)
@@ -323,17 +328,24 @@ impl CarmaEngine {
             .unwrap_or_default();
         let out_port = outputs
             .iter()
-            .find(|p| p.get("id").and_then(Value::as_str) == Some(port_id))
+            .find(|p| p.get("id").and_then(Value::as_str) == Some(id))
             .ok_or_else(|| {
-                EngineError::Start(format!(
-                    "clip output port {port_id} is missing or not in ports.outputs"
-                ))
+                EngineError::Start(format!("{label} {id} is missing or not in ports.outputs"))
             })?;
-        let out_name = out_port
+        Ok(out_port
             .get("name")
             .and_then(Value::as_str)
-            .unwrap_or_default();
-        Self::resolve_port_device(out_name, Direction::Output, fake)?.ok_or_else(|| {
+            .unwrap_or_default()
+            .to_string())
+    }
+
+    fn resolve_clip_output_route(
+        config: &config::FileConfig,
+        port_id: &str,
+        fake: bool,
+    ) -> Result<Device, EngineError> {
+        let out_name = Self::output_port_name(config, port_id, "clip output port")?;
+        Self::resolve_port_device(&out_name, Direction::Output, fake)?.ok_or_else(|| {
             EngineError::Start(format!("no playback device for output port {out_name}"))
         })
     }
@@ -437,6 +449,24 @@ impl CarmaEngine {
         // is off.
         let built = playback::build_lines(&config, project_dir).map_err(EngineError::Start)?;
 
+        // A take mixes the click and every clip into its single output sink,
+        // so when the metronome is on and clips exist their ports must agree;
+        // a clip routed anywhere else would silently play on the wrong output.
+        // Checked before any device resolves (an absent metronome port is left
+        // for the route resolution below to report).
+        if metronome_enabled {
+            if let (Some(clip_port), Some(met_id)) = (
+                built.output_port.as_deref(),
+                config.get("metronome.output.port").and_then(Value::as_str),
+            ) {
+                if clip_port != met_id {
+                    return Err(EngineError::Start(format!(
+                        "clips route to output port {clip_port} but the metronome routes to {met_id}; a take needs a single output port"
+                    )));
+                }
+            }
+        }
+
         // Resolve the input and (when enabled) output devices up front so any
         // bad id / unresolved port fails fast before a sink is opened.
         let input_dev = Self::resolve_port_device(&input_name, Direction::Input, fake)?
@@ -445,31 +475,18 @@ impl CarmaEngine {
             })?;
         let output_dev = if metronome_enabled {
             let out_id = config.get("metronome.output.port").and_then(Value::as_str);
-            let outputs = config
-                .get("ports.outputs")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            let out_port = out_id
-                .and_then(|id| {
-                    outputs
-                        .iter()
-                        .find(|p| p.get("id").and_then(Value::as_str) == Some(id))
-                })
-                .cloned()
-                .ok_or_else(|| {
-                    EngineError::Start(
+            let out_name = match out_id {
+                Some(id) => Self::output_port_name(&config, id, "metronome output port")?,
+                None => {
+                    return Err(EngineError::Start(
                         "metronome output port is missing or not in ports.outputs".into(),
-                    )
-                })?;
-            let out_name = out_port
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+                    ));
+                }
+            };
             Some(
-                Self::resolve_port_device(out_name, Direction::Output, fake)?.ok_or_else(|| {
-                    EngineError::Start(format!("no playback device for output port {out_name}"))
-                })?,
+                Self::resolve_port_device(&out_name, Direction::Output, fake)?.ok_or_else(
+                    || EngineError::Start(format!("no playback device for output port {out_name}")),
+                )?,
             )
         } else if let Some(port) = built.output_port.as_deref() {
             // The metronome is off but clips exist: the take still plays its
@@ -572,29 +589,16 @@ impl CarmaEngine {
         // the device lookup stay here: they reach into `audio-io`, not the JSON
         // paths, so they are engine orchestration, not config reading).
         let out_id = m.output_port.as_deref();
-        let outputs = config
-            .get("ports.outputs")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let out_port = out_id
-            .and_then(|id| {
-                outputs
-                    .iter()
-                    .find(|p| p.get("id").and_then(Value::as_str) == Some(id))
-            })
-            .cloned()
-            .ok_or_else(|| {
-                EngineError::Start(
+        let out_name = match out_id {
+            Some(id) => Self::output_port_name(&config, id, "metronome output port")?,
+            None => {
+                return Err(EngineError::Start(
                     "metronome output port is missing or not in ports.outputs".into(),
-                )
-            })?;
-        let out_name = out_port
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+                ));
+            }
+        };
         let out_dev =
-            Self::resolve_port_device(out_name, Direction::Output, fake)?.ok_or_else(|| {
+            Self::resolve_port_device(&out_name, Direction::Output, fake)?.ok_or_else(|| {
                 EngineError::Start(format!("no playback device for output port {out_name}"))
             })?;
 
@@ -2054,6 +2058,70 @@ mod tests {
             .map(|it| it.count())
             .unwrap_or(0);
         assert_eq!(wavs, 0, "no take may be written when planning fails");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn plan_record_refuses_clips_routed_to_a_different_port_than_the_metronome() {
+        let dir = std::env::temp_dir().join(format!("carma_planport_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        write_constant_wav(&dir.join("media/tone.wav"), 48_000, 0.25);
+        std::fs::write(
+            dir.join("project.json"),
+            r#"{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {
+    "inputs": [ { "id": "in-mono", "name": "Fake Input 1" } ],
+    "outputs": [
+      { "id": "out-main", "name": "Fake Headphones" },
+      { "id": "out-other", "name": "Fake Speakers" }
+    ]
+  },
+  "metronome": {
+    "enabled": true,
+    "count_off_bars": 0,
+    "first_beat": {"frequency_hz": 880, "gain": 0.8},
+    "other_beats": {"frequency_hz": 440, "gain": 0.6},
+    "output": {"port": "out-main"}
+  },
+  "tempo": [{"at": {"beats": 0}, "bpm": 120.0}],
+  "meter": [{"at": {"beats": 0}, "numerator": 4, "denominator": 4}],
+  "sources": [ { "id": "src-1", "path": "media/tone.wav" } ],
+  "tracks": [
+    {
+      "id": "trk-1",
+      "channel": { "gain": { "value": 1.0 }, "output": { "bus": "bus-master" } },
+      "clips": [
+        {
+          "id": "clip-1",
+          "position": { "audio": 0 },
+          "length": { "audio": 282240000 },
+          "content": { "type": "audio", "source": "src-1", "offset": 0 }
+        }
+      ]
+    }
+  ],
+  "buses": [
+    { "id": "bus-master", "name": "Master", "channel": { "output": { "port": "out-other" } } }
+  ]
+}"#,
+        )
+        .unwrap();
+
+        let err = match CarmaEngine::plan_record(&dir.join("project.json"), None, None, true) {
+            Ok(_) => panic!("a take mixing a click and clips on different ports must fail"),
+            Err(e) => e.to_string(),
+        };
+        assert!(
+            err.contains("needs a single output port"),
+            "must name the single-port requirement: {err}"
+        );
+        assert!(
+            err.contains("out-other") && err.contains("out-main"),
+            "must name both conflicting ports: {err}"
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }

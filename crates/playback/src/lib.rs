@@ -208,7 +208,7 @@ impl WavSource {
                 if raw & 0x80_0000 != 0 {
                     raw -= 0x100_0000;
                 }
-                Ok(raw as f32 / 8_388_607.0)
+                Ok(raw as f32 / 8_388_608.0)
             }
             (3, 32) => Ok(f32::from_le_bytes(
                 bytes[..4].try_into().expect("float sample"),
@@ -244,10 +244,9 @@ impl PlaybackSource for ClipLine {
         // Overlap of the window [position, position+frames) with the clip
         // [start, start+length); nothing outside renders.
         let a = position.max(self.start);
-        let b = end_min(
-            position.saturating_add(frames as u64),
-            self.start.saturating_add(self.length),
-        );
+        let b = position
+            .saturating_add(frames as u64)
+            .min(self.start.saturating_add(self.length));
         if a >= b {
             return;
         }
@@ -354,11 +353,6 @@ pub fn build_lines(config: &FileConfig, base: &Path) -> Result<BuiltLines, Strin
         }
     }
     Ok(BuiltLines { lines, output_port })
-}
-
-/// `a.min(b)` with saturating overflow on both sides.
-fn end_min(a: u64, b: u64) -> u64 {
-    a.min(b)
 }
 
 #[cfg(test)]
