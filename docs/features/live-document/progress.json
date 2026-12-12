@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-12T20:14Z",
+  "updated": "2026-12-12T20:57Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -46,8 +46,7 @@
       }
     },
     "01": {
-      "status": "in_progress",
-      "next": "PRs 50 and 51 are merged onto master; run /dt-check-merged to close this ticket",
+      "status": "done",
       "todo": [
         "clippy single_match in daemon lib test at src/lib.rs:1306 (test-only, if let fix); address in a follow-up"
       ],
@@ -79,8 +78,14 @@
           "checked": "2026-12-12T18:07Z"
         }
       ],
-      "updated": "2026-12-12T20:14Z",
-      "worktree": "/home/standup/Projects/carma.lane-01"
+      "updated": "2026-12-12T20:57Z",
+      "worktree": "/home/standup/Projects/carma.lane-01",
+      "acceptance": {
+        "state": "approved",
+        "forced": true,
+        "at": "2026-12-12T20:57Z",
+        "note": "done"
+      }
     },
     "02": {
       "status": "todo",
