@@ -306,7 +306,12 @@ impl ClickLine {
             .find(|(b, _)| *b <= at)
             .map(|(_, v)| *v)
             .unwrap_or(old_at);
-        if new_at != old_at {
+        // Leave the anchor entry at `at` when the value actually changed (the
+        // re-grid point), or always at beat 0 (a fresh grid with no old
+        // segment to carry the value). A redundant anchor at `at > 0` would
+        // re-phase the meter's downbeat grid on a tempo-only change, so it is
+        // skipped when the value is unchanged.
+        if new_at != old_at || at == 0 {
             merged.push((at, new_at));
         }
         for &(beat, v) in new {
@@ -1175,5 +1180,57 @@ mod rebased_tests {
         assert_eq!(rebased.frame_of_beat(6), 120_000);
         // New tempo takes effect from beat 6.
         assert_eq!(rebased.frame_of_beat(7), 120_000 + 28_800);
+    }
+}
+
+#[cfg(test)]
+mod rebased_same_values {
+    use super::*;
+    use interfaces::{MeterChange, TempoChange};
+
+    #[test]
+    fn rebase_with_unchanged_values_at_beat_zero_is_not_an_empty_grid() {
+        // Re-gridging an untouched document before playback (frame 0) must not
+        // produce an empty map even though the anchor's value is unchanged.
+        let line = ClickLine::from_maps(
+            ClickLineConfig {
+                enabled: true,
+                count_off_bars: 0,
+                bpm: 120.0,
+                numerator: 4,
+                first_beat: ClickTone {
+                    frequency_hz: 880.0,
+                    gain: 0.8,
+                },
+                other_beats: ClickTone {
+                    frequency_hz: 440.0,
+                    gain: 0.6,
+                },
+            },
+            &[TempoChange {
+                at_beat: 0,
+                bpm: 120.0,
+            }],
+            &[MeterChange {
+                at_beat: 0,
+                numerator: 4,
+            }],
+        )
+        .unwrap();
+        let rebased = line
+            .rebased_from(
+                &[TempoChange {
+                    at_beat: 0,
+                    bpm: 120.0,
+                }],
+                &[MeterChange {
+                    at_beat: 0,
+                    numerator: 4,
+                }],
+                0,
+            )
+            .unwrap();
+        assert_eq!(rebased.frame_of_beat(3), 3 * 24_000);
+        assert!(rebased.is_downbeat(4));
     }
 }

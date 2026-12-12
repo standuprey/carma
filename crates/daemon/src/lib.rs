@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use engine::CarmaEngine;
-use interfaces::{Engine, Recorder, RecorderError};
+use interfaces::{Engine, MeterChange, Recorder, RecorderError, TempoChange};
 use protocol::{Envelope, LiveEffect, Message, VERSION};
 use serde_json::{json, Value};
 
@@ -589,13 +589,48 @@ fn whitelisted(key: &str) -> bool {
     )
 }
 
+/// Whether a notify's key belongs to the tempo/meter axis this ticket applies
+/// live (its first top-level segment is `tempo` or `meter`). Other whitelisted
+/// keys (tracks/playback/buses/metronome) stay acked but are applied by later
+/// tickets or never.
+fn is_tempo_meter_key(key: &str) -> bool {
+    matches!(key.split(['.', '[']).next(), Some("tempo") | Some("meter"))
+}
+
+/// Re-reads the document's full `tempo[]`/`meter[]` maps, in the same lossy
+/// way the engine planner reads them (non-numeric entries dropped).
+fn document_tempo_meter(shared: &ServerState) -> Result<(Vec<TempoChange>, Vec<MeterChange>), String> {
+    let config = config::FileConfig::open(&shared.config_path)
+        .map_err(|e| format!("re-read failed: {e}"))?;
+    Ok((config.tempo_map(), config.meter_map()))
+}
+
+/// Marshals the document's current tempo/meter maps into the active session's
+/// click line at the next quantum boundary (a no-op when no session holds a
+/// click line, e.g. idle, a playback session, or a take with the metronome
+/// disabled). Reads the maps only when a session is active, so a malformed map
+/// fails the live apply without disturbing a stale read; the old grid keeps
+/// playing on any error.
+fn apply_tempo_meter_from_doc(shared: &ServerState) -> Result<(), String> {
+    let mut slot = shared.take.lock().unwrap();
+    if slot.is_none() {
+        return Ok(());
+    }
+    let (tempo, meter) = document_tempo_meter(shared)?;
+    if let Some(active) = slot.as_mut() {
+        active.engine.apply_tempo_meter(&tempo, &meter)?;
+    }
+    Ok(())
+}
+
 /// Handles a `config` notify: the client wrote the document and tells the
 /// daemon which `key` changed. For a whitelisted key the daemon acks it as
-/// live-eligible (`Eligible`) — the actual live-apply is still to land, so
-/// nothing mutates here; for anything else it acks the notify as `Staged` —
-/// written and acknowledged, applied only later. The outcome is broadcast so
-/// any client subscribed to `config` can read it. A notify without a key is
-/// refused.
+/// live-eligible (`Eligible`); a tempo/meter key additionally re-grids the
+/// active session's click line at the next quantum boundary (mid-take, or a
+/// no-op with no click line), and a notify that cannot be marshalled answers a
+/// sync `err`. Anything else is acked `Staged` — written and acknowledged,
+/// applied only later. The outcome is broadcast so any client subscribed to
+/// `config` can read it. A notify without a key is refused.
 fn config_notify(shared: &ServerState, id: String, key: Option<String>) -> Envelope {
     let Some(key) = key else {
         return Envelope::new(Message::Err {
@@ -603,7 +638,16 @@ fn config_notify(shared: &ServerState, id: String, key: Option<String>) -> Envel
             error: "config requires a key".into(),
         });
     };
-    let effect = if whitelisted(&key) {
+    let live = whitelisted(&key);
+    if live && is_tempo_meter_key(&key) {
+        if let Err(error) = apply_tempo_meter_from_doc(shared) {
+            return Envelope::new(Message::Err {
+                id: Some(id),
+                error,
+            });
+        }
+    }
+    let effect = if live {
         LiveEffect::Eligible
     } else {
         LiveEffect::Staged
@@ -627,13 +671,18 @@ fn config_notify(shared: &ServerState, id: String, key: Option<String>) -> Envel
 
 /// Handles a `reload` request: forces a full re-read of the document (the
 /// manual fallback for hand-edited files), validating that the file is a
-/// readable project document. The file is re-read and validated here, but
-/// re-marshalling it into engine state is still to come, so the ack only
-/// promises the re-read. Success is broadcast as a `reload` event so clients
-/// can observe it. The daemon never writes the document.
+/// readable project document, then re-marshalling this ticket's live keys
+/// (tempo/meter) into the active session's grid at the next quantum boundary.
+/// A failed live apply surfaces as an `error` event while the ack stays `ok`
+/// (reload only promises the re-read); the previously playing grid keeps
+/// running. Success is broadcast as a `reload` event so clients can observe
+/// it. The daemon never writes the document.
 fn reload_document(shared: &ServerState, id: String) -> Envelope {
     match config::FileConfig::open(&shared.config_path) {
         Ok(_) => {
+            if let Err(error) = apply_tempo_meter_from_doc(shared) {
+                broadcast(shared, &Message::Error { error });
+            }
             broadcast(shared, &Message::Reload {});
             Envelope::new(Message::Ok {
                 id,
@@ -1318,6 +1367,100 @@ mod tests {
         assert_eq!(event["key"], "folder");
         assert_eq!(event["effect"], "staged");
         drop(shared);
+    }
+
+    #[test]
+    fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
+        let dir = std::env::temp_dir().join(format!("carma_daemon_live_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let project = dir.join("project.json");
+        std::fs::write(
+            &project,
+            r#"{"ports":{"inputs":[{"id":"in-1","name":"Fake Input 2","hardware_channels":[1,2]}],"outputs":[{"id":"out-main","name":"Fake Headphones"}]},"metronome":{"enabled":true,"count_off_bars":0,"first_beat":{"frequency_hz":880,"gain":0.8},"other_beats":{"frequency_hz":440,"gain":0.6},"output":{"port":"out-main"}},"tempo":[{"bpm":120}],"meter":[{"numerator":4}]}"#,
+        )
+        .unwrap();
+        let mut shared = idle_state();
+        shared.config_path = project.clone();
+        shared.fake_mode = true;
+
+        // A metronome take starts.
+        let env = respond(
+            Message::Request {
+                id: "rec".into(),
+                cmd: "record".into(),
+                events: None,
+                port: None,
+                key: None,
+            },
+            &shared,
+            None,
+        );
+        assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+
+        // A valid live tempo change while the take runs is acked eligible
+        // (the rebase itself is exercised at the engine level).
+        let env = respond(
+            Message::Request {
+                id: "c1".into(),
+                cmd: "config".into(),
+                events: None,
+                port: None,
+                key: Some("tempo[0].bpm".into()),
+            },
+            &shared,
+            None,
+        );
+        match env.message {
+            Message::Ok { id, result } => {
+                assert_eq!(id, "c1");
+                assert_eq!(result["effect"], "eligible");
+            }
+            other => panic!("expected ok, got {other:?}"),
+        }
+
+        // Rewrite the document with a malformed tempo, then notify: the apply
+        // cannot marshal it, so the notify answers a sync err (the old grid
+        // keeps playing).
+        std::fs::write(
+            &project,
+            r#"{"ports":{"inputs":[{"id":"in-1","name":"Fake Input 2"}],"outputs":[{"id":"out-main","name":"Fake Headphones"}]},"metronome":{"enabled":true,"count_off_bars":0,"first_beat":{"frequency_hz":880,"gain":0.8},"other_beats":{"frequency_hz":440,"gain":0.6},"output":{"port":"out-main"}},"tempo":[{"bpm":"abc"}],"meter":[{"numerator":4}]}"#,
+        )
+        .unwrap();
+        let env = respond(
+            Message::Request {
+                id: "c2".into(),
+                cmd: "config".into(),
+                events: None,
+                port: None,
+                key: Some("tempo[0].bpm".into()),
+            },
+            &shared,
+            None,
+        );
+        match env.message {
+            Message::Err { id, error } => {
+                assert_eq!(id.as_deref(), Some("c2"));
+                assert!(error.contains("tempo"), "expected a tempo error, got {error}");
+            }
+            other => panic!("expected err, got {other:?}"),
+        }
+
+        // The take still stops cleanly after both notifies.
+        let env = respond(
+            Message::Request {
+                id: "stp".into(),
+                cmd: "stop".into(),
+                events: None,
+                port: None,
+                key: None,
+            },
+            &shared,
+            None,
+        );
+        assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
