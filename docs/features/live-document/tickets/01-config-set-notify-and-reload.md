@@ -2,7 +2,7 @@
 id: "01"
 title: Notify the daemon from config set and add send reload
 kind: AFK
-blocked_by: ["00"]
+blocked_by: []
 touches: [protocol, cli, daemon]
 verify: cli
 unsafe_with: []
