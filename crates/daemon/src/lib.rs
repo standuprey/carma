@@ -599,7 +599,9 @@ fn is_tempo_meter_key(key: &str) -> bool {
 
 /// Re-reads the document's full `tempo[]`/`meter[]` maps, in the same lossy
 /// way the engine planner reads them (non-numeric entries dropped).
-fn document_tempo_meter(shared: &ServerState) -> Result<(Vec<TempoChange>, Vec<MeterChange>), String> {
+fn document_tempo_meter(
+    shared: &ServerState,
+) -> Result<(Vec<TempoChange>, Vec<MeterChange>), String> {
     let config = config::FileConfig::open(&shared.config_path)
         .map_err(|e| format!("re-read failed: {e}"))?;
     Ok((config.tempo_map(), config.meter_map()))
@@ -1441,7 +1443,10 @@ mod tests {
         match env.message {
             Message::Err { id, error } => {
                 assert_eq!(id.as_deref(), Some("c2"));
-                assert!(error.contains("tempo"), "expected a tempo error, got {error}");
+                assert!(
+                    error.contains("tempo"),
+                    "expected a tempo error, got {error}"
+                );
             }
             other => panic!("expected err, got {other:?}"),
         }

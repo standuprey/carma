@@ -1736,8 +1736,14 @@ fn plan_record_click_line_rebases_live_from_a_new_tempo_map() {
     engine.clock.lock().unwrap().advance(48_000);
     assert_eq!(
         engine.apply_tempo_meter(
-            &[TempoChange { at_beat: 0, bpm: 100.0 }],
-            &[MeterChange { at_beat: 0, numerator: 4 }],
+            &[TempoChange {
+                at_beat: 0,
+                bpm: 100.0
+            }],
+            &[MeterChange {
+                at_beat: 0,
+                numerator: 4
+            }],
         ),
         Ok(())
     );
@@ -1751,7 +1757,7 @@ fn plan_record_click_line_rebases_live_from_a_new_tempo_map() {
     let mut out = vec![0.0f32; total * CHANNELS];
     engine.render_quantum(0, &mut out);
     let onsets = click_onsets(&out, 1e-3);
-    let expected = vec![0u64, 24_000, 48_000, 76_800, 105_600, 134_400];
+    let expected = [0u64, 24_000, 48_000, 76_800, 105_600, 134_400];
     assert_eq!(
         onsets.len(),
         expected.len(),
@@ -1776,8 +1782,14 @@ fn live_tempo_apply_is_a_noop_without_a_click_line_but_errors_on_a_bad_map() {
     let mut engine = CarmaEngine::new();
     assert_eq!(
         engine.apply_tempo_meter(
-            &[TempoChange { at_beat: 0, bpm: 100.0 }],
-            &[MeterChange { at_beat: 0, numerator: 4 }],
+            &[TempoChange {
+                at_beat: 0,
+                bpm: 100.0
+            }],
+            &[MeterChange {
+                at_beat: 0,
+                numerator: 4
+            }],
         ),
         Ok(())
     );
@@ -1800,7 +1812,13 @@ fn live_tempo_apply_is_a_noop_without_a_click_line_but_errors_on_a_bad_map() {
     engine.metronome_line = Some(std::sync::Arc::clone(&shared));
     assert!(
         engine
-            .apply_tempo_meter(&[], &[MeterChange { at_beat: 0, numerator: 4 }])
+            .apply_tempo_meter(
+                &[],
+                &[MeterChange {
+                    at_beat: 0,
+                    numerator: 4
+                }]
+            )
             .is_err(),
         "an empty new tempo map must fail the apply"
     );

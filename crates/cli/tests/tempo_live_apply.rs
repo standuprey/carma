@@ -168,7 +168,10 @@ fn mid_take_tempo_change_applies_and_position_keeps_running() {
     let p2 = next_position(&mut reader).expect("position event");
     std::thread::sleep(Duration::from_millis(60));
     let p3 = next_position(&mut reader).expect("position event");
-    assert!(p1 <= p2 && p2 <= p3, "position must grow: {p1} <= {p2} <= {p3}");
+    assert!(
+        p1 <= p2 && p2 <= p3,
+        "position must grow: {p1} <= {p2} <= {p3}"
+    );
 
     // Live tempo change mid-take: writes the file, accepted by the daemon.
     let out = carma(&dir, &runtime, &["config", "set", "tempo[0].bpm", "100"]);

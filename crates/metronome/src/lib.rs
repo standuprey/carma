@@ -362,7 +362,10 @@ impl ClickLine {
                 .map(|(b, bpm)| TempoChange { at_beat: b, bpm })
                 .collect(),
             m.into_iter()
-                .map(|(b, numerator)| MeterChange { at_beat: b, numerator })
+                .map(|(b, numerator)| MeterChange {
+                    at_beat: b,
+                    numerator,
+                })
                 .collect(),
         )
     }
@@ -1035,7 +1038,10 @@ mod rebased_tests {
     }
 
     fn meter(num: u32) -> Vec<MeterChange> {
-        vec![MeterChange { at_beat: 0, numerator: num }]
+        vec![MeterChange {
+            at_beat: 0,
+            numerator: num,
+        }]
     }
 
     #[test]
@@ -1048,7 +1054,11 @@ mod rebased_tests {
             .unwrap();
         assert_eq!(rebased.frame_of_beat(0), 0);
         assert_eq!(rebased.frame_of_beat(1), 24_000);
-        assert_eq!(rebased.frame_of_beat(2), 48_000, "anchored beat keeps its frame");
+        assert_eq!(
+            rebased.frame_of_beat(2),
+            48_000,
+            "anchored beat keeps its frame"
+        );
         assert_eq!(rebased.frame_of_beat(3), 48_000 + 28_800);
         assert_eq!(rebased.frame_of_beat(4), 48_000 + 2 * 28_800);
         // The grid is strictly increasing from the anchor: no doubled beat.
@@ -1099,7 +1109,11 @@ mod rebased_tests {
         let rebased = line()
             .rebased_from(&tempo(240.0), &meter(4), 70_000)
             .unwrap();
-        assert_eq!(rebased.frame_of_beat(3), 72_000, "beat 3 keeps its old frame");
+        assert_eq!(
+            rebased.frame_of_beat(3),
+            72_000,
+            "beat 3 keeps its old frame"
+        );
         assert_eq!(rebased.frame_of_beat(4), 72_000 + 12_000);
         assert_eq!(rebased.frame_of_beat(5), 72_000 + 24_000);
         assert!(
@@ -1123,9 +1137,7 @@ mod rebased_tests {
                 bpm: 90.0,
             },
         ];
-        let rebased = line()
-            .rebased_from(&new_tempo, &meter(4), 50_000)
-            .unwrap();
+        let rebased = line().rebased_from(&new_tempo, &meter(4), 50_000).unwrap();
         assert_eq!(rebased.frame_of_beat(2), 48_000);
         assert_eq!(rebased.frame_of_beat(3), 72_000);
         assert_eq!(rebased.frame_of_beat(4), 96_000);
@@ -1137,18 +1149,27 @@ mod rebased_tests {
     fn rebase_at_beat_zero_rebuilds_from_the_whole_new_map() {
         // Noticed before anything played: the anchor is beat 0, so the rebase
         // is the full new document map (a genuine rebuild).
-        let rebased = line()
-            .rebased_from(&tempo(100.0), &meter(3), 0)
-            .unwrap();
+        let rebased = line().rebased_from(&tempo(100.0), &meter(3), 0).unwrap();
         assert_eq!(rebased.frame_of_beat(2), 2 * 28_800);
         assert!(rebased.is_downbeat(3), "3-grid from 0: 0, 3, 6");
     }
 
     #[test]
     fn rebase_of_malformed_new_map_fails_fast() {
-        assert!(line().rebased_from(&[], &meter(4), 50_000).is_err(), "empty tempo map");
-        assert!(line().rebased_from(&tempo(0.0), &meter(4), 50_000).is_err(), "zero bpm");
-        assert!(line().rebased_from(&tempo(120.0), &meter(0), 50_000).is_err(), "zero numerator");
+        assert!(
+            line().rebased_from(&[], &meter(4), 50_000).is_err(),
+            "empty tempo map"
+        );
+        assert!(
+            line().rebased_from(&tempo(0.0), &meter(4), 50_000).is_err(),
+            "zero bpm"
+        );
+        assert!(
+            line()
+                .rebased_from(&tempo(120.0), &meter(0), 50_000)
+                .is_err(),
+            "zero numerator"
+        );
     }
 
     #[test]
@@ -1175,8 +1196,14 @@ mod rebased_tests {
         )
         .unwrap();
         // Beat 6 starts at 4*24000 + 2*12000 = 120000 (the step at 4 applies).
-        let rebased = stepped.rebased_from(&tempo(100.0), &meter(4), 120_000).unwrap();
-        assert_eq!(rebased.frame_of_beat(4), 96_000, "old step at beat 4 unchanged");
+        let rebased = stepped
+            .rebased_from(&tempo(100.0), &meter(4), 120_000)
+            .unwrap();
+        assert_eq!(
+            rebased.frame_of_beat(4),
+            96_000,
+            "old step at beat 4 unchanged"
+        );
         assert_eq!(rebased.frame_of_beat(6), 120_000);
         // New tempo takes effect from beat 6.
         assert_eq!(rebased.frame_of_beat(7), 120_000 + 28_800);
