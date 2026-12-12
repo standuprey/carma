@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "updated": "2026-12-12T17:34Z",
+  "gates": {
+    "G0": {
+      "state": "approved",
+      "at": "2026-12-12T17:34Z",
+      "note": "Live document application: config set notifies the daemon (whitelisted keys); tempo/meter rebase mid-take; tracks/clips/gains/playback.loops live re-plan; output route drain-then-swap. Capture input stays per send record, never config-set. Closes tracks-playback epic into history."
+    },
+    "G2": {
+      "state": "approved",
+      "at": "2026-12-12T17:34Z",
+      "note": "Live document application: config set notifies the daemon (whitelisted keys); tempo/meter rebase mid-take; tracks/clips/gains/playback.loops live re-plan; output route drain-then-swap. Capture input stays per send record, never config-set. Closes tracks-playback epic into history."
+    }
+  },
+  "tickets": {
+    "00": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#43",
+          "url": "https://github.com/standuprey/carma/issues/43",
+          "state": "open"
+        }
+      ]
+    },
+    "01": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#44",
+          "url": "https://github.com/standuprey/carma/issues/44",
+          "state": "open"
+        }
+      ]
+    },
+    "02": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#45",
+          "url": "https://github.com/standuprey/carma/issues/45",
+          "state": "open"
+        }
+      ]
+    },
+    "03": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#46",
+          "url": "https://github.com/standuprey/carma/issues/46",
+          "state": "open"
+        }
+      ]
+    },
+    "04": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#47",
+          "url": "https://github.com/standuprey/carma/issues/47",
+          "state": "open"
+        }
+      ]
+    }
+  }
+}

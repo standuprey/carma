@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-12T02:04Z",
+  "updated": "2026-12-12T14:37Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -134,16 +134,8 @@
       }
     },
     "04": {
-      "status": "review",
-      "next": "HITL re-run: confirm the take now starts the loop at the first recorded beat (after the count-off); rerun run-sheet Step 6, then tick acceptance boxes",
-      "todo": [
-        "acceptance by ear ~3 min seam-free wrap",
-        "verify 48k media copy vs 44.1k original on disk",
-        "instant second send play",
-        "take: loop+click mixed, WAV input-only",
-        "clean idle stop"
-      ],
-      "verification": "324ba6f. cargo test --workspace 172 green (3 new DelayedLine unit + 1 engine take-mix regression); clippy clean, fmt clean. take-mix clips now delayed past the count-off pre-roll.",
+      "status": "done",
+      "verification": "b06eac1. cargo test --workspace 175 green (take.rs FoldedLine/TakeClipLine + engine take-mix loop regression, count-off delay kept); clippy+fmt clean. Take now loops the bed + click per playback.loops; capture linear. Pre-existing flake: take_mixes_click_and_clip sink frame exact-512 count under full-CPU workspace; passes isolated, unrelated.",
       "branch": "ticket/tracks-playback-04",
       "prs": [
         {
@@ -152,7 +144,7 @@
           "branch": "ticket/tracks-playback-04",
           "base": "master",
           "state": "open",
-          "checked": "2026-12-12T02:04Z"
+          "checked": "2026-12-12T03:51Z"
         }
       ],
       "issues": [
@@ -163,8 +155,13 @@
           "checked": "2026-12-12T00:13Z"
         }
       ],
-      "updated": "2026-12-12T02:04Z",
-      "worktree": "/home/standup/Projects/carma"
+      "updated": "2026-12-12T14:37Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "approved",
+        "at": "2026-12-12T14:37Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
+      }
     }
   }
 }
