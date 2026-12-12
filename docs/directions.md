@@ -10,22 +10,7 @@ Working roadmap toward the headless-DAW vision, decided in conversation:
 Neither approved features nor tickets — the trace for a future planning session, in build order.
 Closed epics: `history.md`.
 
-## 1. Tracks and loops playback from project.json
-
-- New `PlaybackSource` impl: audio-file (WAV-first) playback of tracks and loops, streamed into the
-  sink alongside click lines.
-- project.json gains a tracks/clips/loops schema: file path, start frame or musical position, loop
-  region, per-line gain, route.
-- Seamless loop continuation at region boundaries within a block; loop playback independent of the
-  current transport position.
-- Multi-line mixing via the existing playback list; per-line gain into the shared `OutputSink`.
-- Document reactivity is phased: v1 reads the document when playback starts (or `send reload`); live
-  re-read at quantum boundaries lands with epic 2.
-- Start/stop playback via `send`; the formal transport state machine lands in epic 3.
-- Fake source/sink parity so loop playback and the whole timeline are testable headless (the
-  `CARMA_DEVICES=fake` pattern).
-
-## 2. Live document application (the backlog epic lands)
+## 1. Live document application (the backlog epic lands)
 
 - Watch project.json (mtime poll or `notify`); marshal changes into engine shared state at quantum
   boundaries.
@@ -36,7 +21,7 @@ Closed epics: `history.md`.
 - Sink swap semantics: queued clicks drain to the old sink; then swap at a boundary.
 - The daemon never writes the document itself; `config set` remains the single persistence path (sole exception: automation capture, epic 4).
 
-## 3. Transport state machine
+## 2. Transport state machine
 
 - `play`/`pause`/`stop`/`record` as daemon states: idle → count-off → recording; `record` during
   playback cancels the count-off.
@@ -46,7 +31,7 @@ Closed epics: `history.md`.
 - Bar-boundary stop semantics (already in the metronome) generalized to the transport.
 - One authority for state; all frontends are dumb clients of it.
 
-## 4. Automation: capture, store, apply
+## 3. Automation: capture, store, apply
 
 - Automation curves per track/parameter (gain, pan, route; later plugin params), stored in
   project.json as part of the timeline — a regular, inspectable document member.
@@ -58,14 +43,14 @@ Closed epics: `history.md`.
   commit-style command) — the exception to "config set is the only persistence path".
 - The engine only records and applies; curve editing/freehand is a frontend concern.
 
-## 5. Offline render and stems
+## 4. Offline render and stems
 
 - `carma render`: render the timeline non-realtime to WAV — same engine path as live playback.
 - Stems: one file per track plus a mixdown; deterministic per frame from (document, clock).
 - First headless-DAW feature that needs no live device; reproducible in tests.
 - Dogfoodable anywhere with no Scarlett attached.
 
-## 6. Frontend proof and protocol hardening
+## 5. Frontend proof and protocol hardening
 
 - CLI stays the reference frontend; build a second frontend (TUI or external web/JS) vibe-coded
   against the protocol in a day — the thesis test.
