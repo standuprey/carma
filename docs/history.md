@@ -39,3 +39,26 @@ Everything runs through one long-lived process and a socket; the CLI becomes a t
   procedure: `docs/verify_daemon_scarlett.md`.
 
 Details: `docs/features/daemon/`.
+
+## Tracks and loops playback (closed 2026-12-12)
+
+Track/clip playback from project.json, with seamless loop regions, run through the daemon session
+slot (the metronome's click line coexists as the shared clock/aligned lines).
+
+- Document track surface on the audio-tick grid: `sources`/`tracks`/`buses`/`playback` with
+  `ticks_per_second` 282240000 and `subdivisions_per_quarter_note` 960; `create` scaffolds it
+  empty with a Master bus routed to the first output port.
+- `carma import` decodes mp3/ogg/flac/aiff and converts audio into `media/` as 48 kHz 24-bit WAV,
+  registering each as a source; a wav crate split from the import crate.
+- `carma send play` renders clips into the output sink on wall clock; `playback.loops` regions
+  cycle forever or an integer repeat count, wrapped seamlessly (a window crossing the section end
+  plays the tail then the head in one contiguous block, no gap, silence or drift), and
+  status/position report the folded cycling position; takes stay linear.
+- Recording mixes the click line and loop bed into the take while the WAV captures input only;
+  live position events and `send stop` end the session cleanly.
+- Fake surface (`CARMA_DEVICES=fake` / `CARMA_CAPTURE=fake`) keeps loop playback and the whole
+  timeline testable headless.
+- Scarlett run sheet verifies: seamless loop wrap with no seam click, instant repeat play, take
+  mixing with an input-only WAV, clean idle stop.
+
+Details: `docs/features/tracks-playback/`.
