@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-12T17:34Z",
+  "updated": "2026-12-12T20:10Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -15,24 +15,50 @@
   },
   "tickets": {
     "00": {
-      "status": "todo",
+      "status": "done",
+      "verification": "no new verification; worktree clean, merged content verified against Done when at f52b38c",
+      "branch": "ticket/live-document-00",
+      "prs": [
+        {
+          "number": 49,
+          "url": "https://github.com/standuprey/carma/pull/49",
+          "branch": "ticket/live-document-00",
+          "base": "master",
+          "state": "merged",
+          "checked": "2026-12-12T19:07Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#43",
           "url": "https://github.com/standuprey/carma/issues/43",
-          "state": "open"
+          "state": "closed",
+          "checked": "2026-12-12T18:07Z"
         }
-      ]
+      ],
+      "updated": "2026-12-12T20:10Z",
+      "worktree": "/home/standup/Projects/carma.lane-00",
+      "acceptance": {
+        "state": "approved",
+        "forced": true,
+        "at": "2026-12-12T20:10Z",
+        "note": "done"
+      }
     },
     "01": {
-      "status": "todo",
+      "status": "in_progress",
+      "next": "write scenarios for the ticket's outcome and see them fail",
+      "branch": "ticket/live-document-01",
       "issues": [
         {
           "ref": "#44",
           "url": "https://github.com/standuprey/carma/issues/44",
-          "state": "open"
+          "state": "closed",
+          "checked": "2026-12-12T18:07Z"
         }
-      ]
+      ],
+      "updated": "2026-12-12T20:10Z",
+      "worktree": "/home/standup/Projects/carma.lane-01"
     },
     "02": {
       "status": "todo",
@@ -40,7 +66,8 @@
         {
           "ref": "#45",
           "url": "https://github.com/standuprey/carma/issues/45",
-          "state": "open"
+          "state": "open",
+          "checked": "2026-12-12T20:10Z"
         }
       ]
     },
@@ -50,7 +77,8 @@
         {
           "ref": "#46",
           "url": "https://github.com/standuprey/carma/issues/46",
-          "state": "open"
+          "state": "open",
+          "checked": "2026-12-12T20:10Z"
         }
       ]
     },
@@ -60,7 +88,8 @@
         {
           "ref": "#47",
           "url": "https://github.com/standuprey/carma/issues/47",
-          "state": "open"
+          "state": "open",
+          "checked": "2026-12-12T20:10Z"
         }
       ]
     }
