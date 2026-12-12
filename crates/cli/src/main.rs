@@ -788,6 +788,15 @@ fn send_config_notify(config_path: &std::path::Path, key: &str) -> Result<(), St
         // No daemon running: nothing to notify, and that is fine.
         Err(_) => return Ok(()),
     };
+    // The file write has already happened; the notify must never block the
+    // caller. A daemon that connects but stops responding would otherwise hang
+    // `config set` forever, so bound the round-trip short.
+    let short = std::time::Duration::from_millis(500);
+    if stream.set_read_timeout(Some(short)).is_err()
+        || stream.set_write_timeout(Some(short)).is_err()
+    {
+        return Err("set socket timeout".to_string());
+    }
     let id = format!("{}", std::process::id());
     let request = protocol::Envelope::new(protocol::Message::Request {
         id: id.clone(),

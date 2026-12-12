@@ -1,7 +1,7 @@
 //! Command-boundary scenarios for live document application from the CLI:
 //! `carma config set` still writes `project.json`, and when a daemon is
-//! running also sends a `config <key>` notify that the daemon either acks as
-//! applied (whitelisted key) or as staged (non-whitelisted); every ack is a
+//! running also sends a `config <key>` notify that the daemon acks as
+//! eligible (whitelisted key) or as staged (non-whitelisted); every ack is a
 //! readable broadcast event. `carma send reload` forces a full re-read onto a
 //! running engine. Reaching no daemon is never an error: the file was still
 //! written.
@@ -161,10 +161,9 @@ fn config_set_with_a_daemon_writes_the_file_and_broadcasts_a_notify() {
     assert_eq!(event["type"], "config");
     assert_eq!(event["key"], "tempo[0].bpm");
     assert_eq!(
-        event["applied"], true,
-        "whitelisted key is applied: {event}"
+        event["effect"], "eligible",
+        "whitelisted key is live-eligible: {event}"
     );
-    assert_eq!(event["staged"], false);
 
     let status = carma(&dir, &runtime, &["status"]);
     assert!(status.status.success());
@@ -216,10 +215,9 @@ fn non_whitelisted_config_key_is_acked_staged_without_live_apply() {
     assert_eq!(event["type"], "config");
     assert_eq!(event["key"], "folder");
     assert_eq!(
-        event["applied"], false,
-        "non-whitelisted is not applied: {event}"
+        event["effect"], "staged",
+        "non-whitelisted key is staged: {event}"
     );
-    assert_eq!(event["staged"], true, "non-whitelisted is staged: {event}");
 
     kill_int(&mut child);
     wait_exit(&mut child);

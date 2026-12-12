@@ -36,6 +36,21 @@ impl Envelope {
     }
 }
 
+/// What a `config` notify means to the engine, broadcast so any client can
+/// tell the two acknowledgement buckets apart. Nothing is mutated here while
+/// the notify is ack'd: a whitelisted key is *eligible* for live application
+/// (the apply itself is still to land), while a non-whitelisted key is merely
+/// *staged* — written and acknowledged, applied only on a later re-plan or
+/// reload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveEffect {
+    /// Whitelisted path; accepted for (later) live application.
+    Eligible,
+    /// Non-whitelisted path; written and acknowledged, no live application.
+    Staged,
+}
+
 /// The body of a message, discriminated by the envelope's `type` field.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -58,17 +73,15 @@ pub enum Message {
         key: Option<String>,
     },
     /// Live-document confirmation for a `config` notify: `key` is the written
-    /// path, `applied` true when the daemon whitelists it (live-apply deferred
-    /// to the apply tickets) and `staged` true when it was acknowledged
-    /// without live apply. Broadcast so any client can read the outcome.
+    /// path and `effect` whether the daemon treats it as live-eligible
+    /// (`Eligible`) or merely acknowledged (`Staged`). Broadcast so any client
+    /// can read the outcome; no document is mutated on the daemon.
     #[serde(rename = "config")]
-    Config {
-        key: String,
-        applied: bool,
-        staged: bool,
-    },
+    Config { key: String, effect: LiveEffect },
     /// Live-document confirmation for a `reload` request: the daemon re-read
-    /// the document. Broadcast so any client can observe the full re-read.
+    /// the document (validated but not yet re-marshalled into engine state;
+    /// that reconciliation is still to come). Broadcast so any client can
+    /// observe the re-read.
     #[serde(rename = "reload")]
     Reload {},
     /// A successful response to a request, echoing its `id`.
@@ -244,26 +257,30 @@ mod tests {
     #[test]
     fn config_and_reload_events_declared_and_parse() {
         for text in [
-            r#"{"v":1,"type":"config","key":"tempo[0].bpm","applied":true,"staged":false}"#,
+            r#"{"v":1,"type":"config","key":"tempo[0].bpm","effect":"eligible"}"#,
+            r#"{"v":1,"type":"config","key":"folder","effect":"staged"}"#,
             r#"{"v":1,"type":"reload"}"#,
         ] {
             let env: Envelope = serde_json::from_str(text).unwrap();
             assert_eq!(env.v, VERSION);
             assert!(!matches!(env.message, Message::Request { .. }));
         }
-        // Applied and staged are mutually descriptive outcomes, both visible.
-        let cfg: Envelope = serde_json::from_str(
-            r#"{"v":1,"type":"config","key":"folder","applied":false,"staged":true}"#,
-        )
-        .unwrap();
+        // The two acknowledgment buckets pair with their JSON forms.
+        let cfg: Envelope =
+            serde_json::from_str(r#"{"v":1,"type":"config","key":"folder","effect":"staged"}"#)
+                .unwrap();
         assert_eq!(
             cfg.message,
             Message::Config {
                 key: "folder".into(),
-                applied: false,
-                staged: true,
+                effect: LiveEffect::Staged,
             }
         );
+        // An unknown bucket is rejected rather than silently accepted.
+        assert!(serde_json::from_str::<Envelope>(
+            r#"{"v":1,"type":"config","key":"a","effect":"bogus"}"#
+        )
+        .is_err());
     }
 
     #[test]
