@@ -42,8 +42,10 @@ impl Envelope {
 pub enum Message {
     /// A client command; the daemon echoes `id` in its response. The
     /// optional `events` list carries the event-name list of a `subscribe`
-    /// command, and the optional `port` an input-port id for commands that
-    /// capture (only `record` uses it today); other commands omit both.
+    /// command, the optional `port` an input-port id for commands that
+    /// capture (only `record` uses it today), and the optional `key` a path
+    /// for document commands (`config` notifies the written key; `reload`
+    /// omits it). Other commands omit all three.
     #[serde(rename = "request")]
     Request {
         id: String,
@@ -52,7 +54,23 @@ pub enum Message {
         events: Option<Vec<String>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         port: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
     },
+    /// Live-document confirmation for a `config` notify: `key` is the written
+    /// path, `applied` true when the daemon whitelists it (live-apply deferred
+    /// to the apply tickets) and `staged` true when it was acknowledged
+    /// without live apply. Broadcast so any client can read the outcome.
+    #[serde(rename = "config")]
+    Config {
+        key: String,
+        applied: bool,
+        staged: bool,
+    },
+    /// Live-document confirmation for a `reload` request: the daemon re-read
+    /// the document. Broadcast so any client can observe the full re-read.
+    #[serde(rename = "reload")]
+    Reload {},
     /// A successful response to a request, echoing its `id`.
     #[serde(rename = "ok")]
     Ok { id: String, result: Value },
@@ -93,6 +111,7 @@ mod tests {
             cmd: "status".into(),
             events: None,
             port: None,
+            key: None,
         });
         let text = serde_json::to_string(&env).unwrap();
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -145,6 +164,7 @@ mod tests {
             cmd: "subscribe".into(),
             events: Some(vec!["state".into(), "position".into()]),
             port: None,
+            key: None,
         });
         let text = serde_json::to_string(&env).unwrap();
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -170,6 +190,7 @@ mod tests {
             cmd: "record".into(),
             events: None,
             port: Some("in-stereo".into()),
+            key: None,
         });
         let value: serde_json::Value =
             serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
@@ -185,9 +206,64 @@ mod tests {
             cmd: "record".into(),
             events: None,
             port: None,
+            key: None,
         }))
         .unwrap()
         .contains("\"port\""));
+    }
+
+    #[test]
+    fn config_request_carries_a_key_path() {
+        let env = Envelope::new(Message::Request {
+            id: "abc".into(),
+            cmd: "config".into(),
+            events: None,
+            port: None,
+            key: Some("tempo[0].bpm".into()),
+        });
+        let value: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
+        assert_eq!(
+            value,
+            json!({"v":1,"type":"request","id":"abc","cmd":"config","key":"tempo[0].bpm"})
+        );
+        let back: Envelope = serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
+        assert_eq!(back, env);
+        // A request without a key omits it, staying wire-compatible.
+        assert!(!serde_json::to_string(&Envelope::new(Message::Request {
+            id: "abc".into(),
+            cmd: "reload".into(),
+            events: None,
+            port: None,
+            key: None,
+        }))
+        .unwrap()
+        .contains("\"key\""));
+    }
+
+    #[test]
+    fn config_and_reload_events_declared_and_parse() {
+        for text in [
+            r#"{"v":1,"type":"config","key":"tempo[0].bpm","applied":true,"staged":false}"#,
+            r#"{"v":1,"type":"reload"}"#,
+        ] {
+            let env: Envelope = serde_json::from_str(text).unwrap();
+            assert_eq!(env.v, VERSION);
+            assert!(!matches!(env.message, Message::Request { .. }));
+        }
+        // Applied and staged are mutually descriptive outcomes, both visible.
+        let cfg: Envelope = serde_json::from_str(
+            r#"{"v":1,"type":"config","key":"folder","applied":false,"staged":true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.message,
+            Message::Config {
+                key: "folder".into(),
+                applied: false,
+                staged: true,
+            }
+        );
     }
 
     #[test]

@@ -30,6 +30,7 @@ USAGE:
                                                until stop
     carma send stop [-c <project.json>]        end the current take or playback session
     carma send status [-c <project.json>]      print the daemon's status snapshot
+    carma send reload [-c <project.json>]      force the daemon to re-read project.json
 
 OPTIONS:
     -p, --port <input_port_id>  input port to capture from (default: first ports.inputs)
@@ -234,11 +235,21 @@ fn send(mut args: impl Iterator<Item = String>) -> ExitCode {
         "record" => send_record(args),
         "play" => send_fixed("play", args),
         "stop" => send_fixed("stop", args),
+        "reload" => send_reload(args),
         other => {
             eprintln!("unknown send command: {other}\n\n{USAGE}");
             ExitCode::from(2)
         }
     }
+}
+
+/// `carma send reload [-c <project.json>]`: tells a running daemon to force a
+/// full re-read of the project document (the manual fallback for hand-edited
+/// files). Mirrors `carma status` argument handling (only the shared
+/// `-c/--config` override) and fails fast without a daemon or on an `err`
+/// response.
+fn send_reload(args: impl Iterator<Item = String>) -> ExitCode {
+    send_fixed("reload", args)
 }
 
 /// Sends `record` to the daemon, accepting the shared `-c/--config` override
@@ -335,6 +346,7 @@ fn send_cmd(
         cmd: cmd.to_string(),
         events: None,
         port: port.map(String::from),
+        key: None,
     });
     let line = serde_json::to_string(&request).map_err(|e| format!("encode request: {e}"))?;
     writeln!(stream, "{line}").map_err(|e| format!("write request: {e}"))?;
@@ -722,6 +734,10 @@ fn handle_config_opt(
 /// dot+index `path`, persisting the change. The value is parsed as JSON when
 /// it parses; otherwise the raw text is written as a string, so a plain id
 /// needs no quotes (a string with spaces still uses JSON quoting, `"…"`).
+/// After a successful write, and when a daemon is running, the CLI also sends
+/// a `config <path>` notify over the control socket (the client is dumb: it
+/// always sends the written key path verbatim). Reaching no daemon is not an
+/// error — the file was still written, so the set succeeds either way.
 fn config_set(args: impl Iterator<Item = String>) -> ExitCode {
     let (file, positionals) = match split_config_args(args) {
         Ok(p) => p,
@@ -744,10 +760,56 @@ fn config_set(args: impl Iterator<Item = String>) -> ExitCode {
     };
 
     match config::set_value(&file, &path, &value) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => {
+            let _ = send_config_notify(&file, &path);
+            ExitCode::SUCCESS
+        }
         Err(e) => {
             eprintln!("failed to write config: {e}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// Sends a `config <key>` notify to the daemon over the project's control
+/// socket, or does nothing when no daemon is reachable. The file write is the
+/// source of truth and has already happened; the notify is best-effort, so a
+/// missing daemon is never an error.
+fn send_config_notify(config_path: &std::path::Path, key: &str) -> Result<(), String> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+
+    let socket = match daemon::socket_path(config_path) {
+        Ok(p) => p,
+        Err(_) => return Ok(()),
+    };
+    let mut stream = match UnixStream::connect(&socket) {
+        Ok(s) => s,
+        // No daemon running: nothing to notify, and that is fine.
+        Err(_) => return Ok(()),
+    };
+    let id = format!("{}", std::process::id());
+    let request = protocol::Envelope::new(protocol::Message::Request {
+        id: id.clone(),
+        cmd: "config".to_string(),
+        events: None,
+        port: None,
+        key: Some(key.to_string()),
+    });
+    let line = match serde_json::to_string(&request) {
+        Ok(l) => l,
+        Err(e) => return Err(format!("encode request: {e}")),
+    };
+    if writeln!(stream, "{line}").is_err() {
+        return Err("write request".to_string());
+    }
+    // Read and discard the response line so the daemon's writer lock is not
+    // held; a peer that stops reading would otherwise fill its buffer and the
+    // daemon would drop the connection. The outcome we care about (the file
+    // was written) has already happened.
+    let mut out = String::new();
+    if BufReader::new(stream).read_line(&mut out).is_err() {
+        return Err("read response".to_string());
+    }
+    Ok(())
 }
