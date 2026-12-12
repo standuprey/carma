@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-12T00:35Z",
+  "updated": "2026-12-12T02:04Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -134,8 +134,8 @@
       }
     },
     "04": {
-      "status": "in_progress",
-      "next": "run-sheet written (docs/tests/verify_playback_scarlett.md) + fixture (docs/tests/fixtures/drums44.wav); run headless suite, then HITL hardware session on the Scarlett",
+      "status": "review",
+      "next": "HITL re-run: confirm the take now starts the loop at the first recorded beat (after the count-off); rerun run-sheet Step 6, then tick acceptance boxes",
       "todo": [
         "acceptance by ear ~3 min seam-free wrap",
         "verify 48k media copy vs 44.1k original on disk",
@@ -143,8 +143,18 @@
         "take: loop+click mixed, WAV input-only",
         "clean idle stop"
       ],
-      "verification": "Working tree, uncommitted. cargo test --workspace 168 green, clippy clean, fmt clean. Docs+fixture only, no code.",
+      "verification": "324ba6f. cargo test --workspace 172 green (3 new DelayedLine unit + 1 engine take-mix regression); clippy clean, fmt clean. take-mix clips now delayed past the count-off pre-roll.",
       "branch": "ticket/tracks-playback-04",
+      "prs": [
+        {
+          "number": 42,
+          "url": "https://github.com/standuprey/carma/pull/42",
+          "branch": "ticket/tracks-playback-04",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-12T02:04Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#36",
@@ -153,7 +163,7 @@
           "checked": "2026-12-12T00:13Z"
         }
       ],
-      "updated": "2026-12-12T00:35Z",
+      "updated": "2026-12-12T02:04Z",
       "worktree": "/home/standup/Projects/carma"
     }
   }

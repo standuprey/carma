@@ -59,15 +59,25 @@ Confirmed in the ticket-start interview (2026-12-12):
 - Run sheet at `docs/tests/verify_playback_scarlett.md` follows the daemon
   run sheet's structure: wiring, exact commands and expected output per step,
   acceptance checklist. No production code; `cargo test` stays green.
-- Behavior fix folded into this ticket (staging review): clips in a take no
-  longer sound under the count-off clicks. During a take the click line plays
-  its count-off beats from session frame 0 while capture waits; clips are now
-  delayed by the count-off offset so the loop's first frame lands on the
-  take's first recorded beat. `playback::DelayedLine` wraps each clip in the
-  record plan; `send play` is unaffected (no count-off). Regression tests:
-  `DelayedLine` silence/straight-through/straddle-window, and an engine
-  take-mix test asserting the clip is silent in the count-off and audible
-  DC from the offset.
+- Behavior fixes folded into this ticket (staging review):
+  - Clips in a take no longer sound under the count-off clicks: during a
+    take the click line plays its count-off beats from session frame 0
+    while capture waits, and clips are delayed by the count-off offset so
+    the loop's first frame lands on the take's first recorded beat
+    (`playback::TakeClipLine`).
+  - The bed loops through the whole take (previously deferred as
+    "looped-take transport"): clips fold against the enabled
+    `playback.loops` regions exactly like a `send play` session, and the
+    click rides the same folded grid so it stays time-tight with the
+    loop's first beat (`playback::FoldedLine`). The take plan now resolves
+    and validates `playback.loops` fail-fast like the play path. The
+    session position is untouched: capture (and `written_frames`) stay
+    linear while the audible bed loops.
+  - `send play` is unaffected (no count-off). The shared window-folding
+    helper moved into `playback::fold_window` (used by both `run_playback`
+    and the take wrappers). Regression tests: take-clip delay
+    silence/straight-through/straddle-window, folded-line seam folding, and
+    an engine take-mix test asserting the bed wraps across lap boundaries.
 
 ## Done when
 - Every run-sheet step passes on the real device with the user's confirmation:

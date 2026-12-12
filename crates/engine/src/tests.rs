@@ -494,11 +494,12 @@ fn count_off_pre_roll_delays_recording_but_click_plays_through() {
 #[test]
 fn take_mix_clip_starts_after_the_count_off_pre_roll() {
     // The take-mix wiring a `plan_record` produces: the click line (with a
-    // count-off) and a clip wrapped in [`playback::DelayedLine`] by the
+    // count-off) and a clip wrapped in [`playback::TakeClipLine`] by the
     // count-off offset, so the clip's first frame lands on the take's first
     // recorded frame instead of sounding under the count-off clicks at
-    // session frame 0.
-    use playback::DelayedLine;
+    // session frame 0. No loop sections here, so the take clip is a pure
+    // count-off delay with a linear walk.
+    use playback::TakeClipLine;
 
     // 120 bpm → 24000-frame beat period; one whole-bar count-off (4 beats)
     // is 4 × 24000 = 96000 frames. The clip is a constant DC source at 0.5
@@ -537,7 +538,11 @@ fn take_mix_clip_starts_after_the_count_off_pre_roll() {
             gain: 0.6,
         },
     })));
-    engine.add_playback(Box::new(DelayedLine::new(Box::new(DcLine(0.5)), offset)));
+    engine.add_playback(Box::new(TakeClipLine::new(
+        Box::new(DcLine(0.5)),
+        vec![],
+        offset,
+    )));
 
     let path = std::env::temp_dir().join(format!("carma_takemix_{}.wav", std::process::id()));
     engine.start(&path).unwrap();
@@ -568,6 +573,76 @@ fn take_mix_clip_starts_after_the_count_off_pre_roll() {
     assert!(
         after.iter().all(|&x| (x - 0.5).abs() < 1e-6),
         "clip must be audible from the take's first recorded frame"
+    );
+
+    std::fs::remove_file(&path).ok();
+}
+
+#[test]
+fn take_mix_loops_the_bed_and_click_inside_the_loop_section() {
+    // The take-mix wiring a `plan_record` produces when the document has an
+    // enabled `playback.loops` region: every clip rides a
+    // [`playback::TakeClipLine`] so the bed wraps at the loop's seam instead
+    // of playing once.
+    use playback::TakeClipLine;
+
+    // 120 bpm → 24000-frame period; a 4-beat loop section [0, 4×24000).
+    // Count-off = 0 (no pre-roll) so the take loops from the first frame.
+    let total = 3 * 4 * 24_000; // 3 laps through the 4-beat section.
+    let section = playback::LoopSection {
+        start: 0,
+        end: 4 * 24_000,
+        passes: None,
+    };
+    // A clip whose DC level alternates to reveal the wrap: DC 0.5 in the
+    // section's first half (beat 0..2), DC 0.25 in the second (beat 2..4).
+    struct TwoToneLine;
+    impl interfaces::PlaybackSource for TwoToneLine {
+        fn render(&mut self, position: u64, out: &mut [f32]) {
+            let beat = (position / 24_000) % 4;
+            out.fill(if beat < 2 { 0.5 } else { 0.25 });
+        }
+    }
+
+    let records = Arc::new(Mutex::new(Vec::new()));
+    let mut engine = CarmaEngine::with_parts(
+        Box::new(BurstSource::new(total)),
+        Box::new(RecordingSink::new(Arc::clone(&records))),
+        Box::new(|path| {
+            let r = WavRecorder::open(path, SAMPLE_RATE, CHANNELS as u16)?;
+            Ok(Box::new(r) as Box<dyn Recorder + Send>)
+        }),
+    );
+    engine.add_playback(Box::new(TakeClipLine::new(
+        Box::new(TwoToneLine),
+        vec![section],
+        0, // no count-off
+    )));
+
+    let path = std::env::temp_dir().join(format!("carma_takemixloop_{}.wav", std::process::id()));
+    engine.start(&path).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while engine.status().written_frames < total - 2048 {
+        assert!(std::time::Instant::now() < deadline, "worker stalled");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    engine.stop().unwrap();
+
+    let stream = records.lock().unwrap().clone();
+    assert_eq!(stream.len() / CHANNELS, total as usize);
+
+    // The bed folds: beat 0..2 of every lap is DC 0.5, beat 2..4 is DC 0.25,
+    // including across the seam (lap 2 beat 0 still 0.5).
+    let beat2_lap2 = mono(&stream, (2 * 4 * 24_000 + 8_000) as usize, 1_000);
+    assert!(
+        beat2_lap2.iter().all(|&x| (x - 0.5).abs() < 1e-6),
+        "lap 2 beat 0 must still be the loop's first beat (0.5 DC)"
+    );
+    // Beat 3 (second half) is DC 0.25 near the end of the section.
+    let beat3 = mono(&stream, (3 * 24_000 + 8_000) as usize, 1_000);
+    assert!(
+        beat3.iter().all(|&x| (x - 0.25).abs() < 1e-6),
+        "beat 3 of the section must be DC 0.25"
     );
 
     std::fs::remove_file(&path).ok();

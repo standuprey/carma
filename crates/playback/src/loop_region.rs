@@ -49,6 +49,35 @@ pub fn folded_position(sections: &[LoopSection], position: u64) -> Option<u64> {
     active_section(sections, position).map(|s| s.start + (position - s.start) % (s.end - s.start))
 }
 
+/// The next render chunk of a window starting at walk position `p` (within
+/// `end`, the window's exclusive end): a mode change ends the chunk — a
+/// section's entry, its seam, the end of a finite count, or the window end.
+/// `folded` is `Some` when the chunk renders inside an active section (the
+/// position lines must render at) and `None` for the linear walk. Sections
+/// come from [`resolve_loops`], which guarantees disjoint ranges with
+/// `end > start`.
+pub fn fold_window(sections: &[LoopSection], p: u64, end: u64) -> (Option<u64>, u64) {
+    if let Some(sec) = active_section(sections, p) {
+        let len = sec.end - sec.start;
+        let rel = p - sec.start;
+        let fold = folded_position(sections, p).expect("p is inside an active section");
+        let lap_end = sec.start.saturating_add((rel / len + 1) * len);
+        let exit = match sec.passes {
+            Some(n) => sec.start.saturating_add(n * len),
+            None => u64::MAX,
+        };
+        (Some(fold), end.min(lap_end).min(exit))
+    } else {
+        let next = sections
+            .iter()
+            .map(|s| s.start)
+            .filter(|&s| s > p)
+            .min()
+            .unwrap_or(u64::MAX);
+        (None, end.min(next))
+    }
+}
+
 /// Resolves and validates the document's enabled `playback.loops` regions
 /// into [`LoopSection`]s, in document order. Strict, fail-fast rules (a
 /// playback session honors them before anything starts; a take never reads

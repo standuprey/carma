@@ -229,10 +229,16 @@ Expected:
   take (and position counting) starts when the count-off completes.
 - The clip does **not** sound during the count-off. The loop's first frame
   lands exactly on the take's first recorded beat — dead on the click's
-  first recorded downbeat — when the count-off ends. A take always plays
-  clips at absolute positions from that take start, never wrapped, so the
-  loop plays once through **mixed with the click** in the headphones: loop
-  groove and click together, both on the Scarlett output.
+  first recorded downbeat — when the count-off ends.
+- The bed **keeps looping** through the whole take: the imported loop wraps
+  at the `playback.loops` region exactly like a `send play` session, so it
+  keeps playing bar-over-bar under the guitar instead of stopping after one
+  4-second pass. The click rides the same loop grid, staying time-tight with
+  the loop's first beat. Loop groove + click together, both on the Scarlett
+  output.
+- The session position (status) still grows ≈ 48000 frames/s during the take
+  (capture is linear even though the audible bed loops), so Step 6's position
+  check is unchanged.
 
 Sample the live position once during the take:
 

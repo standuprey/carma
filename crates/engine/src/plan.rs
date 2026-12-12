@@ -112,13 +112,21 @@ impl CarmaEngine {
             .and_then(Value::as_bool)
             .unwrap_or(false);
 
+        // The loop sections a take folds its rendered bed against: the same
+        // enabled `playback.loops` regions a `send play` session wraps at. A
+        // take now loops its bed (and the click, to stay time-tight), resolved
+        // and validated here exactly like the play path — a malformed loop
+        // fails the take before anything starts.
+        let sections = playback::resolve_loops(&config).map_err(EngineError::Start)?;
+
         // Clip lines: the same lines a standalone `send play` session renders,
         // so a take mixes click + clips into one output sink. Any miss
         // (missing source, non-48k file, clip without length, broken or
         // multi-port route) fails the take before anything starts; the route
         // they resolve to is also the take's output route when the metronome
-        // is off. A take never loops: no loop sections, so clips stay at
-        // their absolute positions (and loop regions are not even validated).
+        // is off. The clips render linearly at their absolute positions and
+        // are wrapped in a take mode that folds the musical position against
+        // the loop sections below.
         let built =
             playback::build_lines(&config, project_dir, None).map_err(EngineError::Start)?;
 
@@ -180,21 +188,28 @@ impl CarmaEngine {
             let click = Self::click_line_from_file(config_path)?;
             engine.recording_offset = click.capture_offset();
             let for_record = click.clone();
-            engine.add_playback(Box::new(click));
+            // The click rides the same folded grid as the bed so it stays
+            // time-tight with the loop's first beat through a looping take
+            // (decision: the click wraps with the region).
+            engine.add_playback(Box::new(playback::FoldedLine::new(
+                Box::new(click),
+                sections.clone(),
+            )));
             line = Some(for_record);
         }
         // Clips ride the same playback timeline as the click. During a take
-        // the count-off pre-roll is real time before the take begins, so the
-        // clips are delayed by the count-off offset: their first frame lands
+        // the count-off pre-roll is real time before the take begins, so each
+        // clip is delayed by the count-off offset: its first frame lands
         // exactly where the take starts (dead on the click's first recorded
-        // beat), not under the count-off clicks.
+        // beat), not under the count-off clicks. Then the musical position is
+        // folded against the loop sections so the bed wraps with the loop.
         let clip_delay = engine.recording_offset;
         for clip in built.lines {
-            if clip_delay > 0 {
-                engine.add_playback(Box::new(playback::DelayedLine::new(clip, clip_delay)));
-            } else {
-                engine.add_playback(clip);
-            }
+            engine.add_playback(Box::new(playback::TakeClipLine::new(
+                clip,
+                sections.clone(),
+                clip_delay,
+            )));
         }
 
         Ok(ProjectRecord {
