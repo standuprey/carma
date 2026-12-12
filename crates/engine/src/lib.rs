@@ -60,6 +60,9 @@ pub struct CarmaEngine {
     /// is active. Set by [`CarmaEngine::set_loop_sections`] before
     /// [`CarmaEngine::run_playback`], never by the record path.
     pub(crate) loop_sections: Arc<Mutex<Vec<playback::LoopSection>>>,
+    /// Initial timeline frame where the next `run_playback` session starts
+    /// (`playback.start.audio` resolved to frames; 0 by default).
+    pub(crate) playback_start: u64,
     /// Frames of capture discarded before recording starts (the count-off
     /// pre-roll). Clicks still play to the sink across this window.
     pub(crate) recording_offset: u64,
@@ -144,42 +147,48 @@ impl Engine for CarmaEngine {
                 }
                 let n_us = n as usize;
                 let t0 = clock.lock().unwrap().now();
+                let t1 = t0.saturating_add(n as u64);
                 clock.lock().unwrap().advance(n as u64);
-                if !capture_started && t0 >= recording_offset {
+                let capture_skip = if capture_started {
+                    Some(0usize)
+                } else if t1 > recording_offset {
+                    // Split a block that straddles `recording_offset` so take
+                    // frame 0 lands sample-accurately on `recording_offset`
+                    // (matching `TakeClipLine`'s count-off split).
                     capture_started = true;
-                }
-                if capture_started {
-                    let chunk = &buf[..n_us * CHANNELS];
-                    match recorder.lock().unwrap().as_mut().map(|r| r.push(chunk)) {
-                        Some(Ok(())) => {
-                            frames.fetch_add(n as u64, Ordering::Relaxed);
+                    Some(recording_offset.saturating_sub(t0) as usize)
+                } else {
+                    None
+                };
+                if let Some(skip) = capture_skip {
+                    let keep = n_us - skip;
+                    if keep > 0 {
+                        let chunk = &buf[skip * CHANNELS..n_us * CHANNELS];
+                        match recorder.lock().unwrap().as_mut().map(|r| r.push(chunk)) {
+                            Some(Ok(())) => {
+                                frames.fetch_add(keep as u64, Ordering::Relaxed);
+                            }
+                            Some(Err(e)) => {
+                                // Stop capturing on a write error and remember it so
+                                // `stop` can surface it after finalizing the take.
+                                *write_error.lock().unwrap() = Some(e);
+                                break;
+                            }
+                            None => break,
                         }
-                        Some(Err(e)) => {
-                            // Stop capturing on a write error and remember it so
-                            // `stop` can surface it after finalizing the take.
-                            *write_error.lock().unwrap() = Some(e);
-                            break;
-                        }
-                        None => break,
                     }
                 }
                 // The output sink carries only the rendered playback lines (the
-                // metronome click); the live capture never reaches the output —
-                // the performer uses the device's direct monitoring for the
-                // zero-latency pass-through, so there is no software monitor
-                // latency or double-hearing. The click never enters the recorder.
+                // metronome click + clip bed); the live capture never reaches
+                // the output — the performer uses the device's direct
+                // monitoring for zero-latency pass-through. The click never
+                // enters the recorder.
                 let mut lines = playback.lock().unwrap();
                 if !lines.is_empty() {
                     let (mix, scratch) =
                         (&mut mix[..n_us * CHANNELS], &mut scratch[..n_us * CHANNELS]);
-                    mix.fill(0.0);
-                    for line in lines.iter_mut() {
-                        scratch.fill(0.0);
-                        line.render(t0, scratch);
-                        for (m, s) in mix.iter_mut().zip(scratch.iter()) {
-                            *m += s;
-                        }
-                    }
+                    runtime::render_lines_window(&mut lines, &[], t0, mix, scratch);
+                    drop(lines);
                     sink.lock().unwrap().play(mix);
                 }
             }

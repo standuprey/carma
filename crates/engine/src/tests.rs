@@ -1602,3 +1602,95 @@ fn a_take_ignores_loop_regions_and_renders_clips_linearly() {
     std::fs::remove_file(&path).ok();
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn count_off_splits_straddling_block_with_sample_accuracy() {
+    // recording_offset = 1500 is NOT a multiple of QUANTUM (1024): block 1
+    // covers [1024, 2048), straddling 1500. Capture must start at exact frame
+    // 1500 (548 frames from that block + remaining blocks), not skip to 2048.
+    let total = 4096u64;
+    let offset = 1500u64;
+    let mut engine = CarmaEngine::with_parts(
+        Box::new(BurstSource::new(total)),
+        Box::new(audio_io::FakeOutputSink::new()),
+        Box::new(|path| {
+            let r = WavRecorder::open(path, SAMPLE_RATE, CHANNELS as u16)?;
+            Ok(Box::new(r) as Box<dyn Recorder + Send>)
+        }),
+    );
+    engine.recording_offset = offset;
+    let path = std::env::temp_dir().join(format!("carma_split_{}.wav", std::process::id()));
+    engine.start(&path).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while engine.status().written_frames < total - offset {
+        assert!(std::time::Instant::now() < deadline, "worker stalled");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    engine.stop().unwrap();
+    assert_eq!(
+        engine.status().written_frames,
+        total - offset,
+        "capture must start on exact recording_offset frame"
+    );
+    std::fs::remove_file(&path).ok();
+}
+
+#[test]
+fn plan_playback_honors_playback_start_position() {
+    let dir = std::env::temp_dir().join(format!("carma_pbstart_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_constant_wav(&dir.join("media/tone.wav"), 96_000, 0.5);
+    std::fs::write(
+        dir.join("project.json"),
+        format!(
+            r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ] }},
+  "sources": [ {{ "id": "src-1", "path": "media/tone.wav" }} ],
+  "tracks": [{{
+    "id": "trk-1",
+    "channel": {{ "gain": {{ "value": 1.0 }}, "output": {{ "bus": "bus-master" }} }},
+    "clips": [{{
+      "id": "c1",
+      "position": {{ "audio": 0 }},
+      "length": {{ "audio": {} }},
+      "content": {{ "source": "src-1", "offset": 0 }}
+    }}]
+  }}],
+  "playback": {{ "start": {{ "audio": {} }}, "loops": [] }},
+  "buses": [{{ "id": "bus-master", "channel": {{ "output": {{ "port": "out-main" }} }} }}]
+}}"#,
+            ticks(96_000),
+            ticks(48_000)
+        ),
+    )
+    .unwrap();
+
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let mut engine = plan.engine;
+    engine.run_playback(plan.lines).unwrap();
+    let pos = engine.session_frames();
+    assert!(
+        pos >= 48_000,
+        "playback must seed clock from playback.start.audio (48000), got {pos}"
+    );
+    engine.stop_playback();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn render_quantum_renders_deterministically_through_shared_mixer() {
+    struct DcLine(f32);
+    impl interfaces::PlaybackSource for DcLine {
+        fn render(&mut self, _position: u64, out: &mut [f32]) {
+            out.fill(self.0);
+        }
+    }
+    let mut engine = CarmaEngine::new();
+    engine.add_playback(Box::new(DcLine(0.25)));
+    engine.add_playback(Box::new(DcLine(0.5)));
+    let mut out = vec![0.0f32; 16 * CHANNELS];
+    engine.render_quantum(0, &mut out);
+    assert!(out.iter().all(|&s| (s - 0.75).abs() < 1e-6));
+}

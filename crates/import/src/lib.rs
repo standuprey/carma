@@ -54,6 +54,12 @@ fn gcd(mut a: u32, mut b: u32) -> u32 {
 // than folding the index into an iterator and contradicting the sinc math.
 #[allow(clippy::needless_range_loop)]
 fn resample_frames(input: &[f32], channels: usize, in_rate: u32) -> Vec<f32> {
+    if in_rate == 0 || input.is_empty() || channels == 0 {
+        return Vec::new();
+    }
+    if in_rate == SAMPLE_RATE {
+        return input.to_vec();
+    }
     let frames_in = input.len() / channels;
     let g = gcd(SAMPLE_RATE, in_rate);
     let p = u64::from(SAMPLE_RATE / g);
@@ -269,6 +275,7 @@ pub fn import_audio(config_path: &Path, files: &[PathBuf]) -> Result<Vec<ImportR
     // collision, `-48k` when the input already is the media file (the
     // original then keeps its bytes).
     let mut targets: Vec<PathBuf> = Vec::with_capacity(inputs.len());
+    let mut planned: HashSet<PathBuf> = HashSet::with_capacity(inputs.len());
     for (input, _) in &inputs {
         let stem = input
             .file_stem()
@@ -286,10 +293,11 @@ pub fn import_audio(config_path: &Path, files: &[PathBuf]) -> Result<Vec<ImportR
         }
         let mut target = media_dir.join(format!("{base}.wav"));
         let mut n = 0;
-        while target.exists() {
+        while target.exists() || planned.contains(&target) {
             n += 1;
             target = media_dir.join(format!("{base}-{n}.wav"));
         }
+        planned.insert(target.clone());
         targets.push(target);
     }
 
@@ -553,5 +561,43 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn batch_import_with_same_basename_dedupes_targets_without_overwriting() {
+        let dir = temp("batch_collision");
+        std::fs::create_dir_all(dir.join("proj")).unwrap();
+        std::fs::write(
+            dir.join("proj/project.json"),
+            r#"{"sample_rate":48000,"ticks_per_second":282240000,"sources":[],"tracks":[],"buses":[]}"#,
+        )
+        .unwrap();
+
+        let src_a = dir.join("kit_a/kick.wav");
+        let src_b = dir.join("kit_b/kick.wav");
+        write_wav(&src_a, 48_000, 24, 2, &[0.25; 64]);
+        write_wav(&src_b, 48_000, 24, 2, &[0.75; 64]);
+
+        let imported = import_audio(&dir.join("proj/project.json"), &[src_a, src_b]).unwrap();
+        assert_eq!(imported.len(), 2);
+        assert_eq!(imported[0].path, "media/kick.wav");
+        assert_eq!(imported[1].path, "media/kick-1.wav");
+
+        let wav_a = parse_wav(&dir.join("proj/media/kick.wav")).unwrap();
+        let samples_a = decode_wav_frames(&dir.join("proj/media/kick.wav"), &wav_a).unwrap();
+        assert!((samples_a[0] - 0.25).abs() < 1e-4, "first file preserved");
+
+        let wav_b = parse_wav(&dir.join("proj/media/kick-1.wav")).unwrap();
+        let samples_b = decode_wav_frames(&dir.join("proj/media/kick-1.wav"), &wav_b).unwrap();
+        assert!((samples_b[0] - 0.75).abs() < 1e-4, "second file preserved");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn resampler_fast_paths_48k_and_guards_zero_rate() {
+        let samples = vec![0.1f32, -0.2, 0.3, -0.4];
+        assert_eq!(resample_frames(&samples, 2, SAMPLE_RATE), samples);
+        assert!(resample_frames(&samples, 2, 0).is_empty());
     }
 }

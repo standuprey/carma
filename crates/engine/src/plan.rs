@@ -81,11 +81,17 @@ impl CarmaEngine {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let input_channels = selected
+        let input_hw_channels: Vec<u32> = selected
             .get("hardware_channels")
             .and_then(Value::as_array)
-            .map(|a| a.len())
-            .unwrap_or(0);
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_u64)
+                    .map(|n| n as u32)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let input_channels = input_hw_channels.len();
 
         // Output location: the `-o` override, else `<project_dir>/media/<take>`.
         let project_dir = config_path.parent().unwrap_or(Path::new("."));
@@ -180,7 +186,7 @@ impl CarmaEngine {
         let mut engine = if fake {
             Self::fake_record(input_channels == 1)
         } else {
-            Self::for_ports(input_dev, output_dev)?
+            Self::for_ports_with_channels(input_dev, &input_hw_channels, output_dev)?
         };
 
         let mut line = None;
@@ -188,12 +194,13 @@ impl CarmaEngine {
             let click = Self::click_line_from_file(config_path)?;
             engine.recording_offset = click.capture_offset();
             let for_record = click.clone();
-            // The click rides the same folded grid as the bed so it stays
-            // time-tight with the loop's first beat through a looping take
-            // (decision: the click wraps with the region).
-            engine.add_playback(Box::new(playback::FoldedLine::new(
+            // Keep the click linear across the count-off pre-roll, then fold
+            // musical position (position - recording_offset) against the loop
+            // sections so it stays phase-locked with TakeClipLine.
+            engine.add_playback(Box::new(playback::TakeClickLine::new(
                 Box::new(click),
                 sections.clone(),
+                engine.recording_offset,
             )));
             line = Some(for_record);
         }
@@ -323,6 +330,14 @@ impl CarmaEngine {
         let config = config::FileConfig::open(config_path)
             .map_err(|e| EngineError::Start(format!("not a project: {e}")))?;
         let base = config_path.parent().unwrap_or(Path::new("."));
+        let start_ticks = config.playback_config().start_ticks;
+        let start_frame = if start_ticks == 0 {
+            0
+        } else {
+            config
+                .tick_to_frame(start_ticks)
+                .map_err(|e| EngineError::Start(format!("playback.start: {e}")))?
+        };
         let sections = playback::resolve_loops(&config).map_err(EngineError::Start)?;
         let built =
             playback::build_lines(&config, base, Some(&sections)).map_err(EngineError::Start)?;
@@ -343,6 +358,7 @@ impl CarmaEngine {
             None => Self::with_sink(Box::new(FakeOutputSink::new())),
         };
         engine.set_loop_sections(sections);
+        engine.set_playback_start(start_frame);
         Ok(PlaybackPlan {
             engine,
             lines: built.lines,

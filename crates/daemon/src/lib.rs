@@ -284,28 +284,37 @@ enum Line {
 /// bytes waiting returns `Idle` without losing the bytes already read, so a
 /// client that sends half a line then pauses is not disconnected.
 fn read_line<R: BufRead>(reader: &mut R, pending: &mut Vec<u8>) -> std::io::Result<Line> {
-    let mut chunk = [0u8; 1024];
     loop {
-        let n = match reader.read(&mut chunk) {
-            Ok(n) => n,
+        let buf = match reader.fill_buf() {
+            Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(Line::Idle),
             Err(e) => return Err(e),
         };
-        if n == 0 {
+        if buf.is_empty() {
             return Ok(if pending.is_empty() {
                 Line::Eof
             } else {
                 Line::Data(std::mem::take(pending))
             });
         }
-        if let Some(pos) = chunk[..n].iter().position(|&b| b == b'\n') {
-            pending.extend_from_slice(&chunk[..pos]);
+        if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+            if pending.len() + pos > MAX_LINE {
+                reader.consume(pos + 1);
+                pending.clear();
+                return Ok(Line::TooLong);
+            }
+            pending.extend_from_slice(&buf[..pos]);
+            reader.consume(pos + 1);
             return Ok(Line::Data(std::mem::take(pending)));
         }
-        pending.extend_from_slice(&chunk[..n]);
-        if pending.len() > MAX_LINE {
+        let n = buf.len();
+        if pending.len() + n > MAX_LINE {
+            reader.consume(n);
+            pending.clear();
             return Ok(Line::TooLong);
         }
+        pending.extend_from_slice(buf);
+        reader.consume(n);
     }
 }
 
@@ -574,7 +583,10 @@ fn subscribe(
 /// loops, output route) without redefining membership per key.
 fn whitelisted(key: &str) -> bool {
     let head = key.split(['.', '[']).next().unwrap_or("");
-    matches!(head, "tempo" | "meter" | "tracks" | "playback" | "buses")
+    matches!(
+        head,
+        "tempo" | "meter" | "tracks" | "playback" | "buses" | "metronome"
+    )
 }
 
 /// Handles a `config` notify: the client wrote the document and tells the
@@ -1137,6 +1149,30 @@ mod tests {
         assert!(pending.is_empty(), "pending must reset after a line");
     }
 
+    #[test]
+    fn read_line_preserves_pipelined_lines_in_one_read() {
+        let (mut tx, rx) = UnixStream::pair().unwrap();
+        tx.set_nonblocking(true).unwrap();
+        rx.set_nonblocking(true).unwrap();
+        let mut reader = BufReader::new(rx);
+        let mut pending: Vec<u8> = Vec::new();
+
+        tx.write_all(b"{\"v\":1,\"id\":\"1\"}\n{\"v\":1,\"id\":\"2\"}\n")
+            .unwrap();
+        assert!(matches!(
+            read_line(&mut reader, &mut pending).unwrap(),
+            Line::Data(ref d) if d == b"{\"v\":1,\"id\":\"1\"}"
+        ));
+        assert!(matches!(
+            read_line(&mut reader, &mut pending).unwrap(),
+            Line::Data(ref d) if d == b"{\"v\":1,\"id\":\"2\"}"
+        ));
+        assert!(matches!(
+            read_line(&mut reader, &mut pending).unwrap(),
+            Line::Idle
+        ));
+    }
+
     // --- Ticket 02: state / position / error events to subscribers ---
 
     #[test]
@@ -1211,6 +1247,8 @@ mod tests {
             ("tracks[0].clips", "eligible"),
             ("playback.loops[0].end", "eligible"),
             ("buses[0].channel.output.port", "eligible"),
+            ("metronome.output.port", "eligible"),
+            ("metronome.enabled", "eligible"),
             ("folder", "staged"),
             ("name", "staged"),
             ("ports.inputs", "staged"),
@@ -1303,9 +1341,8 @@ mod tests {
             Some(1),
         );
         assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
-        match env.message {
-            Message::Ok { result, .. } => assert_eq!(result, json!({"reloaded": true})),
-            _ => {}
+        if let Message::Ok { result, .. } = env.message {
+            assert_eq!(result, json!({"reloaded": true}));
         }
         let mut reader = event_reader(&client);
         let event = read_event(&mut reader);

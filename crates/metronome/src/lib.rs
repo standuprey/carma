@@ -165,6 +165,22 @@ impl ClickLine {
             "meter",
             &meter.iter().map(|c| c.at_beat).collect::<Vec<_>>(),
         )?;
+        for c in tempo {
+            if !c.bpm.is_finite() || c.bpm <= 0.0 {
+                return Err(format!(
+                    "tempo at beat {} must be a positive finite bpm, got {}",
+                    c.at_beat, c.bpm
+                ));
+            }
+        }
+        for c in meter {
+            if c.numerator == 0 {
+                return Err(format!(
+                    "meter at beat {} must have numerator >= 1, got 0",
+                    c.at_beat
+                ));
+            }
+        }
         let t: Vec<TempoSegment> = tempo
             .iter()
             .map(|c| TempoSegment {
@@ -176,7 +192,7 @@ impl ClickLine {
             .iter()
             .map(|c| MeterSegment {
                 at_beat: c.at_beat,
-                numerator: c.numerator.max(1),
+                numerator: c.numerator,
             })
             .collect();
         // Cap the click at the shortest beat period so a fast segment never
@@ -774,6 +790,35 @@ mod map_tests {
             )
             .is_err(),
             "duplicate meter change must fail fast"
+        );
+        for bad_bpm in [0.0, -120.0, f64::NAN, f64::INFINITY] {
+            assert!(
+                ClickLine::from_maps(
+                    cfg(),
+                    &[TempoChange {
+                        at_beat: 0,
+                        bpm: bad_bpm,
+                    }],
+                    &m4,
+                )
+                .is_err(),
+                "invalid bpm {bad_bpm} must fail fast"
+            );
+        }
+        assert!(
+            ClickLine::from_maps(
+                cfg(),
+                &[TempoChange {
+                    at_beat: 0,
+                    bpm: 120.0,
+                }],
+                &[MeterChange {
+                    at_beat: 0,
+                    numerator: 0,
+                }],
+            )
+            .is_err(),
+            "zero numerator must fail fast"
         );
     }
 }

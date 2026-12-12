@@ -55,6 +55,8 @@ pub struct TrackConfig {
     pub id: Option<String>,
     pub name: Option<String>,
     pub gain: Option<f64>,
+    pub pan: Option<f64>,
+    pub mute: Option<bool>,
     pub output_bus: Option<String>,
     pub clips: Vec<ClipConfig>,
 }
@@ -66,6 +68,8 @@ pub struct BusConfig {
     pub id: Option<String>,
     pub name: Option<String>,
     pub gain: Option<f64>,
+    pub pan: Option<f64>,
+    pub mute: Option<bool>,
     pub output_port: Option<String>,
 }
 
@@ -148,6 +152,16 @@ impl FileConfig {
                     .and_then(|c| c.get("gain"))
                     .and_then(|g| g.get("value"))
                     .and_then(Value::as_f64),
+                pan: e
+                    .get("channel")
+                    .and_then(|c| c.get("pan"))
+                    .and_then(|p| p.get("value"))
+                    .and_then(Value::as_f64),
+                mute: e
+                    .get("channel")
+                    .and_then(|c| c.get("mute"))
+                    .and_then(|m| m.get("value"))
+                    .and_then(Value::as_bool),
                 output_bus: e
                     .get("channel")
                     .and_then(|c| c.get("output"))
@@ -171,6 +185,16 @@ impl FileConfig {
                     .and_then(|c| c.get("gain"))
                     .and_then(|g| g.get("value"))
                     .and_then(Value::as_f64),
+                pan: e
+                    .get("channel")
+                    .and_then(|c| c.get("pan"))
+                    .and_then(|p| p.get("value"))
+                    .and_then(Value::as_f64),
+                mute: e
+                    .get("channel")
+                    .and_then(|c| c.get("mute"))
+                    .and_then(|m| m.get("value"))
+                    .and_then(Value::as_bool),
                 output_port: e
                     .get("channel")
                     .and_then(|c| c.get("output"))
@@ -369,6 +393,8 @@ mod tests {
                 id: Some("trk-1".into()),
                 name: Some("Drums".into()),
                 gain: Some(0.8),
+                pan: None,
+                mute: None,
                 output_bus: Some("bus-master".into()),
                 clips: vec![ClipConfig {
                     id: Some("clip-1".into()),
@@ -387,6 +413,8 @@ mod tests {
                 id: Some("bus-master".into()),
                 name: Some("Master".into()),
                 gain: Some(1.0),
+                pan: None,
+                mute: None,
                 output_port: Some("out-1".into()),
             }]
         );

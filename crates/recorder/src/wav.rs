@@ -127,6 +127,15 @@ impl Recorder for WavRecorder {
         // Encode the whole chunk first, then write it as one block: this
         // keeps the write-syscall rate bounded by the push rate (~47/s at the
         // 1024-frame quantum) instead of one 3-byte write per sample (~96k/s).
+        let incoming = u32::try_from(buf.len().saturating_mul(BYTES_PER_SAMPLE as usize))
+            .ok()
+            .and_then(|n| self.body_bytes.checked_add(n))
+            .and_then(|total| 36u32.checked_add(total));
+        if incoming.is_none() {
+            return Err(RecorderError::Io(
+                "WAV 4 GiB RIFF size limit exceeded".into(),
+            ));
+        }
         self.scratch.clear();
         self.scratch.reserve(buf.len() * BYTES_PER_SAMPLE as usize);
         for &sample in buf {
@@ -339,6 +348,17 @@ mod tests {
         let h = read_wav_header(&path).unwrap();
         assert_eq!(h.num_frames, 10, "header patched even after flush failure");
 
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn push_refuses_to_overflow_u32_riff_size_limit() {
+        let path = temp_path("wav_overflow");
+        let mut r = WavRecorder::open(&path, 48_000, 2).unwrap();
+        // Simulate a recording just below the 4 GiB RIFF cap (36 + body_bytes <= u32::MAX).
+        r.body_bytes = u32::MAX - 36 - 3;
+        let err = r.push(&[0.0, 0.0]).unwrap_err();
+        assert!(matches!(err, RecorderError::Io(ref m) if m.contains("4 GiB")));
         std::fs::remove_file(&path).ok();
     }
 }

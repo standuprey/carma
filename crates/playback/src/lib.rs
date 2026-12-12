@@ -28,5 +28,5 @@ mod test_util;
 pub use builder::{build_lines, BuiltLines};
 pub use clip::ClipLine;
 pub use loop_region::{active_section, fold_window, folded_position, resolve_loops, LoopSection};
-pub use take::{FoldedLine, TakeClipLine};
+pub use take::{FoldedLine, TakeClickLine, TakeClipLine};
 pub use wav::WavSource;

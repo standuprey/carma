@@ -69,6 +69,9 @@ pub fn parse_wav(path: &Path) -> Result<WavFile, String> {
             b"fmt " => {
                 // A well-formed fmt chunk is at least 16 bytes; encoders may
                 // pad it (e.g. 18 or 40 bytes with extra fields).
+                if size < 16 {
+                    return Err(format!("{} has a malformed fmt chunk", path.display()));
+                }
                 let mut fmt = [0u8; 16];
                 file.read_exact(&mut fmt)
                     .map_err(|_| format!("{} has a malformed fmt chunk", path.display()))?;
@@ -133,6 +136,9 @@ pub fn validate_coding(path: &Path, wav: &WavFile) -> Result<(), String> {
             wav.channels
         ));
     }
+    if wav.sample_rate == 0 {
+        return Err(format!("{} uses unsupported sample rate 0", path.display()));
+    }
     Ok(())
 }
 
@@ -179,6 +185,17 @@ pub fn decode_sample(format: u16, bits: u16, bytes: &[u8]) -> Result<f32, String
 pub fn decode_wav_frames(path: &Path, wav: &WavFile) -> Result<Vec<f32>, String> {
     let mut file =
         File::open(path).map_err(|e| format!("cannot open source file {}: {e}", path.display()))?;
+    let file_len = file
+        .metadata()
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?
+        .len();
+    if wav
+        .data_start
+        .checked_add(wav.data_bytes)
+        .is_none_or(|end| end > file_len)
+    {
+        return Err(format!("{} has a truncated data chunk", path.display()));
+    }
     file.seek(SeekFrom::Start(wav.data_start))
         .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let mut raw = vec![0u8; wav.data_bytes as usize];
@@ -269,6 +286,39 @@ mod tests {
         std::fs::write(&bad, b"this is definitely not a wav file").unwrap();
         let err = parse_wav(&bad).unwrap_err();
         assert!(err.contains("is not a WAV file"), "got: {err}");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn rejects_short_fmt_oversized_data_and_zero_rate() {
+        let dir = temp("malformed");
+
+        // Tiny file claiming u32::MAX data_bytes must fail before
+        // attempting a 4 GiB allocation in decode_wav_frames.
+        let mut oversized = wav_bytes(1, 24, 2, 48_000, &[]);
+        oversized[40..44].copy_from_slice(&u32::MAX.to_le_bytes());
+        let p_over = dir.join("oversized.wav");
+        std::fs::write(&p_over, &oversized).unwrap();
+        let wav = parse_wav(&p_over).unwrap();
+        let err = decode_wav_frames(&p_over, &wav).unwrap_err();
+        assert!(err.contains("truncated data chunk"), "got: {err}");
+
+        // fmt chunk shorter than 16 bytes must be rejected.
+        let mut short_fmt = wav_bytes(1, 24, 2, 48_000, &[]);
+        short_fmt[16..20].copy_from_slice(&8u32.to_le_bytes());
+        let p_short = dir.join("short_fmt.wav");
+        std::fs::write(&p_short, &short_fmt).unwrap();
+        let err = parse_wav(&p_short).unwrap_err();
+        assert!(err.contains("malformed fmt chunk"), "got: {err}");
+
+        // Sample rate 0 must be rejected by validate_coding.
+        let zero_rate = wav_bytes(1, 24, 2, 0, &[0.0, 0.0]);
+        let p_zero = dir.join("zero_rate.wav");
+        std::fs::write(&p_zero, &zero_rate).unwrap();
+        let wav = parse_wav(&p_zero).unwrap();
+        let err = validate_coding(&p_zero, &wav).unwrap_err();
+        assert!(err.contains("sample rate 0"), "got: {err}");
 
         std::fs::remove_dir_all(&dir).ok();
     }

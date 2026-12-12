@@ -95,8 +95,7 @@ pub enum Message {
         id: Option<String>,
         error: String,
     },
-    /// Episode `state` transition event (`"idle"` | `"recording"`).
-    /// Declared for the event stream; emission lands with the record work.
+    /// Episode `state` transition event (`"idle"` | `"playing"` | `"recording"`).
     #[serde(rename = "state")]
     State { state: String },
     /// Transport `position` event in session clock frames (count-off

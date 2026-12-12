@@ -48,8 +48,13 @@ impl WavSource {
         }
         let file = File::open(path)
             .map_err(|e| format!("cannot open source file {}: {e}", path.display()))?;
+        let file_len = file
+            .metadata()
+            .map_err(|e| format!("cannot open source file {}: {e}", path.display()))?
+            .len();
+        let avail_bytes = wav.data_bytes.min(file_len.saturating_sub(wav.data_start));
         let bytes_per_sample = u64::from(wav.bits / 8);
-        let frames = wav.data_bytes / (u64::from(wav.channels) * bytes_per_sample);
+        let frames = avail_bytes / (u64::from(wav.channels) * bytes_per_sample);
         Ok(Self {
             file,
             format: wav.format,

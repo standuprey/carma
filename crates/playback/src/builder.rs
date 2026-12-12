@@ -72,7 +72,16 @@ pub fn build_lines(
             }
             _ => output_port = Some(port.to_string()),
         }
-        let gain = track.gain.unwrap_or(1.0) as f32;
+        let muted = track.mute.unwrap_or(false) || bus.mute.unwrap_or(false);
+        let base_gain = if muted {
+            0.0
+        } else {
+            (track.gain.unwrap_or(1.0) * bus.gain.unwrap_or(1.0)) as f32
+        };
+        let (tl, tr) = pan_gains(track.pan.unwrap_or(0.0));
+        let (bl, br) = pan_gains(bus.pan.unwrap_or(0.0));
+        let gain_l = base_gain * tl * bl;
+        let gain_r = base_gain * tr * br;
         for clip in &track.clips {
             let label = clip.id.as_deref().unwrap_or("<unnamed>");
             let length_ticks = clip
@@ -94,6 +103,12 @@ pub fn build_lines(
                     .map_err(|e| format!("clip {label}: {e}"))?,
                 None => 0,
             };
+            let fade_in_frames = match clip.fade_in_ticks {
+                Some(t) => config
+                    .tick_to_frame(t)
+                    .map_err(|e| format!("clip {label} fade_in: {e}"))?,
+                None => 0,
+            };
             let wav = WavSource::open(&base.join(&src.path))?;
             // A known length clamps at the source end; an offset beyond the
             // source renders nothing.
@@ -103,12 +118,24 @@ pub fn build_lines(
                 start,
                 length: length.min(avail),
                 source_offset,
-                gain,
+                gain_l,
+                gain_r,
+                fade_in_frames,
                 sections: sections.unwrap_or(&[]).to_vec(),
             }) as Box<dyn PlaybackSource + Send>);
         }
     }
     Ok(BuiltLines { lines, output_port })
+}
+
+/// Stereo balance gain pair for a pan value in `[-1.0, 1.0]`: center (`0.0`)
+/// is exact unity `(1.0, 1.0)`, hard left (`-1.0`) is `(1.0, 0.0)`, hard right
+/// (`+1.0`) is `(0.0, 1.0)`.
+fn pan_gains(pan: f64) -> (f32, f32) {
+    let p = pan.clamp(-1.0, 1.0) as f32;
+    let l = if p > 0.0 { 1.0 - p } else { 1.0 };
+    let r = if p < 0.0 { 1.0 + p } else { 1.0 };
+    (l, r)
 }
 
 #[cfg(test)]
@@ -252,6 +279,76 @@ mod tests {
         .unwrap();
         assert!(built.lines.is_empty());
         assert!(built.output_port.is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn builder_applies_bus_gain_pan_mute_and_fade_in() {
+        let dir = temp_dir("busmix");
+        constant24(&dir, "media/tone.wav", 4800, 1.0);
+        let path = dir.join("project.json");
+        std::fs::write(
+            &path,
+            r#"{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "sources": [{ "id": "src-1", "path": "media/tone.wav" }],
+  "tracks": [
+    {
+      "id": "trk-1",
+      "channel": {
+        "gain": { "value": 0.5 },
+        "pan": { "value": -1.0 },
+        "mute": { "value": false },
+        "output": { "bus": "bus-master" }
+      },
+      "clips": [{
+        "id": "c1",
+        "position": { "audio": 0 },
+        "length": { "audio": 588000 },
+        "content": { "source": "src-1", "offset": 0 },
+        "fade_in": { "length": 58800 }
+      }]
+    },
+    {
+      "id": "trk-muted",
+      "channel": {
+        "gain": { "value": 1.0 },
+        "mute": { "value": true },
+        "output": { "bus": "bus-master" }
+      },
+      "clips": [{
+        "id": "c2",
+        "position": { "audio": 0 },
+        "length": { "audio": 588000 },
+        "content": { "source": "src-1", "offset": 0 }
+      }]
+    }
+  ],
+  "buses": [
+    { "id": "bus-master", "channel": { "gain": { "value": 0.5 }, "output": { "port": "out-1" } } }
+  ]
+}"#,
+        )
+        .unwrap();
+        let mut built = build_lines(&FileConfig::open(&path).unwrap(), &dir, None).unwrap();
+        assert_eq!(built.lines.len(), 2);
+
+        // Track 1: track 0.5 × bus 0.5 = 0.25 on L, 0.0 on R (hard left), 10-frame fade-in.
+        let mut out = vec![0.0f32; 20 * 2];
+        built.lines[0].render(0, &mut out);
+        assert!(out[0].abs() < 1e-5, "fade starts at 0");
+        assert!((out[15 * 2] - 0.25).abs() < 1e-3, "L gets track × bus gain");
+        assert!(
+            out[15 * 2 + 1].abs() < 1e-5,
+            "R is silent when panned hard left"
+        );
+
+        // Track 2: muted -> silent.
+        let mut muted_out = vec![0.0f32; 20 * 2];
+        built.lines[1].render(0, &mut muted_out);
+        assert!(muted_out.iter().all(|&s| s == 0.0), "muted track is silent");
+
         std::fs::remove_dir_all(&dir).ok();
     }
 }

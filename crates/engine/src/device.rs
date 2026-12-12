@@ -102,8 +102,18 @@ impl CarmaEngine {
     /// source on `input` and, when `output` is given, a real PipeWire output
     /// sink (the metronome monitor) — otherwise a silent fake sink.
     pub fn for_ports(input: Device, output: Option<Device>) -> Result<Self, EngineError> {
+        Self::for_ports_with_channels(input, &[], output)
+    }
+
+    /// Builds a capture engine for a project take, mapping the configured
+    /// 1-based `hardware_channels` from `ports.inputs[]` on the capture stream.
+    pub fn for_ports_with_channels(
+        input: Device,
+        hardware_channels: &[u32],
+        output: Option<Device>,
+    ) -> Result<Self, EngineError> {
         let source = Box::new(
-            PipeWireAudioSource::new(&input)
+            PipeWireAudioSource::new_with_channels(&input, hardware_channels)
                 .map_err(|e| EngineError::Start(format!("pipewire: {e}")))?,
         );
         let sink: Box<dyn OutputSink + Send> = match output {
@@ -172,6 +182,7 @@ impl CarmaEngine {
             playing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             handle: None,
             loop_sections: Arc::new(Mutex::new(Vec::new())),
+            playback_start: 0,
             recording_offset: 0,
         }
     }

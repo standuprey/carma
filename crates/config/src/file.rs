@@ -4,12 +4,16 @@
 
 #![forbid(unsafe_code)]
 
+use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use interfaces::{Config, ConfigError};
 use serde_json::Value;
 
 use crate::path::{insert, navigate, parse_path};
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// A JSON project document kept in memory and persisted to a single backing
 /// file. Missing files surface as an error on open; writes stay valid JSON.
@@ -46,7 +50,30 @@ impl Config for FileConfig {
     fn save(&self) -> Result<(), ConfigError> {
         let text =
             serde_json::to_string_pretty(&self.doc).map_err(|e| ConfigError::Io(e.to_string()))?;
-        std::fs::write(&self.path, text).map_err(|e| ConfigError::Io(e.to_string()))
+        let dir = self
+            .path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let name = self
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("project.json");
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = dir.join(format!(".{name}.tmp.{}.{seq}", std::process::id()));
+        let result = (|| -> std::io::Result<()> {
+            let mut file = std::fs::File::create(&tmp)?;
+            file.write_all(text.as_bytes())?;
+            file.sync_all()?;
+            std::fs::rename(&tmp, &self.path)?;
+            Ok(())
+        })();
+        if let Err(e) = result {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(ConfigError::Io(e.to_string()));
+        }
+        Ok(())
     }
 
     fn root(&self) -> &Value {
@@ -128,6 +155,14 @@ mod tests {
         cfg.save().unwrap();
         let reopened = FileConfig::open(&path).unwrap();
         assert_eq!(reopened.get("tempo[0].bpm"), Some(&Value::from(100)));
+        // Atomic save must not leave temp files behind next to the document.
+        let parent = path.parent().unwrap();
+        let prefix = format!(".{}.tmp.", path.file_name().unwrap().to_str().unwrap());
+        let stray = std::fs::read_dir(parent)
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|e| e.file_name().to_string_lossy().starts_with(&prefix));
+        assert!(!stray, "atomic save left a temp file behind");
         std::fs::remove_file(&path).ok();
     }
 

@@ -11,6 +11,40 @@ use metronome::ClickLine;
 
 use crate::CarmaEngine;
 
+/// Shared quantum mixer: renders every `PlaybackSource` in `lines` for window
+/// `[position, position + mix.len() / CHANNELS)`, splitting seamlessly across
+/// any active `sections` boundaries and summing into `mix`. Used by both live
+/// record/playback workers and deterministic offline rendering.
+pub(crate) fn render_lines_window(
+    lines: &mut [Box<dyn PlaybackSource + Send>],
+    sections: &[playback::LoopSection],
+    position: u64,
+    mix: &mut [f32],
+    scratch: &mut [f32],
+) {
+    mix.fill(0.0);
+    if lines.is_empty() || mix.len() < CHANNELS {
+        return;
+    }
+    let frames = mix.len() / CHANNELS;
+    let window_end = position.wrapping_add(frames as u64);
+    let mut w = position;
+    while w < window_end {
+        let (fold, chunk_end) = playback::fold_window(sections, w, window_end);
+        let c = (chunk_end - w) as usize;
+        let out_first = (w - position) as usize * CHANNELS;
+        let chunk = &mut mix[out_first..out_first + c * CHANNELS];
+        for line in lines.iter_mut() {
+            scratch[..c * CHANNELS].fill(0.0);
+            line.render(fold.unwrap_or(w), &mut scratch[..c * CHANNELS]);
+            for (m, s) in chunk.iter_mut().zip(scratch[..c * CHANNELS].iter()) {
+                *m += s;
+            }
+        }
+        w = chunk_end;
+    }
+}
+
 impl CarmaEngine {
     /// Registers a rendered line (e.g. the metronome click) on the playback
     /// timeline: during a take it is mixed into the output sink at its
@@ -44,6 +78,23 @@ impl CarmaEngine {
     /// session's sections.
     pub fn set_loop_sections(&mut self, sections: Vec<playback::LoopSection>) {
         *self.loop_sections.lock().unwrap() = sections;
+    }
+
+    /// Sets the starting timeline frame for the next [`CarmaEngine::run_playback`]
+    /// session (`playback.start.audio` resolved to frames).
+    pub fn set_playback_start(&mut self, frame: u64) {
+        self.playback_start = frame;
+    }
+
+    /// Deterministically renders one window of the engine's registered playback
+    /// lines and loop sections at `position` into `out` (without wall-clock
+    /// pacing or opening hardware devices), sharing the exact mixer path used
+    /// by live playback and record sessions.
+    pub fn render_quantum(&mut self, position: u64, out: &mut [f32]) {
+        let sections = self.loop_sections.lock().unwrap().clone();
+        let mut lines = self.playback.lock().unwrap();
+        let mut scratch = vec![0.0f32; out.len()];
+        render_lines_window(&mut lines, &sections, position, out, &mut scratch);
     }
 
     /// The write error the current take stopped on, if the record worker ended
@@ -219,7 +270,11 @@ impl CarmaEngine {
             return Err(EngineError::Start("already playing".into()));
         }
         *self.playback.lock().unwrap() = lines;
-        self.clock.lock().unwrap().reset();
+        {
+            let mut clk = self.clock.lock().unwrap();
+            clk.reset();
+            clk.advance(self.playback_start);
+        }
         self.playing.store(true, Ordering::Release);
 
         let playback = Arc::clone(&self.playback);
@@ -227,6 +282,7 @@ impl CarmaEngine {
         let clock = Arc::clone(&self.clock);
         let playing = Arc::clone(&self.playing);
         let sections = Arc::clone(&self.loop_sections);
+        let start_frame = self.playback_start;
         let handle = std::thread::spawn(move || {
             use std::time::{Duration, Instant};
             let started = Instant::now();
@@ -243,32 +299,12 @@ impl CarmaEngine {
                     continue;
                 }
                 let n = (target - rendered).min(QUANTUM as u64) as usize;
+                let pos = start_frame.wrapping_add(rendered);
                 let resolved = sections.lock().unwrap().clone();
                 let mut lines = playback.lock().unwrap();
                 if !lines.is_empty() {
                     let (mix, scratch) = (&mut buf[..n * CHANNELS], &mut scratch[..n * CHANNELS]);
-                    mix.fill(0.0);
-                    // Render the window one folded sub-window at a time: each
-                    // chunk stays inside a single mode (linear walk, or one
-                    // uninterrupted lap of a section), so a window crossing a
-                    // section's end still reaches the sink as one contiguous
-                    // block.
-                    let window_end = rendered.wrapping_add(n as u64);
-                    let mut w = rendered;
-                    while w < window_end {
-                        let (fold, chunk_end) = playback::fold_window(&resolved, w, window_end);
-                        let c = (chunk_end - w) as usize;
-                        let out_first = (w - rendered) as usize * CHANNELS;
-                        let chunk = &mut mix[out_first..out_first + c * CHANNELS];
-                        for line in lines.iter_mut() {
-                            scratch.fill(0.0);
-                            line.render(fold.unwrap_or(w), &mut scratch[..c * CHANNELS]);
-                            for (m, s) in chunk.iter_mut().zip(scratch[..c * CHANNELS].iter()) {
-                                *m += s;
-                            }
-                        }
-                        w = chunk_end;
-                    }
+                    render_lines_window(&mut lines, &resolved, pos, mix, scratch);
                     drop(lines);
                     sink.lock().unwrap().play(mix);
                 } else {

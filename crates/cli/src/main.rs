@@ -204,8 +204,8 @@ fn status(args: impl Iterator<Item = String>) -> ExitCode {
         Ok(p) => p,
         Err(code) => return code,
     };
-    if positionals.len() > 1 {
-        eprintln!("unexpected extra argument: {}\n\n{USAGE}", positionals[1]);
+    if let Some(extra) = positionals.first() {
+        eprintln!("unexpected extra argument: {extra}\n\n{USAGE}");
         return ExitCode::from(2);
     }
     match send_cmd(&file, "status", None) {

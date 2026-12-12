@@ -20,7 +20,7 @@
 //! commands (open/disconnect) and observes the shutdown flag.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -28,11 +28,163 @@ use interfaces::{AudioSource, OutputSink, CHANNELS, QUANTUM, SAMPLE_RATE};
 
 use pipewire as pw;
 
-/// Maximum samples buffered before the newest block overwrites the oldest.
-/// Roughly a second of stereo audio at 48 kHz; keeps the worker bounded while
-/// the consumer catches up. Underrun handling is refined in the robustness
-/// ticket.
-const RING_CAPACITY: usize = 48_000 * CHANNELS;
+/// Power-of-two sample capacity of the lock-free SPSC audio ring buffer
+/// (`131_072` samples ≈ 1.36 s of stereo audio at 48 kHz).
+const RING_CAPACITY: usize = 131_072;
+
+/// Lock-free, allocation-free, `#![forbid(unsafe_code)]` SPSC ring buffer of
+/// `f32` samples (stored via `to_bits`/`from_bits` in `AtomicU32`), bridging
+/// PipeWire's real-time `RT_PROCESS` callback and non-RT `AudioSource` /
+/// `OutputSink` threads without ever locking a `Mutex` or allocating/dropping
+/// heap memory on the real-time thread.
+struct SampleRing {
+    buf: Box<[AtomicU32]>,
+    mask: usize,
+    write_pos: AtomicUsize,
+    read_pos: AtomicUsize,
+}
+
+impl SampleRing {
+    fn new(capacity: usize) -> Self {
+        assert!(capacity.is_power_of_two() && capacity > 0);
+        let buf: Vec<AtomicU32> = (0..capacity).map(|_| AtomicU32::new(0)).collect();
+        Self {
+            buf: buf.into_boxed_slice(),
+            mask: capacity - 1,
+            write_pos: AtomicUsize::new(0),
+            read_pos: AtomicUsize::new(0),
+        }
+    }
+
+    fn capacity(&self) -> usize {
+        self.buf.len()
+    }
+
+    /// All-or-nothing SPSC push: writes every sample in `samples` or returns
+    /// `false` if fewer than `samples.len()` slots are free.
+    fn push_all(&self, samples: &[f32]) -> bool {
+        let w = self.write_pos.load(Ordering::Relaxed);
+        let r = self.read_pos.load(Ordering::Acquire);
+        let free = self.capacity().wrapping_sub(w.wrapping_sub(r));
+        if free < samples.len() {
+            return false;
+        }
+        for (i, &s) in samples.iter().enumerate() {
+            self.buf[w.wrapping_add(i) & self.mask].store(s.to_bits(), Ordering::Relaxed);
+        }
+        self.write_pos
+            .store(w.wrapping_add(samples.len()), Ordering::Release);
+        true
+    }
+
+    /// Pushes one stereo frame `[l, r]` if space is available; drops on
+    /// overflow rather than blocking the RT callback.
+    fn push_stereo_frame(&self, l: f32, r: f32) -> bool {
+        let w = self.write_pos.load(Ordering::Relaxed);
+        let rd = self.read_pos.load(Ordering::Acquire);
+        let free = self.capacity().wrapping_sub(w.wrapping_sub(rd));
+        if free < CHANNELS {
+            return false;
+        }
+        self.buf[w & self.mask].store(l.to_bits(), Ordering::Relaxed);
+        self.buf[w.wrapping_add(1) & self.mask].store(r.to_bits(), Ordering::Relaxed);
+        self.write_pos
+            .store(w.wrapping_add(CHANNELS), Ordering::Release);
+        true
+    }
+
+    /// Pops up to `max_frames` whole `channels`-wide frames into `out`,
+    /// returning the number of frames popped.
+    fn pop_frames(&self, out: &mut [f32], channels: usize) -> usize {
+        let r = self.read_pos.load(Ordering::Relaxed);
+        let w = self.write_pos.load(Ordering::Acquire);
+        let avail_frames = w.wrapping_sub(r) / channels;
+        let frames = avail_frames.min(out.len() / channels);
+        let samples = frames * channels;
+        for (i, slot) in out[..samples].iter_mut().enumerate() {
+            *slot = f32::from_bits(self.buf[r.wrapping_add(i) & self.mask].load(Ordering::Relaxed));
+        }
+        if samples > 0 {
+            self.read_pos
+                .store(r.wrapping_add(samples), Ordering::Release);
+        }
+        frames
+    }
+
+    /// Pops up to `max_samples` directly into a caller callback `(index, sample)`
+    /// without allocating, returning the number of samples popped.
+    fn pop_into(&self, max_samples: usize, mut f: impl FnMut(usize, f32)) -> usize {
+        let r = self.read_pos.load(Ordering::Relaxed);
+        let w = self.write_pos.load(Ordering::Acquire);
+        let take = w.wrapping_sub(r).min(max_samples);
+        for i in 0..take {
+            let s = f32::from_bits(self.buf[r.wrapping_add(i) & self.mask].load(Ordering::Relaxed));
+            f(i, s);
+        }
+        if take > 0 {
+            self.read_pos.store(r.wrapping_add(take), Ordering::Release);
+        }
+        take
+    }
+}
+
+/// Maps 1-based hardware channel indices configured on a project input port
+/// (e.g. `[2]` for Scarlett Solo Guitar, `[1, 2]` for stereo) onto Carma's
+/// internal stereo `[L, R]` transport. A single hardware channel lands on `L`
+/// with `R` silent, matching [`crate::FakeAudioSource::mono`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CaptureChannelMap {
+    stream_channels: usize,
+    left_idx: usize,
+    right_idx: Option<usize>,
+}
+
+impl CaptureChannelMap {
+    fn from_hardware_channels(channels: &[u32]) -> Self {
+        match channels {
+            [] => Self {
+                stream_channels: CHANNELS,
+                left_idx: 0,
+                right_idx: Some(1),
+            },
+            [ch] => {
+                let idx = ch.saturating_sub(1) as usize;
+                Self {
+                    stream_channels: (idx + 1).max(CHANNELS),
+                    left_idx: idx,
+                    right_idx: None,
+                }
+            }
+            [l, r, ..] => {
+                let li = l.saturating_sub(1) as usize;
+                let ri = r.saturating_sub(1) as usize;
+                Self {
+                    stream_channels: (li.max(ri) + 1).max(CHANNELS),
+                    left_idx: li,
+                    right_idx: Some(ri),
+                }
+            }
+        }
+    }
+
+    /// Extracts one stereo `[L, R]` frame from little-endian F32LE `bytes`
+    /// starting at byte offset `base`, bounds-checked so truncated buffers
+    /// yield silence instead of panicking.
+    fn map_bytes(&self, bytes: &[u8], base: usize) -> (f32, f32) {
+        let read_ch = |idx: usize| -> f32 {
+            let start = base + idx * std::mem::size_of::<f32>();
+            let end = start + std::mem::size_of::<f32>();
+            bytes
+                .get(start..end)
+                .and_then(|s| s.try_into().ok())
+                .map(f32::from_le_bytes)
+                .unwrap_or(0.0)
+        };
+        let l = read_ch(self.left_idx);
+        let r = self.right_idx.map(read_ch).unwrap_or(0.0);
+        (l, r)
+    }
+}
 
 /// Which way audio flows through a device node: a capture source or playback
 /// sink.
@@ -154,19 +306,20 @@ fn channel_indices(position: &str, count: u32) -> Vec<u32> {
     }
 }
 
-/// Connects `stream` to the given node in `direction` at 48 kHz stereo F32LE.
-/// Serializes the `EnumFormat` pod here so the serialized bytes stay alive for
-/// the duration of the call (PipeWire's `connect` takes a slice of pod
-/// references into them).
+/// Connects `stream` to the given node in `direction` at 48 kHz F32LE with
+/// `channels` channels. Serializes the `EnumFormat` pod here so the serialized
+/// bytes stay alive for the duration of the call (PipeWire's `connect` takes a
+/// slice of pod references into them).
 fn wire_stream(
     stream: &pw::stream::Stream,
     device_id: u32,
     direction: pw::spa::utils::Direction,
+    channels: u32,
 ) -> Result<(), String> {
     let mut audio_info = pw::spa::param::audio::AudioInfoRaw::new();
     audio_info.set_format(pw::spa::param::audio::AudioFormat::F32LE);
     audio_info.set_rate(SAMPLE_RATE);
-    audio_info.set_channels(CHANNELS as u32);
+    audio_info.set_channels(channels);
     let format_object = pw::spa::pod::Object {
         type_: pw::spa::utils::SpaTypes::ObjectParamFormat.as_raw(),
         id: pw::spa::param::ParamType::EnumFormat.as_raw(),
@@ -216,13 +369,14 @@ enum StreamCommand {
     ConnectCapture {
         id: u64,
         device: Device,
-        fifo: Arc<Mutex<VecDeque<f32>>>,
+        channel_map: CaptureChannelMap,
+        ring: Arc<SampleRing>,
         ready: mpsc::Sender<Result<(), String>>,
     },
     ConnectPlayback {
         id: u64,
         device: Device,
-        rx: crossbeam_channel::Receiver<Vec<f32>>,
+        ring: Arc<SampleRing>,
         ready: mpsc::Sender<Result<(), String>>,
     },
     Disconnect {
@@ -430,7 +584,8 @@ impl PipeWireSession {
                             StreamCommand::ConnectCapture {
                                 id,
                                 device,
-                                fifo,
+                                channel_map,
+                                ring,
                                 ready,
                             } => {
                                 let res = (|| -> Result<(), String> {
@@ -445,7 +600,8 @@ impl PipeWireSession {
                                         props,
                                     )
                                     .map_err(|e| format!("stream: {e}"))?;
-                                    let fifo_cb = Arc::clone(&fifo);
+                                    let ring_cb = Arc::clone(&ring);
+                                    let stream_ch = channel_map.stream_channels;
                                     let listener = stream
                                         .add_local_listener_with_user_data(())
                                         .process(move |stream, _| {
@@ -457,22 +613,25 @@ impl PipeWireSession {
                                                 return;
                                             }
                                             let data = &mut datas[0];
-                                            let n_samples = data.chunk().size() as usize
-                                                / std::mem::size_of::<f32>();
+                                            let offset = data.chunk().offset() as usize;
+                                            let size = data.chunk().size() as usize;
                                             let Some(bytes) = data.data() else {
                                                 return;
                                             };
-                                            let mut fifo = fifo_cb.lock().unwrap();
-                                            for i in 0..n_samples {
-                                                let start = i * std::mem::size_of::<f32>();
-                                                let end = start + std::mem::size_of::<f32>();
-                                                let arr: [u8; 4] =
-                                                    bytes[start..end].try_into().unwrap();
-                                                let sample = f32::from_le_bytes(arr);
-                                                if fifo.len() >= RING_CAPACITY {
-                                                    fifo.pop_front();
+                                            let avail_bytes =
+                                                bytes.len().saturating_sub(offset).min(size);
+                                            let frame_bytes =
+                                                stream_ch * std::mem::size_of::<f32>();
+                                            if frame_bytes == 0 {
+                                                return;
+                                            }
+                                            let n_frames = avail_bytes / frame_bytes;
+                                            for f in 0..n_frames {
+                                                let base = offset + f * frame_bytes;
+                                                let (l, r) = channel_map.map_bytes(bytes, base);
+                                                if !ring_cb.push_stereo_frame(l, r) {
+                                                    break;
                                                 }
-                                                fifo.push_back(sample);
                                             }
                                         })
                                         .register();
@@ -480,6 +639,7 @@ impl PipeWireSession {
                                         &stream,
                                         device.id,
                                         pw::spa::utils::Direction::Input,
+                                        stream_ch as u32,
                                     )?;
                                     worker_cb.borrow_mut().streams.insert(
                                         id,
@@ -495,7 +655,7 @@ impl PipeWireSession {
                             StreamCommand::ConnectPlayback {
                                 id,
                                 device,
-                                rx,
+                                ring,
                                 ready,
                             } => {
                                 let res = (|| -> Result<(), String> {
@@ -510,12 +670,7 @@ impl PipeWireSession {
                                         props,
                                     )
                                     .map_err(|e| format!("stream: {e}"))?;
-                                    let rx_cb = rx;
-                                    // Blocks dequeued from the engine channel
-                                    // but not yet consumed by a process cycle:
-                                    // a block can straddle a cycle boundary
-                                    // and its tail must continue next cycle.
-                                    let mut leftover = Vec::<f32>::new();
+                                    let ring_cb = Arc::clone(&ring);
                                     let listener = stream
                                         .add_local_listener_with_user_data(())
                                         .process(move |stream, _| {
@@ -541,20 +696,8 @@ impl PipeWireSession {
                                                         (QUANTUM as usize).min(cap)
                                                     };
                                                     let n_samples = n_frames * CHANNELS;
-                                                    let mut i = 0usize;
-                                                    loop {
-                                                        if leftover.is_empty() {
-                                                            match rx_cb.try_recv() {
-                                                                Ok(block) => leftover = block,
-                                                                Err(_) => break,
-                                                            }
-                                                        }
-                                                        if leftover.is_empty() {
-                                                            break;
-                                                        }
-                                                        let take =
-                                                            (n_samples - i).min(leftover.len());
-                                                        for sample in leftover.drain(..take) {
+                                                    let popped =
+                                                        ring_cb.pop_into(n_samples, |i, sample| {
                                                             let start =
                                                                 i * std::mem::size_of::<f32>();
                                                             slice[start
@@ -563,20 +706,14 @@ impl PipeWireSession {
                                                                 .copy_from_slice(
                                                                     &sample.to_le_bytes(),
                                                                 );
-                                                            i += 1;
-                                                        }
-                                                        if i >= n_samples {
-                                                            break;
-                                                        }
-                                                    }
-                                                    while i < n_samples {
+                                                        });
+                                                    for i in popped..n_samples {
                                                         let start = i * std::mem::size_of::<f32>();
                                                         slice[start
                                                             ..start + std::mem::size_of::<f32>()]
                                                             .copy_from_slice(&0.0f32.to_le_bytes());
-                                                        i += 1;
                                                     }
-                                                    i
+                                                    n_samples
                                                 }
                                                 None => 0,
                                             };
@@ -591,6 +728,7 @@ impl PipeWireSession {
                                         &stream,
                                         device.id,
                                         pw::spa::utils::Direction::Output,
+                                        CHANNELS as u32,
                                     )?;
                                     worker_cb2.borrow_mut().streams.insert(
                                         id,
@@ -744,7 +882,7 @@ pub fn find_node(selector: &str) -> Result<Option<Device>, AudioIoError> {
 /// worker; the worker's process callback streams from the chosen device node
 /// into a bounded FIFO, and `read` pops interleaved 48 kHz stereo f32 frames.
 pub struct PipeWireAudioSource {
-    fifo: Arc<Mutex<VecDeque<f32>>>,
+    ring: Arc<SampleRing>,
     channels: usize,
     sample_rate: u32,
     session: Arc<PipeWireSession>,
@@ -753,17 +891,30 @@ pub struct PipeWireAudioSource {
 
 impl PipeWireAudioSource {
     /// Opens a capture stream on the shared session for `device` and starts
-    /// streaming. Fails if the PipeWire daemon is unreachable or the
-    /// connection cannot be established.
+    /// streaming using default stereo channels `[1, 2]`. Fails if the PipeWire
+    /// daemon is unreachable or the connection cannot be established.
     pub fn new(device: &Device) -> Result<Self, AudioIoError> {
+        Self::new_with_channels(device, &[])
+    }
+
+    /// Opens a capture stream on the shared session for `device`, mapping the
+    /// given 1-based `hardware_channels` (e.g. `[2]` for mono Guitar on channel
+    /// 2 → left channel with right silent, or `[1, 2]` for stereo) onto Carma's
+    /// internal stereo stream.
+    pub fn new_with_channels(
+        device: &Device,
+        hardware_channels: &[u32],
+    ) -> Result<Self, AudioIoError> {
         let session = PipeWireSession::global()?;
-        let fifo = Arc::new(Mutex::new(VecDeque::with_capacity(RING_CAPACITY)));
+        let ring = Arc::new(SampleRing::new(RING_CAPACITY));
+        let channel_map = CaptureChannelMap::from_hardware_channels(hardware_channels);
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
         let stream_id = session.next_stream_id.fetch_add(1, Ordering::Relaxed);
         session.post(StreamCommand::ConnectCapture {
             id: stream_id,
             device: device.clone(),
-            fifo: Arc::clone(&fifo),
+            channel_map,
+            ring: Arc::clone(&ring),
             ready: ready_tx,
         });
 
@@ -774,7 +925,7 @@ impl PipeWireAudioSource {
         }
 
         Ok(Self {
-            fifo,
+            ring,
             channels: CHANNELS,
             sample_rate: SAMPLE_RATE,
             session,
@@ -793,21 +944,9 @@ impl AudioSource for PipeWireAudioSource {
     }
 
     fn read(&mut self, out: &mut [f32]) -> usize {
-        let mut fifo = self.fifo.lock().unwrap();
-        let max_frames = out.len() / self.channels;
-        let available = fifo.len() / self.channels;
-        let frames = available.min(max_frames);
+        let frames = self.ring.pop_frames(out, self.channels);
         if frames == 0 {
-            // Backpressure: no frames ready yet. Sleep WITHOUT holding the
-            // FIFO lock: the PipeWire process callback (real-time thread) must
-            // lock the same FIFO to push new samples, and a lock held across a
-            // sleep starves that callback and stalls capture.
-            drop(fifo);
             std::thread::sleep(Duration::from_millis(1));
-            return 0;
-        }
-        for slot in out[..frames * self.channels].iter_mut() {
-            *slot = fifo.pop_front().unwrap();
         }
         frames
     }
@@ -824,13 +963,11 @@ impl Drop for PipeWireAudioSource {
 
 /// A real playback sink over libpipewire, behind the `interfaces::OutputSink`
 /// trait: the engine pushes interleaved f32 frames through `play` into a
-/// bounded, lock-free channel, and the shared session worker's process
-/// callback drains it on the graph's real-time thread (underruns fill with
-/// silence). The real-time callback never blocks: it only takes what the
-/// channel can hand over immediately (`try_recv`), padding any shortfall with
-/// silence, so producer contention cannot stall the audio thread.
+/// bounded, lock-free SPSC ring buffer, and the shared session worker's process
+/// callback drains it on the graph's real-time thread without locks or heap
+/// allocations (underruns fill with silence).
 pub struct PipeWireOutputSink {
-    tx: Option<crossbeam_channel::Sender<Vec<f32>>>,
+    ring: Arc<SampleRing>,
     channels: usize,
     sample_rate: u32,
     session: Arc<PipeWireSession>,
@@ -845,12 +982,7 @@ impl PipeWireOutputSink {
     /// streaming. Fails if the PipeWire daemon is unreachable or the
     /// connection cannot be established.
     pub fn new(device: &Device) -> Result<Self, AudioIoError> {
-        // Bounded crossbeam channel: a non-blocking `try_send`/`try_recv` pair
-        // moves whole interleaved blocks between the engine thread and the
-        // graph's real-time callback without ever blocking the callback.
-        // Capacity is around a second of stereo audio at the streaming quantum.
-        const RING_BLOCKS: usize = RING_CAPACITY / (QUANTUM as usize * CHANNELS);
-        let (tx, rx) = crossbeam_channel::bounded::<Vec<f32>>(RING_BLOCKS);
+        let ring = Arc::new(SampleRing::new(RING_CAPACITY));
 
         let session = PipeWireSession::global()?;
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
@@ -858,7 +990,7 @@ impl PipeWireOutputSink {
         session.post(StreamCommand::ConnectPlayback {
             id: stream_id,
             device: device.clone(),
-            rx,
+            ring: Arc::clone(&ring),
             ready: ready_tx,
         });
 
@@ -869,7 +1001,7 @@ impl PipeWireOutputSink {
         }
 
         Ok(Self {
-            tx: Some(tx),
+            ring,
             channels: CHANNELS,
             sample_rate: SAMPLE_RATE,
             session,
@@ -893,15 +1025,13 @@ impl OutputSink for PipeWireOutputSink {
             return 0;
         }
         let frames = buf.len() / self.channels;
-        // Enqueue the whole block at once; if the bounded channel is full the
-        // block is dropped (reported as zero accepted frames), which the
-        // caller treats as an underrun rather than a partial write.
-        match self.tx.as_ref().unwrap().try_send(buf.to_vec()) {
-            Ok(()) => {
-                self.played += frames as u64;
-                frames
-            }
-            Err(_) => 0,
+        // Enqueue the whole block at once into the lock-free ring; if full the
+        // block is dropped (reported as zero accepted frames).
+        if self.ring.push_all(buf) {
+            self.played += frames as u64;
+            frames
+        } else {
+            0
         }
     }
 
@@ -1475,5 +1605,44 @@ mod tests {
         let _ = loopback.kill();
         let _ = loopback.wait();
         let _ = std::fs::remove_file(&tone_path);
+    }
+
+    #[test]
+    fn sample_ring_round_trips_wraps_and_rejects_overflow() {
+        let ring = SampleRing::new(8);
+        assert!(ring.push_all(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]));
+        assert!(!ring.push_all(&[7.0, 8.0, 9.0]), "must reject overflow");
+        let mut out = [0.0f32; 4];
+        assert_eq!(ring.pop_frames(&mut out, 2), 2);
+        assert_eq!(out, [1.0, 2.0, 3.0, 4.0]);
+
+        // Wrap around the ring boundary.
+        assert!(ring.push_all(&[7.0, 8.0, 9.0, 10.0]));
+        let mut popped = Vec::new();
+        let n = ring.pop_into(10, |_i, s| popped.push(s));
+        assert_eq!(n, 6);
+        assert_eq!(popped, vec![5.0, 6.0, 7.0, 8.0, 9.0, 10.0]);
+    }
+
+    #[test]
+    fn capture_channel_map_routes_mono_channel_2_to_left_with_right_silent() {
+        let to_bytes =
+            |vals: &[f32]| -> Vec<u8> { vals.iter().flat_map(|v| v.to_le_bytes()).collect() };
+        let mono_ch2 = CaptureChannelMap::from_hardware_channels(&[2]);
+        assert_eq!(mono_ch2.stream_channels, 2);
+        assert_eq!(mono_ch2.map_bytes(&to_bytes(&[0.1, 0.9]), 0), (0.9, 0.0));
+
+        let stereo = CaptureChannelMap::from_hardware_channels(&[1, 2]);
+        assert_eq!(stereo.stream_channels, 2);
+        assert_eq!(stereo.map_bytes(&to_bytes(&[0.1, 0.9]), 0), (0.1, 0.9));
+
+        let high_pair = CaptureChannelMap::from_hardware_channels(&[3, 4]);
+        assert_eq!(high_pair.stream_channels, 4);
+        assert_eq!(
+            high_pair.map_bytes(&to_bytes(&[0.1, 0.2, 0.3, 0.4]), 0),
+            (0.3, 0.4)
+        );
+        // Out-of-bounds offset never panics; yields silence.
+        assert_eq!(high_pair.map_bytes(&to_bytes(&[0.1]), 16), (0.0, 0.0));
     }
 }

@@ -52,6 +52,59 @@ impl PlaybackSource for FoldedLine {
     }
 }
 
+/// A take click line: renders `inner` linearly across the count-off pre-roll
+/// (`position < delay`) so loop regions never fold the count-off itself, then
+/// folds the musical position (`position - delay`) against `sections` and
+/// renders `inner` at `delay + folded` so the click stays phase-locked to
+/// [`TakeClipLine`].
+pub struct TakeClickLine {
+    inner: Box<dyn PlaybackSource + Send>,
+    sections: Vec<LoopSection>,
+    delay: u64,
+}
+
+impl TakeClickLine {
+    pub fn new(
+        inner: Box<dyn PlaybackSource + Send>,
+        sections: Vec<LoopSection>,
+        delay: u64,
+    ) -> Self {
+        Self {
+            inner,
+            sections,
+            delay,
+        }
+    }
+}
+
+impl PlaybackSource for TakeClickLine {
+    fn render(&mut self, position: u64, out: &mut [f32]) {
+        let frames = out.len() / CHANNELS;
+        let window_end = position.saturating_add(frames as u64);
+        let mut w = position;
+        while w < window_end {
+            if w < self.delay {
+                let b = window_end.min(self.delay);
+                let out_first = (w - position) as usize * CHANNELS;
+                let c = (b - w) as usize;
+                self.inner
+                    .render(w, &mut out[out_first..out_first + c * CHANNELS]);
+                w = b;
+                continue;
+            }
+            let musical = w - self.delay;
+            let musical_end = window_end - self.delay;
+            let (fold, chunk_musical_end) = fold_window(&self.sections, musical, musical_end);
+            let c = (chunk_musical_end - musical) as usize;
+            let out_first = (w - position) as usize * CHANNELS;
+            let chunk = &mut out[out_first..out_first + c * CHANNELS];
+            self.inner
+                .render(self.delay.saturating_add(fold.unwrap_or(musical)), chunk);
+            w = self.delay + chunk_musical_end;
+        }
+    }
+}
+
 /// A take clip: [`FoldedLine`] over a delay. Renders silence through the
 /// count-off pre-roll (`position < delay`), then folds the musical position
 /// (`position - delay`) against the loop sections so the first frame lands
@@ -193,5 +246,34 @@ mod tests {
         // head [0,4) — both audible DC, so no silence anywhere.
         let out = render_folded(6, 6, sections);
         assert!(out.iter().all(|&s| s == 1.0));
+    }
+
+    #[test]
+    fn take_click_line_stays_linear_during_count_off_then_folds_with_clips() {
+        /// Emits the rendered position as its sample value so we can assert exact mapping.
+        struct PosLine;
+        impl PlaybackSource for PosLine {
+            fn render(&mut self, position: u64, out: &mut [f32]) {
+                for f in 0..(out.len() / CHANNELS) {
+                    let v = (position + f as u64) as f32;
+                    out[f * CHANNELS] = v;
+                    out[f * CHANNELS + 1] = v;
+                }
+            }
+        }
+        // Delay (count-off) = 10, loop section [0, 6) forever (not a divisor of 10).
+        let mut line = TakeClickLine::new(Box::new(PosLine), vec![sec(0, 6)], 10);
+        // Window [4, 20) straddles count-off [4, 10) and musical [0, 10) -> folded [0..6, 0..4).
+        let mut out = vec![0.0f32; 16 * CHANNELS];
+        line.render(4, &mut out);
+        let got: Vec<u64> = (0..16).map(|f| out[f * CHANNELS] as u64).collect();
+        assert_eq!(
+            got,
+            vec![
+                4, 5, 6, 7, 8, 9, // linear count-off, never folded
+                10, 11, 12, 13, 14, 15, // musical lap 1 [0..6) -> delay + [0..6)
+                10, 11, 12, 13, // musical lap 2 [0..4) -> delay + [0..4)
+            ]
+        );
     }
 }

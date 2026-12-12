@@ -15,22 +15,24 @@
   },
   "tickets": {
     "00": {
-      "status": "todo",
+      "status": "done",
+      "verification": "Merged on master via PR #49 (09d9695).",
       "issues": [
         {
           "ref": "#43",
           "url": "https://github.com/standuprey/carma/issues/43",
-          "state": "open"
+          "state": "closed"
         }
       ]
     },
     "01": {
-      "status": "todo",
+      "status": "done",
+      "verification": "Merged on master via PR #50 (af41bd9) and PR #51 (f52b38c).",
       "issues": [
         {
           "ref": "#44",
           "url": "https://github.com/standuprey/carma/issues/44",
-          "state": "open"
+          "state": "closed"
         }
       ]
     },

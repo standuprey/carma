@@ -25,8 +25,11 @@ pub struct ClipLine {
     pub(crate) length: u64,
     /// First source frame played (`content.offset`).
     pub(crate) source_offset: u64,
-    /// `track.channel.gain.value`.
-    pub(crate) gain: f32,
+    /// Combined track × bus stereo gains (including mute and pan).
+    pub(crate) gain_l: f32,
+    pub(crate) gain_r: f32,
+    /// Linear fade-in length from the start of the clip, in frames (0 = none).
+    pub(crate) fade_in_frames: u64,
     /// Looping sections this clip was built for. While a section is active the
     /// engine hands the clip *folded* positions inside the section's range;
     /// the clip renders the section's slice of its content, folding content
@@ -78,6 +81,15 @@ impl PlaybackSource for ClipLine {
         // two are alternatives for the same section positions, never summed) so
         // the wrap is continuous regardless of where the clip starts.
         let len = sec.end - sec.start;
+        let clip_end = self.start.saturating_add(self.length);
+        // When a clip extends at least a full section past `sec.end`, folding
+        // its overhang would overwrite 100% of `[sec.start, sec.end)` with
+        // the *next* section (e.g., playing bars 3-4 when looping bars 1-2).
+        // Skip overhang folding in that case so the looped section plays its
+        // own slice.
+        if clip_end >= sec.end.saturating_add(len) {
+            return;
+        }
         // Also within the section and inside the clip's overhang: the span
         // needs `position + len >= start` (implied by the lower bound below)
         // and `position + len < start + length` (the upper bound, via
@@ -86,27 +98,43 @@ impl PlaybackSource for ClipLine {
         let high = position
             .saturating_add(frames as u64)
             .min(sec.end)
-            .min(self.start.saturating_add(self.length).saturating_sub(len));
+            .min(clip_end.saturating_sub(len));
         if low >= high {
             return;
         }
         let out_first = (low - position) as usize * CHANNELS;
         let n = (high - low) as usize;
-        let src_first = self.source_offset + (low + len) - self.start;
+        let clip_offset = (low + len) - self.start;
+        let src_first = self.source_offset + clip_offset;
         let span = &mut out[out_first..out_first + n * CHANNELS];
         if self.source.read_frames(src_first, n, span).is_err() {
             span.fill(0.0);
             return;
         }
-        if self.gain != 1.0 {
-            for s in span.iter_mut() {
-                *s *= self.gain;
-            }
-        }
+        self.apply_gain_and_fade(clip_offset, span);
     }
 }
 
 impl ClipLine {
+    /// Applies stereo channel gains (track × bus, pan, mute) and any linear
+    /// clip fade-in over `span` starting at `clip_offset` frames into the clip.
+    fn apply_gain_and_fade(&self, clip_offset: u64, span: &mut [f32]) {
+        let frames = span.len() / CHANNELS;
+        if self.fade_in_frames == 0 && self.gain_l == 1.0 && self.gain_r == 1.0 {
+            return;
+        }
+        for f in 0..frames {
+            let pos_in_clip = clip_offset.saturating_add(f as u64);
+            let fade = if self.fade_in_frames > 0 && pos_in_clip < self.fade_in_frames {
+                pos_in_clip as f32 / self.fade_in_frames as f32
+            } else {
+                1.0
+            };
+            span[f * CHANNELS] *= self.gain_l * fade;
+            span[f * CHANNELS + 1] *= self.gain_r * fade;
+        }
+    }
+
     /// Renders the clip's content at its absolute position for window
     /// `[position, position + out.len() / CHANNELS)`, scaled by the gain.
     fn render_span(&mut self, position: u64, out: &mut [f32]) {
@@ -122,7 +150,8 @@ impl ClipLine {
         }
         let out_first = (a - position) as usize * CHANNELS;
         let n = (b - a) as usize;
-        let src_first = self.source_offset.saturating_add(a - self.start);
+        let clip_offset = a - self.start;
+        let src_first = self.source_offset.saturating_add(clip_offset);
         let span = &mut out[out_first..out_first + n * CHANNELS];
         if self.source.read_frames(src_first, n, span).is_err() {
             // A source read failure mid-session (e.g. the file vanished) leaves
@@ -130,11 +159,7 @@ impl ClipLine {
             span.fill(0.0);
             return;
         }
-        if self.gain != 1.0 {
-            for s in span.iter_mut() {
-                *s *= self.gain;
-            }
-        }
+        self.apply_gain_and_fade(clip_offset, span);
     }
 }
 
@@ -152,7 +177,9 @@ mod tests {
             start: 100,
             length: 50,
             source_offset: 0,
-            gain: 0.5,
+            gain_l: 0.5,
+            gain_r: 0.5,
+            fade_in_frames: 0,
             sections: vec![],
         };
         // Window [50, 250): clip covers timeline [100, 150), which lands on
@@ -180,7 +207,9 @@ mod tests {
             start: 0,
             length: 500,
             source_offset: 1000,
-            gain: 1.0,
+            gain_l: 1.0,
+            gain_r: 1.0,
+            fade_in_frames: 0,
             sections: vec![],
         };
         let mut out = vec![0.0f32; 500 * 2];
@@ -205,7 +234,9 @@ mod tests {
             start: 23000,
             length: 12000,
             source_offset: 0,
-            gain: 1.0,
+            gain_l: 1.0,
+            gain_r: 1.0,
+            fade_in_frames: 0,
             sections: vec![LoopSection {
                 start: 0,
                 end: 24000,
@@ -278,7 +309,9 @@ mod tests {
             start: 30000,
             length: 12000,
             source_offset: 0,
-            gain: 1.0,
+            gain_l: 1.0,
+            gain_r: 1.0,
+            fade_in_frames: 0,
             sections: vec![LoopSection {
                 start: 0,
                 end: 24000,
@@ -313,7 +346,9 @@ mod tests {
             start: 0,
             length: 8000,
             source_offset: 0,
-            gain: 1.0,
+            gain_l: 1.0,
+            gain_r: 1.0,
+            fade_in_frames: 0,
             sections: vec![LoopSection {
                 start: 1000,
                 end: 6000,
@@ -377,6 +412,66 @@ mod tests {
             );
         }
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn clip_spanning_two_sections_plays_the_looped_section_not_the_following_section() {
+        let dir = temp_dir("longclip");
+        // 4-bar clip [0, 8000) under a 2-bar loop [0, 4000): must play frames
+        // 0..4000 (bars 1-2), not overwrite them with frames 4000..8000 (bars 3-4).
+        ramp_wav(&dir.join("ramp.wav"), 8000, 8000, 1.0);
+        let mut line = ClipLine {
+            source: WavSource::open(&dir.join("ramp.wav")).unwrap(),
+            start: 0,
+            length: 8000,
+            source_offset: 0,
+            gain_l: 1.0,
+            gain_r: 1.0,
+            fade_in_frames: 0,
+            sections: vec![LoopSection {
+                start: 0,
+                end: 4000,
+                passes: None,
+            }],
+        };
+        let mut out = vec![0.0f32; 100 * 2];
+        line.render(0, &mut out);
+        for f in 0..100 {
+            let want = f as f32 / 8000.0;
+            assert!(
+                (out[f * 2] - want).abs() < 1e-4,
+                "frame {f}: got {}, want {want}",
+                out[f * 2]
+            );
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn clip_line_applies_stereo_pan_and_linear_fade_in() {
+        let dir = temp_dir("panfade");
+        let path = constant24(&dir, "tone.wav", 400, 1.0);
+        let mut line = ClipLine {
+            source: WavSource::open(&path).unwrap(),
+            start: 0,
+            length: 400,
+            source_offset: 0,
+            gain_l: 0.8,
+            gain_r: 0.4,
+            fade_in_frames: 100,
+            sections: vec![],
+        };
+        let mut out = vec![0.0f32; 200 * 2];
+        line.render(0, &mut out);
+        assert!(
+            out[0].abs() < 1e-5 && out[1].abs() < 1e-5,
+            "frame 0 starts at 0"
+        );
+        assert!((out[50 * 2] - 0.4).abs() < 1e-3, "mid-fade L");
+        assert!((out[50 * 2 + 1] - 0.2).abs() < 1e-3, "mid-fade R");
+        assert!((out[150 * 2] - 0.8).abs() < 1e-3, "post-fade L");
+        assert!((out[150 * 2 + 1] - 0.4).abs() < 1e-3, "post-fade R");
         std::fs::remove_dir_all(&dir).ok();
     }
 }
