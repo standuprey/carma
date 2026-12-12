@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-12T23:41Z",
+  "updated": "2026-12-12T23:42Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -75,18 +75,20 @@
       }
     },
     "02": {
-      "claim": {
-        "owner": "01a26c0c-425d-7099-95c9-3996b5a4fa24",
-        "checkout": "/home/standup/Projects/carma",
-        "acquired": "2026-12-12T23:26Z"
-      },
-      "status": "in_progress",
-      "next": "run metronome/engine/daemon/cli checks (cargo test workspace, fmt, clippy), then push and open PR",
-      "todo": [
-        "verify clippy and fmt clean"
-      ],
-      "verification": "workspace cargo test all green at cli commit: metronome 19, engine 29, daemon 25, cli tempo_live_apply 1; engine click-grid rebase asserts onsets 0/24000/48000/76800/105600/134400 after mid-take 120->100; take WAV untouched covered by existing record_worker_renders_clicks_to_the_sink test",
+      "status": "review",
+      "next": "in review; resume with /dt-lane live-document 02",
+      "verification": "workspace cargo test all green (metronome 19, engine 29, daemon 25, cli tempo_live_apply 1); fmt clean; clippy -D warnings clean; engine click-grid rebase asserts onsets 0 24000 48000 76800 105600 134400 after mid-take 120 to 100; take WAV untouched covered by existing record_worker_renders_clicks_to_the_sink test; PR 52",
       "branch": "ticket/live-document-02",
+      "prs": [
+        {
+          "number": 52,
+          "url": "https://github.com/standuprey/carma/pull/52",
+          "branch": "ticket/live-document-02",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-12T23:42Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#45",
@@ -95,7 +97,7 @@
           "checked": "2026-12-12T23:26Z"
         }
       ],
-      "updated": "2026-12-12T23:41Z",
+      "updated": "2026-12-12T23:42Z",
       "worktree": "/home/standup/Projects/carma"
     },
     "03": {
