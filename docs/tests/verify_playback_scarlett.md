@@ -90,11 +90,14 @@ gains one entry for the converted file:
 ./carma config get sources -c ~/carma-playback-verify/loop_playback/project.json
 ```
 
-Expected: one object with `path: "media/drums44.wav"`, `sample_rate: 48000`,
-`frames: 192000` (4 s × 48000 Hz). Copy its `id` and `frames` — they feed
-Steps 2's `config set` values. Also read the Master bus id and the output
-port ids from the same `config get` output (the `buses[]` entry carries the
-bus id; `ports.outputs` carries the device ids).
+Expected: one object with `id: "drums44"` (the committed fixture's file
+stem, slugified), `path: "media/drums44.wav"`, `sample_rate: 48000`,
+`frames: 192000` (4 s × 48000 Hz). The imported id is deterministic for
+this fixture — use `drums44` verbatim in Step 2's `config set` (a typo
+here fails later with `clip references unknown source …`). Also read the
+Master bus id and the output port ids from the same `config get` output
+(the `buses[]` entry carries the bus id; `ports.outputs` carries the
+device ids).
 
 ## Step 2 — wire the loop project: bus route, track and loop region
 
