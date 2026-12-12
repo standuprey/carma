@@ -421,8 +421,11 @@ fn message_id(msg: &Message) -> Option<String> {
 /// snapshot, `subscribe` sets the connection's event filter, `record` plans
 /// and starts a take (broadcasting the recording transition), `stop`
 /// finalizes the active take (broadcasting idle, or error + idle when the
-/// take died on a write failure), unknown commands get an `err` echoing the
-/// request's id, and any non-request message is an `err` without an id.
+/// take died on a write failure), `config` feeds a live-document notify
+/// (broadcasting its applied/staged outcome), `reload` forces a full re-read
+/// of the document (broadcasting its ack), unknown commands get an `err`
+/// echoing the request's id, and any non-request message is an `err` without
+/// an id.
 fn respond(msg: Message, shared: &ServerState, sub: Option<u64>) -> Envelope {
     match msg {
         Message::Request {
@@ -430,11 +433,14 @@ fn respond(msg: Message, shared: &ServerState, sub: Option<u64>) -> Envelope {
             cmd,
             events,
             port,
+            key,
         } => match cmd.as_str() {
             "status" => Envelope::new(Message::Ok {
                 id,
                 result: status_snapshot(shared),
             }),
+            "config" => config_notify(shared, id, key),
+            "reload" => reload_document(shared, id),
             "subscribe" => subscribe(shared, sub, id, events),
             "record" => match session_record(shared, port) {
                 Ok(result) => {
@@ -538,7 +544,7 @@ fn subscribe(
         });
     };
     let events = events.unwrap_or_default();
-    const KNOWN: &[&str] = &["state", "position", "error", "hotplug"];
+    const KNOWN: &[&str] = &["state", "position", "error", "hotplug", "config", "reload"];
     if events.is_empty() {
         return Envelope::new(Message::Err {
             id: Some(id),
@@ -561,6 +567,79 @@ fn subscribe(
     })
 }
 
+/// The set of document top-level segments the daemon can live-apply from a
+/// `config` notify. The client is dumb (it always sends the written key); the
+/// daemon owns this whitelist. Prefix-matching the key's first segment lets
+/// tickets 02-04 hang their apply semantics (tempo/meter, tracks/loops,
+/// output route) off these same buckets without redefining membership.
+fn whitelisted(key: &str) -> bool {
+    let head = key.split(['.', '[']).next().unwrap_or("");
+    matches!(head, "tempo" | "meter" | "tracks" | "playback" | "buses")
+}
+
+/// Handles a `config` notify: the client wrote the document and tells the
+/// daemon which `key` changed. For a whitelisted key the daemon acks it as
+/// applied (the actual live-apply lands with tickets 02-04; nothing mutates
+/// yet here); for anything else it acks the notify as `staged` — written and
+/// acknowledged, but not applied live. The outcome is broadcast so any client
+/// subscribed to `config` can read it. A notify without a key is refused.
+fn config_notify(shared: &ServerState, id: String, key: Option<String>) -> Envelope {
+    let Some(key) = key else {
+        return Envelope::new(Message::Err {
+            id: Some(id),
+            error: "config requires a key".into(),
+        });
+    };
+    if whitelisted(&key) {
+        broadcast(
+            shared,
+            &Message::Config {
+                key: key.clone(),
+                applied: true,
+                staged: false,
+            },
+        );
+        Envelope::new(Message::Ok {
+            id,
+            result: json!({ "applied": true }),
+        })
+    } else {
+        broadcast(
+            shared,
+            &Message::Config {
+                key: key.clone(),
+                applied: false,
+                staged: true,
+            },
+        );
+        Envelope::new(Message::Ok {
+            id,
+            result: json!({ "applied": false, "staged": true }),
+        })
+    }
+}
+
+/// Handles a `reload` request: forces a full re-read of the document (the
+/// manual fallback for hand-edited files; tickets 02-04 hang the live-apply
+/// reconciliation off the re-read), validating that the file is a readable
+/// project document. Success is broadcast as a `reload` event so clients can
+/// observe the re-read. The daemon never writes the document.
+fn reload_document(shared: &ServerState, id: String) -> Envelope {
+    match config::FileConfig::open(&shared.config_path) {
+        Ok(_) => {
+            broadcast(shared, &Message::Reload {});
+            Envelope::new(Message::Ok {
+                id,
+                result: json!({ "reloaded": true }),
+            })
+        }
+        Err(e) => Envelope::new(Message::Err {
+            id: Some(id),
+            error: format!("reload failed: {e}"),
+        }),
+    }
+}
+
 /// Sends one event to every subscriber whose filter contains the event's
 /// name; non-subscribers and connections subscribed to other events receive
 /// nothing. Events carry no id. Writes go through each connection's shared
@@ -572,6 +651,8 @@ fn broadcast(shared: &ServerState, message: &Message) {
         Message::Position { .. } => "position",
         Message::Error { .. } => "error",
         Message::Hotplug => "hotplug",
+        Message::Config { .. } => "config",
+        Message::Reload { .. } => "reload",
         _ => return,
     };
     let Ok(text) = serde_json::to_string(&Envelope::new(message.clone())) else {
@@ -870,6 +951,7 @@ mod tests {
                 cmd: "status".into(),
                 events: None,
                 port: None,
+                key: None,
             },
             &shared,
             None,
@@ -892,6 +974,7 @@ mod tests {
                 cmd: "bogus".into(),
                 events: None,
                 port: None,
+                key: None,
             },
             &shared,
             None,
@@ -935,6 +1018,7 @@ mod tests {
                     cmd: "status".into(),
                     events: None,
                     port: None,
+                    key: None,
                 },
             },
             &shared,
@@ -958,6 +1042,7 @@ mod tests {
                 cmd: "stop".into(),
                 events: None,
                 port: None,
+                key: None,
             },
             &shared,
             None,
@@ -997,6 +1082,7 @@ mod tests {
                 cmd: "record".into(),
                 events: None,
                 port: None,
+                key: None,
             },
             &shared,
             None,
@@ -1067,6 +1153,7 @@ mod tests {
                 cmd: "subscribe".into(),
                 events: Some(vec!["state".into(), "position".into(), "error".into()]),
                 port: None,
+                key: None,
             },
             &shared,
             Some(1),
@@ -1105,6 +1192,7 @@ mod tests {
                     cmd: "subscribe".into(),
                     events,
                     port: None,
+                    key: None,
                 },
                 &shared,
                 Some(1),
@@ -1117,6 +1205,154 @@ mod tests {
                 other => panic!("expected err, got {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn config_notify_acks_whitelisted_and_stages_others() {
+        let shared = idle_state();
+        for (key, applied, staged) in [
+            ("tempo[0].bpm", true, false),
+            ("meter[1].numerator", true, false),
+            ("tracks[0].clips", true, false),
+            ("playback.loops[0].end", true, false),
+            ("buses[0].channel.output.port", true, false),
+            ("folder", false, true),
+            ("name", false, true),
+            ("ports.inputs", false, true),
+        ] {
+            let env = respond(
+                Message::Request {
+                    id: "abc".into(),
+                    cmd: "config".into(),
+                    events: None,
+                    port: None,
+                    key: Some(key.into()),
+                },
+                &shared,
+                None,
+            );
+            match env.message {
+                Message::Ok { id, result } => {
+                    assert_eq!(id, "abc");
+                    assert_eq!(result["applied"], applied, "key {key}");
+                    if staged {
+                        assert_eq!(result["staged"], true, "key {key}");
+                    }
+                }
+                other => panic!("expected ok for {key}, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn config_notify_without_a_key_is_refused() {
+        let shared = idle_state();
+        let env = respond(
+            Message::Request {
+                id: "abc".into(),
+                cmd: "config".into(),
+                events: None,
+                port: None,
+                key: None,
+            },
+            &shared,
+            None,
+        );
+        match env.message {
+            Message::Err { id, error } => {
+                assert_eq!(id.as_deref(), Some("abc"));
+                assert_eq!(error, "config requires a key");
+            }
+            other => panic!("expected err, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn config_ack_is_broadcast_to_config_subscribers() {
+        let (shared, client) = subscriber_state(&["config"]);
+        let env = respond(
+            Message::Request {
+                id: "abc".into(),
+                cmd: "config".into(),
+                events: None,
+                port: None,
+                key: Some("folder".into()),
+            },
+            &shared,
+            Some(1),
+        );
+        assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+        let mut reader = event_reader(&client);
+        let event = read_event(&mut reader);
+        assert_eq!(event["type"], "config");
+        assert_eq!(event["key"], "folder");
+        assert_eq!(event["applied"], false);
+        assert_eq!(event["staged"], true);
+        drop(shared);
+    }
+
+    #[test]
+    fn reload_validates_the_document_and_broadcasts_its_ack() {
+        let dir = std::env::temp_dir().join(format!("carma_daemon_reload_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("project.json"), r#"{"name":"ok"}"#).unwrap();
+
+        let (mut shared, client) = subscriber_state(&["reload"]);
+        shared.config_path = dir.join("project.json");
+        let env = respond(
+            Message::Request {
+                id: "abc".into(),
+                cmd: "reload".into(),
+                events: None,
+                port: None,
+                key: None,
+            },
+            &shared,
+            Some(1),
+        );
+        assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+        match env.message {
+            Message::Ok { result, .. } => assert_eq!(result, json!({"reloaded": true})),
+            _ => {}
+        }
+        let mut reader = event_reader(&client);
+        let event = read_event(&mut reader);
+        assert_eq!(event["type"], "reload");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn reload_of_an_invalid_document_is_refused() {
+        let dir =
+            std::env::temp_dir().join(format!("carma_daemon_reloadbad_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("project.json"), r#"{ not json"#).unwrap();
+
+        let mut shared = idle_state();
+        shared.config_path = dir.join("project.json");
+        let env = respond(
+            Message::Request {
+                id: "abc".into(),
+                cmd: "reload".into(),
+                events: None,
+                port: None,
+                key: None,
+            },
+            &shared,
+            None,
+        );
+        match env.message {
+            Message::Err { id, error } => {
+                assert_eq!(id.as_deref(), Some("abc"));
+                assert!(error.starts_with("reload failed"), "{error}");
+            }
+            other => panic!("expected err, got {other:?}"),
+        }
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -1190,6 +1426,7 @@ mod tests {
                 cmd: "record".into(),
                 events: None,
                 port: None,
+                key: None,
             },
             &shared,
             Some(1),
@@ -1219,6 +1456,7 @@ mod tests {
                 cmd: "stop".into(),
                 events: None,
                 port: None,
+                key: None,
             },
             &shared,
             Some(1),
@@ -1312,6 +1550,7 @@ mod tests {
                 cmd: "play".into(),
                 events: None,
                 port: None,
+                key: None,
             },
             &shared,
             Some(1),
@@ -1345,6 +1584,7 @@ mod tests {
                 cmd: "stop".into(),
                 events: None,
                 port: None,
+                key: None,
             },
             &shared,
             Some(1),
@@ -1405,6 +1645,7 @@ mod tests {
                 cmd: "record".into(),
                 events: None,
                 port: None,
+                key: None,
             },
             &shared,
             Some(1),
@@ -1505,6 +1746,7 @@ mod tests {
                 cmd: "record".into(),
                 events: None,
                 port: None,
+                key: None,
             },
             &shared,
             Some(1),
@@ -1538,6 +1780,7 @@ mod tests {
                 cmd: "stop".into(),
                 events: None,
                 port: None,
+                key: None,
             },
             &shared,
             Some(1),
