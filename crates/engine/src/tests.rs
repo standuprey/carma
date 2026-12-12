@@ -1694,3 +1694,119 @@ fn render_quantum_renders_deterministically_through_shared_mixer() {
     engine.render_quantum(0, &mut out);
     assert!(out.iter().all(|&s| (s - 0.75).abs() < 1e-6));
 }
+
+/// The click onset frames in a rendered stream: a sample above `eps` that
+/// follows at least one full click length (2400 frames = 50 ms) of silence.
+/// Grouping by that silence gap coalesces a click's decaying 1 kHz tone
+/// (whose low-amplitude zero-crossings would otherwise look like many onsets)
+/// back into one grid pulse.
+fn click_onsets(stream: &[f32], eps: f32) -> Vec<u64> {
+    let ch = CHANNELS;
+    let mut onsets = Vec::new();
+    let mut last_signal: i64 = -100_000;
+    for f in 0..stream.len() / ch {
+        let audible = stream[f * ch].abs() > eps || stream[f * ch + 1].abs() > eps;
+        if audible {
+            if f as i64 - last_signal > 2400 {
+                onsets.push(f as u64);
+            }
+            last_signal = f as i64;
+        }
+    }
+    onsets
+}
+
+#[test]
+fn plan_record_click_line_rebases_live_from_a_new_tempo_map() {
+    use interfaces::{MeterChange, TempoChange};
+    let dir = std::env::temp_dir().join(format!("carma_liveapply_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("project.json");
+    std::fs::write(
+        &file,
+        r#"{"ports":{"inputs":[{"id":"in-1","name":"Fake Input 2","hardware_channels":[1,2]}],"outputs":[{"id":"out-main","name":"Fake Headphones"}]},"metronome":{"enabled":true,"count_off_bars":0,"first_beat":{"frequency_hz":880,"gain":0.8},"other_beats":{"frequency_hz":440,"gain":0.6},"output":{"port":"out-main"}},"tempo":[{"bpm":120}],"meter":[{"numerator":4}]}"#,
+    )
+    .unwrap();
+
+    let plan = CarmaEngine::plan_record(&file, None, None, true).unwrap();
+    let mut engine = plan.engine;
+
+    // A live tempo change mid-take: the session clock is at beat 2 (48000
+    // frames). Re-grid at 100 bpm from that beat.
+    engine.clock.lock().unwrap().advance(48_000);
+    assert_eq!(
+        engine.apply_tempo_meter(
+            &[TempoChange { at_beat: 0, bpm: 100.0 }],
+            &[MeterChange { at_beat: 0, numerator: 4 }],
+        ),
+        Ok(())
+    );
+
+    // Render the take window through the shared mixer (the same path the
+    // record worker uses) and check the click onsets: beats 0..2 keep the
+    // 120 bpm grid (0, 24000, 48000), then beat 3 onward fall at 100 bpm from
+    // the anchored beat (48000 + 28800 = 76800, ...) — so the embedded grid
+    // is exactly the rebased one, and the swap reached the renderer.
+    let total = 6 * 24_000;
+    let mut out = vec![0.0f32; total * CHANNELS];
+    engine.render_quantum(0, &mut out);
+    let onsets = click_onsets(&out, 1e-3);
+    let expected = vec![0u64, 24_000, 48_000, 76_800, 105_600, 134_400];
+    assert_eq!(
+        onsets.len(),
+        expected.len(),
+        "six beats on the rebased grid, got {onsets:?}"
+    );
+    // Each click's first sample is the sine's zero-crossing, so the onset
+    // lands one frame after the beat start; accept that one-frame shift.
+    for (found, want) in onsets.iter().zip(expected.iter()) {
+        assert!(
+            (*found as i64 - *want as i64).abs() <= 1,
+            "beat start {want}, observed {found}"
+        );
+    }
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn live_tempo_apply_is_a_noop_without_a_click_line_but_errors_on_a_bad_map() {
+    use interfaces::{MeterChange, TempoChange};
+    // A playback session has no metronome line: live apply is a silent no-op.
+    let mut engine = CarmaEngine::new();
+    assert_eq!(
+        engine.apply_tempo_meter(
+            &[TempoChange { at_beat: 0, bpm: 100.0 }],
+            &[MeterChange { at_beat: 0, numerator: 4 }],
+        ),
+        Ok(())
+    );
+    // With a metronome line present, a malformed new map fails and leaves the
+    // old grid intact.
+    let shared = std::sync::Arc::new(std::sync::Mutex::new(ClickLine::new(ClickLineConfig {
+        enabled: true,
+        count_off_bars: 0,
+        bpm: 120.0,
+        numerator: 4,
+        first_beat: ClickTone {
+            frequency_hz: 880.0,
+            gain: 0.8,
+        },
+        other_beats: ClickTone {
+            frequency_hz: 440.0,
+            gain: 0.6,
+        },
+    })));
+    engine.metronome_line = Some(std::sync::Arc::clone(&shared));
+    assert!(
+        engine
+            .apply_tempo_meter(&[], &[MeterChange { at_beat: 0, numerator: 4 }])
+            .is_err(),
+        "an empty new tempo map must fail the apply"
+    );
+    assert_eq!(
+        shared.lock().unwrap().period(),
+        24_000.0,
+        "the old grid must be left playing on a failed apply"
+    );
+}

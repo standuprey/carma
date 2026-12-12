@@ -63,6 +63,12 @@ pub struct CarmaEngine {
     /// Initial timeline frame where the next `run_playback` session starts
     /// (`playback.start.audio` resolved to frames; 0 by default).
     pub(crate) playback_start: u64,
+    /// The live metronome line of the active take, shared with the click
+    /// renderer on the playback timeline through [`SharedClickLine`]. A live
+    /// tempo/meter rebase ([`CarmaEngine::apply_tempo_meter`]) swaps its
+    /// contents at a quantum boundary. `None` for playback sessions and for
+    /// takes with the metronome disabled (no click to re-grid).
+    pub(crate) metronome_line: Option<Arc<Mutex<metronome::ClickLine>>>,
     /// Frames of capture discarded before recording starts (the count-off
     /// pre-roll). Clicks still play to the sink across this window.
     pub(crate) recording_offset: u64,
