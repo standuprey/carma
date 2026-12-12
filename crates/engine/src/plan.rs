@@ -183,11 +183,18 @@ impl CarmaEngine {
             engine.add_playback(Box::new(click));
             line = Some(for_record);
         }
-        // Clips ride the same playback timeline as the click, starting at
-        // their document position from session frame 0 (the count-off
-        // pre-roll does not delay them).
+        // Clips ride the same playback timeline as the click. During a take
+        // the count-off pre-roll is real time before the take begins, so the
+        // clips are delayed by the count-off offset: their first frame lands
+        // exactly where the take starts (dead on the click's first recorded
+        // beat), not under the count-off clicks.
+        let clip_delay = engine.recording_offset;
         for clip in built.lines {
-            engine.add_playback(clip);
+            if clip_delay > 0 {
+                engine.add_playback(Box::new(playback::DelayedLine::new(clip, clip_delay)));
+            } else {
+                engine.add_playback(clip);
+            }
         }
 
         Ok(ProjectRecord {

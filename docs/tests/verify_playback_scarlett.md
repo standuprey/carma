@@ -227,10 +227,12 @@ Expected:
 
 - The one-bar count-off plays 120 bpm clicks through the headphones first; the
   take (and position counting) starts when the count-off completes.
-- After the count-off, the imported loop plays at its clip position (here
-  frame 0, once through — a take always plays clips at absolute positions,
-  never wrapped) **mixed with the click** in the headphones: loop groove and
-  click together, both on the Scarlett output.
+- The clip does **not** sound during the count-off. The loop's first frame
+  lands exactly on the take's first recorded beat — dead on the click's
+  first recorded downbeat — when the count-off ends. A take always plays
+  clips at absolute positions from that take start, never wrapped, so the
+  loop plays once through **mixed with the click** in the headphones: loop
+  groove and click together, both on the Scarlett output.
 
 Sample the live position once during the take:
 

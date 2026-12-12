@@ -492,6 +492,88 @@ fn count_off_pre_roll_delays_recording_but_click_plays_through() {
 }
 
 #[test]
+fn take_mix_clip_starts_after_the_count_off_pre_roll() {
+    // The take-mix wiring a `plan_record` produces: the click line (with a
+    // count-off) and a clip wrapped in [`playback::DelayedLine`] by the
+    // count-off offset, so the clip's first frame lands on the take's first
+    // recorded frame instead of sounding under the count-off clicks at
+    // session frame 0.
+    use playback::DelayedLine;
+
+    // 120 bpm → 24000-frame beat period; one whole-bar count-off (4 beats)
+    // is 4 × 24000 = 96000 frames. The clip is a constant DC source at 0.5
+    // so its presence in the sink is unambiguous: silent before the offset,
+    // DC after.
+    struct DcLine(f32);
+    impl interfaces::PlaybackSource for DcLine {
+        fn render(&mut self, _position: u64, out: &mut [f32]) {
+            out.fill(self.0);
+        }
+    }
+
+    let total = 6 * 24_000; // 3 bars of 4 beats
+    let offset = 4 * 24_000;
+    let records = Arc::new(Mutex::new(Vec::new()));
+    let mut engine = CarmaEngine::with_parts(
+        Box::new(BurstSource::new(total)),
+        Box::new(RecordingSink::new(Arc::clone(&records))),
+        Box::new(|path| {
+            let r = WavRecorder::open(path, SAMPLE_RATE, CHANNELS as u16)?;
+            Ok(Box::new(r) as Box<dyn Recorder + Send>)
+        }),
+    );
+    engine.recording_offset = offset;
+    engine.add_playback(Box::new(ClickLine::new(ClickLineConfig {
+        enabled: true,
+        count_off_bars: 1,
+        bpm: 120.0,
+        numerator: 4,
+        first_beat: ClickTone {
+            frequency_hz: 880.0,
+            gain: 0.8,
+        },
+        other_beats: ClickTone {
+            frequency_hz: 440.0,
+            gain: 0.6,
+        },
+    })));
+    engine.add_playback(Box::new(DelayedLine::new(Box::new(DcLine(0.5)), offset)));
+
+    let path = std::env::temp_dir().join(format!("carma_takemix_{}.wav", std::process::id()));
+    engine.start(&path).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while engine.status().written_frames < total - offset - 2048 {
+        assert!(std::time::Instant::now() < deadline, "worker stalled");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    engine.stop().unwrap();
+
+    let stream = records.lock().unwrap().clone();
+    assert_eq!(stream.len() / CHANNELS, total as usize);
+
+    // Before the offset, a mid-gap window (clear of any click beat) holds no
+    // clip DC: the clip must not sound during the count-off. Clicks land at
+    // frames 0, 24000, 48000, 72000 (60 ms each), so a window between them
+    // is clean.
+    let gap = mono(&stream, 36_000, 4_000);
+    assert!(
+        gap.iter().all(|&x| x.abs() < 1e-3),
+        "clip must be silent in the count-off gap"
+    );
+
+    // After the offset, a mid-gap window (clear of any click beat) carries
+    // the clip's DC level: clicks continue every 24000 frames past the
+    // offset, sampling between them.
+    let after = mono(&stream, (offset + 4_000) as usize, 4_000);
+    assert!(
+        after.iter().all(|&x| (x - 0.5).abs() < 1e-6),
+        "clip must be audible from the take's first recorded frame"
+    );
+
+    std::fs::remove_file(&path).ok();
+}
+
+#[test]
 fn standalone_metronome_renders_n_bars_to_the_sink_then_stops() {
     let dir = std::env::temp_dir().join(format!("carma_mtr_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

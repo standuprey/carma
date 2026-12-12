@@ -59,6 +59,15 @@ Confirmed in the ticket-start interview (2026-12-12):
 - Run sheet at `docs/tests/verify_playback_scarlett.md` follows the daemon
   run sheet's structure: wiring, exact commands and expected output per step,
   acceptance checklist. No production code; `cargo test` stays green.
+- Behavior fix folded into this ticket (staging review): clips in a take no
+  longer sound under the count-off clicks. During a take the click line plays
+  its count-off beats from session frame 0 while capture waits; clips are now
+  delayed by the count-off offset so the loop's first frame lands on the
+  take's first recorded beat. `playback::DelayedLine` wraps each clip in the
+  record plan; `send play` is unaffected (no count-off). Regression tests:
+  `DelayedLine` silence/straight-through/straddle-window, and an engine
+  take-mix test asserting the clip is silent in the count-off and audible
+  DC from the offset.
 
 ## Done when
 - Every run-sheet step passes on the real device with the user's confirmation:

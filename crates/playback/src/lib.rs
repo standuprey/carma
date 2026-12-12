@@ -8,6 +8,8 @@
 //!   renderer and the position report.
 //! - [`clip`](clip) — [`ClipLine`], one clip placed on the session timeline.
 //! - [`builder`](builder) — [`build_lines`], the document→lines builder.
+//! - [`delay`](delay) — [`DelayedLine`], a source wrapper that shifts its
+//!   content later on the timeline.
 //!
 //! Sessions never resample: a non-48 kHz source fails at plan time and the
 //! error names `carma import` (media conversion lives in the `import` crate).
@@ -16,6 +18,7 @@
 
 mod builder;
 mod clip;
+mod delay;
 mod loop_region;
 mod wav;
 
@@ -24,5 +27,6 @@ mod test_util;
 
 pub use builder::{build_lines, BuiltLines};
 pub use clip::ClipLine;
+pub use delay::DelayedLine;
 pub use loop_region::{active_section, folded_position, resolve_loops, LoopSection};
 pub use wav::WavSource;
