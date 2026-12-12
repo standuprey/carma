@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use engine::CarmaEngine;
 use interfaces::{Engine, Recorder, RecorderError};
-use protocol::{Envelope, Message, VERSION};
+use protocol::{Envelope, LiveEffect, Message, VERSION};
 use serde_json::{json, Value};
 
 /// Builds the recorder backing one take; injectable (mirroring the engine's
@@ -567,11 +567,11 @@ fn subscribe(
     })
 }
 
-/// The set of document top-level segments the daemon can live-apply from a
-/// `config` notify. The client is dumb (it always sends the written key); the
-/// daemon owns this whitelist. Prefix-matching the key's first segment lets
-/// tickets 02-04 hang their apply semantics (tempo/meter, tracks/loops,
-/// output route) off these same buckets without redefining membership.
+/// The set of document top-level segments the daemon treats as live-eligible
+/// from a `config` notify. The client is dumb (it always sends the written
+/// key); the daemon owns this whitelist. Prefix-matching the key's first
+/// segment keeps each top-level member on one bucket (tempo/meter, tracks /
+/// loops, output route) without redefining membership per key.
 fn whitelisted(key: &str) -> bool {
     let head = key.split(['.', '[']).next().unwrap_or("");
     matches!(head, "tempo" | "meter" | "tracks" | "playback" | "buses")
@@ -579,10 +579,11 @@ fn whitelisted(key: &str) -> bool {
 
 /// Handles a `config` notify: the client wrote the document and tells the
 /// daemon which `key` changed. For a whitelisted key the daemon acks it as
-/// applied (the actual live-apply lands with tickets 02-04; nothing mutates
-/// yet here); for anything else it acks the notify as `staged` — written and
-/// acknowledged, but not applied live. The outcome is broadcast so any client
-/// subscribed to `config` can read it. A notify without a key is refused.
+/// live-eligible (`Eligible`) — the actual live-apply is still to land, so
+/// nothing mutates here; for anything else it acks the notify as `Staged` —
+/// written and acknowledged, applied only later. The outcome is broadcast so
+/// any client subscribed to `config` can read it. A notify without a key is
+/// refused.
 fn config_notify(shared: &ServerState, id: String, key: Option<String>) -> Envelope {
     let Some(key) = key else {
         return Envelope::new(Message::Err {
@@ -590,40 +591,34 @@ fn config_notify(shared: &ServerState, id: String, key: Option<String>) -> Envel
             error: "config requires a key".into(),
         });
     };
-    if whitelisted(&key) {
-        broadcast(
-            shared,
-            &Message::Config {
-                key: key.clone(),
-                applied: true,
-                staged: false,
-            },
-        );
-        Envelope::new(Message::Ok {
-            id,
-            result: json!({ "applied": true }),
-        })
+    let effect = if whitelisted(&key) {
+        LiveEffect::Eligible
     } else {
-        broadcast(
-            shared,
-            &Message::Config {
-                key: key.clone(),
-                applied: false,
-                staged: true,
-            },
-        );
-        Envelope::new(Message::Ok {
-            id,
-            result: json!({ "applied": false, "staged": true }),
-        })
-    }
+        LiveEffect::Staged
+    };
+    let bucket = match effect {
+        LiveEffect::Eligible => "eligible",
+        LiveEffect::Staged => "staged",
+    };
+    broadcast(
+        shared,
+        &Message::Config {
+            key: key.clone(),
+            effect,
+        },
+    );
+    Envelope::new(Message::Ok {
+        id,
+        result: json!({ "effect": bucket }),
+    })
 }
 
 /// Handles a `reload` request: forces a full re-read of the document (the
-/// manual fallback for hand-edited files; tickets 02-04 hang the live-apply
-/// reconciliation off the re-read), validating that the file is a readable
-/// project document. Success is broadcast as a `reload` event so clients can
-/// observe the re-read. The daemon never writes the document.
+/// manual fallback for hand-edited files), validating that the file is a
+/// readable project document. The file is re-read and validated here, but
+/// re-marshalling it into engine state is still to come, so the ack only
+/// promises the re-read. Success is broadcast as a `reload` event so clients
+/// can observe it. The daemon never writes the document.
 fn reload_document(shared: &ServerState, id: String) -> Envelope {
     match config::FileConfig::open(&shared.config_path) {
         Ok(_) => {
@@ -1208,17 +1203,17 @@ mod tests {
     }
 
     #[test]
-    fn config_notify_acks_whitelisted_and_stages_others() {
+    fn config_notify_marks_whitelisted_eligible_and_stages_others() {
         let shared = idle_state();
-        for (key, applied, staged) in [
-            ("tempo[0].bpm", true, false),
-            ("meter[1].numerator", true, false),
-            ("tracks[0].clips", true, false),
-            ("playback.loops[0].end", true, false),
-            ("buses[0].channel.output.port", true, false),
-            ("folder", false, true),
-            ("name", false, true),
-            ("ports.inputs", false, true),
+        for (key, effect) in [
+            ("tempo[0].bpm", "eligible"),
+            ("meter[1].numerator", "eligible"),
+            ("tracks[0].clips", "eligible"),
+            ("playback.loops[0].end", "eligible"),
+            ("buses[0].channel.output.port", "eligible"),
+            ("folder", "staged"),
+            ("name", "staged"),
+            ("ports.inputs", "staged"),
         ] {
             let env = respond(
                 Message::Request {
@@ -1234,10 +1229,7 @@ mod tests {
             match env.message {
                 Message::Ok { id, result } => {
                     assert_eq!(id, "abc");
-                    assert_eq!(result["applied"], applied, "key {key}");
-                    if staged {
-                        assert_eq!(result["staged"], true, "key {key}");
-                    }
+                    assert_eq!(result["effect"], effect, "key {key}");
                 }
                 other => panic!("expected ok for {key}, got {other:?}"),
             }
@@ -1286,8 +1278,7 @@ mod tests {
         let event = read_event(&mut reader);
         assert_eq!(event["type"], "config");
         assert_eq!(event["key"], "folder");
-        assert_eq!(event["applied"], false);
-        assert_eq!(event["staged"], true);
+        assert_eq!(event["effect"], "staged");
         drop(shared);
     }
 
