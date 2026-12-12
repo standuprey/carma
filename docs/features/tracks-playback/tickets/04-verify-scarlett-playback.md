@@ -44,6 +44,22 @@ carma send stop            -> ok; status reports idle
 Anything not observable on this one device setup; tuning the resampler quality
 by ear.
 
+## Requirement confirmation
+Confirmed in the ticket-start interview (2026-12-12):
+- The 44.1 kHz loop fixture is generated deterministically (kick–snare–hat,
+  a distinct hit near the loop end) and committed at
+  `docs/tests/fixtures/drums44.wav`; the run sheet imports it with
+  `carma import` so the media copy is 48 kHz and the 44.1 kHz original
+  survives at its own path.
+- Seam acceptance is by ear on the Scarlett headphones, listening ≈ 3 minutes
+  (a few-second loop wraps many times); no output-capture analysis — the
+  daemon only records input.
+- Scratch project lives at `~/carma-playback-verify` (mirrors the daemon run
+  sheet's `~/carma-verify`).
+- Run sheet at `docs/tests/verify_playback_scarlett.md` follows the daemon
+  run sheet's structure: wiring, exact commands and expected output per step,
+  acceptance checklist. No production code; `cargo test` stays green.
+
 ## Done when
 - Every run-sheet step passes on the real device with the user's confirmation:
   seamless loop wrap, 48 kHz media copy verified on disk, 44.1 kHz import
