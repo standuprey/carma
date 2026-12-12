@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-12T20:57Z",
+  "updated": "2026-12-12T23:41Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -75,15 +75,28 @@
       }
     },
     "02": {
-      "status": "todo",
+      "claim": {
+        "owner": "01a26c0c-425d-7099-95c9-3996b5a4fa24",
+        "checkout": "/home/standup/Projects/carma",
+        "acquired": "2026-12-12T23:26Z"
+      },
+      "status": "in_progress",
+      "next": "run metronome/engine/daemon/cli checks (cargo test workspace, fmt, clippy), then push and open PR",
+      "todo": [
+        "verify clippy and fmt clean"
+      ],
+      "verification": "workspace cargo test all green at cli commit: metronome 19, engine 29, daemon 25, cli tempo_live_apply 1; engine click-grid rebase asserts onsets 0/24000/48000/76800/105600/134400 after mid-take 120->100; take WAV untouched covered by existing record_worker_renders_clicks_to_the_sink test",
+      "branch": "ticket/live-document-02",
       "issues": [
         {
           "ref": "#45",
           "url": "https://github.com/standuprey/carma/issues/45",
           "state": "open",
-          "checked": "2026-12-12T20:10Z"
+          "checked": "2026-12-12T23:26Z"
         }
-      ]
+      ],
+      "updated": "2026-12-12T23:41Z",
+      "worktree": "/home/standup/Projects/carma"
     },
     "03": {
       "status": "todo",
@@ -92,7 +105,7 @@
           "ref": "#46",
           "url": "https://github.com/standuprey/carma/issues/46",
           "state": "open",
-          "checked": "2026-12-12T20:10Z"
+          "checked": "2026-12-12T23:26Z"
         }
       ]
     },
@@ -103,7 +116,7 @@
           "ref": "#47",
           "url": "https://github.com/standuprey/carma/issues/47",
           "state": "open",
-          "checked": "2026-12-12T20:10Z"
+          "checked": "2026-12-12T23:26Z"
         }
       ]
     }
