@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-11T03:17Z",
+  "updated": "2026-12-12T02:04Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -104,36 +104,67 @@
       }
     },
     "03": {
-      "claim": {
-        "owner": "01a262fa-a37f-72c8-89a5-97859cf77705",
-        "checkout": "/home/standup/Projects/carma",
-        "acquired": "2026-12-11T02:42Z"
-      },
-      "status": "in_progress",
-      "next": "all scenarios green; commit, push, open PR for review",
-      "verification": "cargo test green (136 passed, 0 failed); clippy 0; fmt clean. Loops: linear walk, sections in doc order, int count = N passes then linear, forever never leaves, disabled skipped, plan-time validation. New scenarios: playback 3, engine 5, daemon 1, cli 4 (exact-cycle no drift, crossing continuity, count-then-linear, 2 sections, take linear, folded position events)",
+      "status": "done",
+      "verification": "cargo test green (136 passed, 0 failed); clippy 0; fmt clean. New scenarios: playback 3, engine 5, daemon 1, cli 4 (exact-cycle no drift, crossing continuity, count-then-linear, 2 sections, take linear, folded position events). Verified at 9a25234; PR #41 in review",
       "branch": "ticket/tracks-playback-03",
+      "prs": [
+        {
+          "number": 41,
+          "url": "https://github.com/standuprey/carma/pull/41",
+          "branch": "ticket/tracks-playback-03",
+          "base": "master",
+          "state": "merged",
+          "checked": "2026-12-11T03:36Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#35",
           "url": "https://github.com/standuprey/carma/issues/35",
-          "state": "open",
-          "checked": "2026-12-11T02:42Z"
+          "state": "closed",
+          "checked": "2026-12-11T03:36Z"
         }
       ],
-      "updated": "2026-12-11T03:17Z",
-      "worktree": "/home/standup/Projects/carma"
+      "updated": "2026-12-11T03:36Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "approved",
+        "at": "2026-12-11T03:36Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
+      }
     },
     "04": {
-      "status": "todo",
+      "status": "review",
+      "next": "HITL re-run: confirm the take now starts the loop at the first recorded beat (after the count-off); rerun run-sheet Step 6, then tick acceptance boxes",
+      "todo": [
+        "acceptance by ear ~3 min seam-free wrap",
+        "verify 48k media copy vs 44.1k original on disk",
+        "instant second send play",
+        "take: loop+click mixed, WAV input-only",
+        "clean idle stop"
+      ],
+      "verification": "324ba6f. cargo test --workspace 172 green (3 new DelayedLine unit + 1 engine take-mix regression); clippy clean, fmt clean. take-mix clips now delayed past the count-off pre-roll.",
+      "branch": "ticket/tracks-playback-04",
+      "prs": [
+        {
+          "number": 42,
+          "url": "https://github.com/standuprey/carma/pull/42",
+          "branch": "ticket/tracks-playback-04",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-12T02:04Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#36",
           "url": "https://github.com/standuprey/carma/issues/36",
           "state": "open",
-          "checked": "2026-12-11T02:42Z"
+          "checked": "2026-12-12T00:13Z"
         }
-      ]
+      ],
+      "updated": "2026-12-12T02:04Z",
+      "worktree": "/home/standup/Projects/carma"
     }
   }
 }

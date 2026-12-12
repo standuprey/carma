@@ -44,6 +44,41 @@ carma send stop            -> ok; status reports idle
 Anything not observable on this one device setup; tuning the resampler quality
 by ear.
 
+## Requirement confirmation
+Confirmed in the ticket-start interview (2026-12-12):
+- The 44.1 kHz loop fixture is generated deterministically (kick–snare–hat,
+  a distinct hit near the loop end) and committed at
+  `docs/tests/fixtures/drums44.wav`; the run sheet imports it with
+  `carma import` so the media copy is 48 kHz and the 44.1 kHz original
+  survives at its own path.
+- Seam acceptance is by ear on the Scarlett headphones, listening ≈ 3 minutes
+  (a few-second loop wraps many times); no output-capture analysis — the
+  daemon only records input.
+- Scratch project lives at `~/carma-playback-verify` (mirrors the daemon run
+  sheet's `~/carma-verify`).
+- Run sheet at `docs/tests/verify_playback_scarlett.md` follows the daemon
+  run sheet's structure: wiring, exact commands and expected output per step,
+  acceptance checklist. No production code; `cargo test` stays green.
+- Behavior fixes folded into this ticket (staging review):
+  - Clips in a take no longer sound under the count-off clicks: during a
+    take the click line plays its count-off beats from session frame 0
+    while capture waits, and clips are delayed by the count-off offset so
+    the loop's first frame lands on the take's first recorded beat
+    (`playback::TakeClipLine`).
+  - The bed loops through the whole take (previously deferred as
+    "looped-take transport"): clips fold against the enabled
+    `playback.loops` regions exactly like a `send play` session, and the
+    click rides the same folded grid so it stays time-tight with the
+    loop's first beat (`playback::FoldedLine`). The take plan now resolves
+    and validates `playback.loops` fail-fast like the play path. The
+    session position is untouched: capture (and `written_frames`) stay
+    linear while the audible bed loops.
+  - `send play` is unaffected (no count-off). The shared window-folding
+    helper moved into `playback::fold_window` (used by both `run_playback`
+    and the take wrappers). Regression tests: take-clip delay
+    silence/straight-through/straddle-window, folded-line seam folding, and
+    an engine take-mix test asserting the bed wraps across lap boundaries.
+
 ## Done when
 - Every run-sheet step passes on the real device with the user's confirmation:
   seamless loop wrap, 48 kHz media copy verified on disk, 44.1 kHz import

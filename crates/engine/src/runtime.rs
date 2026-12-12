@@ -256,7 +256,7 @@ impl CarmaEngine {
                     let window_end = rendered.wrapping_add(n as u64);
                     let mut w = rendered;
                     while w < window_end {
-                        let (fold, chunk_end) = render_chunk(&resolved, w, window_end);
+                        let (fold, chunk_end) = playback::fold_window(&resolved, w, window_end);
                         let c = (chunk_end - w) as usize;
                         let out_first = (w - rendered) as usize * CHANNELS;
                         let chunk = &mut mix[out_first..out_first + c * CHANNELS];
@@ -359,40 +359,5 @@ impl CarmaEngine {
                 return;
             }
         }
-    }
-}
-
-/// The next render chunk of a playback window starting at walk position `p`
-/// (within `end`, the window's exclusive end): a mode change ends the chunk —
-/// a section's entry, its seam, the end of a finite count, or the window end.
-/// `folded` is `Some` when the chunk renders inside an active section (the
-/// position lines must render at) and `None` for the linear walk. Sections
-/// come from `playback::resolve_loops`, which guarantees disjoint ranges with
-/// `end > start`.
-fn render_chunk(sections: &[playback::LoopSection], p: u64, end: u64) -> (Option<u64>, u64) {
-    if let Some(sec) = playback::active_section(sections, p) {
-        let len = sec.end - sec.start;
-        let rel = p - sec.start;
-        // The folded position lines render at is the same [`playback::folded_position`]
-        // session status reports, so the rendered audio and the reported
-        // position are guaranteed to agree.
-        let fold = playback::folded_position(sections, p).expect("p is inside an active section");
-        // The seam closes this lap; a finite count's end closes the section
-        // (for a `forever` section only the seam matters).
-        let lap_end = sec.start.saturating_add((rel / len + 1) * len);
-        let exit = match sec.passes {
-            Some(n) => sec.start.saturating_add(n * len),
-            None => u64::MAX,
-        };
-        (Some(fold), end.min(lap_end).min(exit))
-    } else {
-        // Linear walk until the next section starts.
-        let next = sections
-            .iter()
-            .map(|s| s.start)
-            .filter(|&s| s > p)
-            .min()
-            .unwrap_or(u64::MAX);
-        (None, end.min(next))
     }
 }

@@ -8,6 +8,8 @@
 //!   renderer and the position report.
 //! - [`clip`](clip) — [`ClipLine`], one clip placed on the session timeline.
 //! - [`builder`](builder) — [`build_lines`], the document→lines builder.
+//! - [`take`](take) — take-mode wrappers ([`FoldedLine`], [`TakeClipLine`])
+//!   that fold the rendered bed, and the click, against the loop sections.
 //!
 //! Sessions never resample: a non-48 kHz source fails at plan time and the
 //! error names `carma import` (media conversion lives in the `import` crate).
@@ -17,6 +19,7 @@
 mod builder;
 mod clip;
 mod loop_region;
+mod take;
 mod wav;
 
 #[cfg(test)]
@@ -24,5 +27,6 @@ mod test_util;
 
 pub use builder::{build_lines, BuiltLines};
 pub use clip::ClipLine;
-pub use loop_region::{active_section, folded_position, resolve_loops, LoopSection};
+pub use loop_region::{active_section, fold_window, folded_position, resolve_loops, LoopSection};
+pub use take::{FoldedLine, TakeClipLine};
 pub use wav::WavSource;
