@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-12T23:42Z",
+  "updated": "2026-12-12T23:48Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -75,6 +75,15 @@
       }
     },
     "02": {
+      "claim": {
+        "owner": "01a26c0c-425d-7099-95c9-3996b5a4fa24",
+        "checkout": "/home/standup/Projects/carma",
+        "acquired": "2026-12-12T23:48Z",
+        "override": [
+          "ticket 02 is in review; continuing code work may invalidate that review",
+          "working tree is not clean\n  checkout: \"/home/standup/Projects/carma\" · branch: \"ticket/live-document-02\"\n  1 changed paths: 0 staged, 1 unstaged, 0 untracked, 0 conflicted (staged/unstaged can overlap)\n   M \"AGENTS.md\"\n  Inspect all paths: git status --short; unstaged: git diff; staged: git diff --cached."
+        ]
+      },
       "status": "review",
       "next": "in review; resume with /dt-lane live-document 02",
       "verification": "workspace cargo test all green (metronome 19, engine 29, daemon 25, cli tempo_live_apply 1); fmt clean; clippy -D warnings clean; engine click-grid rebase asserts onsets 0 24000 48000 76800 105600 134400 after mid-take 120 to 100; take WAV untouched covered by existing record_worker_renders_clicks_to_the_sink test; PR 52",
@@ -97,7 +106,7 @@
           "checked": "2026-12-12T23:26Z"
         }
       ],
-      "updated": "2026-12-12T23:42Z",
+      "updated": "2026-12-12T23:48Z",
       "worktree": "/home/standup/Projects/carma"
     },
     "03": {

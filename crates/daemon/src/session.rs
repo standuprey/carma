@@ -1,0 +1,204 @@
+//! Starting and stopping the daemon's one active session (record take or
+//! playback), the status snapshot, and the supervisor sampling that surfaces
+//! async failures and streams position events.
+
+use std::sync::Arc;
+
+use engine::CarmaEngine;
+use interfaces::Engine;
+use protocol::Message;
+use serde_json::{json, Value};
+
+use crate::events::broadcast;
+use crate::state::{ActiveSession, ServerState, StopResult, TakeKind};
+
+/// Starts a take: re-opens the project file and plans it exactly like
+/// `carma record` (the requested input port or the first `ports.inputs`,
+/// default `media/take_<timestamp>.wav`, count-off pre-roll, metronome line
+/// and clip lines as configured), swaps in the injectable recorder factory
+/// when one was provided, then starts the engine and keeps it as the daemon's
+/// current take. Sync planning failures (bad project, unknown or absent input
+/// port, unresolved route) surface before anything starts. A second `record`
+/// while any session runs is refused: `"already playing"` while a playback
+/// session is active, `"already recording"` while a take is.
+pub fn session_record(shared: &ServerState, port: Option<String>) -> Result<Value, String> {
+    let mut slot = shared.take.lock().unwrap();
+    if slot.is_some() {
+        let playing = matches!(
+            slot.as_ref(),
+            Some(ActiveSession {
+                kind: TakeKind::Playing,
+                ..
+            })
+        );
+        return Err(if playing {
+            "already playing"
+        } else {
+            "already recording"
+        }
+        .into());
+    }
+    let plan =
+        CarmaEngine::plan_record(&shared.config_path, port.as_deref(), None, shared.fake_mode)
+            .map_err(|e| e.to_string())?;
+    let out_path = plan.out_path.clone();
+    let mut engine = plan.engine;
+    if let Some(factory) = &shared.recorder_factory {
+        let factory = Arc::clone(factory);
+        engine.set_recorder_factory(Box::new(move |p| factory(p)));
+    }
+    if let Err(e) = engine.start(&out_path) {
+        return Err(e.to_string());
+    }
+    *slot = Some(ActiveSession {
+        engine,
+        kind: TakeKind::Recording {
+            out_path: out_path.clone(),
+        },
+    });
+    Ok(json!({ "out": out_path }))
+}
+
+/// Starts a playback session: plans the project's clip lines exactly like
+/// `carma send play` (output route resolved from the document, fake surface
+/// under `CARMA_CAPTURE=fake`) and runs them on the engine's playback
+/// worker, kept as the daemon's single active slot. `record` while playing
+/// and a second `play` are refused (`"already playing"` / `"already
+/// recording"`). Zero lines is a legal silent session. Sync planning
+/// failures (bad project, missing source, non-48k source, clip without
+/// length, unresolved route) surface before anything starts.
+pub fn session_play(shared: &ServerState) -> Result<Value, String> {
+    let mut slot = shared.take.lock().unwrap();
+    if slot.is_some() {
+        let playing = matches!(
+            slot.as_ref(),
+            Some(ActiveSession {
+                kind: TakeKind::Playing,
+                ..
+            })
+        );
+        return Err(if playing {
+            "already playing"
+        } else {
+            "already recording"
+        }
+        .into());
+    }
+    let plan = CarmaEngine::plan_playback(&shared.config_path, shared.fake_mode)
+        .map_err(|e| e.to_string())?;
+    let line_count = plan.lines.len();
+    let mut engine = plan.engine;
+    engine.run_playback(plan.lines).map_err(|e| e.to_string())?;
+    *slot = Some(ActiveSession {
+        engine,
+        kind: TakeKind::Playing,
+    });
+    Ok(json!({ "lines": line_count }))
+}
+
+/// Ends the active session and reports its position: a take finalizes and
+/// reports the written frames, a playback session stops its wall-clock worker
+/// and reports where the session clock stopped. Idle daemons
+/// refuse with `NotActive`; an engine that stopped on a mid-take write
+/// error surfaces it here as `Failed` after finalizing the partial WAV.
+pub fn session_stop(shared: &ServerState) -> StopResult {
+    let mut slot = shared.take.lock().unwrap();
+    let Some(active) = slot.take() else {
+        return StopResult::NotActive;
+    };
+    let mut engine = active.engine;
+    match active.kind {
+        TakeKind::Recording { .. } => {
+            // `write_error` is only ever set by the record worker when it died
+            // on an async write failure, and only cleared by `stop`; check it
+            // before finalizing so a failure surfaced here is told apart from a
+            // clean stop when the take end is announced to subscribers.
+            let write_failure = engine.write_error().is_some();
+            match engine.stop() {
+                Ok(()) => {
+                    let frames = engine.status().written_frames;
+                    StopResult::Ok(json!({ "written_frames": frames }))
+                }
+                Err(e) => StopResult::Failed {
+                    error: e.to_string(),
+                    write_failure,
+                },
+            }
+        }
+        TakeKind::Playing => {
+            // Playback ends without a recorder: stop the wall-clock worker and
+            // report the final session position.
+            engine.stop_playback();
+            let position = engine.session_frames();
+            StopResult::Ok(json!({ "position": position }))
+        }
+    }
+}
+
+/// The daemon-held state snapshot: `state` is `recording` while a take runs,
+/// `playing` while a playback session runs, and `idle` otherwise; `position`
+/// is the session clock frame count (count-off pre-roll included, so status
+/// shows pre-roll frames like position events do), and `take` carries the
+/// destination path of the active take (`null` while idle or playing).
+pub fn status_snapshot(shared: &ServerState) -> Value {
+    let slot = shared.take.lock().unwrap();
+    match &*slot {
+        None => json!({ "state": "idle", "position": 0, "take": null }),
+        Some(ActiveSession {
+            engine,
+            kind: TakeKind::Recording { out_path },
+        }) => json!({
+            "state": "recording",
+            "position": engine.session_frames(),
+            "take": { "out": out_path },
+        }),
+        Some(ActiveSession {
+            engine,
+            kind: TakeKind::Playing,
+        }) => json!({
+            "state": "playing",
+            "position": engine.session_frames(),
+            "take": null,
+        }),
+    }
+}
+
+/// One supervisor tick, paced at ~20 Hz by the accept loop: while a take is
+/// active, broadcasts its session position (count-off pre-roll included) to
+/// position subscribers, and on an async write failure (the record worker
+/// stopped on its own, e.g. disk full) finalizes the partially written WAV
+/// and broadcasts `error` then `state: idle`.
+pub fn sample_take(shared: &ServerState) {
+    let error = {
+        let slot = shared.take.lock().unwrap();
+        match slot.as_ref() {
+            Some(active) => active.engine.write_error(),
+            None => return,
+        }
+    };
+    if let Some(message) = error {
+        // The take ended on its own: finalize it (the partial WAV must stay
+        // valid) and report the failure to subscribers before the idle state.
+        let engine = shared.take.lock().unwrap().take().map(|t| t.engine);
+        if let Some(mut engine) = engine {
+            let _ = engine.stop();
+            broadcast(shared, &Message::Error { error: message });
+            broadcast(
+                shared,
+                &Message::State {
+                    state: "idle".into(),
+                },
+            );
+        }
+        return;
+    }
+    let frames = shared
+        .take
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|t| t.engine.session_frames());
+    if let Some(frames) = frames {
+        broadcast(shared, &Message::Position { frames });
+    }
+}
