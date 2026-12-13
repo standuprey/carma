@@ -401,12 +401,7 @@ pub fn import_audio(config_path: &Path, files: &[PathBuf]) -> Result<Vec<ImportR
                     ))
                 })?
                 .to_string_lossy();
-            let mut id = config::slugify(&stem);
-            let mut n = 0;
-            while known.contains(&id) {
-                n += 1;
-                id = format!("{}-{}", config::slugify(&stem), n);
-            }
+            let id = config::dedup_id(&config::slugify(&stem), |c| known.contains(c));
             known.insert(id.clone());
             arr.push(json!({
                 "id": id,
@@ -416,11 +411,14 @@ pub fn import_audio(config_path: &Path, files: &[PathBuf]) -> Result<Vec<ImportR
                 "frames": result.frames,
             }));
         }
-        config
-            .set("sources", sources)
-            .map_err(|e| ConfigError::InvalidJson(format!("cannot update the project: {e}")))
+        config.set("sources", sources)
     })
-    .map_err(|e| format!("cannot update the project: {e}"))?;
+    .map_err(|e| match e {
+        ConfigError::Save(msg) => format!("cannot save the project: {msg}"),
+        // Message already names the failure (bad id, missing file name, …).
+        ConfigError::InvalidJson(msg) => msg,
+        e => format!("cannot update the project: {e}"),
+    })?;
     Ok(results)
 }
 

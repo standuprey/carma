@@ -1,6 +1,7 @@
 {
   "version": 1,
-  "updated": "2026-12-13T21:37Z",
+  "updated": "2026-12-13T21:53Z",
+  "next": "Gate 3: waiting for my decision (Code review passed after fixes: bounded flock wait (5s try-lock, error on timeout; new test), unified -N dedup with import via dedup_id, Save error variant restores 'cannot save the project', Q1 comment reworded. cargo test 265/0, fmt+clippy clean.)",
   "gates": {
     "G0": {
       "state": "approved",
@@ -15,10 +16,28 @@
   },
   "tickets": {
     "00": {
-      "status": "in_progress",
-      "next": "complete",
-      "verification": "cargo test 264/0 (working tree); fmt+clippy --all-targets clean. New daemon tests (append on finalize, skip outside-media) + config append/serialization tests. Updated cli daemon test and run-sheet step 5 for the new take-finalize write-back. Requirements Q1/Q2 confirmed.",
-      "updated": "2026-12-13T21:37Z"
+      "status": "review",
+      "next": "dt-check-merged",
+      "todo": [
+        "Review verdict: merge after offered fixes applied (bounded flock, shared dedup_id, Save error variant, Q1 comment). PR #63 still open, unmerged."
+      ],
+      "verification": "cargo test 264/0; fmt+clippy --all-targets clean; committed e44887c on ticket/record-source-writeback-00; PR #63 open",
+      "prs": [
+        {
+          "number": 63,
+          "url": "https://github.com/standuprey/carma/pull/63",
+          "branch": "ticket/record-source-writeback-00",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-13T21:47Z"
+        }
+      ],
+      "updated": "2026-12-13T21:53Z",
+      "acceptance": {
+        "state": "pending",
+        "at": "2026-12-13T21:53Z",
+        "note": "Code review passed after fixes: bounded flock wait (5s try-lock, error on timeout; new test), unified -N dedup with import via dedup_id, Save error variant restores 'cannot save the project', Q1 comment reworded. cargo test 265/0, fmt+clippy clean."
+      }
     }
   }
 }
