@@ -4,12 +4,36 @@
 
 use std::path::Path;
 use std::sync::atomic::Ordering;
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 
-use interfaces::{Clock, Engine, EngineError, PlaybackSource, CHANNELS, QUANTUM, SAMPLE_RATE};
+use interfaces::{
+    Clock, Engine, EngineError, MeterChange, PlaybackSource, TempoChange, CHANNELS, QUANTUM,
+    SAMPLE_RATE,
+};
 use metronome::ClickLine;
 
 use crate::CarmaEngine;
+
+/// The live metronome line as a playback source: renders from an engine-shared
+/// `Arc` handle, so a tempo/meter rebase swaps the grid atomically at a quantum
+/// window boundary without touching the take's playback timeline, and every
+/// later render (record or playback) observes the new grid. Mirrors
+/// `metronome::ClickLine`, whose `render` is read-only across the guard.
+pub(crate) struct SharedClickLine {
+    line: Arc<Mutex<ClickLine>>,
+}
+
+impl SharedClickLine {
+    pub(crate) fn new(line: Arc<Mutex<ClickLine>>) -> Self {
+        Self { line }
+    }
+}
+
+impl PlaybackSource for SharedClickLine {
+    fn render(&mut self, position: u64, out: &mut [f32]) {
+        self.line.lock().unwrap().render(position, out);
+    }
+}
 
 /// Shared quantum mixer: renders every `PlaybackSource` in `lines` for window
 /// `[position, position + mix.len() / CHANNELS)`, splitting seamlessly across
@@ -106,6 +130,29 @@ impl CarmaEngine {
             .unwrap()
             .as_ref()
             .map(|e| e.to_string())
+    }
+
+    /// Re-grids the active take's metronome click against a new document
+    /// `tempo`/`meter` map, applied from the next quantum window: the swap
+    /// writes the shared line the renderer holds, so whichever window first
+    /// renders after the call carries the new grid. Anchors at the currently
+    /// sounding beat ([`ClickLine::rebased_from`]), so played beats keep their
+    /// frames and no click is doubled or skipped. A no-op (with no error) when
+    /// the session has no click line — a playback session or a take with the
+    /// metronome disabled; errors on a malformed new map, leaving the old grid
+    /// playing.
+    pub fn apply_tempo_meter(
+        &mut self,
+        tempo: &[TempoChange],
+        meter: &[MeterChange],
+    ) -> Result<(), String> {
+        let Some(arc) = &self.metronome_line else {
+            return Ok(());
+        };
+        let at_frame = self.clock.lock().unwrap().now();
+        let mut line = arc.lock().unwrap();
+        *line = line.rebased_from(tempo, meter, at_frame)?;
+        Ok(())
     }
 
     /// Renders one metronome beat from a project file and plays its click

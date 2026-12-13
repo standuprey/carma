@@ -4,12 +4,14 @@
 //! starts, so any miss fails fast.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use audio_io::{Direction, FakeOutputSink, PipeWireOutputSink};
 use interfaces::{Config, EngineError, PlaybackSource, TempoChange};
 use metronome::{ClickLine, ClickLineConfig, ClickTone};
 use serde_json::Value;
 
+use crate::runtime::SharedClickLine;
 use crate::{CarmaEngine, MetronomePlan, PlaybackPlan, ProjectRecord};
 
 /// Built-in metronome tone defaults (the project's canonical click) used when
@@ -193,16 +195,21 @@ impl CarmaEngine {
         if metronome_enabled {
             let click = Self::click_line_from_file(config_path)?;
             engine.recording_offset = click.capture_offset();
-            let for_record = click.clone();
+            // The click renders from an engine-shared handle so a live
+            // tempo/meter rebase (`CarmaEngine::apply_tempo_meter`) can swap
+            // the grid at a quantum boundary mid-take; every render reads this
+            // shared line, so the swap is atomic between render windows.
+            let shared = Arc::new(Mutex::new(click.clone()));
+            engine.metronome_line = Some(Arc::clone(&shared));
             // Keep the click linear across the count-off pre-roll, then fold
             // musical position (position - recording_offset) against the loop
             // sections so it stays phase-locked with TakeClipLine.
             engine.add_playback(Box::new(playback::TakeClickLine::new(
-                Box::new(click),
+                Box::new(SharedClickLine::new(shared)),
                 sections.clone(),
                 engine.recording_offset,
             )));
-            line = Some(for_record);
+            line = Some(click);
         }
         // Clips ride the same playback timeline as the click. During a take
         // the count-off pre-roll is real time before the take begins, so each

@@ -183,6 +183,7 @@ impl CarmaEngine {
             handle: None,
             loop_sections: Arc::new(Mutex::new(Vec::new())),
             playback_start: 0,
+            metronome_line: None,
             recording_offset: 0,
         }
     }

@@ -1,0 +1,1130 @@
+//! Unit tests for the daemon: request dispatch, socket line reading, the live
+//! document config/reload handlers, session lifecycle and the event fan-out.
+//! Each test exercises a handler or a supervisor tick against an in-process
+//! `ServerState` with socket pairs, so no real daemon or device is needed.
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use engine::CarmaEngine;
+use interfaces::{Engine, Recorder, RecorderError};
+use protocol::{Envelope, Message};
+use serde_json::json;
+
+use crate::dispatch::{respond, respond_envelope};
+use crate::events::broadcast;
+use crate::session::sample_take;
+use crate::state::{ServerState, Subscriber};
+use crate::transport::{read_line, Line};
+
+use super::*;
+
+/// A fresh daemon state with no take, no subscribers and a placeholder
+/// project path.
+fn idle_state() -> ServerState {
+    ServerState {
+        config_path: PathBuf::from("project.json"),
+        take: Mutex::new(None),
+        subscribers: Mutex::new(Vec::new()),
+        next_sub: AtomicU64::new(0),
+        fake_mode: false,
+        recorder_factory: None,
+    }
+}
+
+/// One end of a socket pair registered as a subscriber with the given
+/// event filter; returns the state and a reader for the other end.
+fn subscriber_state(events: &[&str]) -> (ServerState, UnixStream) {
+    let (client, server) = UnixStream::pair().unwrap();
+    let state = ServerState {
+        config_path: PathBuf::from("project.json"),
+        take: Mutex::new(None),
+        subscribers: Mutex::new(vec![Subscriber {
+            id: 1,
+            events: events.iter().map(|s| s.to_string()).collect(),
+            writer: Arc::new(Mutex::new(Box::new(server) as Box<dyn Write + Send>)),
+        }]),
+        next_sub: AtomicU64::new(2),
+        fake_mode: false,
+        recorder_factory: None,
+    };
+    (state, client)
+}
+
+/// One end of a socket pair plus a persistent reader over it, so JSONL
+/// lines buffered by an earlier read are never lost.
+fn event_reader(stream: &UnixStream) -> BufReader<UnixStream> {
+    let reader = BufReader::new(stream.try_clone().unwrap());
+    reader
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    reader
+}
+
+/// Reads one JSONL event (or response) line from `reader` or fails.
+fn read_event(reader: &mut BufReader<UnixStream>) -> serde_json::Value {
+    use std::io::BufRead;
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    serde_json::from_str(line.trim()).unwrap()
+}
+
+#[test]
+fn status_request_answers_ok_with_the_idle_snapshot() {
+    let shared = idle_state();
+    let env = respond(
+        Message::Request {
+            id: "abc".into(),
+            cmd: "status".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    match env.message {
+        Message::Ok { id, result } => {
+            assert_eq!(id, "abc");
+            assert_eq!(result, json!({"state":"idle","position":0,"take":null}));
+        }
+        other => panic!("expected ok, got {other:?}"),
+    }
+}
+
+#[test]
+fn unknown_command_answers_err_echoing_the_id() {
+    let shared = idle_state();
+    let env = respond(
+        Message::Request {
+            id: "xyz".into(),
+            cmd: "bogus".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    match env.message {
+        Message::Err { id, error } => {
+            assert_eq!(id.as_deref(), Some("xyz"));
+            assert_eq!(error, "unknown command: bogus");
+        }
+        other => panic!("expected err, got {other:?}"),
+    }
+}
+
+#[test]
+fn non_request_message_answers_err_without_id() {
+    let shared = idle_state();
+    let env = respond(
+        Message::State {
+            state: "idle".into(),
+        },
+        &shared,
+        None,
+    );
+    match env.message {
+        Message::Err { id, error } => {
+            assert_eq!(id, None);
+            assert_eq!(error, "invalid request");
+        }
+        other => panic!("expected err, got {other:?}"),
+    }
+}
+
+#[test]
+fn unsupported_protocol_version_answers_err_echoing_the_id() {
+    let shared = idle_state();
+    let env = respond_envelope(
+        Envelope {
+            v: 999,
+            message: Message::Request {
+                id: "abc".into(),
+                cmd: "status".into(),
+                events: None,
+                port: None,
+                key: None,
+            },
+        },
+        &shared,
+        None,
+    );
+    match env.message {
+        Message::Err { id, error } => {
+            assert_eq!(id.as_deref(), Some("abc"));
+            assert_eq!(error, "unsupported protocol version: 999");
+        }
+        other => panic!("expected err, got {other:?}"),
+    }
+}
+
+#[test]
+fn stop_with_no_session_answers_not_recording_or_playing() {
+    let shared = idle_state();
+    let env = respond(
+        Message::Request {
+            id: "abc".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    match env.message {
+        Message::Err { id, error } => {
+            assert_eq!(id.as_deref(), Some("abc"));
+            assert_eq!(error, "not recording or playing");
+        }
+        other => panic!("expected err, got {other:?}"),
+    }
+}
+
+#[test]
+fn record_while_recording_answers_already_recording() {
+    let out = std::env::temp_dir().join(format!("carma_daemon_take_{}.wav", std::process::id()));
+    let mut engine = CarmaEngine::new();
+    engine.start(&out).unwrap();
+    let shared = ServerState {
+        config_path: PathBuf::from("project.json"),
+        take: Mutex::new(Some(ActiveSession {
+            engine,
+            kind: TakeKind::Recording {
+                out_path: out.clone(),
+            },
+        })),
+        subscribers: Mutex::new(Vec::new()),
+        next_sub: AtomicU64::new(0),
+        fake_mode: false,
+        recorder_factory: None,
+    };
+
+    let env = respond(
+        Message::Request {
+            id: "abc".into(),
+            cmd: "record".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    match env.message {
+        Message::Err { id, error } => {
+            assert_eq!(id.as_deref(), Some("abc"));
+            assert_eq!(error, "already recording");
+        }
+        other => panic!("expected err, got {other:?}"),
+    }
+
+    // Finalize the injected take so its capture thread stops.
+    let mut active = shared.take.lock().unwrap().take().unwrap();
+    active.engine.stop().unwrap();
+    std::fs::remove_file(&out).ok();
+}
+
+#[test]
+fn read_line_bounds_and_strips_the_newline() {
+    let data: &[u8] = b"{\"v\":1}\n";
+    let mut reader = std::io::BufReader::new(data);
+    let mut pending = Vec::new();
+    assert!(matches!(
+        read_line(&mut reader, &mut pending).unwrap(),
+        Line::Data(ref d) if d == b"{\"v\":1}"
+    ));
+    assert!(matches!(
+        read_line(&mut reader, &mut pending).unwrap(),
+        Line::Eof
+    ));
+}
+
+#[test]
+fn read_line_keeps_partial_lines_across_idle_polls() {
+    // A client sends half of a request, waits (the daemon sees a
+    // WouldBlock and returns Idle), then completes it: the bytes in
+    // flight must not be lost, and the connection must not be dropped.
+    let (mut tx, rx) = UnixStream::pair().unwrap();
+    tx.set_nonblocking(true).unwrap();
+    rx.set_nonblocking(true).unwrap();
+    let mut reader = BufReader::new(rx);
+    let mut pending: Vec<u8> = Vec::new();
+
+    tx.write_all(b"{\"v\":1,\"id\":\"abc\",\"ty").unwrap();
+    assert!(matches!(
+        read_line(&mut reader, &mut pending).unwrap(),
+        Line::Idle
+    ));
+
+    tx.write_all(b"pe\":\"request\",\"cmd\":\"status\"}\n")
+        .unwrap();
+    assert!(matches!(
+        read_line(&mut reader, &mut pending).unwrap(),
+        Line::Data(ref d) if d == b"{\"v\":1,\"id\":\"abc\",\"type\":\"request\",\"cmd\":\"status\"}"
+    ));
+    assert!(pending.is_empty(), "pending must reset after a line");
+}
+
+#[test]
+fn read_line_preserves_pipelined_lines_in_one_read() {
+    let (mut tx, rx) = UnixStream::pair().unwrap();
+    tx.set_nonblocking(true).unwrap();
+    rx.set_nonblocking(true).unwrap();
+    let mut reader = BufReader::new(rx);
+    let mut pending: Vec<u8> = Vec::new();
+
+    tx.write_all(b"{\"v\":1,\"id\":\"1\"}\n{\"v\":1,\"id\":\"2\"}\n")
+        .unwrap();
+    assert!(matches!(
+        read_line(&mut reader, &mut pending).unwrap(),
+        Line::Data(ref d) if d == b"{\"v\":1,\"id\":\"1\"}"
+    ));
+    assert!(matches!(
+        read_line(&mut reader, &mut pending).unwrap(),
+        Line::Data(ref d) if d == b"{\"v\":1,\"id\":\"2\"}"
+    ));
+    assert!(matches!(
+        read_line(&mut reader, &mut pending).unwrap(),
+        Line::Idle
+    ));
+}
+
+// --- Ticket 02: state / position / error events to subscribers ---
+
+#[test]
+fn subscribe_sets_the_connection_event_filter() {
+    let (shared, client) = subscriber_state(&["state"]);
+    let env = respond(
+        Message::Request {
+            id: "sub".into(),
+            cmd: "subscribe".into(),
+            events: Some(vec!["state".into(), "position".into(), "error".into()]),
+            port: None,
+            key: None,
+        },
+        &shared,
+        Some(1),
+    );
+    match env.message {
+        Message::Ok { id, result } => {
+            assert_eq!(id, "sub");
+            assert_eq!(result, json!({"events": ["state", "position", "error"]}));
+        }
+        other => panic!("expected ok, got {other:?}"),
+    }
+    let sub = shared.subscribers.lock().unwrap();
+    assert_eq!(
+        sub[0].events,
+        vec![
+            "state".to_string(),
+            "position".to_string(),
+            "error".to_string()
+        ]
+    );
+    drop(sub);
+    drop(client);
+}
+
+#[test]
+fn subscribe_rejects_unknown_and_empty_event_lists() {
+    let shared = idle_state();
+    for (events, expected) in [
+        (Some(vec!["bogus".into()]), "unknown event: bogus"),
+        (Some(vec![]), "subscribe requires at least one event"),
+        (None, "subscribe requires at least one event"),
+    ] {
+        let env = respond(
+            Message::Request {
+                id: "abc".into(),
+                cmd: "subscribe".into(),
+                events,
+                port: None,
+                key: None,
+            },
+            &shared,
+            Some(1),
+        );
+        match env.message {
+            Message::Err { id, error } => {
+                assert_eq!(id.as_deref(), Some("abc"));
+                assert_eq!(error, expected);
+            }
+            other => panic!("expected err, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn config_notify_marks_whitelisted_eligible_and_stages_others() {
+    let shared = idle_state();
+    for (key, effect) in [
+        ("tempo[0].bpm", "eligible"),
+        ("meter[1].numerator", "eligible"),
+        ("tracks[0].clips", "eligible"),
+        ("playback.loops[0].end", "eligible"),
+        ("buses[0].channel.output.port", "eligible"),
+        ("metronome.output.port", "eligible"),
+        ("metronome.enabled", "eligible"),
+        ("folder", "staged"),
+        ("name", "staged"),
+        ("ports.inputs", "staged"),
+    ] {
+        let env = respond(
+            Message::Request {
+                id: "abc".into(),
+                cmd: "config".into(),
+                events: None,
+                port: None,
+                key: Some(key.into()),
+            },
+            &shared,
+            None,
+        );
+        match env.message {
+            Message::Ok { id, result } => {
+                assert_eq!(id, "abc");
+                assert_eq!(result["effect"], effect, "key {key}");
+            }
+            other => panic!("expected ok for {key}, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn config_notify_without_a_key_is_refused() {
+    let shared = idle_state();
+    let env = respond(
+        Message::Request {
+            id: "abc".into(),
+            cmd: "config".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    match env.message {
+        Message::Err { id, error } => {
+            assert_eq!(id.as_deref(), Some("abc"));
+            assert_eq!(error, "config requires a key");
+        }
+        other => panic!("expected err, got {other:?}"),
+    }
+}
+
+#[test]
+fn config_ack_is_broadcast_to_config_subscribers() {
+    let (shared, client) = subscriber_state(&["config"]);
+    let env = respond(
+        Message::Request {
+            id: "abc".into(),
+            cmd: "config".into(),
+            events: None,
+            port: None,
+            key: Some("folder".into()),
+        },
+        &shared,
+        Some(1),
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let mut reader = event_reader(&client);
+    let event = read_event(&mut reader);
+    assert_eq!(event["type"], "config");
+    assert_eq!(event["key"], "folder");
+    assert_eq!(event["effect"], "staged");
+    drop(shared);
+}
+
+#[test]
+fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_live_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let project = dir.join("project.json");
+    std::fs::write(
+            &project,
+            r#"{"ports":{"inputs":[{"id":"in-1","name":"Fake Input 2","hardware_channels":[1,2]}],"outputs":[{"id":"out-main","name":"Fake Headphones"}]},"metronome":{"enabled":true,"count_off_bars":0,"first_beat":{"frequency_hz":880,"gain":0.8},"other_beats":{"frequency_hz":440,"gain":0.6},"output":{"port":"out-main"}},"tempo":[{"bpm":120}],"meter":[{"numerator":4}]}"#,
+        )
+        .unwrap();
+    let mut shared = idle_state();
+    shared.config_path = project.clone();
+    shared.fake_mode = true;
+
+    // A metronome take starts.
+    let env = respond(
+        Message::Request {
+            id: "rec".into(),
+            cmd: "record".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+
+    // A valid live tempo change while the take runs is acked eligible
+    // (the rebase itself is exercised at the engine level).
+    let env = respond(
+        Message::Request {
+            id: "c1".into(),
+            cmd: "config".into(),
+            events: None,
+            port: None,
+            key: Some("tempo[0].bpm".into()),
+        },
+        &shared,
+        None,
+    );
+    match env.message {
+        Message::Ok { id, result } => {
+            assert_eq!(id, "c1");
+            assert_eq!(result["effect"], "eligible");
+        }
+        other => panic!("expected ok, got {other:?}"),
+    }
+
+    // Rewrite the document with a malformed tempo, then notify: the apply
+    // cannot marshal it, so the notify answers a sync err (the old grid
+    // keeps playing).
+    std::fs::write(
+            &project,
+            r#"{"ports":{"inputs":[{"id":"in-1","name":"Fake Input 2"}],"outputs":[{"id":"out-main","name":"Fake Headphones"}]},"metronome":{"enabled":true,"count_off_bars":0,"first_beat":{"frequency_hz":880,"gain":0.8},"other_beats":{"frequency_hz":440,"gain":0.6},"output":{"port":"out-main"}},"tempo":[{"bpm":"abc"}],"meter":[{"numerator":4}]}"#,
+        )
+        .unwrap();
+    let env = respond(
+        Message::Request {
+            id: "c2".into(),
+            cmd: "config".into(),
+            events: None,
+            port: None,
+            key: Some("tempo[0].bpm".into()),
+        },
+        &shared,
+        None,
+    );
+    match env.message {
+        Message::Err { id, error } => {
+            assert_eq!(id.as_deref(), Some("c2"));
+            assert!(
+                error.contains("tempo"),
+                "expected a tempo error, got {error}"
+            );
+        }
+        other => panic!("expected err, got {other:?}"),
+    }
+
+    // A corrupt later entry must fail the apply too: the map read would drop
+    // it and still return a valid map, so without the dropped-entry check the
+    // notify would be acked ok while the live grid silently diverges from the
+    // document.
+    std::fs::write(
+            &project,
+            r#"{"ports":{"inputs":[{"id":"in-1","name":"Fake Input 2"}],"outputs":[{"id":"out-main","name":"Fake Headphones"}]},"metronome":{"enabled":true,"count_off_bars":0,"first_beat":{"frequency_hz":880,"gain":0.8},"other_beats":{"frequency_hz":440,"gain":0.6},"output":{"port":"out-main"}},"tempo":[{"bpm":120},{"at":{"beats":8},"bpm":"abc"}],"meter":[{"numerator":4}]}"#,
+        )
+        .unwrap();
+    let env = respond(
+        Message::Request {
+            id: "c3".into(),
+            cmd: "config".into(),
+            events: None,
+            port: None,
+            key: Some("tempo[1].bpm".into()),
+        },
+        &shared,
+        None,
+    );
+    match env.message {
+        Message::Err { id, error } => {
+            assert_eq!(id.as_deref(), Some("c3"));
+            assert!(
+                error.contains("numeric bpm"),
+                "expected a dropped-entry error, got {error}"
+            );
+        }
+        other => panic!("expected err, got {other:?}"),
+    }
+
+    // The take still stops cleanly after both notifies.
+    let env = respond(
+        Message::Request {
+            id: "stp".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn reload_validates_the_document_and_broadcasts_its_ack() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_reload_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("project.json"), r#"{"name":"ok"}"#).unwrap();
+
+    let (mut shared, client) = subscriber_state(&["reload"]);
+    shared.config_path = dir.join("project.json");
+    let env = respond(
+        Message::Request {
+            id: "abc".into(),
+            cmd: "reload".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        Some(1),
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    if let Message::Ok { result, .. } = env.message {
+        assert_eq!(result, json!({"reloaded": true}));
+    }
+    let mut reader = event_reader(&client);
+    let event = read_event(&mut reader);
+    assert_eq!(event["type"], "reload");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn reload_of_an_invalid_document_is_refused() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_reloadbad_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("project.json"), r#"{ not json"#).unwrap();
+
+    let mut shared = idle_state();
+    shared.config_path = dir.join("project.json");
+    let env = respond(
+        Message::Request {
+            id: "abc".into(),
+            cmd: "reload".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    match env.message {
+        Message::Err { id, error } => {
+            assert_eq!(id.as_deref(), Some("abc"));
+            assert!(error.starts_with("reload failed"), "{error}");
+        }
+        other => panic!("expected err, got {other:?}"),
+    }
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn broadcast_reaches_only_matching_subscribers() {
+    let (shared, subscribed) = subscriber_state(&["state", "position"]);
+    let (unsub_tx, unsub_rx) = UnixStream::pair().unwrap();
+    shared.subscribers.lock().unwrap().push(Subscriber {
+        id: 2,
+        events: vec!["error".into()],
+        writer: Arc::new(Mutex::new(Box::new(unsub_tx) as Box<dyn Write + Send>)),
+    });
+
+    broadcast(
+        &shared,
+        &Message::State {
+            state: "recording".into(),
+        },
+    );
+
+    // The subscribed end receives the state event, and events carry no id.
+    let mut reader = event_reader(&subscribed);
+    let event = read_event(&mut reader);
+    assert_eq!(event["type"], "state");
+    assert_eq!(event["state"], "recording");
+    assert!(event.get("id").is_none(), "events must not carry an id");
+
+    // A subscriber of only `error` receives nothing.
+    unsub_rx
+        .set_read_timeout(Some(Duration::from_millis(150)))
+        .unwrap();
+    let mut line = String::new();
+    let got = BufReader::new(unsub_rx.try_clone().unwrap()).read_line(&mut line);
+    assert!(
+        got.is_err(),
+        "a subscriber of other events must receive nothing, got: {line}"
+    );
+}
+
+#[test]
+fn position_and_state_events_flow_to_subscribers_while_a_take_runs() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_evts_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+            dir.join("project.json"),
+            r#"{
+              "ports": {
+                "inputs": [
+                  {"id": "in-mono", "name": "Fake Input 1", "direction": "input", "hardware_channels": [2]}
+                ],
+                "outputs": [
+                  {"id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2]}
+                ]
+              }
+            }"#,
+        )
+        .unwrap();
+    let (shared, client) = subscriber_state(&["state", "position", "error"]);
+    let shared = {
+        let mut s = shared;
+        s.config_path = dir.join("project.json");
+        s.fake_mode = true;
+        s
+    };
+    let mut reader = event_reader(&client);
+
+    // record: ok, and the subscriber sees the recording transition.
+    let env = respond(
+        Message::Request {
+            id: "rec".into(),
+            cmd: "record".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        Some(1),
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let event = read_event(&mut reader);
+    assert_eq!(event["type"], "state");
+    assert_eq!(event["state"], "recording");
+
+    // A few supervisor ticks, paced like the daemon's ~20 Hz loop, produce
+    // growing position events.
+    let mut frames = Vec::new();
+    for _ in 0..4 {
+        sample_take(&shared);
+        let event = read_event(&mut reader);
+        assert_eq!(event["type"], "position");
+        frames.push(event["frames"].as_u64().unwrap());
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    assert!(frames.windows(2).all(|w| w[0] <= w[1]), "{frames:?}");
+    assert!(frames[3] > frames[0], "position must grow, got {frames:?}");
+
+    // stop: ok, and the subscriber sees the idle transition.
+    let env = respond(
+        Message::Request {
+            id: "stp".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        Some(1),
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let event = read_event(&mut reader);
+    assert_eq!(event["type"], "state");
+    assert_eq!(event["state"], "idle");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn position_events_report_the_cycling_position_inside_a_loop() {
+    // A forever loop section [0, 4128) makes the daemon's position events
+    // cycle inside the section instead of growing past its end.
+    let dir = std::env::temp_dir().join(format!("carma_daemon_loop_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut tone = Vec::new();
+    for _ in 0..4128 * 2 {
+        tone.extend_from_slice(&0.25f32.to_le_bytes());
+    }
+    std::fs::write(
+            dir.join("project.json"),
+            r#"{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {
+    "outputs": [
+      {"id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2]}
+    ]
+  },
+  "sources": [ { "id": "src-1", "path": "media/tone.wav", "sample_rate": 48000, "channels": 2 } ],
+  "tracks": [
+    {
+      "id": "trk-1",
+      "channel": { "gain": { "value": 1.0 }, "output": { "bus": "bus-master" } },
+      "clips": [
+        {
+          "id": "clip-1",
+          "position": { "audio": 0 },
+          "length": { "audio": 24272640 },
+          "content": { "type": "audio", "source": "src-1", "offset": 0 }
+        }
+      ]
+    }
+  ],
+  "playback": {
+    "start": { "audio": 0 },
+    "loops": [
+      { "id": "loop-1", "start": { "audio": 0 }, "end": { "audio": 24272640 }, "repeat_count": "forever", "enabled": true }
+    ]
+  },
+  "buses": [
+    { "id": "bus-master", "name": "Master", "channel": { "output": { "port": "out-main" } } }
+  ]
+}"#,
+        )
+        .unwrap();
+    // A float32 48k stereo WAV head (no RIFF decode needed by the test,
+    // only by `send play`, which this scenario never reaches).
+    let mut head = Vec::new();
+    head.extend_from_slice(b"RIFF");
+    head.extend_from_slice(&(36 + tone.len() as u32).to_le_bytes());
+    head.extend_from_slice(b"WAVE");
+    head.extend_from_slice(b"fmt ");
+    head.extend_from_slice(&16u32.to_le_bytes());
+    head.extend_from_slice(&3u16.to_le_bytes());
+    head.extend_from_slice(&2u16.to_le_bytes());
+    head.extend_from_slice(&48000u32.to_le_bytes());
+    head.extend_from_slice(&(48000u32 * 2 * 4).to_le_bytes());
+    head.extend_from_slice(&8u16.to_le_bytes());
+    head.extend_from_slice(&32u16.to_le_bytes());
+    head.extend_from_slice(b"data");
+    head.extend_from_slice(&(tone.len() as u32).to_le_bytes());
+    let mut file = vec![0u8; 0];
+    file.extend_from_slice(&head);
+    file.extend_from_slice(&tone);
+    std::fs::create_dir_all(dir.join("media")).unwrap();
+    std::fs::write(dir.join("media/tone.wav"), file).unwrap();
+
+    let (mut shared, client) = subscriber_state(&["state", "position"]);
+    shared.config_path = dir.join("project.json");
+    shared.fake_mode = true;
+    let mut reader = event_reader(&client);
+
+    let env = respond(
+        Message::Request {
+            id: "pl".into(),
+            cmd: "play".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        Some(1),
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let state = read_event(&mut reader);
+    assert_eq!(state["type"], "state");
+    assert_eq!(state["state"], "playing");
+
+    // Supervisor ticks: every position event lies inside the section.
+    let mut frames = Vec::new();
+    for _ in 0..6 {
+        sample_take(&shared);
+        let event = read_event(&mut reader);
+        assert_eq!(event["type"], "position");
+        frames.push(event["frames"].as_u64().unwrap());
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    assert!(
+        frames.iter().all(|&f| f < 4128),
+        "positions must cycle inside the section, got {frames:?}"
+    );
+    assert!(
+        frames.iter().any(|&f| f > 0),
+        "positions must advance, got {frames:?}"
+    );
+
+    let env = respond(
+        Message::Request {
+            id: "st".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        Some(1),
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let idle = read_event(&mut reader);
+    assert_eq!(idle["type"], "state");
+    assert_eq!(idle["state"], "idle");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn disk_full_take_broadcasts_error_then_idle_and_finalizes_the_wav() {
+    use recorder::testing::FailAfterWriter;
+    use recorder::WavRecorder;
+    use std::io::ErrorKind;
+
+    let dir = std::env::temp_dir().join(format!("carma_daemon_df_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+            dir.join("project.json"),
+            r#"{
+              "ports": {
+                "inputs": [
+                  {"id": "in-mono", "name": "Fake Input 1", "direction": "input", "hardware_channels": [2]}
+                ],
+                "outputs": [
+                  {"id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2]}
+                ]
+              }
+            }"#,
+        )
+        .unwrap();
+
+    // Room for 300 stereo frames of body before writes start failing.
+    let budget = 300 * 2 * 3;
+    let factory: ServerRecorderFactory = Arc::new(move |path| {
+        let file = std::fs::File::create(path).map_err(|e| RecorderError::Io(e.to_string()))?;
+        let writer = FailAfterWriter::new(
+            file,
+            budget,
+            std::io::Error::new(ErrorKind::StorageFull, "no space left on device"),
+        );
+        let r = WavRecorder::from_writer(writer, 48_000, 2)?;
+        Ok(Box::new(r) as Box<dyn Recorder + Send>)
+    });
+    let (mut shared, client) = subscriber_state(&["error", "state"]);
+    shared.config_path = dir.join("project.json");
+    shared.recorder_factory = Some(factory);
+    shared.fake_mode = true;
+    let mut reader = event_reader(&client);
+
+    let env = respond(
+        Message::Request {
+            id: "rec".into(),
+            cmd: "record".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        Some(1),
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    // The subscriber (which opted into `state`) sees the recording
+    // transition first, like any take start.
+    let recording = read_event(&mut reader);
+    assert_eq!(recording["type"], "state");
+    assert_eq!(recording["state"], "recording");
+
+    // The worker dies on disk full within the first block; the supervisor
+    // must notice, finalize the partial WAV and broadcast error then idle.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while shared.take.lock().unwrap().is_some() {
+        sample_take(&shared);
+        assert!(
+            std::time::Instant::now() < deadline,
+            "take never finalized after the write error"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let error = read_event(&mut reader);
+    assert_eq!(error["type"], "error");
+    assert!(
+        error["error"].as_str().unwrap().contains("disk full"),
+        "error must name the failure: {error}"
+    );
+    let idle = read_event(&mut reader);
+    assert_eq!(idle["type"], "state");
+    assert_eq!(idle["state"], "idle");
+
+    // The partial WAV was finalized: a valid header matching the frames
+    // written before the failure.
+    let media = dir.join("media");
+    let wavs: Vec<_> = std::fs::read_dir(&media)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("wav"))
+        .collect();
+    assert_eq!(wavs.len(), 1, "one partial take: {wavs:?}");
+    let h = recorder::read_wav_header(&wavs[0]).unwrap();
+    assert_eq!(u64::from(h.num_frames), 300);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn stop_of_a_take_that_died_on_disk_full_broadcasts_error_then_idle() {
+    // The write error races the supervisor: the worker dies, and `stop`
+    // is the request that empties the slot before a supervisor tick runs.
+    // The stop path itself must announce the failure and the idle
+    // transition, or subscribers stay stuck on "recording".
+    use recorder::testing::FailAfterWriter;
+    use recorder::WavRecorder;
+    use std::io::ErrorKind;
+
+    let dir = std::env::temp_dir().join(format!("carma_daemon_stopfail_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+            dir.join("project.json"),
+            r#"{
+              "ports": {
+                "inputs": [
+                  {"id": "in-mono", "name": "Fake Input 1", "direction": "input", "hardware_channels": [2]}
+                ],
+                "outputs": [
+                  {"id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2]}
+                ]
+              }
+            }"#,
+        )
+        .unwrap();
+
+    let budget = 300 * 2 * 3;
+    let factory: ServerRecorderFactory = Arc::new(move |path| {
+        let file = std::fs::File::create(path).map_err(|e| RecorderError::Io(e.to_string()))?;
+        let writer = FailAfterWriter::new(
+            file,
+            budget,
+            std::io::Error::new(ErrorKind::StorageFull, "no space left on device"),
+        );
+        let r = WavRecorder::from_writer(writer, 48_000, 2)?;
+        Ok(Box::new(r) as Box<dyn Recorder + Send>)
+    });
+    let (mut shared, client) = subscriber_state(&["error", "state"]);
+    shared.config_path = dir.join("project.json");
+    shared.recorder_factory = Some(factory);
+    shared.fake_mode = true;
+    let mut reader = event_reader(&client);
+
+    let env = respond(
+        Message::Request {
+            id: "rec".into(),
+            cmd: "record".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        Some(1),
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let recording = read_event(&mut reader);
+    assert_eq!(recording["type"], "state");
+    assert_eq!(recording["state"], "recording");
+
+    // Wait for the worker to die on the write error; the supervisor tick
+    // never runs in this test, so the slot stays occupied until `stop`.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !shared
+        .take
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|t| t.engine.write_error().is_some())
+        .unwrap_or(false)
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "worker never hit the write error"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let env = respond(
+        Message::Request {
+            id: "stp".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        Some(1),
+    );
+    assert!(matches!(env.message, Message::Err { .. }), "{env:?}");
+
+    let error = read_event(&mut reader);
+    assert_eq!(error["type"], "error");
+    assert!(
+        error["error"].as_str().unwrap().contains("disk full"),
+        "error must name the failure: {error}"
+    );
+    let idle = read_event(&mut reader);
+    assert_eq!(idle["type"], "state");
+    assert_eq!(idle["state"], "idle");
+
+    // The partial WAV was finalized like the supervisor path does.
+    let media = dir.join("media");
+    let wavs: Vec<_> = std::fs::read_dir(&media)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("wav"))
+        .collect();
+    assert_eq!(wavs.len(), 1, "one partial take: {wavs:?}");
+    let h = recorder::read_wav_header(&wavs[0]).unwrap();
+    assert_eq!(u64::from(h.num_frames), 300);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn broadcast_drops_a_subscriber_that_cannot_take_writes() {
+    let (shared, client) = subscriber_state(&["state"]);
+    // A second subscriber whose peer end is gone: writes to it fail, and
+    // the broadcast must drop it instead of stalling on it.
+    let (dead_tx, dead_rx) = UnixStream::pair().unwrap();
+    drop(dead_rx);
+    shared.subscribers.lock().unwrap().push(Subscriber {
+        id: 2,
+        events: vec!["state".into()],
+        writer: Arc::new(Mutex::new(Box::new(dead_tx) as Box<dyn Write + Send>)),
+    });
+
+    broadcast(
+        &shared,
+        &Message::State {
+            state: "recording".into(),
+        },
+    );
+
+    let ids: Vec<u64> = shared
+        .subscribers
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(
+        ids,
+        vec![1],
+        "unwritable subscriber must be dropped: {ids:?}"
+    );
+
+    // The healthy subscriber still received the event.
+    let mut reader = event_reader(&client);
+    let event = read_event(&mut reader);
+    assert_eq!(event["type"], "state");
+    assert_eq!(event["state"], "recording");
+}

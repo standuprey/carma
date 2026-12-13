@@ -6,7 +6,7 @@
 #![forbid(unsafe_code)]
 
 use interfaces::{
-    Beat, MeterChange, Metronome, PlaybackSource, TempoChange, CHANNELS, SAMPLE_RATE,
+    Beat, MeterChange, Metronome, PlaybackSource, TempoChange, CHANNELS, QUANTUM, SAMPLE_RATE,
 };
 
 /// Schedules beats at a constant tempo with a repeating bar length.
@@ -42,6 +42,11 @@ const CLICK_SECONDS: f64 = 0.05;
 /// Exponential decay constant applied over the click length (`e^-4` at the
 /// tail), so the tone fades out instead of cutting off.
 const DECAY_RATE: f64 = 4.0;
+
+/// Upper bound on how far a rebase anchor may slide forward chasing a fast
+/// tempo jump before giving up (a real speed-up needs at most a few beats; the
+/// cap only stops an absurd near-instant tempo from spinning).
+const MAX_REBASE_SLIDE: u64 = 256;
 
 /// Tone parameters for one click type (the downbeat or every other beat).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -101,6 +106,8 @@ struct TempoSegment {
     at_beat: u64,
     /// Beat period in frames (`SAMPLE_RATE × 60 / bpm`).
     period: f64,
+    /// The segment's `bpm`, kept so a live rebase can re-anchor it.
+    bpm: f64,
 }
 
 /// One contiguous stretch over which the downbeat cadence is constant.
@@ -186,6 +193,7 @@ impl ClickLine {
             .map(|c| TempoSegment {
                 at_beat: c.at_beat,
                 period: SAMPLE_RATE as f64 * 60.0 / c.bpm,
+                bpm: c.bpm,
             })
             .collect();
         let m: Vec<MeterSegment> = meter
@@ -265,6 +273,166 @@ impl ClickLine {
     /// The meter segment in effect at beat `k`.
     fn meter_index_at(&self, k: u64) -> usize {
         self.meter.iter().rposition(|s| s.at_beat <= k).unwrap_or(0)
+    }
+
+    /// The `bpm` in effect at beat `k` (the tempo segment covering it).
+    fn tempo_bpm_at(&self, k: u64) -> f64 {
+        self.tempo[self.tempo_index_at(k)].bpm
+    }
+
+    /// Merges one sorted axis (`old` = this line's segments, `new` = the
+    /// document's new map) at the anchor beat `at`: keeps every old segment
+    /// that governs beats before `at` verbatim so the played grid is unchanged
+    /// up to the anchor, then applies the new document's in-effect value at
+    /// `at` (as an anchor entry only when it actually changed, so a tempo-only
+    /// change never re-phases the meter, and vice versa) and appends the new
+    /// map's changes after `at`. `old_at` is the value this line has in effect
+    /// at `at`.
+    fn merged_axis<T: PartialEq + Copy>(
+        old: &[(u64, T)],
+        new: &[(u64, T)],
+        old_at: T,
+        at: u64,
+    ) -> Vec<(u64, T)> {
+        let mut merged: Vec<(u64, T)> = Vec::with_capacity(old.len() + new.len());
+        for &(beat, v) in old {
+            if beat < at {
+                merged.push((beat, v));
+            }
+        }
+        let new_at = new
+            .iter()
+            .rev()
+            .find(|(b, _)| *b <= at)
+            .map(|(_, v)| *v)
+            .unwrap_or(old_at);
+        // Leave the anchor entry at `at` when the value actually changed (the
+        // re-grid point), or always at beat 0 (a fresh grid with no old
+        // segment to carry the value). A redundant anchor at `at > 0` would
+        // re-phase the meter's downbeat grid on a tempo-only change, so it is
+        // skipped when the value is unchanged.
+        if new_at != old_at || at == 0 {
+            merged.push((at, new_at));
+        }
+        for &(beat, v) in new {
+            if beat > at {
+                merged.push((beat, v));
+            }
+        }
+        merged
+    }
+
+    /// The tempo/meter maps for a rebase anchored at beat `a`: the played
+    /// segments (`at < a`) copied from the current line, the new document's
+    /// in-effect values from `a` on. Re-validated by [`ClickLine::from_maps`]
+    /// in the caller, so a broken new map fails with the usual map errors.
+    fn merged_maps(
+        &self,
+        new_tempo: &[TempoChange],
+        new_meter: &[MeterChange],
+        a: u64,
+    ) -> (Vec<TempoChange>, Vec<MeterChange>) {
+        let old_tempo = self
+            .tempo
+            .iter()
+            .map(|s| (s.at_beat, s.bpm))
+            .collect::<Vec<_>>();
+        let new_t = new_tempo
+            .iter()
+            .map(|c| (c.at_beat, c.bpm))
+            .collect::<Vec<_>>();
+        let old_meter = self
+            .meter
+            .iter()
+            .map(|s| (s.at_beat, s.numerator))
+            .collect::<Vec<_>>();
+        let new_m = new_meter
+            .iter()
+            .map(|c| (c.at_beat, c.numerator))
+            .collect::<Vec<_>>();
+        let m = Self::merged_axis(
+            &old_meter,
+            &new_m,
+            self.meter[self.meter_index_at(a)].numerator,
+            a,
+        );
+        let t = Self::merged_axis(&old_tempo, &new_t, self.tempo_bpm_at(a), a);
+        (
+            t.into_iter()
+                .map(|(b, bpm)| TempoChange { at_beat: b, bpm })
+                .collect(),
+            m.into_iter()
+                .map(|(b, numerator)| MeterChange {
+                    at_beat: b,
+                    numerator,
+                })
+                .collect(),
+        )
+    }
+
+    /// Live re-grids the click from the currently sounding beat at `at_frame`
+    /// against a new document `tempo`/`meter` map: every beat up to the current
+    /// one keeps its exact frame (the played grid never moves), then the grid
+    /// continues from the current beat at the new document's `bpm`/`numerator`.
+    /// A change that would put the first post-anchor beat at or before the
+    /// quantum window where the new grid first renders (a fast tempo jump
+    /// noticed late in a beat) slides the anchor forward to the first beat
+    /// whose new positions are all in the future, delaying the audible change
+    /// by that beat so no click is ever skipped. Returns the rebased line, or
+    /// [`Err`] when the new maps are malformed (the same fast-fail errors as
+    /// [`ClickLine::from_maps`]).
+    pub fn rebased_from(
+        &self,
+        new_tempo: &[TempoChange],
+        new_meter: &[MeterChange],
+        at_frame: u64,
+    ) -> Result<Self, String> {
+        // The new document's maps must be independently valid (non-empty,
+        // starting at 0, sorted, sane bpm/numerator) before they can re-grid
+        // the line: an empty or malformed map is an apply failure, never a
+        // silent keep-the-old-grid.
+        validate_map(
+            "tempo",
+            &new_tempo.iter().map(|c| c.at_beat).collect::<Vec<_>>(),
+        )?;
+        validate_map(
+            "meter",
+            &new_meter.iter().map(|c| c.at_beat).collect::<Vec<_>>(),
+        )?;
+        for c in new_tempo {
+            if !c.bpm.is_finite() || c.bpm <= 0.0 {
+                return Err(format!(
+                    "tempo at beat {} must be a positive finite bpm, got {}",
+                    c.at_beat, c.bpm
+                ));
+            }
+        }
+        for c in new_meter {
+            if c.numerator == 0 {
+                return Err(format!(
+                    "meter at beat {} must have numerator >= 1, got 0",
+                    c.at_beat
+                ));
+            }
+        }
+        // The new grid first renders at a quantum-window boundary at or just
+        // past this call; allow that whole window before judging a beat late.
+        let swap = at_frame.saturating_add(QUANTUM as u64);
+        let k = self.beat_at_frame(at_frame);
+        let mut a = k;
+        loop {
+            let (t, m) = self.merged_maps(new_tempo, new_meter, a);
+            let line = Self::from_maps(self.config.clone(), &t, &m)?;
+            // `a + 1` is the first beat after the anchor. If it lands at or
+            // before the swap window its click would have ended before the new
+            // grid rendered — a skipped beat — so slide the anchor forward.
+            if line.frame_of_beat(a.saturating_add(1)) > swap
+                || a.saturating_sub(k) >= MAX_REBASE_SLIDE
+            {
+                return Ok(line);
+            }
+            a += 1;
+        }
     }
 
     /// Start frame of beat `k` (`round` of its fractional position under the
@@ -410,7 +578,7 @@ mod tests {
     }
 }
 
-// Scenario tests for the click renderer (ticket 02): a 120 bpm 4/4 metronome
+// Scenario tests for the click renderer: a 120 bpm 4/4 metronome
 // must put 880 Hz clicks on the downbeat, 440 Hz clicks on the other beats, at
 // a 24000-sample period, with a configurable count-off pre-roll of whole bars.
 #[cfg(test)]
@@ -820,5 +988,276 @@ mod map_tests {
             .is_err(),
             "zero numerator must fail fast"
         );
+    }
+}
+
+// Live mid-session rebase: a whitelisted tempo/meter change
+// re-anchors the grid at the currently sounding beat — played beats keep
+// their exact frames, the grid continues at the new document's values — and a
+// faster tempo jump that would put the next beat in the past slides the anchor
+// forward so no click is skipped.
+#[cfg(test)]
+mod rebased_tests {
+    use super::*;
+    use interfaces::{MeterChange, TempoChange};
+
+    fn cfg() -> ClickLineConfig {
+        ClickLineConfig {
+            enabled: true,
+            count_off_bars: 0,
+            bpm: 120.0,
+            numerator: 4,
+            first_beat: ClickTone {
+                frequency_hz: 880.0,
+                gain: 0.8,
+            },
+            other_beats: ClickTone {
+                frequency_hz: 440.0,
+                gain: 0.6,
+            },
+        }
+    }
+
+    fn line() -> ClickLine {
+        ClickLine::from_maps(
+            cfg(),
+            &[TempoChange {
+                at_beat: 0,
+                bpm: 120.0,
+            }],
+            &[MeterChange {
+                at_beat: 0,
+                numerator: 4,
+            }],
+        )
+        .unwrap()
+    }
+
+    fn tempo(bpm: f64) -> Vec<TempoChange> {
+        vec![TempoChange { at_beat: 0, bpm }]
+    }
+
+    fn meter(num: u32) -> Vec<MeterChange> {
+        vec![MeterChange {
+            at_beat: 0,
+            numerator: num,
+        }]
+    }
+
+    #[test]
+    fn slower_tempo_anchors_at_the_current_beat_without_moving_played_beats() {
+        // 120 -> 100 bpm noticed at frame 50000 (beat 2 of the 120 bpm grid).
+        // Beats 0..=2 keep their frames; beat 3 onward land at the new period
+        // (48000 * 60 / 100 = 28800) from the anchored beat.
+        let rebased = line()
+            .rebased_from(&tempo(100.0), &meter(4), 50_000)
+            .unwrap();
+        assert_eq!(rebased.frame_of_beat(0), 0);
+        assert_eq!(rebased.frame_of_beat(1), 24_000);
+        assert_eq!(
+            rebased.frame_of_beat(2),
+            48_000,
+            "anchored beat keeps its frame"
+        );
+        assert_eq!(rebased.frame_of_beat(3), 48_000 + 28_800);
+        assert_eq!(rebased.frame_of_beat(4), 48_000 + 2 * 28_800);
+        // The grid is strictly increasing from the anchor: no doubled beat.
+        assert!(rebased.frame_of_beat(3) > rebased.frame_of_beat(2));
+        // The tone config (and the downbeat at 0) survives re-anchoring.
+        assert_eq!(rebased.config, line().config);
+        assert!(rebased.is_downbeat(0));
+    }
+
+    #[test]
+    fn meter_change_rederives_the_downbeat_from_the_anchored_beat() {
+        // 4/4 -> 3/4 at beat 2 (frame 50000): downbeats re-derive from beat 2.
+        let rebased = line()
+            .rebased_from(&tempo(120.0), &meter(3), 50_000)
+            .unwrap();
+        assert!(rebased.is_downbeat(0), "beat 0 keeps the old downbeat");
+        assert!(rebased.is_downbeat(2), "the anchored beat is a downbeat");
+        assert!(rebased.is_downbeat(5), "3-grid from 2: 2, 5, 8");
+        assert!(!rebased.is_downbeat(4), "beat 4 is no longer a downbeat");
+        assert!(!rebased.is_downbeat(3), "beat 3 must not be a downbeat");
+    }
+
+    #[test]
+    fn tempo_only_change_keeps_the_meter_phase() {
+        // Tempo 120 -> 100 at frame 50000 (beat 2, not a multiple of 4): the
+        // meter is unchanged, so the 4/4 downbeat phase must not re-anchor at
+        // beat 2 — beat 4 stays the bar start.
+        let rebased = line()
+            .rebased_from(&tempo(100.0), &meter(4), 50_000)
+            .unwrap();
+        assert!(
+            !rebased.is_downbeat(2),
+            "a tempo-only change must not re-phrase the meter"
+        );
+        assert!(rebased.is_downbeat(4), "beat 4 stays the bar start");
+        assert!(!rebased.is_downbeat(6));
+        assert!(rebased.is_downbeat(8));
+    }
+
+    #[test]
+    fn fast_tempo_jump_slides_the_anchor_so_no_click_is_skipped() {
+        // 120 -> 240 bpm noticed late in beat 2 (frame 70000; beat 2 at 48000,
+        // beat 3 at 72000). Anchoring at beat 2 would put beat 3 at
+        // 48000 + 12000 = 60000 — already past the swap window — so the anchor
+        // slides to beat 3, keeping its frame and starting the new tempo from
+        // beat 4. Every post-swap beat is strictly in the future.
+        let swap = 70_000 + QUANTUM as u64; // 71104
+        let rebased = line()
+            .rebased_from(&tempo(240.0), &meter(4), 70_000)
+            .unwrap();
+        assert_eq!(
+            rebased.frame_of_beat(3),
+            72_000,
+            "beat 3 keeps its old frame"
+        );
+        assert_eq!(rebased.frame_of_beat(4), 72_000 + 12_000);
+        assert_eq!(rebased.frame_of_beat(5), 72_000 + 24_000);
+        assert!(
+            rebased.frame_of_beat(4) > swap,
+            "the first post-anchor beat must be audible after the swap"
+        );
+    }
+
+    #[test]
+    fn future_map_change_is_preserved_by_the_rebase() {
+        // The document adds a tempo change at beat 4 while the grid is at beat
+        // 2: the in-effect tempo at 2 is unchanged, so it is not re-anchored,
+        // and the new change at beat 4 still applies.
+        let new_tempo = vec![
+            TempoChange {
+                at_beat: 0,
+                bpm: 120.0,
+            },
+            TempoChange {
+                at_beat: 4,
+                bpm: 90.0,
+            },
+        ];
+        let rebased = line().rebased_from(&new_tempo, &meter(4), 50_000).unwrap();
+        assert_eq!(rebased.frame_of_beat(2), 48_000);
+        assert_eq!(rebased.frame_of_beat(3), 72_000);
+        assert_eq!(rebased.frame_of_beat(4), 96_000);
+        // 90 bpm period = 32000 frames.
+        assert_eq!(rebased.frame_of_beat(5), 96_000 + 32_000);
+    }
+
+    #[test]
+    fn rebase_at_beat_zero_rebuilds_from_the_whole_new_map() {
+        // Noticed before anything played: the anchor is beat 0, so the rebase
+        // is the full new document map (a genuine rebuild).
+        let rebased = line().rebased_from(&tempo(100.0), &meter(3), 0).unwrap();
+        assert_eq!(rebased.frame_of_beat(2), 2 * 28_800);
+        assert!(rebased.is_downbeat(3), "3-grid from 0: 0, 3, 6");
+    }
+
+    #[test]
+    fn rebase_of_malformed_new_map_fails_fast() {
+        assert!(
+            line().rebased_from(&[], &meter(4), 50_000).is_err(),
+            "empty tempo map"
+        );
+        assert!(
+            line().rebased_from(&tempo(0.0), &meter(4), 50_000).is_err(),
+            "zero bpm"
+        );
+        assert!(
+            line()
+                .rebased_from(&tempo(120.0), &meter(0), 50_000)
+                .is_err(),
+            "zero numerator"
+        );
+    }
+
+    #[test]
+    fn rebase_preserves_an_existing_tempo_change_before_the_anchor() {
+        // The line already steps 120 -> 240 at beat 4; rebase it to a flat
+        // 100 bpm while playing at beat 6: beats 0..=6 keep the old grid
+        // (including the old step at 4), then continue at 100.
+        let stepped = ClickLine::from_maps(
+            cfg(),
+            &[
+                TempoChange {
+                    at_beat: 0,
+                    bpm: 120.0,
+                },
+                TempoChange {
+                    at_beat: 4,
+                    bpm: 240.0,
+                },
+            ],
+            &[MeterChange {
+                at_beat: 0,
+                numerator: 4,
+            }],
+        )
+        .unwrap();
+        // Beat 6 starts at 4*24000 + 2*12000 = 120000 (the step at 4 applies).
+        let rebased = stepped
+            .rebased_from(&tempo(100.0), &meter(4), 120_000)
+            .unwrap();
+        assert_eq!(
+            rebased.frame_of_beat(4),
+            96_000,
+            "old step at beat 4 unchanged"
+        );
+        assert_eq!(rebased.frame_of_beat(6), 120_000);
+        // New tempo takes effect from beat 6.
+        assert_eq!(rebased.frame_of_beat(7), 120_000 + 28_800);
+    }
+}
+
+#[cfg(test)]
+mod rebased_same_values {
+    use super::*;
+    use interfaces::{MeterChange, TempoChange};
+
+    #[test]
+    fn rebase_with_unchanged_values_at_beat_zero_is_not_an_empty_grid() {
+        // Re-gridging an untouched document before playback (frame 0) must not
+        // produce an empty map even though the anchor's value is unchanged.
+        let line = ClickLine::from_maps(
+            ClickLineConfig {
+                enabled: true,
+                count_off_bars: 0,
+                bpm: 120.0,
+                numerator: 4,
+                first_beat: ClickTone {
+                    frequency_hz: 880.0,
+                    gain: 0.8,
+                },
+                other_beats: ClickTone {
+                    frequency_hz: 440.0,
+                    gain: 0.6,
+                },
+            },
+            &[TempoChange {
+                at_beat: 0,
+                bpm: 120.0,
+            }],
+            &[MeterChange {
+                at_beat: 0,
+                numerator: 4,
+            }],
+        )
+        .unwrap();
+        let rebased = line
+            .rebased_from(
+                &[TempoChange {
+                    at_beat: 0,
+                    bpm: 120.0,
+                }],
+                &[MeterChange {
+                    at_beat: 0,
+                    numerator: 4,
+                }],
+                0,
+            )
+            .unwrap();
+        assert_eq!(rebased.frame_of_beat(3), 3 * 24_000);
+        assert!(rebased.is_downbeat(4));
     }
 }

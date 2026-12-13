@@ -1,0 +1,95 @@
+//! Shared data types the daemon's modules all reach into: the process state
+//! ([`ServerState`]), the one active session ([`ActiveSession`]), the
+//! subscriber registry ([`Subscriber`]) and the injected recorder seam.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Mutex};
+
+use engine::CarmaEngine;
+use interfaces::{Recorder, RecorderError};
+use serde_json::Value;
+
+/// Builds the recorder backing one take; injectable so a disk-full take is
+/// reproducible headless in daemon-level tests instead of filling a real disk.
+/// `None` uses the engine's default WAV recorder.
+pub type ServerRecorderFactory =
+    Arc<dyn Fn(&Path) -> Result<Box<dyn Recorder + Send>, RecorderError> + Send + Sync>;
+
+/// Errors while starting or running the daemon.
+#[derive(Debug, thiserror::Error)]
+pub enum DaemonError {
+    #[error("not a project: {0}")]
+    NotAProject(String),
+    #[error("daemon already running on {0}")]
+    AlreadyRunning(String),
+    #[error("daemon io error: {0}")]
+    Io(String),
+    #[error("cannot derive a socket slug from {0}")]
+    NoSlug(String),
+    #[error("cannot install signal handler: {0}")]
+    Signal(String),
+    #[error("config error: {0}")]
+    Configure(String),
+}
+
+/// State shared by the accept loop and every control-connection thread: the
+/// project path the daemon validates at start, the single take slot
+/// (`record` refuses while it is occupied, `stop` empties it), the event
+/// subscriber registry (each connection registers on connect and is dropped
+/// on disconnect), the injectable recorder factory, and the capture-surface
+/// mode resolved once from the environment at start.
+pub struct ServerState {
+    pub(crate) config_path: PathBuf,
+    pub(crate) take: Mutex<Option<ActiveSession>>,
+    pub(crate) subscribers: Mutex<Vec<Subscriber>>,
+    pub(crate) next_sub: AtomicU64,
+    /// True when every device resolves against the fake surface
+    /// (`CARMA_CAPTURE=fake`), so record/play run without a PipeWire daemon.
+    /// Resolved once at daemon start; never re-read per request.
+    pub(crate) fake_mode: bool,
+    pub(crate) recorder_factory: Option<ServerRecorderFactory>,
+}
+
+/// One control connection opted into the event stream: the event names it
+/// subscribed to (an empty list means it receives no events) and the shared
+/// writer handle used for both responses and broadcasts. The writer is a
+/// transport-agnostic `Write` handle (currently backed by the Unix socket), so
+/// the events/broadcast path never names a socket type.
+pub struct Subscriber {
+    pub(crate) id: u64,
+    pub(crate) events: Vec<String>,
+    pub(crate) writer: Arc<Mutex<Box<dyn Write + Send>>>,
+}
+
+/// The daemon's one active session: a recording take (an engine capturing to
+/// an output path) or a playback session (an engine rendering clip lines to
+/// its sink). The single slot makes `record` and `play` mutually exclusive;
+/// `stop` ends whichever is active.
+pub struct ActiveSession {
+    pub(crate) engine: CarmaEngine,
+    pub(crate) kind: TakeKind,
+}
+
+/// Which session occupies the daemon's single slot.
+pub enum TakeKind {
+    /// A take capturing input to `out_path`.
+    Recording { out_path: PathBuf },
+    /// A `send play` session rendering the project's clip lines.
+    Playing,
+}
+
+/// Outcome of a `stop` request.
+pub enum StopResult {
+    /// The session ended cleanly; the written frame count or the playback
+    /// position went into `result`.
+    Ok(Value),
+    /// The session slot was emptied but finalizing it surfaced a failure that
+    /// `error` names. `write_failure` says the take had already died on an
+    /// async write error (disk full mid-take), which subscribers must hear
+    /// as an `error` event before the idle transition.
+    Failed { error: String, write_failure: bool },
+    /// No session was active; refused without any state change.
+    NotActive,
+}
