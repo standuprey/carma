@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-13T00:07Z",
+  "updated": "2026-12-13T00:46Z",
   "next": "Gate 3 changes requested: Code fixes suggested; re-review optional",
   "gates": {
     "G0": {
@@ -76,16 +76,7 @@
       }
     },
     "02": {
-      "claim": {
-        "owner": "01a26cb5-d954-7099-95c9-3998a932f169",
-        "checkout": "/home/standup/Projects/carma",
-        "acquired": "2026-12-13T00:07Z"
-      },
-      "status": "review",
-      "next": "Gate 3 changes requested: Code fixes suggested; re-review optional",
-      "todo": [
-        "should: a config notify whose tempo/meter map drops an invalid non-first entry is acked ok and re-grids without it (old future steps removed) instead of a sync err (req 3); nits: ticket-02 refs in shipped comments, README overclaims output-route/armed-inputs live apply"
-      ],
+      "status": "done",
       "verification": "workspace cargo test green after daemon modularization; fmt clean; clippy -D warnings clean; daemon: single 2029-line lib.rs split into state/transport/conn/dispatch/controls/session/events/server + tests.rs, Unix sockets confined to transport; AGENTS.md transport-seam rule added; PR 52 includes the refactor",
       "branch": "ticket/live-document-02",
       "prs": [
@@ -94,8 +85,8 @@
           "url": "https://github.com/standuprey/carma/pull/52",
           "branch": "ticket/live-document-02",
           "base": "master",
-          "state": "open",
-          "checked": "2026-12-13T00:03Z"
+          "state": "merged",
+          "checked": "2026-12-13T00:18Z"
         }
       ],
       "issues": [
@@ -103,27 +94,50 @@
           "ref": "#45",
           "url": "https://github.com/standuprey/carma/issues/45",
           "state": "open",
-          "checked": "2026-12-13T00:03Z"
+          "checked": "2026-12-13T00:18Z"
         }
       ],
-      "updated": "2026-12-13T00:07Z",
+      "updated": "2026-12-13T00:18Z",
       "worktree": "/home/standup/Projects/carma",
       "acceptance": {
-        "state": "changes",
-        "at": "2026-12-13T00:05Z",
-        "note": "Code fixes suggested; re-review optional"
+        "state": "approved",
+        "at": "2026-12-13T00:18Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
       }
     },
     "03": {
-      "status": "todo",
+      "status": "review",
+      "next": "Gate 3 changes requested: Code fixes suggested; re-review optional",
+      "todo": [
+        "review findings fixed: replan fails on rebuilt route != wired sink; loop_sections+playback swapped under one lock pair; Ticket-03 comments renamed; ticket Done-when reworded; engine test added (221 pass, clippy clean)"
+      ],
+      "verification": "workspace cargo test 220 passed 0 failed; engine/playback replan swaps at next window (removed clip stops, loop-end growth adopted, gain audible within one quantum, take click+clip bed rebuilt preserving the metronome handle); daemon routes tracks/playback.loops notifies; playback.start stays next-session; fmt and clippy -D warnings clean; PR 53 opened",
+      "branch": "ticket/live-document-03",
+      "prs": [
+        {
+          "number": 53,
+          "url": "https://github.com/standuprey/carma/pull/53",
+          "branch": "ticket/live-document-03",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-13T00:41Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#46",
           "url": "https://github.com/standuprey/carma/issues/46",
           "state": "open",
-          "checked": "2026-12-13T00:03Z"
+          "checked": "2026-12-13T00:41Z"
         }
-      ]
+      ],
+      "updated": "2026-12-13T00:46Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "changes",
+        "at": "2026-12-13T00:46Z",
+        "note": "Code fixes suggested; re-review optional"
+      }
     },
     "04": {
       "status": "todo",
@@ -132,7 +146,7 @@
           "ref": "#47",
           "url": "https://github.com/standuprey/carma/issues/47",
           "state": "open",
-          "checked": "2026-12-13T00:03Z"
+          "checked": "2026-12-13T00:41Z"
         }
       ]
     }

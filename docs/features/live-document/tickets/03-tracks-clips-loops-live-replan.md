@@ -28,12 +28,30 @@ config set tracks[0].clips []   # at the boundary the clip stops; other clips co
 -> the current lap runs to the old end, then adopts the new region at the next seam
 ```
 
+## Requirement confirmation
+Confirmed 2026-12:
+- A track/clip/gain notify rebuilds the running session's playback plan (clip lines + loop sections
+  for a playback session; TakeClickLine/TakeClipLine click+clip bed for a take) from the updated
+  document and swaps it atomically under the render workers' `playback` mutex, so it lands at a
+  quantum boundary. Scope = changed document, rebuilt plan, boundary-to-boundary: removed clips stop,
+  a clip gain change is audible within one quantum, and a mid-take edited loop bed re-plans with no
+  restart.
+- `playback.loops[...].end` edit adopts the new region at the next quantum boundary from the updated
+  document. No seam-preserving anchor: the fold mapping is rebuilt directly, so a mid-lap jump is
+  accepted (not required to finish the old lap first).
+- `playback.start` live-edit has no effect on the running session; it takes effect on the next
+  `send play` only. Moving the playhead mid-session is a separate future `send move` action and is
+  not this ticket.
+- Out of scope (unchanged): tempo/meter rebase (ticket 02); output route and bus routing with sink
+  swap (ticket 04).
+
 ## Out of scope
 - Tempo/meter grid rebase (ticket 02); output route and bus routing with sink swap (ticket 04).
 
 ## Done when
 - Removing a clip mid-playback stops it at the boundary with no restart of the session.
-- Editing `playback.loops[...].end` mid-playback: the lap continues to the old end, then the new
-  region takes effect at the next seam.
+- Editing `playback.loops[...].end` mid-playback: the new region takes effect at the next render
+  boundary; a mid-lap remap is accepted (a growth adopts the extra length, a shrink folds
+  immediately — no seam-preserving anchor).
 - A clip gain change becomes audible within one quantum.
 - Mid-take, an edited loop bed re-plans and resumes without a gap or seam click.

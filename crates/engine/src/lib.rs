@@ -69,9 +69,31 @@ pub struct CarmaEngine {
     /// contents at a quantum boundary. `None` for playback sessions and for
     /// takes with the metronome disabled (no click to re-grid).
     pub(crate) metronome_line: Option<Arc<Mutex<metronome::ClickLine>>>,
+    /// The document a running session was planned from and the kind of session
+    /// it is, so a live `config` edit (or `reload`) can re-plan the active
+    /// session's playback timeline from the updated document. Set by
+    /// `plan_record`/`plan_playback`; `None` for engines never planned from a
+    /// project file (bare `CarmaEngine::new`, standalone metronome).
+    pub(crate) plan_source: Option<(PathBuf, SessionMode)>,
+    /// The output port id the session's sink was wired to at plan time (the
+    /// metronome port for a take, the single clip route otherwise). A live
+    /// re-plan fails when the updated document routes its clips to a
+    /// different port, instead of silently playing through the old sink
+    /// (a real sink swap is a separate later ticket). `None` for engines
+    /// without an output sink (a clipless take, a bare engine).
+    pub(crate) wired_output_port: Option<String>,
     /// Frames of capture discarded before recording starts (the count-off
     /// pre-roll). Clicks still play to the sink across this window.
     pub(crate) recording_offset: u64,
+}
+
+/// What kind of session a re-plan targets: its playback timeline is rebuilt
+/// from the document the same way the original plan was (clips + loop
+/// sections for a playback session, the click + clip bed for a take).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SessionMode {
+    Playback,
+    Take,
 }
 
 /// A fully-resolved project take ready to record: the wired engine plus the

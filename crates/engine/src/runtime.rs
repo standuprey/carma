@@ -12,7 +12,7 @@ use interfaces::{
 };
 use metronome::ClickLine;
 
-use crate::CarmaEngine;
+use crate::{CarmaEngine, SessionMode};
 
 /// The live metronome line as a playback source: renders from an engine-shared
 /// `Arc` handle, so a tempo/meter rebase swaps the grid atomically at a quantum
@@ -121,6 +121,19 @@ impl CarmaEngine {
         render_lines_window(&mut lines, &sections, position, out, &mut scratch);
     }
 
+    /// Number of lines currently on the engine's playback timeline. Lets the
+    /// daemon observe a live re-plan removed or added clip lines.
+    pub fn playback_line_count(&self) -> usize {
+        self.playback.lock().unwrap().len()
+    }
+
+    /// A copy of the loop sections the running session renders against (empty
+    /// for takes and sessions without `playback.loops`). Lets the daemon
+    /// observe a live re-plan adopted a new loop region.
+    pub fn loop_sections_copy(&self) -> Vec<playback::LoopSection> {
+        self.loop_sections.lock().unwrap().clone()
+    }
+
     /// The write error the current take stopped on, if the record worker ended
     /// on one (e.g. disk full mid-take) before `stop` was called. Lets a
     /// supervisor surface the failure and finalize without waiting for `stop`.
@@ -152,6 +165,86 @@ impl CarmaEngine {
         let at_frame = self.clock.lock().unwrap().now();
         let mut line = arc.lock().unwrap();
         *line = line.rebased_from(tempo, meter, at_frame)?;
+        Ok(())
+    }
+
+    /// Re-plans an active session's playback timeline from the document a
+    /// running session was planned from, applied from the next render window:
+    /// the swap replaces the shared timeline the workers lock each window, so
+    /// whichever window first renders after the call carries the new plan. A
+    /// playback session rebuilds its clip lines and loop sections; a take
+    /// rebuilds its click + clip bed (its live metronome line handle is kept,
+    /// so a tempo/meter rebase still works). A removed clip stops at the
+    /// boundary, a loop-end edit adopts the new region, and a gain change is
+    /// audible in the next quantum. No-op (with no error) with no session
+    /// plan; errors on a malformed document, leaving the old plan playing.
+    pub fn replan_session(&mut self) -> Result<(), String> {
+        let Some((path, mode)) = self.plan_source.clone() else {
+            return Ok(());
+        };
+        let base = path.parent().unwrap_or(std::path::Path::new("."));
+        let config =
+            config::FileConfig::open(&path).map_err(|e| format!("replan: re-read failed: {e}"))?;
+        let sections = playback::resolve_loops(&config).map_err(|e| format!("replan: {e}"))?;
+        match mode {
+            SessionMode::Playback => {
+                let built = playback::build_lines(&config, base, Some(&sections))
+                    .map_err(|e| e.to_string())?;
+                self.replan_route_guard(&built)?;
+                // The sections and the lines swap under both locks at once
+                // (`loop_sections` first, the render worker's order), so no
+                // window can interleave new sections with old lines.
+                let mut sections_guard = self.loop_sections.lock().unwrap();
+                let mut playback_guard = self.playback.lock().unwrap();
+                *sections_guard = sections;
+                *playback_guard = built.lines;
+            }
+            SessionMode::Take => {
+                let built =
+                    playback::build_lines(&config, base, None).map_err(|e| e.to_string())?;
+                self.replan_route_guard(&built)?;
+                let delay = self.recording_offset;
+                let mut lines: Vec<Box<dyn PlaybackSource + Send>> = Vec::new();
+                if let Some(shared) = &self.metronome_line {
+                    lines.push(Box::new(playback::TakeClickLine::new(
+                        Box::new(SharedClickLine::new(Arc::clone(shared))),
+                        sections.clone(),
+                        delay,
+                    )));
+                }
+                for clip in built.lines {
+                    lines.push(Box::new(playback::TakeClipLine::new(
+                        clip,
+                        sections.clone(),
+                        delay,
+                    )));
+                }
+                // The take's click+clip bed replaces the timeline atomically;
+                // the shared metronome line handle is untouched so live
+                // tempo/meter rebase keeps working.
+                *self.playback.lock().unwrap() = lines;
+            }
+        }
+        Ok(())
+    }
+
+    /// Fails a live re-plan when the rebuilt doc routes its clips to an output
+    /// port the running session's sink is not wired to (the engine's single
+    /// sink is fixed at plan time; a real sink swap is a separate later
+    /// ticket). Only a rebuilt route differing from the wired port errors — a
+    /// clipless doc (`output_port` `None`) and a sinkless session leave the
+    /// old plan playing.
+    fn replan_route_guard(&self, built: &playback::BuiltLines) -> Result<(), String> {
+        if let (Some(built_port), Some(wired)) = (
+            built.output_port.as_deref(),
+            self.wired_output_port.as_deref(),
+        ) {
+            if built_port != wired {
+                return Err(format!(
+                    "replan: document routes clips to {built_port} but the session's output sink is wired to {wired}"
+                ));
+            }
+        }
         Ok(())
     }
 

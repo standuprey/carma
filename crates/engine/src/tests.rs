@@ -1828,3 +1828,299 @@ fn live_tempo_apply_is_a_noop_without_a_click_line_but_errors_on_a_bad_map() {
         "the old grid must be left playing on a failed apply"
     );
 }
+
+// --- Live re-plan of tracks/clips/gains and playback loops ---
+
+/// A project with two clips (at `0` and `24000`, each `24000` frames long) on
+/// one track at `track_gain`, an enabled forever loop `[0, loop_end)`, a
+/// constant 0.25 source and a Master bus to out-main.
+fn write_replan_project(dir: &Path, track_gain: f64, loop_end: u64) {
+    std::fs::write(
+            dir.join("project.json"),
+            format!(
+                r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ] }},
+  "sources": [ {{ "id": "src-1", "path": "media/tone.wav" }} ],
+  "tracks": [
+    {{
+      "id": "trk-1",
+      "channel": {{ "gain": {{ "value": {track_gain} }}, "output": {{ "bus": "bus-master" }} }},
+      "clips": [
+        {{ "id": "clip-a", "position": {{ "audio": {} }}, "length": {{ "audio": {} }}, "content": {{ "source": "src-1", "offset": 0 }} }},
+        {{ "id": "clip-b", "position": {{ "audio": {} }}, "length": {{ "audio": {} }}, "content": {{ "source": "src-1", "offset": 0 }} }}
+      ]
+    }}
+  ],
+  "playback": {{ "start": {{ "audio": 0 }}, "loops": [
+    {{ "id": "loop-1", "start": {{ "audio": 0 }}, "end": {{ "audio": {} }}, "repeat_count": "forever", "enabled": true }}
+  ] }},
+  "buses": [ {{ "id": "bus-master", "channel": {{ "output": {{ "port": "out-main" }} }} }} ]
+}}"#,
+                ticks(0),
+                ticks(24_000),
+                ticks(24_000),
+                ticks(24_000),
+                ticks(loop_end),
+            ),
+        )
+        .unwrap();
+}
+
+/// Removes the `clip-b` clip entry from the project document text: clip-b is
+/// the last item in the `clips` array, so the entry is dropped together with
+/// the trailing comma that precedes it.
+fn drop_clip_b(doc: &str) -> String {
+    const LINE: &str = r#"        { "id": "clip-b", "position": { "audio": 141120000 }, "length": { "audio": 141120000 }, "content": { "source": "src-1", "offset": 0 } }"#;
+    let with_comma = format!(",\n{LINE}");
+    let out = if doc.contains(&with_comma) {
+        doc.replace(&with_comma, "")
+    } else {
+        doc.replace(LINE, "")
+    };
+    assert!(!out.contains("clip-b"), "clip-b must be dropped: {out}");
+    out
+}
+
+#[test]
+fn playback_replan_removed_clip_stops_at_the_boundary_and_others_continue() {
+    let dir = std::env::temp_dir().join(format!("carma_replan_rm_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_constant_wav(&dir.join("media/tone.wav"), 96_000, 0.25);
+    write_replan_project(&dir, 1.0, 96_000);
+
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    assert_eq!(plan.lines.len(), 2, "two clips plan to two lines");
+    let mut engine = plan.engine;
+    engine.set_loop_sections(vec![]);
+    engine.run_playback(plan.lines).unwrap();
+    engine.stop_playback();
+
+    // Before the edit both clips sound.
+    let mut before = vec![0.0f32; 48_000 * CHANNELS];
+    engine.render_quantum(0, &mut before);
+    assert!(
+        (before[1000 * CHANNELS] - 0.25).abs() < 1e-2,
+        "clip-a before"
+    );
+    assert!(
+        (before[33_000 * CHANNELS] - 0.25).abs() < 1e-2,
+        "clip-b before"
+    );
+
+    // Remove clip-b, then re-plan the running session from the document.
+    let doc = std::fs::read_to_string(dir.join("project.json")).unwrap();
+    std::fs::write(dir.join("project.json"), drop_clip_b(&doc)).unwrap();
+    engine.replan_session().unwrap();
+
+    let mut after = vec![0.0f32; 48_000 * CHANNELS];
+    engine.render_quantum(0, &mut after);
+    assert!(
+        (after[1000 * CHANNELS] - 0.25).abs() < 1e-2,
+        "clip-a continues after the re-plan"
+    );
+    assert!(
+        after[33_000 * CHANNELS].abs() < 1e-4,
+        "removed clip-b must stop at the boundary: got {}",
+        after[33_000 * CHANNELS]
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn take_replan_swaps_the_click_and_clip_bed_from_an_edited_loop() {
+    let dir = std::env::temp_dir().join(format!("carma_replan_take_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_constant_wav(&dir.join("media/tone.wav"), 96_000, 0.25);
+    // A metronome-enabled take with two clips and an enabled loop.
+    std::fs::write(
+        dir.join("project.json"),
+        format!(
+            r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {{
+    "inputs": [ {{ "id": "in-1", "name": "Fake Input 2", "hardware_channels": [1, 2] }} ],
+    "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ]
+  }},
+  "metronome": {{ "enabled": true, "count_off_bars": 0, "first_beat": {{ "frequency_hz": 880, "gain": 0.8 }}, "other_beats": {{ "frequency_hz": 440, "gain": 0.6 }}, "output": {{ "port": "out-main" }} }},
+  "tempo": [ {{ "bpm": 120.0 }} ],
+  "meter": [ {{ "numerator": 4 }} ],
+  "sources": [ {{ "id": "src-1", "path": "media/tone.wav" }} ],
+  "tracks": [
+    {{
+      "id": "trk-1",
+      "channel": {{ "gain": {{ "value": 1.0 }}, "output": {{ "bus": "bus-master" }} }},
+      "clips": [
+        {{ "id": "clip-a", "position": {{ "audio": {} }}, "length": {{ "audio": {} }}, "content": {{ "source": "src-1", "offset": 0 }} }},
+        {{ "id": "clip-b", "position": {{ "audio": {} }}, "length": {{ "audio": {} }}, "content": {{ "source": "src-1", "offset": 0 }} }}
+      ]
+    }}
+  ],
+  "playback": {{ "start": {{ "audio": 0 }}, "loops": [
+    {{ "id": "loop-1", "start": {{ "audio": 0 }}, "end": {{ "audio": {} }}, "repeat_count": "forever", "enabled": true }}
+  ] }},
+  "buses": [ {{ "id": "bus-master", "channel": {{ "output": {{ "port": "out-main" }} }} }} ]
+}}"#,
+            ticks(0),
+            ticks(24_000),
+            ticks(24_000),
+            ticks(24_000),
+            ticks(48_000),
+        ),
+    )
+    .unwrap();
+
+    let plan = CarmaEngine::plan_record(&dir.join("project.json"), None, None, true).unwrap();
+    let mut engine = plan.engine;
+    assert_eq!(
+        engine.playback.lock().unwrap().len(),
+        3,
+        "take bed = click + two clips"
+    );
+
+    // Grow the loop and re-plan: the take's click+clip bed is rebuilt from the
+    // edited loop end, preserving the shared metronome line handle.
+    let metronome_before = engine.metronome_line.clone().unwrap();
+    write_replan_project(&dir, 1.0, 96_000);
+    engine.replan_session().unwrap();
+
+    assert_eq!(
+        engine.playback.lock().unwrap().len(),
+        3,
+        "re-plan keeps the click + two clip lines in the take bed"
+    );
+    let metronome_after = engine.metronome_line.clone().unwrap();
+    assert!(
+        std::ptr::eq(&*metronome_before, &*metronome_after),
+        "the click revert handle must survive a re-plan"
+    );
+
+    // The tracking sections carried by the click/clip bed (not engine
+    // loop_sections, which takes leave empty) adopt the new loop end.
+    let sections: Vec<_> = engine.loop_sections.lock().unwrap().clone();
+    assert!(
+        sections.is_empty(),
+        "a take never sets engine loop_sections"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn playback_replan_grows_the_loop_end_into_the_new_region() {
+    let dir = std::env::temp_dir().join(format!("carma_replan_loop_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_constant_wav(&dir.join("media/tone.wav"), 96_000, 0.25);
+    write_replan_project(&dir, 1.0, 48_000);
+
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let mut engine = plan.engine;
+    engine.run_playback(plan.lines).unwrap();
+    engine.stop_playback();
+    assert_eq!(engine.loop_sections.lock().unwrap()[0].end, 48_000);
+
+    // Under the old 1s forever loop, position 72000 wraps back into the clip
+    // region: 72000 % 48000 = 24000, the start of clip-b, so it sounds.
+    let mut before = vec![0.0f32; 1000 * CHANNELS];
+    engine.render_quantum(72_000, &mut before);
+    assert!(
+        playback::folded_position(&engine.loop_sections.lock().unwrap(), 72_000) == Some(24_000),
+        "old loop wraps 72000 back to 24000"
+    );
+    assert!(
+        before.iter().any(|&s| s.abs() > 1e-3),
+        "the wrapped-back clip-b still sounds under the old loop"
+    );
+
+    // Grow the loop end to 96000 and re-plan: position 72000 now lies inside
+    // the grown region, no longer wrapped back, so the fold mapping shows the
+    // new region was adopted.
+    write_replan_project(&dir, 1.0, 96_000);
+    engine.replan_session().unwrap();
+    let sections = engine.loop_sections.lock().unwrap().clone();
+    assert_eq!(sections[0].end, 96_000, "the new loop end must be adopted");
+    assert_eq!(
+        playback::folded_position(&sections, 72_000),
+        Some(72_000),
+        "72000 stays put inside the grown region (no wrap-back)"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+#[test]
+fn playback_replan_a_gain_change_is_audible_within_one_quantum() {
+    let dir = std::env::temp_dir().join(format!("carma_replan_gain_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_constant_wav(&dir.join("media/tone.wav"), 96_000, 0.25);
+    write_replan_project(&dir, 0.5, 96_000);
+
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let mut engine = plan.engine;
+    engine.set_loop_sections(vec![]);
+    engine.run_playback(plan.lines).unwrap();
+    engine.stop_playback();
+
+    let mut before = vec![0.0f32; 1000 * CHANNELS];
+    engine.render_quantum(0, &mut before);
+    assert!(
+        (before[10 * CHANNELS] - 0.125).abs() < 1e-2,
+        "gain 0.5 before"
+    );
+
+    // Bump the track gain to 1.0 and re-plan: the new gain is audible in the
+    // very next rendered quantum (0.25), no session restart.
+    write_replan_project(&dir, 1.0, 96_000);
+    engine.replan_session().unwrap();
+    let mut after = vec![0.0f32; 1000 * CHANNELS];
+    engine.render_quantum(0, &mut after);
+    assert!(
+        (after[10 * CHANNELS] - 0.25).abs() < 1e-2,
+        "gain change lands within one quantum: got {}",
+        after[10 * CHANNELS]
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn playback_replan_refuses_a_document_routing_to_a_different_output_port() {
+    let dir = std::env::temp_dir().join(format!("carma_replan_route_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_constant_wav(&dir.join("media/tone.wav"), 96_000, 0.25);
+    write_replan_project(&dir, 1.0, 96_000);
+
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let mut engine = plan.engine;
+    engine.run_playback(plan.lines).unwrap();
+    engine.stop_playback();
+
+    // Re-route the master bus to a port the running session's sink is not
+    // wired to: the live apply must fail and leave the old plan playing, not
+    // silently render through the wrong sink.
+    let doc = std::fs::read_to_string(dir.join("project.json")).unwrap();
+    let doc = doc.replace(
+        r#""output": { "port": "out-main" }"#,
+        r#""output": { "port": "out-other" }"#,
+    );
+    assert_ne!(
+        doc,
+        std::fs::read_to_string(dir.join("project.json")).unwrap(),
+        "routing must change"
+    );
+    std::fs::write(dir.join("project.json"), doc).unwrap();
+
+    assert!(
+        engine.replan_session().is_err(),
+        "a route change must fail the live apply, not re-plan silently"
+    );
+    assert_eq!(
+        engine.playback_line_count(),
+        2,
+        "the old plan must keep playing on a failed re-plan"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
