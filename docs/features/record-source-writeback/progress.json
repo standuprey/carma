@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "updated": "2026-12-13T21:37Z",
+  "gates": {
+    "G0": {
+      "state": "approved",
+      "at": "2026-12-13T21:20Z",
+      "note": "Daemon appends one sources[] entry at clean take-finalize, announced as a config/Staged event; three project.json writers serialize under a separate flock."
+    },
+    "G2": {
+      "state": "approved",
+      "at": "2026-12-13T21:20Z",
+      "note": "Daemon appends one sources[] entry at clean take-finalize, announced as a config/Staged event; three project.json writers serialize under a separate flock."
+    }
+  },
+  "tickets": {
+    "00": {
+      "status": "in_progress",
+      "next": "complete",
+      "verification": "cargo test 264/0 (working tree); fmt+clippy --all-targets clean. New daemon tests (append on finalize, skip outside-media) + config append/serialization tests. Updated cli daemon test and run-sheet step 5 for the new take-finalize write-back. Requirements Q1/Q2 confirmed.",
+      "updated": "2026-12-13T21:37Z"
+    }
+  }
+}

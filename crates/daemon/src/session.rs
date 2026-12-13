@@ -205,7 +205,7 @@ pub fn session_stop(shared: &ServerState) -> StopResult {
     };
     let mut engine = active.engine;
     match active.kind {
-        TakeKind::Recording { .. } => {
+        TakeKind::Recording { out_path } => {
             // A take still inside its count-off pre-roll: nothing was
             // captured, and finalizing would leave an empty placeholder WAV.
             // Abort instead (drop the recorder, remove the partial file) and
@@ -227,6 +227,9 @@ pub fn session_stop(shared: &ServerState) -> StopResult {
             match engine.stop() {
                 Ok(()) => {
                     let frames = engine.status().written_frames;
+                    if frames > 0 {
+                        register_take_source(shared, &out_path, frames);
+                    }
                     StopResult::Ok(json!({ "written_frames": frames }))
                 }
                 Err(e) => StopResult::Failed {
@@ -241,6 +244,63 @@ pub fn session_stop(shared: &ServerState) -> StopResult {
             engine.stop_playback();
             let position = engine.session_frames();
             StopResult::Ok(json!({ "position": position }))
+        }
+    }
+}
+
+/// Registers a finalized take's WAV as one `sources[]` entry: the file must
+/// live inside the project's `media/` folder (an `-o` override pointing
+/// elsewhere registers nothing — the recording still finalizes, it is just not
+/// added to the project). The write goes through the shared project lock so a
+/// concurrent `config set`/`import` write is never lost; a failure to append is
+/// announced as an `error` event stating the file was saved but not added, and
+/// never fails the stop that already finalized the take.
+pub(crate) fn register_take_source(shared: &ServerState, out_path: &std::path::Path, frames: u64) {
+    use interfaces::{CHANNELS, SAMPLE_RATE};
+
+    let Some(project_dir) = shared.config_path.parent() else {
+        return;
+    };
+    // Only outward to `media/`: a take written outside it (via `-o`) is skipped.
+    let media_dir = project_dir.join("media");
+    let Ok(rel) = out_path.strip_prefix(&media_dir) else {
+        // Outside `media/`: silent skip.
+        return;
+    };
+    let Some(stem) = out_path.file_stem().and_then(|s| s.to_str()) else {
+        return;
+    };
+    let source = config::TakeSource {
+        path: format!("media/{}", rel.display()),
+        sample_rate: SAMPLE_RATE.into(),
+        channels: CHANNELS as u64,
+        frames,
+    };
+    match config::append_take_source(&shared.config_path, &config::slugify(stem), &source) {
+        Ok((_id, index)) => {
+            // Announce the append like any document write the daemon could not
+            // apply (sources is not a live key): `Staged`, never an engine
+            // replan.
+            broadcast(
+                shared,
+                &Message::Config {
+                    key: format!("sources[{index}]"),
+                    effect: protocol::LiveEffect::Staged,
+                },
+            );
+        }
+        Err(e) => {
+            // Q1: the take file was saved and finalized, but it did not make
+            // it into the project. Report loudly; the stop already succeeded.
+            broadcast(
+                shared,
+                &Message::Error {
+                    error: format!(
+                        "take saved {} but not added to the project: {e}",
+                        out_path.display()
+                    ),
+                },
+            );
         }
     }
 }

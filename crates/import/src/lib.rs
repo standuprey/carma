@@ -20,7 +20,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use config::FileConfig;
-use interfaces::{Config, Recorder, QUANTUM, SAMPLE_RATE};
+use interfaces::{Config, ConfigError, Recorder, QUANTUM, SAMPLE_RATE};
 use recorder::WavRecorder;
 use serde_json::{json, Value};
 use wav::{decode_wav_frames, is_wav_container, parse_wav, validate_coding};
@@ -242,7 +242,9 @@ pub struct ImportResult {
 pub fn import_audio(config_path: &Path, files: &[PathBuf]) -> Result<Vec<ImportResult>, String> {
     use std::collections::HashSet;
 
-    let mut config = FileConfig::open(config_path).map_err(|e| format!("not a project: {e}"))?;
+    // Early validation: the path must be a loadable project before any media
+    // file is written. The document itself is re-read under the lock in phase 4.
+    let _config = FileConfig::open(config_path).map_err(|e| format!("not a project: {e}"))?;
     let project_dir = config_path.parent().unwrap_or(Path::new("."));
     let media_dir = project_dir.join("media");
 
@@ -370,48 +372,55 @@ pub fn import_audio(config_path: &Path, files: &[PathBuf]) -> Result<Vec<ImportR
         results.push(result);
     }
 
-    // Phase 4 — append one `sources[]` entry per imported file and persist
-    // the document (only now, once every conversion succeeded).
-    let existing: HashSet<String> = config
-        .get("sources")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|s| s.get("id").and_then(Value::as_str).map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut known = existing.clone();
-    let mut sources = config.get("sources").cloned().unwrap_or_else(|| json!([]));
-    let arr = sources
-        .as_array_mut()
-        .ok_or_else(|| "sources is not an array".to_string())?;
-    for ((input, _), result) in inputs.iter().zip(&results) {
-        let stem = input
-            .file_stem()
-            .ok_or_else(|| format!("cannot import {}: no file name", input.display()))?
-            .to_string_lossy();
-        let mut id = config::slugify(&stem);
-        let mut n = 0;
-        while known.contains(&id) {
-            n += 1;
-            id = format!("{}-{}", config::slugify(&stem), n);
+    // Phase 4 — append one `sources[]` entry per imported file and persist the
+    // document (only now, once every conversion succeeded), under the project
+    // lock so a concurrent `config set` or the daemon's take-source write-back
+    // is never lost. Sources are re-read fresh under the lock.
+    config::with_project_lock(config_path, |config| {
+        let existing: HashSet<String> = config
+            .get("sources")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|s| s.get("id").and_then(Value::as_str).map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut known = existing.clone();
+        let mut sources = config.get("sources").cloned().unwrap_or_else(|| json!([]));
+        let arr = sources
+            .as_array_mut()
+            .ok_or_else(|| ConfigError::InvalidJson("sources is not an array".to_string()))?;
+        for ((input, _), result) in inputs.iter().zip(&results) {
+            let stem = input
+                .file_stem()
+                .ok_or_else(|| {
+                    ConfigError::InvalidJson(format!(
+                        "cannot import {}: no file name",
+                        input.display()
+                    ))
+                })?
+                .to_string_lossy();
+            let mut id = config::slugify(&stem);
+            let mut n = 0;
+            while known.contains(&id) {
+                n += 1;
+                id = format!("{}-{}", config::slugify(&stem), n);
+            }
+            known.insert(id.clone());
+            arr.push(json!({
+                "id": id,
+                "path": result.path,
+                "sample_rate": result.sample_rate,
+                "channels": result.channels,
+                "frames": result.frames,
+            }));
         }
-        known.insert(id.clone());
-        arr.push(json!({
-            "id": id,
-            "path": result.path,
-            "sample_rate": result.sample_rate,
-            "channels": result.channels,
-            "frames": result.frames,
-        }));
-    }
-    config
-        .set("sources", sources)
-        .map_err(|e| format!("cannot update the project: {e}"))?;
-    config
-        .save()
-        .map_err(|e| format!("cannot save the project: {e}"))?;
+        config
+            .set("sources", sources)
+            .map_err(|e| ConfigError::InvalidJson(format!("cannot update the project: {e}")))
+    })
+    .map_err(|e| format!("cannot update the project: {e}"))?;
     Ok(results)
 }
 

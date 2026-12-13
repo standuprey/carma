@@ -106,9 +106,10 @@ pub fn set_value(file: &Path, path: &str, value: &str) -> Result<(), ConfigError
         Ok(v) => v,
         Err(_) => Value::String(value.to_string()),
     };
-    let mut config = FileConfig::open(file)?;
-    config.set(path, parsed)?;
-    config.save()
+    // Serializes against every other `project.json` writer (a concurrent
+    // `config set`, an `import`, or the daemon's take-source write-back) so a
+    // concurrent edit is never lost.
+    crate::source::with_project_lock(file, |config| config.set(path, parsed))
 }
 
 #[cfg(test)]

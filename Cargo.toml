@@ -34,4 +34,5 @@ daemon = { path = "crates/daemon" }
 playback = { path = "crates/playback" }
 wav = { path = "crates/wav" }
 import = { path = "crates/import" }
+rustix = { version = "1", features = ["fs"] }
 serde = { version = "1", features = ["derive"] }
