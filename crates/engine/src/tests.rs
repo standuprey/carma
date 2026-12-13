@@ -1055,6 +1055,193 @@ fn stop_while_paused_leaves_the_next_session_unpaused() {
     engine.stop_playback();
 }
 
+// --- Ticket 02: send move (position parsing/resolution, live jump) ---
+
+/// A minimal project with 480 bpm in 4/4 (a 6000-frame beat, a 24000-frame
+/// bar) so musical positions resolve fast and exactly.
+fn write_move_project(dir: &std::path::Path) {
+    std::fs::write(
+        dir.join("project.json"),
+        r#"{
+  "ports": {
+    "inputs": [ {"id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2]} ],
+    "outputs": [ {"id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2]} ]
+  },
+  "metronome": { "enabled": false },
+  "tempo": [ {"bpm": 480} ],
+  "meter": [ {"numerator": 4} ]
+}"#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn parse_move_position_accepts_absolute_frames_and_musical_positions() {
+    use crate::plan::MovePosition;
+    assert_eq!(
+        CarmaEngine::parse_move_position("100000").unwrap(),
+        MovePosition::Frame(100_000)
+    );
+    // A bare integer is an absolute frame, not a bar.
+    assert_eq!(
+        CarmaEngine::parse_move_position("3").unwrap(),
+        MovePosition::Frame(3)
+    );
+    assert_eq!(
+        CarmaEngine::parse_move_position(" 3.2 ").unwrap(),
+        MovePosition::Musical {
+            bar: 3,
+            beat: 2,
+            subdiv: None,
+        }
+    );
+    assert_eq!(
+        CarmaEngine::parse_move_position("3.2.1").unwrap(),
+        MovePosition::Musical {
+            bar: 3,
+            beat: 2,
+            subdiv: Some(1),
+        }
+    );
+    for bad in ["", "banana", "3.", ".2", "0.2", "3.0", "3.2.0", "3.2.1.1"] {
+        assert!(CarmaEngine::parse_move_position(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn resolve_move_resolves_a_musical_position_to_its_sample_frame() {
+    let dir = std::env::temp_dir().join(format!("carma_move_res_%{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_move_project(&dir);
+    let project = dir.join("project.json");
+
+    // 480 bpm in 4/4: a 6000-frame beat, a 24000-frame bar.
+    let _ = CarmaEngine::resolve_move(&crate::plan::MovePosition::Frame(1234), &project).unwrap();
+    assert_eq!(
+        CarmaEngine::resolve_move(&CarmaEngine::parse_move_position("3.2").unwrap(), &project)
+            .unwrap(),
+        2 * 24_000 + 6000
+    );
+    assert_eq!(
+        CarmaEngine::resolve_move(
+            &CarmaEngine::parse_move_position("3.2.1").unwrap(),
+            &project
+        )
+        .unwrap(),
+        2 * 24_000 + 6000
+    );
+    // Subdiv 2 is a quarter beat into the beat (the beat is a 4-part grid).
+    assert_eq!(
+        CarmaEngine::resolve_move(
+            &CarmaEngine::parse_move_position("3.2.2").unwrap(),
+            &project
+        )
+        .unwrap(),
+        2 * 24_000 + 6000 + 6000 / 4
+    );
+}
+
+#[test]
+fn jump_playback_rebases_the_live_session_to_the_moved_frame() {
+    let records = Arc::new(Mutex::new(Vec::new()));
+    let mut engine = CarmaEngine::with_parts(
+        Box::new(FakeAudioSource::new()),
+        Box::new(RecordingSink::new(Arc::clone(&records))),
+        Box::new(|_| Err(RecorderError::Io("unused".into()))),
+    );
+    engine.run_playback(Vec::new()).unwrap();
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while engine.session_frames() < 800 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "playback worker stalled"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    // Jump far forward: the session position must land at (and then grow
+    // from) the moved frame, never loop back to the old position.
+    let target = 500_000u64;
+    engine.jump_playback(target).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while engine.session_frames() < target {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "session never reached the moved frame"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let after_jump = engine.session_frames();
+    assert!(after_jump >= target, "jump landed at {after_jump}");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while engine.session_frames() <= after_jump {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "session stopped advancing after the jump"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    // A jump on a looped session folds the moved frame into the section.
+    engine.stop_playback();
+}
+
+#[test]
+fn jump_playback_errors_when_no_session_is_playing() {
+    let records = Arc::new(Mutex::new(Vec::new()));
+    let engine = CarmaEngine::with_parts(
+        Box::new(FakeAudioSource::new()),
+        Box::new(RecordingSink::new(Arc::clone(&records))),
+        Box::new(|_| Err(RecorderError::Io("unused".into()))),
+    );
+    assert!(engine.jump_playback(99).is_err(), "idle engine must refuse");
+}
+
+#[test]
+fn jump_playback_folds_a_looped_session_from_the_moved_frame() {
+    let records = Arc::new(Mutex::new(Vec::new()));
+    let mut engine = CarmaEngine::with_parts(
+        Box::new(FakeAudioSource::new()),
+        Box::new(RecordingSink::new(Arc::clone(&records))),
+        Box::new(|_| Err(RecorderError::Io("unused".into()))),
+    );
+    engine.set_loop_sections(vec![playback::LoopSection {
+        start: 0,
+        end: 4_128,
+        passes: None,
+    }]);
+    engine.run_playback(Vec::new()).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while engine.session_frames() < 800 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "playback worker stalled"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    // Jump to an absolute frame far past the section end: position keeps
+    // cycling inside the section, folding the moved frame as usual.
+    engine.jump_playback(100_000).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut saw_past_section = false;
+    while std::time::Instant::now() < deadline {
+        let p = engine.session_frames();
+        assert!(
+            p < 4_128,
+            "position must stay folded inside the loop, got {p}"
+        );
+        if p > 500 {
+            saw_past_section = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(saw_past_section, "looped session did not advance");
+    engine.stop_playback();
+}
+
 #[test]
 fn take_mixes_click_and_clip_into_the_sink_but_the_wav_stays_pure_input() {
     let dir = std::env::temp_dir().join(format!("carma_takemix_{}", std::process::id()));

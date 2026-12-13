@@ -184,6 +184,8 @@ impl CarmaEngine {
             handle: None,
             loop_sections: Arc::new(Mutex::new(Vec::new())),
             playback_start: 0,
+            playback_base: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            playback_rendered: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             metronome_line: None,
             recording_offset: 0,
             capture_started: Arc::new(std::sync::atomic::AtomicBool::new(false)),
