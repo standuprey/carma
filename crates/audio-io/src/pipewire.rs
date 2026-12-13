@@ -357,10 +357,18 @@ struct SnapshotEntry {
 
 /// Plain-data state shared between the session worker and caller threads:
 /// the cached device snapshot and the change-event subscribers. No PipeWire
-/// object lives here.
+/// object lives here. Each subscription is keyed by its minted id, so dropping
+/// a [`DeviceSubscription`] removes exactly its sender — a subscriber list
+/// that only ever grows (e.g. a frontend subscribing per connection) cannot
+/// leak.
 struct SessionShared {
     entries: Vec<SnapshotEntry>,
-    subscribers: Vec<crossbeam_channel::Sender<DeviceChange>>,
+    /// `(subscription id, sender)`: the id lets a dropped subscription remove
+    /// precisely its own sender without touching the others'.
+    subscribers: Vec<(u64, crossbeam_channel::Sender<DeviceChange>)>,
+    /// Next subscription id, minted under the shared lock so ids never collide
+    /// with the registration they are pushed with.
+    next_sub_id: u64,
 }
 
 /// A command a caller posts to the session to open or close a stream; the
@@ -430,6 +438,7 @@ impl PipeWireSession {
         let shared = Arc::new(Mutex::new(SessionShared {
             entries: Vec::new(),
             subscribers: Vec::new(),
+            next_sub_id: 0,
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let next_stream_id = AtomicU64::new(0);
@@ -539,7 +548,7 @@ impl PipeWireSession {
                             device,
                             media_class,
                         });
-                        for sub in &s.subscribers {
+                        for (_, sub) in &s.subscribers {
                             let _ = sub.try_send(change.clone());
                         }
                     })
@@ -547,7 +556,7 @@ impl PipeWireSession {
                         let mut s = reg_shared_remove.lock().unwrap();
                         if let Some(pos) = s.entries.iter().position(|e| e.registry_id == gid) {
                             let entry = s.entries.remove(pos);
-                            for sub in &s.subscribers {
+                            for (_, sub) in &s.subscribers {
                                 let _ = sub.try_send(DeviceChange::Removed(entry.device.clone()));
                             }
                         }
@@ -799,11 +808,49 @@ impl PipeWireSession {
 
     /// Subscribes to device add/remove notifications. Events are delivered on
     /// a bounded channel (`try_send`, dropping events when a subscriber lags).
-    pub fn subscribe() -> Result<crossbeam_channel::Receiver<DeviceChange>, AudioIoError> {
+    /// The returned [`DeviceSubscription`] deregisters on drop, so a listener
+    /// that goes away is removed from the session's subscriber list exactly
+    /// once — no sender outlives its receiver.
+    pub fn subscribe() -> Result<DeviceSubscription, AudioIoError> {
         let session = Self::global()?;
         let (tx, rx) = crossbeam_channel::bounded::<DeviceChange>(128);
-        session.shared.lock().unwrap().subscribers.push(tx);
-        Ok(rx)
+        let id = {
+            let mut shared = session.shared.lock().unwrap();
+            let id = shared.next_sub_id;
+            shared.next_sub_id += 1;
+            shared.subscribers.push((id, tx));
+            id
+        };
+        Ok(DeviceSubscription { session, id, rx })
+    }
+}
+
+/// A live device-change subscription to the shared [`PipeWireSession`].
+/// While a subscription lives, the session's fan-out holds its sender in the
+/// subscriber list; dropping the handle removes exactly that subscription, so
+/// a client that subscribes and disconnects over and over cannot grow the
+/// session's memory without bound. Derefs to the underlying bounded
+/// [`crossbeam_channel::Receiver`] for channel-style reads.
+pub struct DeviceSubscription {
+    session: Arc<PipeWireSession>,
+    id: u64,
+    rx: crossbeam_channel::Receiver<DeviceChange>,
+}
+
+impl std::ops::Deref for DeviceSubscription {
+    type Target = crossbeam_channel::Receiver<DeviceChange>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.rx
+    }
+}
+
+impl Drop for DeviceSubscription {
+    fn drop(&mut self) {
+        // The session is process-global, so the registry always outlives a
+        // subscription here; remove this id's sender, never another's.
+        let mut shared = self.session.shared.lock().unwrap();
+        shared.subscribers.retain(|(sid, _)| *sid != self.id);
     }
 }
 
@@ -1190,7 +1237,25 @@ mod tests {
         );
 
         // Subscribe before any nodes change so add/remove events are observed.
+        let subs_before = PipeWireSession::global()
+            .expect("session must be up")
+            .shared
+            .lock()
+            .unwrap()
+            .subscribers
+            .len();
         let changes = PipeWireSession::subscribe().expect("subscribe to change events");
+        assert_eq!(
+            PipeWireSession::global()
+                .unwrap()
+                .shared
+                .lock()
+                .unwrap()
+                .subscribers
+                .len(),
+            subs_before + 1,
+            "subscribing must register one sender"
+        );
 
         let uniq = std::process::id();
         let sink_name = format!("carmrace_{uniq}");
@@ -1291,6 +1356,23 @@ mod tests {
 
         let _ = loopback.kill();
         let _ = loopback.wait();
+
+        // The subscription's drop must deregister exactly its sender, so the
+        // subscriber list returns to its pre-subscribe size instead of growing
+        // with every subscribe/drop cycle (the memory-leak regression this
+        // guards against).
+        drop(changes);
+        assert_eq!(
+            PipeWireSession::global()
+                .unwrap()
+                .shared
+                .lock()
+                .unwrap()
+                .subscribers
+                .len(),
+            subs_before,
+            "dropping a subscription must remove its sender from the fan-out"
+        );
     }
 
     // Live-PipeWire integration: pushes a 440 Hz tone through a real output
