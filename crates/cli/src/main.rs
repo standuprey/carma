@@ -29,6 +29,9 @@ USAGE:
     carma send play [-c <project.json>]        play the project's clips to their resolved output
                                                until stop (resumes a paused playback session)
     carma send pause [-c <project.json>]       pause the running playback session (play resumes it)
+    carma send move <pos> [-c <project.json>]  set the transport position (idle: next play starts there;
+                                               playing: jump the live session there). <pos> is an absolute
+                                               frame or bar.beat[.subdiv]
     carma send stop [-c <project.json>]        end the current take or playback session
     carma send status [-c <project.json>]      print the daemon's status snapshot
     carma send reload [-c <project.json>]      force the daemon to re-read project.json
@@ -209,7 +212,7 @@ fn status(args: impl Iterator<Item = String>) -> ExitCode {
         eprintln!("unexpected extra argument: {extra}\n\n{USAGE}");
         return ExitCode::from(2);
     }
-    match send_cmd(&file, "status", None) {
+    match send_cmd(&file, "status", None, None) {
         Ok(result) => {
             println!("{result}");
             ExitCode::SUCCESS
@@ -238,6 +241,7 @@ fn send(mut args: impl Iterator<Item = String>) -> ExitCode {
         "play" => send_fixed("play", args),
         "pause" => send_fixed("pause", args),
         "stop" => send_fixed("stop", args),
+        "move" => send_move(args),
         "reload" => send_reload(args),
         other => {
             eprintln!("unknown send command: {other}\n\n{USAGE}");
@@ -292,7 +296,34 @@ fn send_record(mut args: impl Iterator<Item = String>) -> ExitCode {
             }
         }
     }
-    match send_cmd(&file, "record", port.as_deref()) {
+    match send_cmd(&file, "record", port.as_deref(), None) {
+        Ok(result) => {
+            println!("{result}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `carma send move <pos> [-c <project.json>]`: tells a running daemon to set
+/// the transport position from an absolute frame or a musical
+/// `bar.beat[.subdiv]` position; `pos` is one positional argument on the
+/// wire. Accepts only the shared `-c/--config` override; a missing or extra
+/// argument is a usage error.
+fn send_move(args: impl Iterator<Item = String>) -> ExitCode {
+    let (file, positionals) = match split_config_args(args) {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
+    if positionals.len() != 1 {
+        eprintln!("move requires exactly one position (e.g. `3.2` or `100000`)\n\n{USAGE}");
+        return ExitCode::from(2);
+    }
+    let pos = positionals[0].clone();
+    match send_cmd(&file, "move", None, Some(&pos)) {
         Ok(result) => {
             println!("{result}");
             ExitCode::SUCCESS
@@ -316,7 +347,7 @@ fn send_fixed(cmd: &str, args: impl Iterator<Item = String>) -> ExitCode {
         eprintln!("unexpected extra argument: {extra}\n\n{USAGE}");
         return ExitCode::from(2);
     }
-    match send_cmd(&file, cmd, None) {
+    match send_cmd(&file, cmd, None, None) {
         Ok(result) => {
             println!("{result}");
             ExitCode::SUCCESS
@@ -336,6 +367,7 @@ fn send_cmd(
     config_path: &std::path::Path,
     cmd: &str,
     port: Option<&str>,
+    pos: Option<&str>,
 ) -> Result<serde_json::Value, String> {
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixStream;
@@ -350,6 +382,7 @@ fn send_cmd(
         events: None,
         port: port.map(String::from),
         key: None,
+        pos: pos.map(String::from),
     });
     let line = serde_json::to_string(&request).map_err(|e| format!("encode request: {e}"))?;
     writeln!(stream, "{line}").map_err(|e| format!("write request: {e}"))?;
@@ -807,6 +840,7 @@ fn send_config_notify(config_path: &std::path::Path, key: &str) -> Result<(), St
         events: None,
         port: None,
         key: Some(key.to_string()),
+        pos: None,
     });
     let line = match serde_json::to_string(&request) {
         Ok(l) => l,
