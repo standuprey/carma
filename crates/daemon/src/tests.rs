@@ -11,13 +11,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use engine::CarmaEngine;
-use interfaces::{Engine, Recorder, RecorderError};
+use interfaces::{Config, Engine, Recorder, RecorderError};
 use protocol::{Envelope, Message};
 use serde_json::json;
 
 use crate::dispatch::{respond, respond_envelope};
 use crate::events::broadcast;
-use crate::session::{sample_take, status_snapshot};
+use crate::session::{register_take_source, sample_take, status_snapshot};
 use crate::state::{ServerState, Subscriber};
 use crate::transport::{read_line, Line};
 
@@ -689,6 +689,151 @@ fn broadcast_reaches_only_matching_subscribers() {
         got.is_err(),
         "a subscriber of other events must receive nothing, got: {line}"
     );
+}
+
+#[test]
+fn take_finalize_appends_a_source_and_broadcasts_a_staged_config_event() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_tksrc_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+            dir.join("project.json"),
+            r#"{
+              "sample_rate": 48000,
+              "ticks_per_second": 282240000,
+              "sources": [],
+              "ports": {
+                "inputs": [
+                  {"id": "in-mono", "name": "Fake Input 1", "direction": "input", "hardware_channels": [2]}
+                ],
+                "outputs": [
+                  {"id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2]}
+                ]
+              }
+            }"#,
+        )
+        .unwrap();
+    let (shared, client) = subscriber_state(&["config", "state"]);
+    let shared = {
+        let mut s = shared;
+        s.config_path = dir.join("project.json");
+        s.fake_mode = true;
+        s
+    };
+    let mut reader = event_reader(&client);
+
+    // Record a take in fake mode, let it capture a few frames.
+    let env = respond(
+        Message::Request {
+            id: "rec".into(),
+            cmd: "record".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+        },
+        &shared,
+        Some(1),
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    // The record transition is announced; consume it before the stop.
+    let rec = read_event(&mut reader);
+    assert_eq!(rec["type"], "state");
+    assert_eq!(rec["state"], "recording");
+    // Let the record worker capture a real number of frames into media/.
+    std::thread::sleep(Duration::from_millis(120));
+
+    let env = respond(
+        Message::Request {
+            id: "stp".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+        },
+        &shared,
+        Some(1),
+    );
+    let frames = match env.message {
+        Message::Ok { result, .. } => result["written_frames"].as_u64().unwrap(),
+        other => panic!("expected ok stop, got {other:?}"),
+    };
+    assert!(frames > 0, "take must have captured frames");
+
+    // The subscriber hears the staged config event (sources) then idle.
+    let first = read_event(&mut reader);
+    assert_eq!(first["type"], "config");
+    assert_eq!(first["effect"], "staged");
+    assert!(first["key"].as_str().unwrap().starts_with("sources["));
+    let idle = read_event(&mut reader);
+    assert_eq!(idle["type"], "state");
+    assert_eq!(idle["state"], "idle");
+
+    // The document gained exactly one source entry referencing the take.
+    let cfg = config::FileConfig::open(&shared.config_path).unwrap();
+    let sources = cfg
+        .get("sources")
+        .and_then(serde_json::Value::as_array)
+        .unwrap();
+    assert_eq!(sources.len(), 1);
+    assert!(sources[0]["path"]
+        .as_str()
+        .unwrap()
+        .starts_with("media/take_"));
+    assert_eq!(sources[0]["sample_rate"], 48000);
+    assert_eq!(sources[0]["channels"], 2);
+    assert_eq!(sources[0]["frames"], frames);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn take_finalize_outside_media_skips_the_source_silently() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_tksrcout_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // The take writes outside media/ (an `-o`-style path), which the registry
+    // must skip: no source, no config event.
+    let out_dir = std::env::temp_dir().join(format!("carma_out_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&out_dir);
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let out = out_dir.join("take_x.wav");
+    std::fs::write(
+            dir.join("project.json"),
+            r#"{
+              "sources": [],
+              "ports": {
+                "inputs": [
+                  {"id": "in-mono", "name": "Fake Input 1", "direction": "input", "hardware_channels": [2]}
+                ],
+                "outputs": [
+                  {"id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2]}
+                ]
+              }
+            }"#,
+        )
+        .unwrap();
+
+    let mut shared = idle_state();
+    shared.config_path = dir.join("project.json");
+    shared.fake_mode = true;
+    // A take finalizing outside `media/` must be skipped: register takes the
+    // file path and no source, no config event goes out.
+    register_take_source(&shared, &out, 48000);
+
+    let cfg = config::FileConfig::open(&shared.config_path).unwrap();
+    let sources = cfg
+        .get("sources")
+        .and_then(serde_json::Value::as_array)
+        .unwrap();
+    assert!(
+        sources.is_empty(),
+        "outside-media take must not be registered"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::remove_dir_all(&out_dir).ok();
 }
 
 #[test]

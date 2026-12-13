@@ -167,6 +167,7 @@ name = "config"
 version = "0.1.0"
 dependencies = [
  "interfaces",
+ "rustix",
  "serde_json",
  "thiserror 1.0.69",
  "uuid",

@@ -482,12 +482,25 @@ fn send_record_stop_round_trip_with_growing_position() {
         serde_json::json!({"state": "idle", "position": 0, "take": null})
     );
 
-    // The project file is byte-identical across the whole round trip.
-    assert_eq!(
-        std::fs::read(dir.join("project.json")).unwrap(),
-        project_bytes,
-        "the daemon must never write the project file"
-    );
+    // Take-finalize is the one sanctioned daemon write-back: the project file
+    // now holds a `sources[]` entry referencing the recorded WAV (nothing else
+    // about the document changed).
+    let after: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("project.json")).unwrap()).unwrap();
+    let sources = after["sources"].as_array().expect("sources array");
+    assert_eq!(sources.len(), 1, "one take source appended");
+    assert_eq!(sources[0]["path"], out_path.as_str());
+    assert_eq!(sources[0]["sample_rate"], 48000);
+    assert_eq!(sources[0]["channels"], 2);
+    assert_eq!(sources[0]["frames"], frames);
+    // Every other top-level key is byte-for-byte unchanged.
+    let before: serde_json::Value = serde_json::from_slice(&project_bytes).unwrap();
+    for k in before.as_object().unwrap().keys() {
+        assert_eq!(
+            before[k], after[k],
+            "daemon write-back must touch only sources, changed {k}"
+        );
+    }
 
     kill_int(&mut child);
     wait_exit(&mut child);
