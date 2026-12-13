@@ -190,12 +190,19 @@ impl CarmaEngine {
             SessionMode::Playback => {
                 let built = playback::build_lines(&config, base, Some(&sections))
                     .map_err(|e| e.to_string())?;
-                *self.loop_sections.lock().unwrap() = sections;
-                *self.playback.lock().unwrap() = built.lines;
+                self.replan_route_guard(&built)?;
+                // The sections and the lines swap under both locks at once
+                // (`loop_sections` first, the render worker's order), so no
+                // window can interleave new sections with old lines.
+                let mut sections_guard = self.loop_sections.lock().unwrap();
+                let mut playback_guard = self.playback.lock().unwrap();
+                *sections_guard = sections;
+                *playback_guard = built.lines;
             }
             SessionMode::Take => {
                 let built =
                     playback::build_lines(&config, base, None).map_err(|e| e.to_string())?;
+                self.replan_route_guard(&built)?;
                 let delay = self.recording_offset;
                 let mut lines: Vec<Box<dyn PlaybackSource + Send>> = Vec::new();
                 if let Some(shared) = &self.metronome_line {
@@ -216,6 +223,26 @@ impl CarmaEngine {
                 // the shared metronome line handle is untouched so live
                 // tempo/meter rebase keeps working.
                 *self.playback.lock().unwrap() = lines;
+            }
+        }
+        Ok(())
+    }
+
+    /// Fails a live re-plan when the rebuilt doc routes its clips to an output
+    /// port the running session's sink is not wired to (the engine's single
+    /// sink is fixed at plan time; a real sink swap is a separate later
+    /// ticket). Only a rebuilt route differing from the wired port errors — a
+    /// clipless doc (`output_port` `None`) and a sinkless session leave the
+    /// old plan playing.
+    fn replan_route_guard(&self, built: &playback::BuiltLines) -> Result<(), String> {
+        if let (Some(built_port), Some(wired)) = (
+            built.output_port.as_deref(),
+            self.wired_output_port.as_deref(),
+        ) {
+            if built_port != wired {
+                return Err(format!(
+                    "replan: document routes clips to {built_port} but the session's output sink is wired to {wired}"
+                ));
             }
         }
         Ok(())

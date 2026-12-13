@@ -1,6 +1,7 @@
 {
   "version": 1,
-  "updated": "2026-12-13T00:41Z",
+  "updated": "2026-12-13T00:46Z",
+  "next": "Gate 3 changes requested: Code fixes suggested; re-review optional",
   "gates": {
     "G0": {
       "state": "approved",
@@ -105,25 +106,38 @@
       }
     },
     "03": {
-      "claim": {
-        "owner": "01a26cc3-c22f-7099-95c9-399b9c465cf8",
-        "checkout": "/home/standup/Projects/carma",
-        "acquired": "2026-12-13T00:19Z"
-      },
-      "status": "in_progress",
-      "next": "write scenarios for ticket 03 and see them fail at a cli/daemon boundary",
-      "verification": "workspace cargo test 220 passed 0 failed; engine/playback replan swaps at next window (removed clip stops, loop-end growth adopted, gain audible within one quantum, take click+clip bed rebuilt preserving the metronome handle); daemon routes tracks/playback.loops notifies; playback.start stays next-session; fmt and clippy -D warnings clean",
+      "status": "review",
+      "next": "Gate 3 changes requested: Code fixes suggested; re-review optional",
+      "todo": [
+        "review findings fixed: replan fails on rebuilt route != wired sink; loop_sections+playback swapped under one lock pair; Ticket-03 comments renamed; ticket Done-when reworded; engine test added (221 pass, clippy clean)"
+      ],
+      "verification": "workspace cargo test 220 passed 0 failed; engine/playback replan swaps at next window (removed clip stops, loop-end growth adopted, gain audible within one quantum, take click+clip bed rebuilt preserving the metronome handle); daemon routes tracks/playback.loops notifies; playback.start stays next-session; fmt and clippy -D warnings clean; PR 53 opened",
       "branch": "ticket/live-document-03",
+      "prs": [
+        {
+          "number": 53,
+          "url": "https://github.com/standuprey/carma/pull/53",
+          "branch": "ticket/live-document-03",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-13T00:41Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#46",
           "url": "https://github.com/standuprey/carma/issues/46",
           "state": "open",
-          "checked": "2026-12-13T00:18Z"
+          "checked": "2026-12-13T00:41Z"
         }
       ],
-      "updated": "2026-12-13T00:41Z",
-      "worktree": "/home/standup/Projects/carma"
+      "updated": "2026-12-13T00:46Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "changes",
+        "at": "2026-12-13T00:46Z",
+        "note": "Code fixes suggested; re-review optional"
+      }
     },
     "04": {
       "status": "todo",
@@ -132,7 +146,7 @@
           "ref": "#47",
           "url": "https://github.com/standuprey/carma/issues/47",
           "state": "open",
-          "checked": "2026-12-13T00:18Z"
+          "checked": "2026-12-13T00:41Z"
         }
       ]
     }

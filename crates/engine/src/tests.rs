@@ -1829,7 +1829,7 @@ fn live_tempo_apply_is_a_noop_without_a_click_line_but_errors_on_a_bad_map() {
     );
 }
 
-// --- Ticket 03: live re-plan of tracks/clips/gains and playback loops ---
+// --- Live re-plan of tracks/clips/gains and playback loops ---
 
 /// A project with two clips (at `0` and `24000`, each `24000` frames long) on
 /// one track at `track_gain`, an enabled forever loop `[0, loop_end)`, a
@@ -2080,6 +2080,46 @@ fn playback_replan_a_gain_change_is_audible_within_one_quantum() {
         (after[10 * CHANNELS] - 0.25).abs() < 1e-2,
         "gain change lands within one quantum: got {}",
         after[10 * CHANNELS]
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn playback_replan_refuses_a_document_routing_to_a_different_output_port() {
+    let dir = std::env::temp_dir().join(format!("carma_replan_route_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_constant_wav(&dir.join("media/tone.wav"), 96_000, 0.25);
+    write_replan_project(&dir, 1.0, 96_000);
+
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let mut engine = plan.engine;
+    engine.run_playback(plan.lines).unwrap();
+    engine.stop_playback();
+
+    // Re-route the master bus to a port the running session's sink is not
+    // wired to: the live apply must fail and leave the old plan playing, not
+    // silently render through the wrong sink.
+    let doc = std::fs::read_to_string(dir.join("project.json")).unwrap();
+    let doc = doc.replace(
+        r#""output": { "port": "out-main" }"#,
+        r#""output": { "port": "out-other" }"#,
+    );
+    assert_ne!(
+        doc,
+        std::fs::read_to_string(dir.join("project.json")).unwrap(),
+        "routing must change"
+    );
+    std::fs::write(dir.join("project.json"), doc).unwrap();
+
+    assert!(
+        engine.replan_session().is_err(),
+        "a route change must fail the live apply, not re-plan silently"
+    );
+    assert_eq!(
+        engine.playback_line_count(),
+        2,
+        "the old plan must keep playing on a failed re-plan"
     );
 
     std::fs::remove_dir_all(&dir).ok();

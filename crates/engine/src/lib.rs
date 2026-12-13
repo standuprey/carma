@@ -75,6 +75,13 @@ pub struct CarmaEngine {
     /// `plan_record`/`plan_playback`; `None` for engines never planned from a
     /// project file (bare `CarmaEngine::new`, standalone metronome).
     pub(crate) plan_source: Option<(PathBuf, SessionMode)>,
+    /// The output port id the session's sink was wired to at plan time (the
+    /// metronome port for a take, the single clip route otherwise). A live
+    /// re-plan fails when the updated document routes its clips to a
+    /// different port, instead of silently playing through the old sink
+    /// (a real sink swap is a separate later ticket). `None` for engines
+    /// without an output sink (a clipless take, a bare engine).
+    pub(crate) wired_output_port: Option<String>,
     /// Frames of capture discarded before recording starts (the count-off
     /// pre-roll). Clicks still play to the sink across this window.
     pub(crate) recording_offset: u64,

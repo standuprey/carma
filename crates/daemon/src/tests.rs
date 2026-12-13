@@ -1129,7 +1129,7 @@ fn broadcast_drops_a_subscriber_that_cannot_take_writes() {
     assert_eq!(event["state"], "recording");
 }
 
-// --- Ticket 03: live re-plan routing ---
+// --- Live re-plan routing ---
 
 /// Writes a project with one source, one track (two clips), an enabled forever
 /// playback loop over `[0, loop_end_frames)` and a Master bus to out-main:

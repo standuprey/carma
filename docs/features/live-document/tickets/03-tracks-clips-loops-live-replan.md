@@ -50,7 +50,8 @@ Confirmed 2026-12:
 
 ## Done when
 - Removing a clip mid-playback stops it at the boundary with no restart of the session.
-- Editing `playback.loops[...].end` mid-playback: the lap continues to the old end, then the new
-  region takes effect at the next seam.
+- Editing `playback.loops[...].end` mid-playback: the new region takes effect at the next render
+  boundary; a mid-lap remap is accepted (a growth adopts the extra length, a shrink folds
+  immediately — no seam-preserving anchor).
 - A clip gain change becomes audible within one quantum.
 - Mid-take, an edited loop bed re-plans and resumes without a gap or seam click.

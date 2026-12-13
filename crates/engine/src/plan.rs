@@ -191,6 +191,19 @@ impl CarmaEngine {
             Self::for_ports_with_channels(input_dev, &input_hw_channels, output_dev)?
         };
         engine.plan_source = Some((config_path.to_path_buf(), SessionMode::Take));
+        // The port id the take's output sink resolves to: the metronome port
+        // when the metronome is on (the take's sink always follows it there),
+        // else the clips' single route. A live re-plan compares the rebuilt
+        // doc against this id so a route change fails instead of playing
+        // through the wrong sink.
+        engine.wired_output_port = if metronome_enabled {
+            config
+                .get("metronome.output.port")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        } else {
+            built.output_port.clone()
+        };
 
         let mut line = None;
         if metronome_enabled {
@@ -368,6 +381,7 @@ impl CarmaEngine {
         engine.set_loop_sections(sections);
         engine.set_playback_start(start_frame);
         engine.plan_source = Some((config_path.to_path_buf(), SessionMode::Playback));
+        engine.wired_output_port = built.output_port.clone();
         Ok(PlaybackPlan {
             engine,
             lines: built.lines,
