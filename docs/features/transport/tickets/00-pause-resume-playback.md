@@ -34,6 +34,12 @@ carma send play        # state: playing, position continues from F
 carma send pause       # while idle -> error; while a take runs -> error "already recording"
 ```
 
+## Requirement confirmation
+Confirmed in session: `send play` while paused resumes the session and broadcasts `state: playing`
+again (`playing → paused → playing`); only a paused session is resumed — an actively playing
+session still refuses a second `play` (`already playing`), unchanged. No protocol enum change: the
+`state` event value is free-form and the `state` event name already exists.
+
 ## Out of scope
 - `move` / playhead cues (ticket 02).
 - Count-off as a transport state (ticket 01).

@@ -77,12 +77,19 @@ pub fn session_play(shared: &ServerState) -> Result<Value, String> {
                 ..
             })
         );
-        return Err(if playing {
-            "already playing"
-        } else {
-            "already recording"
+        if !playing {
+            return Err("already recording".into());
         }
-        .into());
+        // A paused session is resumed from the frozen position; a session
+        // that is actively playing still refuses a second `play`.
+        if let Some(ActiveSession { engine, .. }) = slot.as_ref() {
+            if engine.is_paused() {
+                engine.resume_playback();
+                let lines = engine.playback_line_count();
+                return Ok(json!({ "lines": lines }));
+            }
+        }
+        return Err("already playing".into());
     }
     let plan = CarmaEngine::plan_playback(&shared.config_path, shared.fake_mode)
         .map_err(|e| e.to_string())?;
@@ -94,6 +101,29 @@ pub fn session_play(shared: &ServerState) -> Result<Value, String> {
         kind: TakeKind::Playing,
     });
     Ok(json!({ "lines": line_count }))
+}
+
+/// Pauses a running playback session. A `pause` while idle or while a take
+/// records is refused; a `pause` while already paused is a no-op that still
+/// answers ok. There is no separate resume command: a later [`session_play`]
+/// on a paused session resumes it from the frozen position instead of starting
+/// fresh.
+pub fn session_pause(shared: &ServerState) -> Result<Value, String> {
+    let mut slot = shared.take.lock().unwrap();
+    match slot.as_mut() {
+        None => Err("not playing".into()),
+        Some(ActiveSession {
+            kind: TakeKind::Recording { .. },
+            ..
+        }) => Err("already recording".into()),
+        Some(ActiveSession {
+            engine,
+            kind: TakeKind::Playing,
+        }) => {
+            engine.pause_playback();
+            Ok(json!({ "state": "paused" }))
+        }
+    }
 }
 
 /// Ends the active session and reports its position: a take finalizes and
@@ -156,7 +186,7 @@ pub fn status_snapshot(shared: &ServerState) -> Value {
             engine,
             kind: TakeKind::Playing,
         }) => json!({
-            "state": "playing",
+            "state": if engine.is_paused() { "paused" } else { "playing" },
             "position": engine.session_frames(),
             "take": null,
         }),

@@ -27,7 +27,8 @@ USAGE:
     carma send record [-p <input_port_id>] [-c <project.json>]
                                                start a take on the daemon
     carma send play [-c <project.json>]        play the project's clips to their resolved output
-                                               until stop
+                                               until stop (resumes a paused playback session)
+    carma send pause [-c <project.json>]       pause the running playback session (play resumes it)
     carma send stop [-c <project.json>]        end the current take or playback session
     carma send status [-c <project.json>]      print the daemon's status snapshot
     carma send reload [-c <project.json>]      force the daemon to re-read project.json
@@ -223,7 +224,8 @@ fn status(args: impl Iterator<Item = String>) -> ExitCode {
 /// `carma send <cmd> [-c <project.json>]`: thin client forwarding one command
 /// to the running daemon and printing the response's `result`. `record` starts
 /// a take (first input port, default `media/` destination), `play` starts a
-/// clip-playback session, `stop` ends whatever is active; all fail fast
+/// clip-playback session (or resumes a paused one), `pause` freezes the
+/// running playback session, `stop` ends whatever is active; all fail fast
 /// without a daemon or on an `err` response.
 fn send(mut args: impl Iterator<Item = String>) -> ExitCode {
     let Some(cmd) = args.next() else {
@@ -234,6 +236,7 @@ fn send(mut args: impl Iterator<Item = String>) -> ExitCode {
         "status" => status(args),
         "record" => send_record(args),
         "play" => send_fixed("play", args),
+        "pause" => send_fixed("pause", args),
         "stop" => send_fixed("stop", args),
         "reload" => send_reload(args),
         other => {

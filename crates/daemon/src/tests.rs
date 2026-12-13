@@ -17,7 +17,7 @@ use serde_json::json;
 
 use crate::dispatch::{respond, respond_envelope};
 use crate::events::broadcast;
-use crate::session::sample_take;
+use crate::session::{sample_take, status_snapshot};
 use crate::state::{ServerState, Subscriber};
 use crate::transport::{read_line, Line};
 
@@ -1293,6 +1293,216 @@ fn tracks_and_playback_loops_notify_replan_the_running_playback() {
         "removing a clip must drop its line from the running playback"
     );
 
+    let env = respond(
+        Message::Request {
+            id: "st".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn pause_freezes_playback_status_and_play_resumes_it() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_pause_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    write_clip_loop_project(&dir, 48_000);
+
+    let mut shared = idle_state();
+    shared.config_path = dir.join("project.json");
+    shared.fake_mode = true;
+
+    // Start playback. The `state` event goes to no one (no subscribers), but
+    // the session lives in the daemon slot.
+    let env = respond(
+        Message::Request {
+            id: "pl".into(),
+            cmd: "play".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+
+    // Let the clock advance past zero.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while status_snapshot(&shared)["position"].as_u64().unwrap() < 800 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "playback worker stalled"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let before = status_snapshot(&shared)["position"].as_u64().unwrap();
+    assert_eq!(status_snapshot(&shared)["state"], "playing");
+
+    // pause: ok, and subsequent status snapshots keep the same position.
+    let env = respond(
+        Message::Request {
+            id: "ps".into(),
+            cmd: "pause".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    let after = status_snapshot(&shared);
+    assert_eq!(after["state"], "paused");
+    assert_eq!(after["position"].as_u64().unwrap(), before);
+
+    // A second pause is a no-op (still ok, still paused).
+    let env = respond(
+        Message::Request {
+            id: "ps2".into(),
+            cmd: "pause".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    assert_eq!(status_snapshot(&shared)["state"], "paused");
+
+    // send play while paused resumes: status reports playing and position
+    // grows from the frozen value.
+    let env = respond(
+        Message::Request {
+            id: "rs".into(),
+            cmd: "play".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while status_snapshot(&shared)["position"].as_u64().unwrap() <= before {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "resumed playback worker stalled"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(status_snapshot(&shared)["state"], "playing");
+    assert!(status_snapshot(&shared)["position"].as_u64().unwrap() > before);
+
+    let env = respond(
+        Message::Request {
+            id: "st".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn pause_while_idle_or_recording_is_refused() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_pauseref_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    write_clip_loop_project(&dir, 48_000);
+
+    // Idle: pause refused.
+    let shared = {
+        let mut s = idle_state();
+        s.config_path = dir.join("project.json");
+        s.fake_mode = true;
+        s
+    };
+    let env = respond(
+        Message::Request {
+            id: "ps".into(),
+            cmd: "pause".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    match env.message {
+        Message::Err { error, .. } => {
+            assert!(error.contains("not playing"), "{error}");
+        }
+        other => panic!("expected err, got {other:?}"),
+    }
+
+    // Recording (a take): pause refused.
+    let shared = {
+        let mut s = shared;
+        s.config_path = dir.join("project.json");
+        s.fake_mode = true;
+        s
+    };
+    std::fs::write(
+        dir.join("project.json"),
+        r#"{
+          "ports": {
+            "inputs": [
+              {"id": "in-mono", "name": "Fake Input 1", "hardware_channels": [1]}
+            ],
+            "outputs": [
+              {"id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2]}
+            ]
+          },
+          "metronome": { "enabled": false },
+          "tempo": [{"bpm": 120}],
+          "meter": [{"numerator": 4}]
+        }"#,
+    )
+    .unwrap();
+    let env = respond(
+        Message::Request {
+            id: "rec".into(),
+            cmd: "record".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let env = respond(
+        Message::Request {
+            id: "ps".into(),
+            cmd: "pause".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    match env.message {
+        Message::Err { error, .. } => {
+            assert!(error.contains("already recording"), "{error}");
+        }
+        other => panic!("expected err, got {other:?}"),
+    }
+    // Tear down the still-running take cleanly.
     let env = respond(
         Message::Request {
             id: "st".into(),

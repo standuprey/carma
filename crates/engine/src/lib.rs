@@ -52,6 +52,10 @@ pub struct CarmaEngine {
     /// Set while a [`CarmaEngine::run_playback`] session runs; a take and a
     /// playback session never run on the same engine at once.
     pub(crate) playing: Arc<AtomicBool>,
+    /// Set while a playing session is paused: the playback worker stops
+    /// rendering and advancing the clock but stays alive, so a resume
+    /// continues from the frozen position. Only meaningful while `playing`.
+    pub(crate) paused: Arc<AtomicBool>,
     pub(crate) handle: Option<std::thread::JoinHandle<()>>,
     /// The document's enabled loop sections for the current playback session
     /// (empty for takes and for playback sessions without `playback.loops`).

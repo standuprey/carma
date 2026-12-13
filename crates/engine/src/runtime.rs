@@ -447,25 +447,49 @@ impl CarmaEngine {
             clk.reset();
             clk.advance(self.playback_start);
         }
+        // A new session starts unpaused: `paused` is only meaningful while a
+        // worker is alive, and `stop_playback` does not clear it, so a stop
+        // from a paused session would otherwise leave the next run frozen.
+        self.paused.store(false, Ordering::Release);
         self.playing.store(true, Ordering::Release);
 
         let playback = Arc::clone(&self.playback);
         let sink = Arc::clone(&self.sink);
         let clock = Arc::clone(&self.clock);
         let playing = Arc::clone(&self.playing);
+        let paused = Arc::clone(&self.paused);
         let sections = Arc::clone(&self.loop_sections);
         let start_frame = self.playback_start;
         let handle = std::thread::spawn(move || {
             use std::time::{Duration, Instant};
             let started = Instant::now();
             let mut rendered = 0u64;
+            // Wall-clock paused time accumulated while the session is paused,
+            // subtracted from `started.elapsed()` so the render target does
+            // not jump ahead past the pause: on resume the clock continues
+            // from the frozen position instead of catching up.
+            let mut pause_elapsed = Duration::ZERO;
+            let mut pause_anchor: Option<Instant> = None;
             let mut buf = vec![0.0f32; QUANTUM as usize * CHANNELS];
             let mut scratch = vec![0.0f32; QUANTUM as usize * CHANNELS];
             loop {
                 if !playing.load(Ordering::Acquire) {
                     break;
                 }
-                let target = (started.elapsed().as_secs_f64() * SAMPLE_RATE as f64) as u64;
+                if paused.load(Ordering::Acquire) {
+                    // Paused: accumulate wall time and wait; do not render or
+                    // advance the clock.
+                    if pause_anchor.is_none() {
+                        pause_anchor = Some(Instant::now());
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                    continue;
+                }
+                if let Some(anchor) = pause_anchor.take() {
+                    pause_elapsed = pause_elapsed.saturating_add(anchor.elapsed());
+                }
+                let active = started.elapsed() - pause_elapsed;
+                let target = (active.as_secs_f64() * SAMPLE_RATE as f64) as u64;
                 if target <= rendered {
                     std::thread::sleep(Duration::from_millis(1));
                     continue;
@@ -505,6 +529,27 @@ impl CarmaEngine {
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
+    }
+
+    /// Freezes a running playback session: the worker stops rendering and
+    /// advancing the clock but stays alive, so a later resume continues from
+    /// the frozen position. A no-op when no playback session is running.
+    pub fn pause_playback(&self) {
+        if !self.playing.load(Ordering::Acquire) {
+            return;
+        }
+        self.paused.store(true, Ordering::Release);
+    }
+
+    /// Unfreezes a paused playback session, continuing from the frozen
+    /// position. A no-op when the session was not paused.
+    pub fn resume_playback(&self) {
+        self.paused.store(false, Ordering::Release);
+    }
+
+    /// Whether the running playback session is paused.
+    pub fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::Acquire)
     }
 
     /// Blocks until the take ends: Ctrl-C (a message on `rx`), a write error
