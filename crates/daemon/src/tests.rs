@@ -29,6 +29,7 @@ fn idle_state() -> ServerState {
     ServerState {
         config_path: PathBuf::from("project.json"),
         take: Mutex::new(None),
+        playhead: Mutex::new(None),
         subscribers: Mutex::new(Vec::new()),
         next_sub: AtomicU64::new(0),
         fake_mode: false,
@@ -43,6 +44,7 @@ fn subscriber_state(events: &[&str]) -> (ServerState, UnixStream) {
     let state = ServerState {
         config_path: PathBuf::from("project.json"),
         take: Mutex::new(None),
+        playhead: Mutex::new(None),
         subscribers: Mutex::new(vec![Subscriber {
             id: 1,
             events: events.iter().map(|s| s.to_string()).collect(),
@@ -84,6 +86,7 @@ fn status_request_answers_ok_with_the_idle_snapshot() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -107,6 +110,7 @@ fn unknown_command_answers_err_echoing_the_id() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -151,6 +155,7 @@ fn unsupported_protocol_version_answers_err_echoing_the_id() {
                 events: None,
                 port: None,
                 key: None,
+                pos: None,
             },
         },
         &shared,
@@ -175,6 +180,7 @@ fn stop_with_no_session_answers_not_recording_or_playing() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -202,6 +208,7 @@ fn record_while_recording_answers_already_recording() {
             },
             capture_announced: true,
         })),
+        playhead: Mutex::new(None),
         subscribers: Mutex::new(Vec::new()),
         next_sub: AtomicU64::new(0),
         fake_mode: false,
@@ -215,6 +222,7 @@ fn record_while_recording_answers_already_recording() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -310,6 +318,7 @@ fn subscribe_sets_the_connection_event_filter() {
             events: Some(vec!["state".into(), "position".into(), "error".into()]),
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         Some(1),
@@ -349,6 +358,7 @@ fn subscribe_rejects_unknown_and_empty_event_lists() {
                 events,
                 port: None,
                 key: None,
+                pos: None,
             },
             &shared,
             Some(1),
@@ -385,6 +395,7 @@ fn config_notify_marks_whitelisted_eligible_and_stages_others() {
                 events: None,
                 port: None,
                 key: Some(key.into()),
+                pos: None,
             },
             &shared,
             None,
@@ -409,6 +420,7 @@ fn config_notify_without_a_key_is_refused() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -432,6 +444,7 @@ fn config_ack_is_broadcast_to_config_subscribers() {
             events: None,
             port: None,
             key: Some("folder".into()),
+            pos: None,
         },
         &shared,
         Some(1),
@@ -468,6 +481,7 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -483,6 +497,7 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
             events: None,
             port: None,
             key: Some("tempo[0].bpm".into()),
+            pos: None,
         },
         &shared,
         None,
@@ -510,6 +525,7 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
             events: None,
             port: None,
             key: Some("tempo[0].bpm".into()),
+            pos: None,
         },
         &shared,
         None,
@@ -541,6 +557,7 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
             events: None,
             port: None,
             key: Some("tempo[1].bpm".into()),
+            pos: None,
         },
         &shared,
         None,
@@ -564,6 +581,7 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -589,6 +607,7 @@ fn reload_validates_the_document_and_broadcasts_its_ack() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         Some(1),
@@ -620,6 +639,7 @@ fn reload_of_an_invalid_document_is_refused() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -707,6 +727,7 @@ fn position_and_state_events_flow_to_subscribers_while_a_take_runs() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         Some(1),
@@ -737,6 +758,7 @@ fn position_and_state_events_flow_to_subscribers_while_a_take_runs() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         Some(1),
@@ -831,6 +853,7 @@ fn position_events_report_the_cycling_position_inside_a_loop() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         Some(1),
@@ -865,6 +888,7 @@ fn position_events_report_the_cycling_position_inside_a_loop() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         Some(1),
@@ -926,6 +950,7 @@ fn disk_full_take_broadcasts_error_then_idle_and_finalizes_the_wav() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         Some(1),
@@ -1026,6 +1051,7 @@ fn stop_of_a_take_that_died_on_disk_full_broadcasts_error_then_idle() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         Some(1),
@@ -1060,6 +1086,7 @@ fn stop_of_a_take_that_died_on_disk_full_broadcasts_error_then_idle() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         Some(1),
@@ -1214,6 +1241,7 @@ fn tracks_and_playback_loops_notify_replan_the_running_playback() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -1234,6 +1262,7 @@ fn tracks_and_playback_loops_notify_replan_the_running_playback() {
             events: None,
             port: None,
             key: Some("playback.loops[0].end".into()),
+            pos: None,
         },
         &shared,
         None,
@@ -1276,6 +1305,7 @@ fn tracks_and_playback_loops_notify_replan_the_running_playback() {
             events: None,
             port: None,
             key: Some("tracks[0].clips".into()),
+            pos: None,
         },
         &shared,
         None,
@@ -1301,6 +1331,7 @@ fn tracks_and_playback_loops_notify_replan_the_running_playback() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -1328,6 +1359,7 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -1354,6 +1386,7 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -1372,6 +1405,7 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -1388,6 +1422,7 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -1411,6 +1446,7 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -1439,6 +1475,7 @@ fn pause_while_idle_or_recording_is_refused() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -1481,6 +1518,7 @@ fn pause_while_idle_or_recording_is_refused() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -1493,6 +1531,7 @@ fn pause_while_idle_or_recording_is_refused() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -1511,6 +1550,7 @@ fn pause_while_idle_or_recording_is_refused() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -1536,6 +1576,7 @@ fn buses_route_notify_swaps_the_running_playback_sink() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -1570,6 +1611,7 @@ fn buses_route_notify_swaps_the_running_playback_sink() {
             events: None,
             port: None,
             key: Some("buses[0].channel.output.port".into()),
+            pos: None,
         },
         &shared,
         None,
@@ -1605,6 +1647,7 @@ fn buses_route_notify_swaps_the_running_playback_sink() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -1705,6 +1748,7 @@ fn a_count_off_take_reports_count_off_then_recording_in_status_and_events() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         Some(1),
@@ -1749,6 +1793,7 @@ fn a_count_off_take_reports_count_off_then_recording_in_status_and_events() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         Some(1),
@@ -1784,6 +1829,7 @@ fn record_during_count_off_restarts_it_at_frame_0_without_leaving_a_wav() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -1802,6 +1848,7 @@ fn record_during_count_off_restarts_it_at_frame_0_without_leaving_a_wav() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -1833,6 +1880,7 @@ fn record_during_count_off_restarts_it_at_frame_0_without_leaving_a_wav() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -1869,6 +1917,7 @@ fn a_restarted_take_still_completes_to_a_finalized_wav() {
                 events: None,
                 port: None,
                 key: None,
+                pos: None,
             },
             &shared,
             None,
@@ -1887,6 +1936,7 @@ fn a_restarted_take_still_completes_to_a_finalized_wav() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -1930,6 +1980,7 @@ fn stop_during_count_off_aborts_with_no_wav_and_a_distinct_result() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         Some(1),
@@ -1947,6 +1998,7 @@ fn stop_during_count_off_aborts_with_no_wav_and_a_distinct_result() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         Some(1),
@@ -1990,6 +2042,7 @@ fn playback_start_notify_does_not_replan_the_running_session() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
@@ -2014,6 +2067,7 @@ fn playback_start_notify_does_not_replan_the_running_session() {
             events: None,
             port: None,
             key: Some("playback.start.audio".into()),
+            pos: None,
         },
         &shared,
         None,
@@ -2045,10 +2099,465 @@ fn playback_start_notify_does_not_replan_the_running_session() {
             events: None,
             port: None,
             key: None,
+            pos: None,
         },
         &shared,
         None,
     );
     assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+// --- Ticket 02: send move ---
+
+/// A minimal project with 480 bpm in 4/4 (6000-frame beats, 24000-frame bars)
+/// and a capture input, so musical positions resolve fast, exactly, and a
+/// `record` take can start against the same document.
+fn write_move_project(dir: &Path) {
+    std::fs::write(
+        dir.join("project.json"),
+        r#"{
+  "ports": {
+    "inputs": [ {"id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2]} ],
+    "outputs": [ {"id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2]} ]
+  },
+  "metronome": { "enabled": false },
+  "tempo": [ {"bpm": 480} ],
+  "meter": [ {"numerator": 4} ]
+}"#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn move_while_idle_stores_a_one_shot_playhead_the_next_play_consumes() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_move_idle_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_move_project(&dir);
+
+    let mut shared = idle_state();
+    shared.config_path = dir.join("project.json");
+    shared.fake_mode = true;
+
+    // Idle move to bar 3 beat 2 (a 6000-frame beat, a 24000-frame bar).
+    let env = respond(
+        Message::Request {
+            id: "mv".into(),
+            cmd: "move".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: Some("3.2".into()),
+        },
+        &shared,
+        None,
+    );
+    assert_eq!(
+        env.message,
+        Message::Ok {
+            id: "mv".into(),
+            result: json!({ "position": 54_000 }),
+        },
+        "{env:?}"
+    );
+    assert_eq!(
+        *shared.playhead.lock().unwrap(),
+        Some(54_000),
+        "an idle move stores the one-shot playhead"
+    );
+
+    // The next play starts the session at the moved frame...
+    let env = respond(
+        Message::Request {
+            id: "pl".into(),
+            cmd: "play".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    assert_eq!(
+        *shared.playhead.lock().unwrap(),
+        None,
+        "play consumed the override"
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let p = shared
+            .take
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .engine
+            .session_frames();
+        if p >= 54_000 {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "session never reached the one-shot frame, stuck at {p}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // Stop and play again: `playback.start` (0) applies again.
+    let env = respond(
+        Message::Request {
+            id: "st".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let env = respond(
+        Message::Request {
+            id: "pl2".into(),
+            cmd: "play".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let restarted = shared
+        .take
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .engine
+        .session_frames();
+    assert!(
+        restarted < 5_000,
+        "a later play must start from playback.start again, got {restarted}"
+    );
+    let env = respond(
+        Message::Request {
+            id: "st2".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn move_while_playing_jumps_the_live_session_and_it_continues() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_move_play_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_move_project(&dir);
+
+    let mut shared = idle_state();
+    shared.config_path = dir.join("project.json");
+    shared.fake_mode = true;
+
+    let env = respond(
+        Message::Request {
+            id: "pl".into(),
+            cmd: "play".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while shared
+        .take
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .engine
+        .session_frames()
+        < 1_000
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "playback worker stalled"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // Jump the live session to an absolute frame far ahead.
+    let env = respond(
+        Message::Request {
+            id: "mv".into(),
+            cmd: "move".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: Some("100000".into()),
+        },
+        &shared,
+        None,
+    );
+    assert_eq!(
+        env.message,
+        Message::Ok {
+            id: "mv".into(),
+            result: json!({ "position": 100_000 }),
+        },
+        "{env:?}"
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while shared
+        .take
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .engine
+        .session_frames()
+        < 100_000
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "session never reached the jumped frame"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // The position grows from the moved value: playback continues.
+    let after_jump = shared
+        .take
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .engine
+        .session_frames();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while shared
+        .take
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .engine
+        .session_frames()
+        <= after_jump
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "session stopped advancing after the jump"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let env = respond(
+        Message::Request {
+            id: "st".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn move_is_refused_while_a_take_is_recording() {
+    let out =
+        std::env::temp_dir().join(format!("carma_daemon_move_rec_{}.wav", std::process::id()));
+    let mut engine = CarmaEngine::new();
+    engine.start(&out).unwrap();
+    let shared = ServerState {
+        config_path: PathBuf::from("project.json"),
+        take: Mutex::new(Some(ActiveSession {
+            engine,
+            kind: TakeKind::Recording {
+                out_path: out.clone(),
+            },
+            capture_announced: true,
+        })),
+        playhead: Mutex::new(None),
+        subscribers: Mutex::new(Vec::new()),
+        next_sub: AtomicU64::new(0),
+        fake_mode: false,
+        recorder_factory: None,
+    };
+
+    let env = respond(
+        Message::Request {
+            id: "mv".into(),
+            cmd: "move".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: Some("1.1".into()),
+        },
+        &shared,
+        None,
+    );
+    assert_eq!(
+        env.message,
+        Message::Err {
+            id: Some("mv".into()),
+            error: "cannot move while recording".into(),
+        },
+        "{env:?}"
+    );
+    assert_eq!(
+        *shared.playhead.lock().unwrap(),
+        None,
+        "a refused move must change nothing"
+    );
+    shared
+        .take
+        .lock()
+        .unwrap()
+        .take()
+        .unwrap()
+        .engine
+        .stop()
+        .unwrap();
+    std::fs::remove_file(&out).ok();
+}
+
+#[test]
+fn move_is_refused_during_the_count_off_pre_roll() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_move_co_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_count_off_project(&dir, 1);
+
+    let mut shared = idle_state();
+    shared.config_path = dir.join("project.json");
+    shared.fake_mode = true;
+
+    let env = respond(
+        Message::Request {
+            id: "rec".into(),
+            cmd: "record".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let (recording, offset) = {
+        let slot = shared.take.lock().unwrap();
+        let active = slot.as_ref().unwrap();
+        (
+            active.engine.capture_started(),
+            active.engine.recording_offset(),
+        )
+    };
+    assert!(
+        !recording && offset > 0,
+        "take must sit inside its count-off"
+    );
+
+    let env = respond(
+        Message::Request {
+            id: "mv".into(),
+            cmd: "move".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: Some("2.1".into()),
+        },
+        &shared,
+        None,
+    );
+    assert_eq!(
+        env.message,
+        Message::Err {
+            id: Some("mv".into()),
+            error: "cannot move while recording".into(),
+        },
+        "{env:?}"
+    );
+    let env = respond(
+        Message::Request {
+            id: "st".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn move_with_missing_or_unparsable_positions_answers_an_error() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_move_bad_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_move_project(&dir);
+
+    let mut shared = idle_state();
+    shared.config_path = dir.join("project.json");
+    shared.fake_mode = true;
+
+    for (pos, needle) in [
+        (None, "move requires a position"),
+        (Some("banana".to_string()), "unparsable position"),
+        (Some("3.2.0".to_string()), "subdiv must be at least 1"),
+        (Some("3.2.9".to_string()), "exceeds"),
+    ] {
+        let env = respond(
+            Message::Request {
+                id: "mv".into(),
+                cmd: "move".into(),
+                events: None,
+                port: None,
+                key: None,
+                pos,
+            },
+            &shared,
+            None,
+        );
+        match env.message {
+            Message::Err { error, .. } => {
+                assert!(
+                    error.contains(needle),
+                    "error {error:?} must mention {needle:?}"
+                );
+            }
+            other => panic!("move {needle:?} must err, got {other:?}"),
+        }
+        assert_eq!(
+            *shared.playhead.lock().unwrap(),
+            None,
+            "a failed move must not store a playhead"
+        );
+    }
     std::fs::remove_dir_all(&dir).ok();
 }

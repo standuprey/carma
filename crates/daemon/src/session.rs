@@ -107,10 +107,19 @@ pub fn session_play(shared: &ServerState) -> Result<Value, String> {
         }
         return Err("already playing".into());
     }
+    // A one-shot playhead set by an idle `move` overrides `playback.start`
+    // for this fresh session and is consumed here, so a later play starts at
+    // `playback.start` again. A paused-session resume (handled above) is
+    // unaffected: it continues from the frozen position and leaves the
+    // transient playhead untouched.
+    let one_shot = shared.playhead.lock().unwrap().take();
     let plan = CarmaEngine::plan_playback(&shared.config_path, shared.fake_mode)
         .map_err(|e| e.to_string())?;
     let line_count = plan.lines.len();
     let mut engine = plan.engine;
+    if let Some(start) = one_shot {
+        engine.set_playback_start(start);
+    }
     engine.run_playback(plan.lines).map_err(|e| e.to_string())?;
     *slot = Some(ActiveSession {
         engine,
@@ -142,6 +151,43 @@ pub fn session_pause(shared: &ServerState) -> Result<Value, String> {
             Ok(json!({ "state": "paused" }))
         }
     }
+}
+
+/// Sets the transport position from an absolute frame or a musical
+/// `bar.beat[.subdiv]` position. While idle it stores a one-shot playhead in
+/// daemon memory that the next [`session_play`] starts from (the document's
+/// `playback.start` is unchanged and applies again after that one play).
+/// While playing it resolves the frame and jumps the running playback session
+/// to that absolute timeline frame, which continues rendering there. Refused
+/// while a take records (including inside its count-off pre-roll); an absent
+/// or unparsable position answers an error naming the failure. On a looped
+/// session the target is the absolute timeline and the running loop folding
+/// applies from the new frame.
+pub fn session_move(shared: &ServerState, raw: Option<String>) -> Result<Value, String> {
+    let raw = raw.ok_or_else(|| "move requires a position".to_string())?;
+    let parsed = CarmaEngine::parse_move_position(&raw)?;
+    let slot = shared.take.lock().unwrap();
+    if matches!(
+        slot.as_ref(),
+        Some(ActiveSession {
+            kind: TakeKind::Recording { .. },
+            ..
+        })
+    ) {
+        return Err("cannot move while recording".into());
+    }
+    let frame = CarmaEngine::resolve_move(&parsed, &shared.config_path)?;
+    match slot.as_ref() {
+        None => {
+            *shared.playhead.lock().unwrap() = Some(frame);
+        }
+        // A recording take was refused above, so the only active session here
+        // is a playback session: jump it to the moved frame and continue.
+        Some(ActiveSession { engine, .. }) => {
+            engine.jump_playback(frame).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(json!({ "position": frame }))
 }
 
 /// Ends the active session and reports its position: a take finalizes and
