@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-13T02:46Z",
+  "updated": "2026-12-13T03:35Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -75,11 +75,7 @@
       }
     },
     "02": {
-      "status": "review",
-      "next": "/dt-review transport 02",
-      "todo": [
-        "interface change: wire Request gains optional pos field (additive; other commands omit it)"
-      ],
+      "status": "done",
       "verification": "cargo test 257 passed 0 failed (fc7037c); fmt clean; clippy --all-targets 0 warnings; new: protocol pos roundtrip, metronome frame_at_bar_beat 3, engine move/jump 5, daemon move 5, cli move.rs 4 command-boundary scenarios",
       "branch": "ticket/transport-02",
       "prs": [
@@ -88,20 +84,25 @@
           "url": "https://github.com/standuprey/carma/pull/61",
           "branch": "ticket/transport-02",
           "base": "master",
-          "state": "open",
-          "checked": "2026-12-13T02:46Z"
+          "state": "merged",
+          "checked": "2026-12-13T03:35Z"
         }
       ],
       "issues": [
         {
           "ref": "#57",
           "url": "https://github.com/standuprey/carma/issues/57",
-          "state": "open",
-          "checked": "2026-12-13T02:26Z"
+          "state": "closed",
+          "checked": "2026-12-13T03:35Z"
         }
       ],
-      "updated": "2026-12-13T02:46Z",
-      "worktree": "/home/standup/Projects/carma"
+      "updated": "2026-12-13T03:35Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "approved",
+        "at": "2026-12-13T03:35Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
+      }
     },
     "03": {
       "status": "todo",
@@ -110,7 +111,7 @@
           "ref": "#58",
           "url": "https://github.com/standuprey/carma/issues/58",
           "state": "open",
-          "checked": "2026-12-13T02:26Z"
+          "checked": "2026-12-13T03:35Z"
         }
       ]
     }
