@@ -7,7 +7,7 @@ use protocol::{Envelope, Message, VERSION};
 use crate::controls::{config_notify, reload_document, subscribe};
 use crate::events::broadcast;
 use crate::session::{session_pause, session_play, session_record, session_stop, status_snapshot};
-use crate::state::{ServerState, StopResult};
+use crate::state::{ActiveSession, ServerState, StopResult, TakeKind};
 
 /// Checks the wire version, then maps the request to its response. A message
 /// under a version the daemon does not speak is refused with an `err`, echoing
@@ -59,10 +59,31 @@ pub fn respond(msg: Message, shared: &ServerState, sub: Option<u64>) -> Envelope
             "subscribe" => subscribe(shared, sub, id, events),
             "record" => match session_record(shared, port) {
                 Ok(result) => {
+                    // A take with a count-off pre-roll starts in the `count-off`
+                    // state (capture has not begun); one without a pre-roll is
+                    // recording from its first block. The supervisor later
+                    // announces the count-off → recording transition once. A
+                    // `record` that restarted a count-off take re-announces
+                    // `count-off`, so subscribers see the new pre-roll.
+                    let count_off = {
+                        let slot = shared.take.lock().unwrap();
+                        match slot.as_ref() {
+                            Some(ActiveSession {
+                                engine,
+                                kind: TakeKind::Recording { .. },
+                                ..
+                            }) => !engine.capture_started(),
+                            _ => false,
+                        }
+                    };
                     broadcast(
                         shared,
                         &Message::State {
-                            state: "recording".into(),
+                            state: if count_off {
+                                "count-off".into()
+                            } else {
+                                "recording".into()
+                            },
                         },
                     );
                     Envelope::new(Message::Ok { id, result })

@@ -200,6 +200,7 @@ fn record_while_recording_answers_already_recording() {
             kind: TakeKind::Recording {
                 out_path: out.clone(),
             },
+            capture_announced: true,
         })),
         subscribers: Mutex::new(Vec::new()),
         next_sub: AtomicU64::new(0),
@@ -1609,6 +1610,367 @@ fn buses_route_notify_swaps_the_running_playback_sink() {
         None,
     );
     assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+// --- Ticket 01: count-off as a transport state ---
+
+/// Writes a project whose metronome counts off `count_off_bars` whole bars at
+/// 480 bpm in 4/4: a 6000-frame beat, a 24000-frame bar (0.5 s of real-time
+/// pre-roll per bar at the fake source's pacing), so count-off scenarios stay
+/// fast and a take with one bar is well inside the pre-roll for many tens of
+/// milliseconds of test time.
+fn write_count_off_project(dir: &Path, count_off_bars: u64) {
+    std::fs::write(
+        dir.join("project.json"),
+        format!(
+            r#"{{
+  "ports": {{
+    "inputs": [ {{"id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2]}} ],
+    "outputs": [ {{"id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2]}} ]
+  }},
+  "metronome": {{ "enabled": true, "count_off_bars": {count_off_bars}, "first_beat": {{"frequency_hz": 880, "gain": 0.8}}, "other_beats": {{"frequency_hz": 440, "gain": 0.6}}, "output": {{"port": "out-main"}} }},
+  "tempo": [ {{"bpm": 480}} ],
+  "meter": [ {{"numerator": 4}} ]
+}}"#
+        ),
+    )
+    .unwrap();
+}
+
+/// Waits until the active take's capture has started (its count-off ended),
+/// pumping `sample_take` so the count-off → recording transition fires, then
+/// drives one further tick so the announcement is guaranteed delivered.
+fn wait_for_capture(shared: &ServerState, label: &str) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        {
+            let slot = shared.take.lock().unwrap();
+            if slot
+                .as_ref()
+                .map(|t| t.engine.capture_started())
+                .unwrap_or(true)
+            {
+                break;
+            }
+        }
+        sample_take(shared);
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{label}: capture never started"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    sample_take(shared);
+}
+
+/// Whether any `.wav` file exists under `dir/media`.
+fn media_has_wav(dir: &Path) -> bool {
+    media_wav_count(dir) > 0
+}
+
+/// How many `.wav` files exist under `dir/media`.
+fn media_wav_count(dir: &Path) -> usize {
+    let media = dir.join("media");
+    if !media.exists() {
+        return 0;
+    }
+    std::fs::read_dir(&media)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("wav"))
+        .count()
+}
+
+#[test]
+fn a_count_off_take_reports_count_off_then_recording_in_status_and_events() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_co_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_count_off_project(&dir, 1);
+
+    let (shared, client) = subscriber_state(&["state"]);
+    let shared = {
+        let mut s = shared;
+        s.config_path = dir.join("project.json");
+        s.fake_mode = true;
+        s
+    };
+    let mut reader = event_reader(&client);
+
+    let env = respond(
+        Message::Request {
+            id: "rec".into(),
+            cmd: "record".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        Some(1),
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+
+    // The take starts in the count-off state, before capture splits.
+    let offset = shared
+        .take
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .engine
+        .recording_offset();
+    assert_eq!(offset, 24_000, "one count-off bar at 480 bpm in 4/4");
+    std::thread::sleep(Duration::from_millis(60));
+    let status = status_snapshot(&shared);
+    assert_eq!(status["state"], "count-off");
+    let pre_roll = status["position"].as_u64().unwrap();
+    assert!(
+        pre_roll > 0 && pre_roll < offset,
+        "pre-roll frames must land between 0 and the offset, got {pre_roll}"
+    );
+    let event = read_event(&mut reader);
+    assert_eq!(event["type"], "state");
+    assert_eq!(event["state"], "count-off");
+
+    // Once capture splits the state flips, and the transition is announced
+    // exactly once by the supervisor.
+    wait_for_capture(&shared, "count-off take");
+    assert_eq!(status_snapshot(&shared)["state"], "recording");
+    let event = read_event(&mut reader);
+    assert_eq!(event["type"], "state");
+    assert_eq!(event["state"], "recording");
+
+    // A normal take end finalizes: one WAV, and the idle transition.
+    let env = respond(
+        Message::Request {
+            id: "stp".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        Some(1),
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    assert_eq!(status_snapshot(&shared)["state"], "idle");
+    let event = read_event(&mut reader);
+    assert_eq!(event["type"], "state");
+    assert_eq!(event["state"], "idle");
+    assert!(media_has_wav(&dir), "a normal take must finalize its WAV");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn record_during_count_off_restarts_it_at_frame_0_without_leaving_a_wav() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_restart_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_count_off_project(&dir, 1);
+
+    let shared = {
+        let mut s = idle_state();
+        s.config_path = dir.join("project.json");
+        s.fake_mode = true;
+        s
+    };
+
+    let env = respond(
+        Message::Request {
+            id: "rec".into(),
+            cmd: "record".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+
+    // The count-off advances a while, then `record` re-issued mid-pre-roll
+    // restarts: same response shape, and the clock re-begins near frame 0.
+    std::thread::sleep(Duration::from_millis(300));
+    let before = status_snapshot(&shared);
+    assert_eq!(before["state"], "count-off");
+    let _env = respond(
+        Message::Request {
+            id: "rec".into(),
+            cmd: "record".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(_env.message, Message::Ok { .. }), "{_env:?}");
+    std::thread::sleep(Duration::from_millis(60));
+    let after = status_snapshot(&shared);
+    assert_eq!(after["state"], "count-off");
+    let restarted = after["position"].as_u64().unwrap();
+    assert!(
+        restarted < before["position"].as_u64().unwrap() / 4,
+        "count-off must restart near frame 0: before {} after {restarted}",
+        before["position"]
+    );
+    // The restarted take opened a fresh placeholder (the media/ folder holds
+    // exactly one WAV); the aborted take's file is gone.
+    assert_eq!(
+        media_wav_count(&dir),
+        1,
+        "the aborted take must not leave a second WAV on disk"
+    );
+
+    // The restarted take can still be aborted with no file left behind (the
+    // fresh placeholder is removed with its take).
+    let env = respond(
+        Message::Request {
+            id: "stp".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    assert_eq!(status_snapshot(&shared)["state"], "idle");
+    assert_eq!(
+        media_wav_count(&dir),
+        0,
+        "an aborted count-off take must leave no WAV on disk"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_restarted_take_still_completes_to_a_finalized_wav() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_restart_end_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_count_off_project(&dir, 1);
+
+    let shared = {
+        let mut s = idle_state();
+        s.config_path = dir.join("project.json");
+        s.fake_mode = true;
+        s
+    };
+    for id in ["rec1", "rec2"] {
+        let env = respond(
+            Message::Request {
+                id: id.into(),
+                cmd: "record".into(),
+                events: None,
+                port: None,
+                key: None,
+            },
+            &shared,
+            None,
+        );
+        assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+
+    // The restarted take runs to its capture offset and ends normally: one
+    // finalized WAV with frames recorded.
+    wait_for_capture(&shared, "restarted take");
+    let env = respond(
+        Message::Request {
+            id: "stp".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    match env.message {
+        Message::Ok { result, .. } => {
+            let written = result["written_frames"].as_u64().unwrap();
+            assert!(written > 0, "the completed take must record frames");
+        }
+        other => panic!("expected a normal take end, got {other:?}"),
+    }
+    assert_eq!(
+        media_wav_count(&dir),
+        1,
+        "a completed take must finalize exactly its own WAV"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn stop_during_count_off_aborts_with_no_wav_and_a_distinct_result() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_abort_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_count_off_project(&dir, 1);
+
+    let (shared, client) = subscriber_state(&["state"]);
+    let shared = {
+        let mut s = shared;
+        s.config_path = dir.join("project.json");
+        s.fake_mode = true;
+        s
+    };
+    let mut reader = event_reader(&client);
+
+    let env = respond(
+        Message::Request {
+            id: "rec".into(),
+            cmd: "record".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        Some(1),
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(status_snapshot(&shared)["state"], "count-off");
+
+    // Stop inside the pre-roll: the abort is reported distinctly from a
+    // normal take end, the daemon returns to idle and no WAV is left.
+    let env = respond(
+        Message::Request {
+            id: "stp".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        Some(1),
+    );
+    match env.message {
+        Message::Ok { result, .. } => {
+            assert_eq!(result, json!({ "aborted": "count-off" }));
+        }
+        other => panic!("expected ok abort, got {other:?}"),
+    }
+    assert_eq!(status_snapshot(&shared)["state"], "idle");
+    assert!(
+        !media_has_wav(&dir),
+        "an aborted count-off take must leave no WAV on disk"
+    );
+
+    // Subscribers see the count-off start then the idle transition (no
+    // recording event — capture never began).
+    let event = read_event(&mut reader);
+    assert_eq!(event["state"], "count-off");
+    let event = read_event(&mut reader);
+    assert_eq!(event["type"], "state");
+    assert_eq!(event["state"], "idle");
+
     std::fs::remove_dir_all(&dir).ok();
 }
 

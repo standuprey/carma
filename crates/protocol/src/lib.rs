@@ -95,7 +95,9 @@ pub enum Message {
         id: Option<String>,
         error: String,
     },
-    /// Episode `state` transition event (`"idle"` | `"playing"` | `"recording"`).
+    /// Episode `state` transition event (`"idle"` | `"playing"` | `"paused"`
+    /// | `"count-off"` | `"recording"`): a take reports `count-off` during its
+    /// pre-roll and `recording` once capture started.
     #[serde(rename = "state")]
     State { state: String },
     /// Transport `position` event in session clock frames (count-off
