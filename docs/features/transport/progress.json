@@ -1,6 +1,7 @@
 {
   "version": 1,
-  "updated": "2026-12-13T02:16Z",
+  "updated": "2026-12-13T02:25Z",
+  "next": "Gate 3 changes requested: Review fix applied: slot emptied after abort_take; daemon + full test suite green. Re-review optional.",
   "gates": {
     "G0": {
       "state": "approved",
@@ -45,28 +46,38 @@
       }
     },
     "01": {
-      "claim": {
-        "owner": "01a26d29-870d-7099-95c9-39a9a471ad07",
-        "checkout": "/home/standup/Projects/carma",
-        "acquired": "2026-12-13T02:09Z"
-      },
-      "status": "in_progress",
-      "next": "run full cargo test + fmt + clippy, then commit and PR",
+      "status": "review",
+      "next": "Gate 3 changes requested: Review fix applied: slot emptied after abort_take; daemon + full test suite green. Re-review optional.",
       "todo": [
-        "ticket 01 implemented: engine capture_started/recording_offset accessors + abort_take; daemon count-off state in status/state events, record-restart and stop-abort during pre-roll; protocol state doc updated; engine/daemon/cli tests added"
+        "Fix applied: session_record empties daemon slot after abort_take so a plan failure leaves state idle, not a stale aborted count-off take; daemon+full tests pass."
       ],
-      "verification": "engine 40/40, daemon 34/34, cli count_off 3/3 green so far; full suite pending",
+      "verification": "cargo test 237 passed 0 failed (b2e7e65); engine 40 daemon 34 cli count_off 3 new scenarios + daemon.rs update; fmt clean; clippy --all-targets 0 warnings; PR 60 opened",
       "branch": "ticket/transport-01",
+      "prs": [
+        {
+          "number": 60,
+          "url": "https://github.com/standuprey/carma/pull/60",
+          "branch": "ticket/transport-01",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-13T02:21Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#56",
           "url": "https://github.com/standuprey/carma/issues/56",
           "state": "open",
-          "checked": "2026-12-13T02:09Z"
+          "checked": "2026-12-13T02:21Z"
         }
       ],
-      "updated": "2026-12-13T02:16Z",
-      "worktree": "/home/standup/Projects/carma"
+      "updated": "2026-12-13T02:24Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "changes",
+        "at": "2026-12-13T02:25Z",
+        "note": "Review fix applied: slot emptied after abort_take; daemon + full test suite green. Re-review optional."
+      }
     },
     "02": {
       "status": "todo",
@@ -75,7 +86,7 @@
           "ref": "#57",
           "url": "https://github.com/standuprey/carma/issues/57",
           "state": "open",
-          "checked": "2026-12-13T02:09Z"
+          "checked": "2026-12-13T02:21Z"
         }
       ]
     },
@@ -86,7 +97,7 @@
           "ref": "#58",
           "url": "https://github.com/standuprey/carma/issues/58",
           "state": "open",
-          "checked": "2026-12-13T02:09Z"
+          "checked": "2026-12-13T02:21Z"
         }
       ]
     }

@@ -43,10 +43,12 @@ pub fn session_record(shared: &ServerState, port: Option<String>) -> Result<Valu
             ..
         }) => {
             // Still inside the count-off pre-roll: stop the pending take
-            // without finalizing (removes its partial file), then the fresh
-            // take planned below restarts from frame 0. A plan failure leaves
-            // the daemon idle, like a fresh `record` against a bad document.
+            // without finalizing (removes its partial file). Empty the slot so
+            // a plan failure below leaves the daemon idle rather than holding
+            // a stale (aborted) take; the fresh take planned below restarts
+            // from frame 0.
             engine.abort_take().map_err(|e| e.to_string())?;
+            *slot = None;
         }
         None => {}
     }
