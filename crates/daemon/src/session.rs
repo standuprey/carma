@@ -290,8 +290,9 @@ pub(crate) fn register_take_source(shared: &ServerState, out_path: &std::path::P
             );
         }
         Err(e) => {
-            // Q1: the take file was saved and finalized, but it did not make
-            // it into the project. Report loudly; the stop already succeeded.
+            // Append failure: the take file was saved and finalized, but it
+            // did not make it into the project. Report loudly; the stop
+            // already succeeded.
             broadcast(
                 shared,
                 &Message::Error {

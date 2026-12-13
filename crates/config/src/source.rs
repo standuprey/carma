@@ -9,6 +9,7 @@
 //! the document itself.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use interfaces::{Config, ConfigError};
 use rustix::fs::{flock, FlockOperation};
@@ -22,7 +23,9 @@ use crate::project::slugify;
 /// document is saved. The lock is released when `f` returns (err or ok). A
 /// missing `project.json` still locks and re-opens, so the caller's error path
 /// is unchanged; nothing is written until `f` completes, matching
-/// `set_value`'s validate-then-write order.
+/// `set_value`'s validate-then-write order. A persistence failure surfaces as
+/// [`ConfigError::Save`], so callers can tell an update that failed to write
+/// apart from a document that failed to save.
 pub fn with_project_lock<T>(
     config_path: &Path,
     f: impl FnOnce(&mut FileConfig) -> Result<T, ConfigError>,
@@ -30,15 +33,33 @@ pub fn with_project_lock<T>(
     let _lock = lock_open(config_path)?;
     let mut config = FileConfig::open(config_path)?;
     let out = f(&mut config)?;
-    config.save()?;
+    config
+        .save()
+        .map_err(|e| ConfigError::Save(e.to_string()))?;
     Ok(out)
 }
+
+/// How long a writer keeps waiting for a contended project write lock before
+/// reporting the acquire as failed. A held lock is normally released in
+/// milliseconds; anything longer is a stuck peer, and a bounded wait keeps the
+/// daemon's `send stop` from hanging on it.
+const LOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// Poll interval while waiting for a contended project write lock.
+const LOCK_RETRY: Duration = Duration::from_millis(10);
 
 /// Returns an exclusive `flock`-held handle on `<config>.lock` (a sibling of
 /// `project.json`, so the lock survives the doc's rename-on-save). The
 /// advisory lock serializes every writer of the document: a second writer
-/// blocks here until the first drops its handle.
+/// polls here for at most [`LOCK_WAIT`] until the first drops its handle, then
+/// fails with an error so a stuck holder can never hang its peers.
 fn lock_open(config_path: &Path) -> Result<LockGuard, ConfigError> {
+    lock_open_bounded(config_path, LOCK_WAIT)
+}
+
+/// [`lock_open`] with an explicit wait budget, so tests can exercise the
+/// timeout without waiting out the full default.
+fn lock_open_bounded(config_path: &Path, budget: Duration) -> Result<LockGuard, ConfigError> {
     let lock_path = lock_path_for(config_path);
     let file = rustix::fs::open(
         &lock_path,
@@ -46,10 +67,21 @@ fn lock_open(config_path: &Path) -> Result<LockGuard, ConfigError> {
         rustix::fs::Mode::from(0o644),
     )
     .map_err(|e| ConfigError::Io(format!("lock {lock_path:?}: {e}")))?;
-    flock(&file, FlockOperation::LockExclusive)
-        .map_err(|e| ConfigError::Io(format!("lock {lock_path:?}: {e}")))?;
-    // Drop closes `file`, which releases the flock.
-    Ok(LockGuard(file))
+    let deadline = Instant::now() + budget;
+    loop {
+        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(LockGuard(file)),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Err(ConfigError::Io(format!(
+                        "lock {lock_path:?}: timed out waiting for the project write lock"
+                    )));
+                }
+            }
+            Err(e) => return Err(ConfigError::Io(format!("lock {lock_path:?}: {e}"))),
+        }
+        std::thread::sleep(LOCK_RETRY);
+    }
 }
 
 #[cfg(test)]
@@ -102,7 +134,7 @@ mod tests {
             frames: 1,
         };
         let (id, index) = append_take_source(&path, "take_1", &src).unwrap();
-        assert_eq!(id, "take_1-2");
+        assert_eq!(id, "take_1-1");
         assert_eq!(index, 1);
         let cfg = FileConfig::open(&path).unwrap();
         let sources = cfg.get("sources").and_then(Value::as_array).unwrap();
@@ -111,7 +143,7 @@ mod tests {
             .iter()
             .map(|s| s["id"].as_str().unwrap().to_string())
             .collect();
-        assert!(ids.contains("take_1") && ids.contains("take_1-2"));
+        assert!(ids.contains("take_1") && ids.contains("take_1-1"));
         std::fs::remove_dir_all(&_dir).ok();
     }
 
@@ -131,7 +163,33 @@ mod tests {
         let sources = cfg.get("sources").and_then(Value::as_array).unwrap();
         assert_eq!(sources.len(), 2);
         assert_eq!(sources[0]["id"], "take_a");
-        assert_eq!(sources[1]["id"], "take_a-2");
+        assert_eq!(sources[1]["id"], "take_a-1");
+        std::fs::remove_dir_all(&_dir).ok();
+    }
+
+    #[test]
+    fn lock_open_fails_bounded_while_another_writer_holds_the_lock() {
+        let (_dir, path) = tmp_project("lockwait", r#"{"sources": []}"#);
+        // A second open file description in the same process contends like an
+        // independent writer: flock locks are per open-file-description.
+        let lock_path = lock_path_for(&path);
+        let holder = rustix::fs::open(
+            &lock_path,
+            rustix::fs::OFlags::CREATE | rustix::fs::OFlags::RDWR | rustix::fs::OFlags::CLOEXEC,
+            rustix::fs::Mode::from(0o644),
+        )
+        .unwrap();
+        rustix::fs::flock(&holder, FlockOperation::LockExclusive).unwrap();
+        let err = lock_open_bounded(&path, Duration::from_millis(150)).unwrap_err();
+        assert!(
+            err.to_string().contains("timed out"),
+            "contended lock must fail bounded, got {err}"
+        );
+        rustix::fs::flock(&holder, FlockOperation::Unlock).unwrap();
+        drop(holder);
+        // Once the contender releases, the same acquire succeeds.
+        let guard = lock_open(&path).unwrap();
+        drop(guard);
         std::fs::remove_dir_all(&_dir).ok();
     }
 
@@ -156,6 +214,7 @@ fn lock_path_for(config_path: &Path) -> PathBuf {
 
 /// Owns the open, flock-held sidecar file; dropping it closes the fd and
 /// releases the lock.
+#[derive(Debug)]
 struct LockGuard(rustix::fd::OwnedFd);
 
 impl Drop for LockGuard {
@@ -177,7 +236,8 @@ pub struct TakeSource {
 /// Serialized source write-back used by the daemon at take-finalize: under the
 /// project lock, appends one `sources[]` entry referencing the recorded WAV.
 /// Returns the appended entry's id. `base_id` is the slugified take file stem;
-/// a collision against existing ids gets a `-2`, `-3` … suffix.
+/// a collision against existing ids gets a `-1`, `-2`, … suffix, the same
+/// numbering `import` uses.
 pub fn append_take_source(
     config_path: &Path,
     base_id: &str,
@@ -188,15 +248,11 @@ pub fn append_take_source(
         let arr = sources
             .as_array_mut()
             .ok_or_else(|| ConfigError::InvalidJson("sources is not an array".into()))?;
-        let mut id = slugify(base_id);
-        let mut n = 2;
-        while arr
+        let taken: Vec<String> = arr
             .iter()
-            .any(|s| s.get("id").and_then(Value::as_str) == Some(id.as_str()))
-        {
-            id = format!("{id}-{n}");
-            n += 1;
-        }
+            .filter_map(|s| s.get("id").and_then(Value::as_str).map(str::to_string))
+            .collect();
+        let id = dedup_id(&slugify(base_id), |c| taken.iter().any(|t| t == c));
         let index = arr.len();
         arr.push(json!({
             "id": id,
@@ -208,4 +264,21 @@ pub fn append_take_source(
         config.set("sources", sources)?;
         Ok((id, index))
     })
+}
+
+/// The first id free of collision against `is_taken`: `base` itself, else
+/// `base-1`, `base-2`, … — the same `-1`/`-2` convention `import` uses, so
+/// both writers of `sources[]` number their dedups identically.
+pub fn dedup_id(base: &str, is_taken: impl Fn(&str) -> bool) -> String {
+    if !is_taken(base) {
+        return base.to_string();
+    }
+    let mut n = 1u32;
+    loop {
+        let candidate = format!("{base}-{n}");
+        if !is_taken(&candidate) {
+            return candidate;
+        }
+        n += 1;
+    }
 }

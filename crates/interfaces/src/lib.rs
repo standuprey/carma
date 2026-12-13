@@ -162,6 +162,8 @@ pub enum ConfigError {
     InvalidPath(String),
     #[error("invalid config value: {0}")]
     InvalidJson(String),
+    #[error("config save error: {0}")]
+    Save(String),
 }
 
 #[derive(Debug, thiserror::Error)]

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-13T03:44Z",
+  "updated": "2026-12-13T14:34Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -118,16 +118,16 @@
           "url": "https://github.com/standuprey/carma/pull/62",
           "branch": "ticket/transport-03",
           "base": "master",
-          "state": "open",
-          "checked": "2026-12-13T03:44Z"
+          "state": "merged",
+          "checked": "2026-12-13T20:46Z"
         }
       ],
       "issues": [
         {
           "ref": "#58",
           "url": "https://github.com/standuprey/carma/issues/58",
-          "state": "open",
-          "checked": "2026-12-13T03:36Z"
+          "state": "closed",
+          "checked": "2026-12-13T20:46Z"
         }
       ],
       "updated": "2026-12-13T03:44Z",
