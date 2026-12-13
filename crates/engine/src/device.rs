@@ -185,6 +185,7 @@ impl CarmaEngine {
             playback_start: 0,
             metronome_line: None,
             recording_offset: 0,
+            plan_source: None,
         }
     }
 }

@@ -130,10 +130,14 @@ dot+index path (`tempo[0].bpm`, `meter[0].numerator`,
 other text is stored as a string, so plain ids need no quotes (write `"my id"`
 for strings with spaces). Malformed paths, unclosed brackets, and absurd
 indexes are rejected without touching the file. After a write the CLI notifies
-a running daemon so the live-applied keys (tempo, meter) re-grid an active
-session's click immediately; the other live-eligible keys (tracks, playback,
-buses, metronome) are acknowledged and applied by later live-apply work. No
-daemon is not an error.
+a running daemon so the live-applied keys re-plan an active session at a
+render boundary without restarting it: a `tempo`/`meter` edit re-grids the
+click line, and a `tracks`/`playback.loops` edit re-resolves the running
+playback plan (removed clips stop, a loop-region growth is adopted, a gain
+change is audible within one quantum, and a take's click+clip bed re-plans).
+`playback.start` is acknowledged but only seeds a future `send play`; the
+remaining live-eligible keys (buses, metronome) are acknowledged and applied
+by later live-apply work. No daemon is not an error.
 
 **`import <file>...`** — decodes MP3, OGG/Vorbis, FLAC, AIFF, and WAV at any
 supported rate, converts them to 48 kHz / 24-bit PCM WAV under `media/`, and

@@ -5,7 +5,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -1127,4 +1127,262 @@ fn broadcast_drops_a_subscriber_that_cannot_take_writes() {
     let event = read_event(&mut reader);
     assert_eq!(event["type"], "state");
     assert_eq!(event["state"], "recording");
+}
+
+// --- Ticket 03: live re-plan routing ---
+
+/// Writes a project with one source, one track (two clips), an enabled forever
+/// playback loop over `[0, loop_end_frames)` and a Master bus to out-main:
+/// identical to the engine replay fixture so a `tracks`/`playback` notify can
+/// re-plan the active playback session from the changed document.
+fn write_clip_loop_project(dir: &Path, loop_end_frames: u64) {
+    std::fs::create_dir_all(dir.join("media")).unwrap();
+    let frames = 96_000usize;
+    let mut tone = Vec::new();
+    for _ in 0..frames {
+        tone.extend_from_slice(&[0.25f32.to_le_bytes(), 0.25f32.to_le_bytes()].concat());
+    }
+    let mut head = Vec::new();
+    head.extend_from_slice(b"RIFF");
+    head.extend_from_slice(&(36 + tone.len() as u32).to_le_bytes());
+    head.extend_from_slice(b"WAVE");
+    head.extend_from_slice(b"fmt ");
+    head.extend_from_slice(&16u32.to_le_bytes());
+    head.extend_from_slice(&3u16.to_le_bytes());
+    head.extend_from_slice(&2u16.to_le_bytes());
+    head.extend_from_slice(&48000u32.to_le_bytes());
+    head.extend_from_slice(&(48000u32 * 2 * 4).to_le_bytes());
+    head.extend_from_slice(&8u16.to_le_bytes());
+    head.extend_from_slice(&32u16.to_le_bytes());
+    head.extend_from_slice(b"data");
+    head.extend_from_slice(&(tone.len() as u32).to_le_bytes());
+    let mut file = vec![0u8; 0];
+    file.extend_from_slice(&head);
+    file.extend_from_slice(&tone);
+    std::fs::write(dir.join("media/tone.wav"), file).unwrap();
+
+    let ticks = |f: u64| f * 5880;
+    std::fs::write(
+        dir.join("project.json"),
+        format!(
+            r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ] }},
+  "sources": [ {{ "id": "src-1", "path": "media/tone.wav" }} ],
+  "tracks": [
+    {{
+      "id": "trk-1",
+      "channel": {{ "gain": {{ "value": 1.0 }}, "output": {{ "bus": "bus-master" }} }},
+      "clips": [
+        {{ "id": "clip-a", "position": {{ "audio": {} }}, "length": {{ "audio": {} }}, "content": {{ "source": "src-1", "offset": 0 }} }},
+        {{ "id": "clip-b", "position": {{ "audio": {} }}, "length": {{ "audio": {} }}, "content": {{ "source": "src-1", "offset": 0 }} }}
+      ]
+    }}
+  ],
+  "playback": {{ "start": {{ "audio": 0 }}, "loops": [
+    {{ "id": "loop-1", "start": {{ "audio": 0 }}, "end": {{ "audio": {} }}, "repeat_count": "forever", "enabled": true }}
+  ] }},
+  "buses": [ {{ "id": "bus-master", "channel": {{ "output": {{ "port": "out-main" }} }} }} ]
+}}"#,
+            ticks(0),
+            ticks(24_000),
+            ticks(24_000),
+            ticks(24_000),
+            ticks(loop_end_frames),
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn tracks_and_playback_loops_notify_replan_the_running_playback() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_replan_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    write_clip_loop_project(&dir, 48_000);
+
+    let mut shared = idle_state();
+    shared.config_path = dir.join("project.json");
+    shared.fake_mode = true;
+
+    // Start a playback session with two clips -> two lines.
+    let env = respond(
+        Message::Request {
+            id: "pl".into(),
+            cmd: "play".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let line_count = {
+        let slot = shared.take.lock().unwrap();
+        slot.as_ref().unwrap().engine.playback_line_count()
+    };
+    assert_eq!(line_count, 2, "two clips plan to two lines");
+
+    // Grow the loop end and notify: the running playback re-plans.
+    write_clip_loop_project(&dir, 96_000);
+    let env = respond(
+        Message::Request {
+            id: "c1".into(),
+            cmd: "config".into(),
+            events: None,
+            port: None,
+            key: Some("playback.loops[0].end".into()),
+        },
+        &shared,
+        None,
+    );
+    match env.message {
+        Message::Ok { id, result } => {
+            assert_eq!(id, "c1");
+            assert_eq!(result["effect"], "eligible");
+        }
+        other => panic!("expected ok, got {other:?}"),
+    }
+    assert_eq!(
+        shared
+            .take
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .engine
+            .loop_sections_copy()[0]
+            .end,
+        96_000,
+        "the grown loop end must be adopted by the running playback"
+    );
+
+    // Remove clip-b and notify tracks: the running plan drops the line.
+    let doc = std::fs::read_to_string(dir.join("project.json")).unwrap();
+    const LINE: &str = r#"        { "id": "clip-b", "position": { "audio": 141120000 }, "length": { "audio": 141120000 }, "content": { "source": "src-1", "offset": 0 } }"#;
+    let with_comma = format!(",\n{LINE}");
+    let stripped = if doc.contains(&with_comma) {
+        doc.replace(&with_comma, "")
+    } else {
+        doc.replace(LINE, "")
+    };
+    std::fs::write(dir.join("project.json"), stripped).unwrap();
+    let env = respond(
+        Message::Request {
+            id: "c2".into(),
+            cmd: "config".into(),
+            events: None,
+            port: None,
+            key: Some("tracks[0].clips".into()),
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    assert_eq!(
+        shared
+            .take
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .engine
+            .playback_line_count(),
+        1,
+        "removing a clip must drop its line from the running playback"
+    );
+
+    let env = respond(
+        Message::Request {
+            id: "st".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn playback_start_notify_does_not_replan_the_running_session() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_start_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    write_clip_loop_project(&dir, 48_000);
+
+    let mut shared = idle_state();
+    shared.config_path = dir.join("project.json");
+    shared.fake_mode = true;
+    let env = respond(
+        Message::Request {
+            id: "pl".into(),
+            cmd: "play".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let lines_before = shared
+        .take
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .engine
+        .playback_line_count();
+    assert_eq!(lines_before, 2);
+
+    // A live `playback.start` edit is acked eligible but does not touch the
+    // running plan (it only seeds a future send play).
+    let env = respond(
+        Message::Request {
+            id: "c5".into(),
+            cmd: "config".into(),
+            events: None,
+            port: None,
+            key: Some("playback.start.audio".into()),
+        },
+        &shared,
+        None,
+    );
+    match env.message {
+        Message::Ok { id, result } => {
+            assert_eq!(id, "c5");
+            assert_eq!(result["effect"], "eligible");
+        }
+        other => panic!("expected ok, got {other:?}"),
+    }
+    assert_eq!(
+        shared
+            .take
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .engine
+            .playback_line_count(),
+        lines_before,
+        "playback.start must not re-plan the running session"
+    );
+
+    let env = respond(
+        Message::Request {
+            id: "st".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    std::fs::remove_dir_all(&dir).ok();
 }

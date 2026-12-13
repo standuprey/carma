@@ -72,6 +72,35 @@ fn is_tempo_meter_key(key: &str) -> bool {
     matches!(key.split(['.', '[']).next(), Some("tempo") | Some("meter"))
 }
 
+/// Whether a notify's key re-plans the running session: a track/clip/gain edit
+/// (`tracks...`) or a `playback.loops` edit re-resolve the active plan.
+/// `playback.start` is excluded — it only seeds a *future* `send play`, never
+/// the running session (a playhead move is a separate future `send move`).
+fn is_replan_key(key: &str) -> bool {
+    let mut segments = key.split(['.', '[']);
+    match segments.next() {
+        Some("tracks") => true,
+        Some("playback") => !matches!(segments.next(), Some("start")) && key.contains("loops"),
+        _ => false,
+    }
+}
+
+/// Re-plans the active session's playback timeline from the updated document
+/// (clip lines + loop sections for a playback session; the click + clip bed for
+/// a take), applied at the next render window. Reads the document only when a
+/// session is active, so a malformed change fails the live apply and the old
+/// plan keeps playing.
+fn apply_replan_from_doc(shared: &ServerState) -> Result<(), String> {
+    let mut slot = shared.take.lock().unwrap();
+    if slot.is_none() {
+        return Ok(());
+    }
+    if let Some(active) = slot.as_mut() {
+        active.engine.replan_session()?;
+    }
+    Ok(())
+}
+
 /// Re-reads the document's full `tempo[]`/`meter[]` maps. Entries without a
 /// numeric `bpm`/`numerator` fail the apply instead of being silently dropped
 /// (as the engine planner's lossy read would): a live re-grid must never run
@@ -146,6 +175,13 @@ pub fn config_notify(shared: &ServerState, id: String, key: Option<String>) -> E
                 error,
             });
         }
+    } else if live && is_replan_key(&key) {
+        if let Err(error) = apply_replan_from_doc(shared) {
+            return Envelope::new(Message::Err {
+                id: Some(id),
+                error,
+            });
+        }
     }
     let effect = if live {
         LiveEffect::Eligible
@@ -181,6 +217,9 @@ pub fn reload_document(shared: &ServerState, id: String) -> Envelope {
     match config::FileConfig::open(&shared.config_path) {
         Ok(_) => {
             if let Err(error) = apply_tempo_meter_from_doc(shared) {
+                broadcast(shared, &Message::Error { error });
+            }
+            if let Err(error) = apply_replan_from_doc(shared) {
                 broadcast(shared, &Message::Error { error });
             }
             broadcast(shared, &Message::Reload {});
