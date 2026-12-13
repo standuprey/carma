@@ -49,6 +49,12 @@ pub struct CarmaEngine {
     pub(crate) stop: Arc<AtomicBool>,
     pub(crate) frames: Arc<AtomicU64>,
     pub(crate) recording: Arc<AtomicBool>,
+    /// Set once the record worker starts pushing captured frames to the
+    /// recorder: false through the count-off pre-roll, true from the take's
+    /// first recorded frame (a take without a pre-roll, `recording_offset`
+    /// 0, starts with it true). Lets a supervisor or status tell count-off
+    /// from recording without re-deriving it from the session clock.
+    pub(crate) capture_started: Arc<AtomicBool>,
     /// Set while a [`CarmaEngine::run_playback`] session runs; a take and a
     /// playback session never run on the same engine at once.
     pub(crate) playing: Arc<AtomicBool>,
@@ -95,6 +101,10 @@ pub struct CarmaEngine {
     /// Frames of capture discarded before recording starts (the count-off
     /// pre-roll). Clicks still play to the sink across this window.
     pub(crate) recording_offset: u64,
+    /// The output path the running take records to, so an aborted take
+    /// ([`CarmaEngine::abort_take`]) can remove the partially-created file.
+    /// `None` while no take is recording.
+    pub(crate) out_path: Option<PathBuf>,
 }
 
 /// What kind of session a re-plan targets: its playback timeline is rebuilt
@@ -152,6 +162,12 @@ impl Engine for CarmaEngine {
         self.write_error.lock().unwrap().take();
         self.clock.lock().unwrap().reset();
         self.frames.store(0, Ordering::Relaxed);
+        // A take with no count-off starts capturing immediately; one with a
+        // pre-roll stays in the count-off state until the worker reaches the
+        // offset. The worker keeps the flag current from then on.
+        self.capture_started
+            .store(self.recording_offset == 0, Ordering::Release);
+        self.out_path = Some(out_path.to_path_buf());
 
         self.stop.store(false, Ordering::Release);
         self.recording.store(true, Ordering::Release);
@@ -164,6 +180,7 @@ impl Engine for CarmaEngine {
         let frames = Arc::clone(&self.frames);
         let playback = Arc::clone(&self.playback);
         let sink = Arc::clone(&self.sink);
+        let capture_flag = Arc::clone(&self.capture_started);
         let recording_offset = self.recording_offset;
 
         let handle = std::thread::spawn(move || {
@@ -192,8 +209,12 @@ impl Engine for CarmaEngine {
                 } else if t1 > recording_offset {
                     // Split a block that straddles `recording_offset` so take
                     // frame 0 lands sample-accurately on `recording_offset`
-                    // (matching `TakeClipLine`'s count-off split).
+                    // (matching `TakeClipLine`'s count-off split). The shared
+                    // flag flips at the same moment the local one does, so a
+                    // supervisor observing the flag sees count-off exactly
+                    // until take frame 0, never a frame late.
                     capture_started = true;
+                    capture_flag.store(true, Ordering::Release);
                     Some(recording_offset.saturating_sub(t0) as usize)
                 } else {
                     None
@@ -268,6 +289,8 @@ impl Engine for CarmaEngine {
         }
 
         self.recording.store(false, Ordering::Release);
+        self.capture_started.store(false, Ordering::Release);
+        self.out_path.take();
 
         // Surface a take that ended on a write error: the partial file is
         // finalized above, but the caller must learn the take did not complete.
@@ -296,5 +319,58 @@ impl Engine for CarmaEngine {
         }
     }
 }
+
+impl CarmaEngine {
+    /// Aborts the running take without finalizing its output: the record
+    /// worker stops, the open recorder is dropped unpatched, and the
+    /// partially-created output file is removed, so an aborted take leaves
+    /// **no WAV file** on disk. Intended for a take still inside its count-off
+    /// pre-roll (nothing was captured yet); an abort mid-take discards the
+    /// frames recorded so far on purpose. A no-op (with no error) when no
+    /// take is recording. The take is abandoned in every case; an error is
+    /// returned only when the partial file could not be removed.
+    pub fn abort_take(&mut self) -> Result<(), EngineError> {
+        if !self.recording.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        self.stop.store(true, Ordering::Release);
+
+        // Join the worker regardless of outcome: the recorder is dropped
+        // below, so a panicked worker must not leave it running.
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+
+        // Drop the recorder without calling `finalize`: an aborted take must
+        // not leave a header-patched WAV, only whatever partial bytes were
+        // written (removed below). A poisoned lock is recovered so the file
+        // handle still closes.
+        drop(
+            self.recorder
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take(),
+        );
+        self.write_error.lock().unwrap().take();
+        self.frames.store(0, Ordering::Relaxed);
+        self.recording.store(false, Ordering::Release);
+        self.capture_started.store(false, Ordering::Release);
+
+        // Remove the partial file, so the abort leaves no take on disk. An
+        // already-gone file is fine (the recorder may have failed at open);
+        // any other removal failure is surfaced, the take is still abandoned.
+        if let Some(path) = self.out_path.take() {
+            match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(EngineError::Stop(format!("aborted take cleanup: {e}")));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests;

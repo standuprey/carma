@@ -141,6 +141,23 @@ impl CarmaEngine {
         self.wired_output_port.clone()
     }
 
+    /// The count-off pre-roll window of the planned take: the frames of
+    /// capture discarded before recording starts (`recording_offset`). Lets
+    /// the daemon tell count-off from recording without deriving it from the
+    /// session clock.
+    pub fn recording_offset(&self) -> u64 {
+        self.recording_offset
+    }
+
+    /// Whether the running take has reached its capture offset and started
+    /// writing captured frames to the recorder: false through the count-off
+    /// pre-roll, true from the take's first recorded frame, and always true
+    /// for a take without a pre-roll (`recording_offset` 0). Lets the daemon
+    /// report `count-off` vs `recording` in status and state events.
+    pub fn capture_started(&self) -> bool {
+        self.capture_started.load(Ordering::Acquire)
+    }
+
     /// The write error the current take stopped on, if the record worker ended
     /// on one (e.g. disk full mid-take) before `stop` was called. Lets a
     /// supervisor surface the failure and finalize without waiting for `stop`.
