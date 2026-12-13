@@ -1,12 +1,12 @@
 //! Maps one request message to one response: version check, then dispatch to
-//! the status/subscribe/config/reload/record/play/stop handlers, broadcasting
-//! the state transitions the session starts and ends announce.
+//! the status/subscribe/config/reload/record/play/pause/stop handlers,
+//! broadcasting the state transitions the session starts and ends announce.
 
 use protocol::{Envelope, Message, VERSION};
 
 use crate::controls::{config_notify, reload_document, subscribe};
 use crate::events::broadcast;
-use crate::session::{session_play, session_record, session_stop, status_snapshot};
+use crate::session::{session_pause, session_play, session_record, session_stop, status_snapshot};
 use crate::state::{ServerState, StopResult};
 
 /// Checks the wire version, then maps the request to its response. A message
@@ -78,6 +78,21 @@ pub fn respond(msg: Message, shared: &ServerState, sub: Option<u64>) -> Envelope
                         shared,
                         &Message::State {
                             state: "playing".into(),
+                        },
+                    );
+                    Envelope::new(Message::Ok { id, result })
+                }
+                Err(error) => Envelope::new(Message::Err {
+                    id: Some(id),
+                    error,
+                }),
+            },
+            "pause" => match session_pause(shared) {
+                Ok(result) => {
+                    broadcast(
+                        shared,
+                        &Message::State {
+                            state: "paused".into(),
                         },
                     );
                     Envelope::new(Message::Ok { id, result })

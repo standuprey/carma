@@ -860,6 +860,65 @@ fn playback_mixes_clip_content_at_gain_with_silence_before_position() {
 }
 
 #[test]
+fn pause_freezes_the_session_clock_and_resume_continues_it() {
+    // A bare engine with zero lines: the clock still advances (a silent,
+    // legal playback session), which is enough to observe pause/resume.
+    let records = Arc::new(Mutex::new(Vec::new()));
+    let mut engine = CarmaEngine::with_parts(
+        Box::new(FakeAudioSource::new()),
+        Box::new(RecordingSink::new(Arc::clone(&records))),
+        Box::new(|_| Err(RecorderError::Io("unused".into()))),
+    );
+    engine.run_playback(Vec::new()).unwrap();
+
+    // Let the clock advance past zero.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while engine.session_frames() < 800 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "playback worker stalled"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let before = engine.session_frames();
+
+    // Pause: the clock must freeze.
+    engine.pause_playback();
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    assert_eq!(
+        engine.session_frames(),
+        before,
+        "paused playback must not advance the session clock"
+    );
+    assert!(engine.is_paused());
+
+    // Resume: the clock continues from the frozen position.
+    engine.resume_playback();
+    assert!(!engine.is_paused());
+    // A resume must not jump ahead: the immediately observed position is still
+    // the frozen one (the worker re-synchronizes to the wall clock).
+    assert_eq!(
+        engine.session_frames(),
+        before,
+        "resume starts from the frozen position"
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while engine.session_frames() <= before {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "resumed playback worker stalled"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(
+        engine.session_frames() > before,
+        "resume must continue past the frozen position"
+    );
+
+    engine.stop_playback();
+}
+
+#[test]
 fn take_mixes_click_and_clip_into_the_sink_but_the_wav_stays_pure_input() {
     let dir = std::env::temp_dir().join(format!("carma_takemix_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

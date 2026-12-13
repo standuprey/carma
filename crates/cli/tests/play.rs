@@ -365,6 +365,77 @@ fn send_play_plays_and_stop_reports_the_position_and_idle() {
 }
 
 #[test]
+fn send_pause_freezes_position_and_send_play_resumes_it() {
+    let dir = scratch("pause");
+    write_wav24_stereo(&dir.join("media/tone.wav"), 48_000, 0.25);
+    write_clip_project(&dir, 0, 282_240_000, "out-main");
+    let runtime = dir.join("runtime");
+    let socket = socket_path(&dir, &runtime);
+    let mut child = spawn_daemon(&dir, &runtime);
+    wait_for_socket(&socket);
+
+    let play = carma(&dir, &runtime, &["send", "play"]);
+    assert!(play.status.success(), "{play:?}");
+
+    // Position advances while playing.
+    let s1 = status_value(&dir, &runtime);
+    assert_eq!(s1["state"], "playing");
+    let p1 = s1["position"].as_u64().unwrap();
+    std::thread::sleep(Duration::from_millis(250));
+    let s2 = status_value(&dir, &runtime);
+    assert!(s2["position"].as_u64().unwrap() > p1);
+
+    // send pause freezes position and flips the state.
+    let pause = carma(&dir, &runtime, &["send", "pause"]);
+    assert!(pause.status.success(), "{pause:?}");
+    std::thread::sleep(Duration::from_millis(250));
+    let frozen = status_value(&dir, &runtime);
+    assert_eq!(frozen["state"], "paused");
+    let pf = frozen["position"].as_u64().unwrap();
+
+    // A second pause is a no-op: still paused, same position.
+    let pause2 = carma(&dir, &runtime, &["send", "pause"]);
+    assert!(pause2.status.success(), "{pause2:?}");
+    let frozen2 = status_value(&dir, &runtime);
+    assert_eq!(frozen2["state"], "paused");
+    assert_eq!(frozen2["position"].as_u64().unwrap(), pf);
+
+    // send play resumes: state playing again, position continues from the
+    // frozen value (a couple of subprocess round-trips elapse real audio time,
+    // so it only ever grows from, never jumps past, the frozen position).
+    let resume = carma(&dir, &runtime, &["send", "play"]);
+    assert!(resume.status.success(), "{resume:?}");
+    let r0 = status_value(&dir, &runtime);
+    assert_eq!(r0["state"], "playing");
+    assert!(r0["position"].as_u64().unwrap() >= pf);
+    std::thread::sleep(Duration::from_millis(250));
+    let r2 = status_value(&dir, &runtime);
+    assert!(
+        r2["position"].as_u64().unwrap() > pf,
+        "resume must continue"
+    );
+    assert_eq!(r2["state"], "playing");
+
+    // send pause while a take runs / while idle is refused, but stop works
+    // from a paused session.
+    let stop = carma(&dir, &runtime, &["send", "stop"]);
+    assert!(stop.status.success(), "{stop:?}");
+    let idle_pause = carma(&dir, &runtime, &["send", "pause"]);
+    assert!(
+        !idle_pause.status.success(),
+        "pause while idle must be refused"
+    );
+    assert!(
+        String::from_utf8_lossy(&idle_pause.stderr).contains("not playing"),
+        "refusal must name the idle state"
+    );
+
+    kill_int(&mut child);
+    wait_exit(&mut child);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn send_play_a_missing_source_file_fails_before_the_session_starts() {
     let dir = scratch("missingsrc");
     write_clip_project(&dir, 0, 282_240_000, "out-main");

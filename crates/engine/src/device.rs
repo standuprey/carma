@@ -180,6 +180,7 @@ impl CarmaEngine {
             frames: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             recording: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             playing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            paused: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             handle: None,
             loop_sections: Arc::new(Mutex::new(Vec::new())),
             playback_start: 0,

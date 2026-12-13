@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-13T01:54Z",
+  "updated": "2026-12-13T01:57Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -15,14 +15,26 @@
   },
   "tickets": {
     "00": {
-      "status": "todo",
+      "claim": {
+        "owner": "01a26d0b-945f-7099-95c9-39a5882b7cb3",
+        "checkout": "/home/standup/Projects/carma",
+        "acquired": "2026-12-13T01:55Z"
+      },
+      "status": "in_progress",
+      "next": "requirements confirmed: play-as-resume broadcasts playing; active play still refuses",
+      "todo": [
+        "engine paused AtomicBool + worker loop"
+      ],
+      "branch": "ticket/transport-00",
       "issues": [
         {
           "ref": "#55",
           "url": "https://github.com/standuprey/carma/issues/55",
           "state": "open"
         }
-      ]
+      ],
+      "updated": "2026-12-13T01:57Z",
+      "worktree": "/home/standup/Projects/carma"
     },
     "01": {
       "status": "todo",
