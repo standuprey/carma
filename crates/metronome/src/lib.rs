@@ -447,19 +447,39 @@ impl ClickLine {
     /// The beat index of the `n`-th downbeat (0-based) under the meter map:
     /// the beat where bar `n + 1` begins. A meter change at beat `B` shortens
     /// or lengthens bars after it, so each bar is counted against the meter in
-    /// effect along the way, never a single assumed numerator.
+    /// effect along the way, never a single assumed numerator. Computed
+    /// arithmetically over the meter segments — each segment's first beat is a
+    /// downbeat (its onset, so `(beat - at_beat) % numerator == 0` re-phases
+    /// there) and the grid repeats every `numerator` beats — so any bar
+    /// resolves in O(#meter changes) and a huge user-typed position can never
+    /// stall a caller. Saturating arithmetic keeps an absurdly large position
+    /// monotonic (a frame at least as far as any real beat) instead of
+    /// wrapping.
     fn beat_of_downbeat(&self, n: u64) -> u64 {
-        let mut k = 0u64;
-        let mut seen = 0u64;
-        loop {
-            if self.is_downbeat(k) {
-                if seen == n {
-                    return k;
-                }
-                seen += 1;
+        let mut remaining = n;
+        for (i, seg) in self.meter.iter().enumerate() {
+            let numerator = u64::from(seg.numerator.max(1));
+            let next_beat = self.meter.get(i + 1).map_or(u64::MAX, |s| s.at_beat);
+            let span = next_beat.saturating_sub(seg.at_beat);
+            // Downbeats in `[at_beat, next_beat)`: every `numerator`-th beat,
+            // i.e. ceil(span / numerator). The last segment covers every beat
+            // from its start on, so it always holds the remaining downbeat and
+            // the loop necessarily returns there.
+            let in_segment = if span == u64::MAX {
+                u64::MAX
+            } else {
+                span.saturating_add(numerator - 1) / numerator
+            };
+            if remaining < in_segment {
+                return seg
+                    .at_beat
+                    .saturating_add(remaining.saturating_mul(numerator));
             }
-            k += 1;
+            remaining = remaining.saturating_sub(in_segment);
         }
+        // Unreachable: the map is non-empty (`from_maps` validates it) and the
+        // open-ended last segment holds every remaining downbeat.
+        unreachable!("meter map is empty")
     }
 
     /// Subdivisions one beat is divided into for a `bar.beat.subdiv` position
@@ -735,6 +755,27 @@ mod tests {
         assert!(line.frame_at_bar_beat(1, 0, None).is_err());
         assert!(line.frame_at_bar_beat(1, 1, Some(0)).is_err());
         assert!(line.frame_at_bar_beat(1, 1, Some(5)).is_err());
+    }
+
+    #[test]
+    fn frame_at_bar_beat_resolves_huge_bars_in_bounded_time_and_stays_exact() {
+        let line = grid_120_44();
+        // Multi-million-bar positions match the exact 4/4 beat math (downbeat
+        // `(bar - 1) * 4` at a 24000-frame beat); the arithmetic segment walk
+        // must resolve them in O(#meter changes) instead of a one-beat scan,
+        // which u64::MAX bars would never finish.
+        for bar in [1u64, 2, 1_000, 10_000_000] {
+            assert_eq!(
+                line.frame_at_bar_beat(bar, 1, None).unwrap(),
+                (bar - 1) * 4 * 24_000,
+                "bar {bar}"
+            );
+        }
+        // An absurdly large bar resolves instantly and stays monotonic: at or
+        // past the frame of the last real beat, never wrapped backwards.
+        let last_real_downbeat = u64::MAX / 4 * 4;
+        let frame = line.frame_at_bar_beat(u64::MAX, 1, None).unwrap();
+        assert!(frame >= line.frame_of_beat(last_real_downbeat));
     }
 }
 

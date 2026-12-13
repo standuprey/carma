@@ -2108,7 +2108,7 @@ fn playback_start_notify_does_not_replan_the_running_session() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-// --- Ticket 02: send move ---
+// --- Transport: send move ---
 
 /// A minimal project with 480 bpm in 4/4 (6000-frame beats, 24000-frame bars)
 /// and a capture input, so musical positions resolve fast, exactly, and a

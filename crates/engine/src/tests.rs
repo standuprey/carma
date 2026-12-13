@@ -1055,7 +1055,7 @@ fn stop_while_paused_leaves_the_next_session_unpaused() {
     engine.stop_playback();
 }
 
-// --- Ticket 02: send move (position parsing/resolution, live jump) ---
+// --- Transport: send move (position parsing/resolution, live jump) ---
 
 /// A minimal project with 480 bpm in 4/4 (a 6000-frame beat, a 24000-frame
 /// bar) so musical positions resolve fast and exactly.
