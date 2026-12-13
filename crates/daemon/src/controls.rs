@@ -64,22 +64,25 @@ fn whitelisted(key: &str) -> bool {
     )
 }
 
-/// Whether a notify's key belongs to the tempo/meter axis this ticket applies
-/// live (its first top-level segment is `tempo` or `meter`). Other whitelisted
-/// keys (tracks/playback/buses/metronome) stay acked but are applied by later
-/// tickets or never.
+/// Whether a notify's key belongs to the tempo/meter axis applied by a
+/// mid-take click rebase (its first top-level segment is `tempo` or `meter`).
+/// The other whitelisted keys are handled by `is_replan_key` (tracks/
+/// playback.loops/buses) or not applied live (metronome).
 fn is_tempo_meter_key(key: &str) -> bool {
     matches!(key.split(['.', '[']).next(), Some("tempo") | Some("meter"))
 }
 
 /// Whether a notify's key re-plans the running session: a track/clip/gain edit
-/// (`tracks...`) or a `playback.loops` edit re-resolve the active plan.
-/// `playback.start` is excluded — it only seeds a *future* `send play`, never
-/// the running session (a playhead move is a separate future `send move`).
+/// (`tracks...`), a `playback.loops` edit, or a bus edit (`buses...`, which
+/// includes a route change the engine turns into a drain-then-swap sink swap)
+/// re-resolve the active plan. `playback.start` is excluded — it only seeds a
+/// *future* `send play`, never the running session (a playhead move is a
+/// separate future `send move`).
 fn is_replan_key(key: &str) -> bool {
     let mut segments = key.split(['.', '[']);
     match segments.next() {
         Some("tracks") => true,
+        Some("buses") => true,
         Some("playback") => !matches!(segments.next(), Some("start")) && key.contains("loops"),
         _ => false,
     }

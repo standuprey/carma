@@ -75,13 +75,19 @@ pub struct CarmaEngine {
     /// `plan_record`/`plan_playback`; `None` for engines never planned from a
     /// project file (bare `CarmaEngine::new`, standalone metronome).
     pub(crate) plan_source: Option<(PathBuf, SessionMode)>,
-    /// The output port id the session's sink was wired to at plan time (the
-    /// metronome port for a take, the single clip route otherwise). A live
-    /// re-plan fails when the updated document routes its clips to a
-    /// different port, instead of silently playing through the old sink
-    /// (a real sink swap is a separate later ticket). `None` for engines
-    /// without an output sink (a clipless take, a bare engine).
+    /// The output port id the session's sink is wired to: the clip route for
+    /// a take with clips and for playback sessions, else the metronome port
+    /// for a clipless take. A live re-plan swaps the sink when the rebuilt
+    /// document routes the session to a different port (drain-then-swap at a
+    /// quantum boundary) and this id follows the new route. `None` for
+    /// engines without an output sink (a bare engine, or a clipless take
+    /// with the metronome off).
     pub(crate) wired_output_port: Option<String>,
+    /// Whether a session was planned against the fake device surface (the
+    /// `CARMA_CAPTURE=fake` test hook). A live sink swap in
+    /// [`CarmaEngine::replan_session`] rebuilds the same kind of sink
+    /// (`FakeOutputSink` vs `PipeWireOutputSink`) the plan-time route opened.
+    pub(crate) fake: bool,
     /// Frames of capture discarded before recording starts (the count-off
     /// pre-roll). Clicks still play to the sink across this window.
     pub(crate) recording_offset: u64,
@@ -216,7 +222,10 @@ impl Engine for CarmaEngine {
                     let (mix, scratch) =
                         (&mut mix[..n_us * CHANNELS], &mut scratch[..n_us * CHANNELS]);
                     runtime::render_lines_window(&mut lines, &[], t0, mix, scratch);
-                    drop(lines);
+                    // Play under the same lock pair `replan_session` uses
+                    // (playback then sink): a live sink swap serializes against
+                    // in-flight windows, so the take's last rendered window
+                    // drains to the current sink before the swap.
                     sink.lock().unwrap().play(mix);
                 }
             }

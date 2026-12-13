@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "updated": "2026-12-13T00:46Z",
-  "next": "Gate 3 changes requested: Code fixes suggested; re-review optional",
+  "updated": "2026-12-13T01:34Z",
+  "next": "Gate 3: waiting for my decision (review verdict merge after fixes; fixes applied and verified (224 tests, fmt+clippy clean))",
   "gates": {
     "G0": {
       "state": "approved",
@@ -106,11 +106,7 @@
       }
     },
     "03": {
-      "status": "review",
-      "next": "Gate 3 changes requested: Code fixes suggested; re-review optional",
-      "todo": [
-        "review findings fixed: replan fails on rebuilt route != wired sink; loop_sections+playback swapped under one lock pair; Ticket-03 comments renamed; ticket Done-when reworded; engine test added (221 pass, clippy clean)"
-      ],
+      "status": "done",
       "verification": "workspace cargo test 220 passed 0 failed; engine/playback replan swaps at next window (removed clip stops, loop-end growth adopted, gain audible within one quantum, take click+clip bed rebuilt preserving the metronome handle); daemon routes tracks/playback.loops notifies; playback.start stays next-session; fmt and clippy -D warnings clean; PR 53 opened",
       "branch": "ticket/live-document-03",
       "prs": [
@@ -131,24 +127,47 @@
           "checked": "2026-12-13T00:41Z"
         }
       ],
-      "updated": "2026-12-13T00:46Z",
+      "updated": "2026-12-13T00:47Z",
       "worktree": "/home/standup/Projects/carma",
       "acceptance": {
-        "state": "changes",
-        "at": "2026-12-13T00:46Z",
-        "note": "Code fixes suggested; re-review optional"
+        "state": "approved",
+        "at": "2026-12-13T00:47Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
       }
     },
     "04": {
-      "status": "todo",
+      "status": "review",
+      "next": "Gate 3: waiting for the merge decision (review verdict merge after fixes; fixes applied and verified (224 tests, fmt+clippy clean))",
+      "todo": [
+        "review fixes applied and verified: sink swap serialized at window boundary (workers play under playback then sink); stale wired_output_port doc rewired; ticket refs removed from code/docs; misleading test renamed; fake surface doc updated"
+      ],
+      "verification": "workspace cargo test 224 passed 0 failed; engine 35 incl. drain-then-swap on route change + take-sink-follows-clip-route; daemon 28 incl. buses notify swaps playback sink; cli replan_live 2 incl. mid-session route swap without restart; fmt + clippy clean; Scarlett run sheet written (HITL unverified on this machine)",
+      "branch": "ticket/live-document-04",
+      "prs": [
+        {
+          "number": 54,
+          "url": "https://github.com/standuprey/carma/pull/54",
+          "branch": "ticket/live-document-04",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-13T01:30Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#47",
           "url": "https://github.com/standuprey/carma/issues/47",
           "state": "open",
-          "checked": "2026-12-13T00:41Z"
+          "checked": "2026-12-13T01:30Z"
         }
-      ]
+      ],
+      "updated": "2026-12-13T01:34Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "pending",
+        "at": "2026-12-13T01:34Z",
+        "note": "review verdict merge after fixes; fixes applied and verified (224 tests, fmt+clippy clean)"
+      }
     }
   }
 }

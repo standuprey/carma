@@ -47,10 +47,13 @@ impl CarmaEngine {
     /// path (`-o` override or `<project_dir>/media/take_<timestamp>.wav`, the
     /// `media/` folder created on demand) and, when the metronome is enabled,
     /// builds a click line (strict and fail-fast on malformed tempo/meter/
-    /// metronome fields), resolves the `metronome.output.port` against
-    /// `ports.outputs` and wires the output sink. `fake` stands in every device
-    /// with the fake surface (`CARMA_CAPTURE=fake`). Errors outside a project,
-    /// with no input ports, or on an unresolved port fail before any recording.
+    /// metronome fields) and wires the output sink. A take has one sink: when
+    /// clips exist it follows the clip route (the click rides that same sink; a
+    /// metronome routing key only matters for a clipless take or the standalone
+    /// `carma metronome`); a clipless take wires the `metronome.output.port`.
+    /// `fake` stands in every device with the fake surface (`CARMA_CAPTURE=
+    /// fake`). Errors outside a project, with no input ports, or on an
+    /// unresolved route fail before any recording.
     pub fn plan_record(
         config_path: &Path,
         input_port_id: Option<&str>,
@@ -138,31 +141,20 @@ impl CarmaEngine {
         let built =
             playback::build_lines(&config, project_dir, None).map_err(EngineError::Start)?;
 
-        // A take mixes the click and every clip into its single output sink,
-        // so when the metronome is on and clips exist their ports must agree;
-        // a clip routed anywhere else would silently play on the wrong output.
-        // Checked before any device resolves (an absent metronome port is left
-        // for the route resolution below to report).
-        if metronome_enabled {
-            if let (Some(clip_port), Some(met_id)) = (
-                built.output_port.as_deref(),
-                config.get("metronome.output.port").and_then(Value::as_str),
-            ) {
-                if clip_port != met_id {
-                    return Err(EngineError::Start(format!(
-                        "clips route to output port {clip_port} but the metronome routes to {met_id}; a take needs a single output port"
-                    )));
-                }
-            }
-        }
-
-        // Resolve the input and (when enabled) output devices up front so any
-        // bad id / unresolved port fails fast before a sink is opened.
+        // Resolve the input device and the take's output device up front so any
+        // bad id / unresolved route fails fast before a sink is opened. A take
+        // has a single sink; when clips exist it follows the clip route (the
+        // click rides that same sink, so the metronome's own output port is
+        // only a routing key for a clipless take or the standalone carma
+        // metronome). Without clips the metronome port wires the sink, as
+        // before.
         let input_dev = Self::resolve_port_device(&input_name, Direction::Input, fake)?
             .ok_or_else(|| {
                 EngineError::Start(format!("no capture device for input port {input_name}"))
             })?;
-        let output_dev = if metronome_enabled {
+        let output_dev = if let Some(port) = built.output_port.as_deref() {
+            Some(Self::resolve_clip_output_route(&config, port, fake)?)
+        } else if metronome_enabled {
             let out_id = config.get("metronome.output.port").and_then(Value::as_str);
             let out_name = match out_id {
                 Some(id) => Self::output_port_name(&config, id, "metronome output port")?,
@@ -177,10 +169,6 @@ impl CarmaEngine {
                     || EngineError::Start(format!("no playback device for output port {out_name}")),
                 )?,
             )
-        } else if let Some(port) = built.output_port.as_deref() {
-            // The metronome is off but clips exist: the take still plays its
-            // clips, so its sink resolves the route the clips resolve to.
-            Some(Self::resolve_clip_output_route(&config, port, fake)?)
         } else {
             None
         };
@@ -190,20 +178,21 @@ impl CarmaEngine {
         } else {
             Self::for_ports_with_channels(input_dev, &input_hw_channels, output_dev)?
         };
+        engine.fake = fake;
         engine.plan_source = Some((config_path.to_path_buf(), SessionMode::Take));
-        // The port id the take's output sink resolves to: the metronome port
-        // when the metronome is on (the take's sink always follows it there),
-        // else the clips' single route. A live re-plan compares the rebuilt
-        // doc against this id so a route change fails instead of playing
-        // through the wrong sink.
-        engine.wired_output_port = if metronome_enabled {
-            config
-                .get("metronome.output.port")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        } else {
-            built.output_port.clone()
-        };
+        // The port id the take's single output sink resolves to: the clip route
+        // when clips exist (the metronome rides that sink), else the metronome
+        // port for a clipless take. A live re-plan swaps the sink when the
+        // rebuilt doc routes clips to a different port.
+        engine.wired_output_port = built.output_port.clone().or_else(|| {
+            metronome_enabled.then(|| {
+                config
+                    .get("metronome.output.port")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string()
+            })
+        });
 
         let mut line = None;
         if metronome_enabled {
@@ -380,6 +369,7 @@ impl CarmaEngine {
         };
         engine.set_loop_sections(sections);
         engine.set_playback_start(start_frame);
+        engine.fake = fake;
         engine.plan_source = Some((config_path.to_path_buf(), SessionMode::Playback));
         engine.wired_output_port = built.output_port.clone();
         Ok(PlaybackPlan {
