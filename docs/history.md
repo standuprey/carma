@@ -36,7 +36,7 @@ Everything runs through one long-lived process and a socket; the CLI becomes a t
 - Existing `record` and `metronome` subcommands keep working in parallel.
 - Useful operational facts: `config set` writes JSON paths (`tempo[0].bpm`), bare non-JSON values
   as strings; `send record -p <port>` selects the captured input port. Scarlett verification
-  procedure: `docs/verify_daemon_scarlett.md`.
+  procedure: `docs/tests/02-daemon.md`.
 
 Details: `docs/features/daemon/`.
 
@@ -92,7 +92,7 @@ input stays per `send record -p`.
   metronome`. Capture input is chosen per `send record -p` and is never a `config set` live target.
 - The daemon never writes the document. The fake surface gained a second output device ("Fake
   Speakers"; `carma devices` fake outputs 2 → 3) so a distinct second route resolves headless; a
-  Scarlett run sheet (`docs/run-sheet-scarlett-live-apply.md`) covers the apply semantics on
+  Scarlett run sheet (`docs/tests/04-live-document-application.md`) covers the apply semantics on
   hardware (HITL unverified on this machine).
 - Housekeeping: the single 2029-line daemon `lib.rs` split into state/transport/conn/dispatch/
   controls/session/events/server; Unix socket code confined under `transport` per the transport-seam

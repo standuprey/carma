@@ -13,7 +13,7 @@ A human-followable Scarlett run sheet proves the transport states and `move` on 
 (HITL) and documents the dance needed to hit the count-off window reliably with a real performer.
 
 ## Scope
-- New run sheet `docs/run-sheet-scarlett-transport.md` (top-level, alongside the live-apply sheet):
+- New run sheet `docs/tests/05-transport-state-machine.md` (in `docs/tests/`, where the past epics' Scarlett sheets live: 01 project-metronome, 02 daemon, 03 tracks-playback, 04 live-document-application):
   pause during playback, play-as-resume, count-off → recording state, `move` idle and `move` mid
   playback, and the count-off abort/restart path.
 - Each check states the expected audible and `status`/`state`-event outcome.
