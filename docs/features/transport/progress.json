@@ -1,6 +1,7 @@
 {
   "version": 1,
-  "updated": "2026-12-13T01:57Z",
+  "updated": "2026-12-13T02:07Z",
+  "next": "Gate 3: waiting for my decision (Fix applied+verified: paused flag reset in run_playback (9c1bf4e) + regression test; 229 tests green, fmt+clippy clean; verdict merge after fixes)",
   "gates": {
     "G0": {
       "state": "approved",
@@ -15,26 +16,38 @@
   },
   "tickets": {
     "00": {
-      "claim": {
-        "owner": "01a26d0b-945f-7099-95c9-39a5882b7cb3",
-        "checkout": "/home/standup/Projects/carma",
-        "acquired": "2026-12-13T01:55Z"
-      },
-      "status": "in_progress",
-      "next": "requirements confirmed: play-as-resume broadcasts playing; active play still refuses",
+      "status": "review",
+      "next": "Gate 3: waiting for the merge decision (Fix applied+verified: paused flag reset in run_playback (9c1bf4e) + regression test; 229 tests green, fmt+clippy clean; verdict merge after fixes)",
       "todo": [
-        "engine paused AtomicBool + worker loop"
+        "fix applied and pushed (9c1bf4e): paused reset in run_playback + regression test; 229 tests green, fmt+clippy clean"
       ],
+      "verification": "cargo test 228 passed 0 failed; engine +1 daemon +2 cli +1 pause tests; fmt and clippy clean; PR 59 opened",
       "branch": "ticket/transport-00",
+      "prs": [
+        {
+          "number": 59,
+          "url": "https://github.com/standuprey/carma/pull/59",
+          "branch": "ticket/transport-00",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-13T02:04Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#55",
           "url": "https://github.com/standuprey/carma/issues/55",
-          "state": "open"
+          "state": "open",
+          "checked": "2026-12-13T02:04Z"
         }
       ],
-      "updated": "2026-12-13T01:57Z",
-      "worktree": "/home/standup/Projects/carma"
+      "updated": "2026-12-13T02:07Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "pending",
+        "at": "2026-12-13T02:07Z",
+        "note": "Fix applied+verified: paused flag reset in run_playback (9c1bf4e) + regression test; 229 tests green, fmt+clippy clean; verdict merge after fixes"
+      }
     },
     "01": {
       "status": "todo",
@@ -42,7 +55,8 @@
         {
           "ref": "#56",
           "url": "https://github.com/standuprey/carma/issues/56",
-          "state": "open"
+          "state": "open",
+          "checked": "2026-12-13T02:04Z"
         }
       ]
     },
@@ -52,7 +66,8 @@
         {
           "ref": "#57",
           "url": "https://github.com/standuprey/carma/issues/57",
-          "state": "open"
+          "state": "open",
+          "checked": "2026-12-13T02:04Z"
         }
       ]
     },
@@ -62,7 +77,8 @@
         {
           "ref": "#58",
           "url": "https://github.com/standuprey/carma/issues/58",
-          "state": "open"
+          "state": "open",
+          "checked": "2026-12-13T02:04Z"
         }
       ]
     }
