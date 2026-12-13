@@ -61,7 +61,7 @@ clock). Nothing offline exists yet.
 The CLI is the only frontend. The protocol shell is in place: versioned v1 JSONL envelope
 (`{v, id, type, cmd}`), `subscribe` with known event names (`state`, `position`, `error`,
 `hotplug`, `config`, `reload`), sync `err` responses echoing `id`; contract docs in
-`crates/protocol`. Scarlett run sheets live under `docs/` (daemon, playback, live-apply).
+`crates/protocol`. Scarlett run sheets live under `docs/tests/` numbered by epic (01 project-metronome, 02 daemon, 03 tracks-playback, 04 live-document-application, 05 transport-state-machine).
 
 Remaining:
 

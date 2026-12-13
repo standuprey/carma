@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-13T03:36Z",
+  "updated": "2026-12-13T03:44Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -105,7 +105,23 @@
       }
     },
     "03": {
-      "status": "todo",
+      "status": "review",
+      "next": "await review; after merge user runs the HITL sheet and records pass/fail in progress",
+      "todo": [
+        "HITL run on Scarlett pending"
+      ],
+      "verification": "docs-only; cargo test for repo green (pre-existing intermittent engine flake take_mix_loops_the_bed_and_click_inside_the_loop_section, fails ~1/5 runs off by one quantum; unrelated to docs). Run sheet lists every transport check 00-02 with audible + state outcomes, count-off abort/restart method, and HITL result table. HITL not runnable on this machine.",
+      "branch": "ticket/transport-03",
+      "prs": [
+        {
+          "number": 62,
+          "url": "https://github.com/standuprey/carma/pull/62",
+          "branch": "ticket/transport-03",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-13T03:44Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#58",
@@ -113,7 +129,9 @@
           "state": "open",
           "checked": "2026-12-13T03:36Z"
         }
-      ]
+      ],
+      "updated": "2026-12-13T03:44Z",
+      "worktree": "/home/standup/Projects/carma"
     }
   }
 }
