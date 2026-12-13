@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-13T03:36Z",
+  "updated": "2026-12-13T03:37Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -105,7 +105,14 @@
       }
     },
     "03": {
-      "status": "todo",
+      "claim": {
+        "owner": "01a26d77-dc26-7099-95c9-39b1d6663b4b",
+        "checkout": "/home/standup/Projects/carma",
+        "acquired": "2026-12-13T03:37Z"
+      },
+      "status": "in_progress",
+      "next": "write scenarios for the ticket's outcome and see them fail",
+      "branch": "ticket/transport-03",
       "issues": [
         {
           "ref": "#58",
@@ -113,7 +120,9 @@
           "state": "open",
           "checked": "2026-12-13T03:36Z"
         }
-      ]
+      ],
+      "updated": "2026-12-13T03:37Z",
+      "worktree": "/home/standup/Projects/carma"
     }
   }
 }
