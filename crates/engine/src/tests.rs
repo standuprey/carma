@@ -919,6 +919,39 @@ fn pause_freezes_the_session_clock_and_resume_continues_it() {
 }
 
 #[test]
+fn stop_while_paused_leaves_the_next_session_unpaused() {
+    // `paused` is only meaningful while a worker is alive: a session stopped
+    // from a paused state must not leak the flag into the next run on the
+    // same engine.
+    let records = Arc::new(Mutex::new(Vec::new()));
+    let mut engine = CarmaEngine::with_parts(
+        Box::new(FakeAudioSource::new()),
+        Box::new(RecordingSink::new(Arc::clone(&records))),
+        Box::new(|_| Err(RecorderError::Io("unused".into()))),
+    );
+    engine.run_playback(Vec::new()).unwrap();
+    engine.pause_playback();
+    assert!(engine.is_paused());
+    engine.stop_playback();
+
+    // A second session on the same engine starts unpaused and advances.
+    engine.run_playback(Vec::new()).unwrap();
+    assert!(
+        !engine.is_paused(),
+        "new session inherited the stale pause flag"
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while engine.session_frames() < 800 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "playback worker stalled"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    engine.stop_playback();
+}
+
+#[test]
 fn take_mixes_click_and_clip_into_the_sink_but_the_wav_stays_pure_input() {
     let dir = std::env::temp_dir().join(format!("carma_takemix_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

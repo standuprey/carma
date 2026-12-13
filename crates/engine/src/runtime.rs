@@ -447,6 +447,10 @@ impl CarmaEngine {
             clk.reset();
             clk.advance(self.playback_start);
         }
+        // A new session starts unpaused: `paused` is only meaningful while a
+        // worker is alive, and `stop_playback` does not clear it, so a stop
+        // from a paused session would otherwise leave the next run frozen.
+        self.paused.store(false, Ordering::Release);
         self.playing.store(true, Ordering::Release);
 
         let playback = Arc::clone(&self.playback);
