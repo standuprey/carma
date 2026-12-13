@@ -37,6 +37,23 @@ carma send record       # during count-off: count-off restarts at frame 0, no le
 carma send stop         # during count-off: session aborts, no take file written, state idle
 ```
 
+## Requirement confirmation
+
+Confirmed 2026-12-13 (session owner done over chat; all three settled with recommended choices):
+
+- Stop during count-off is a successful stop, not an error: the daemon empties the
+  slot, broadcasts `state: idle`, and reports the abort distinctly as
+  `{"aborted": "count-off"}` in the stop `ok` result (parallel to
+  `{"written_frames": N}` for a normal take end).
+- A `record` restart re-broadcasts `state: count-off` so subscribers see the new
+  take's pre-roll; the restart response itself stays `{out: ...}` like any record.
+- Abort means literally no WAV on disk: the engine drops the open recorder
+  without `finalize` and removes the partial file (the 44-byte placeholder header
+  vanishes too). No placeholder kept.
+- `state: recording` is announced once when the take reaches its capture offset
+  (the supervisor detects the count-off → recording edge); a take with
+  `count_off_bars = 0` is `recording` immediately and no count-off event is emitted.
+
 ## Out of scope
 - `pause` during count-off (refused; ticket 00).
 - `move` during count-off (refused; ticket 02).
