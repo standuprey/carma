@@ -1,7 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-13T02:07Z",
-  "next": "Gate 3: waiting for my decision (Fix applied+verified: paused flag reset in run_playback (9c1bf4e) + regression test; 229 tests green, fmt+clippy clean; verdict merge after fixes)",
+  "updated": "2026-12-13T02:16Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -16,11 +15,7 @@
   },
   "tickets": {
     "00": {
-      "status": "review",
-      "next": "Gate 3: waiting for the merge decision (Fix applied+verified: paused flag reset in run_playback (9c1bf4e) + regression test; 229 tests green, fmt+clippy clean; verdict merge after fixes)",
-      "todo": [
-        "fix applied and pushed (9c1bf4e): paused reset in run_playback + regression test; 229 tests green, fmt+clippy clean"
-      ],
+      "status": "done",
       "verification": "cargo test 228 passed 0 failed; engine +1 daemon +2 cli +1 pause tests; fmt and clippy clean; PR 59 opened",
       "branch": "ticket/transport-00",
       "prs": [
@@ -41,24 +36,37 @@
           "checked": "2026-12-13T02:04Z"
         }
       ],
-      "updated": "2026-12-13T02:07Z",
+      "updated": "2026-12-13T02:09Z",
       "worktree": "/home/standup/Projects/carma",
       "acceptance": {
-        "state": "pending",
-        "at": "2026-12-13T02:07Z",
-        "note": "Fix applied+verified: paused flag reset in run_playback (9c1bf4e) + regression test; 229 tests green, fmt+clippy clean; verdict merge after fixes"
+        "state": "approved",
+        "at": "2026-12-13T02:09Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
       }
     },
     "01": {
-      "status": "todo",
+      "claim": {
+        "owner": "01a26d29-870d-7099-95c9-39a9a471ad07",
+        "checkout": "/home/standup/Projects/carma",
+        "acquired": "2026-12-13T02:09Z"
+      },
+      "status": "in_progress",
+      "next": "run full cargo test + fmt + clippy, then commit and PR",
+      "todo": [
+        "ticket 01 implemented: engine capture_started/recording_offset accessors + abort_take; daemon count-off state in status/state events, record-restart and stop-abort during pre-roll; protocol state doc updated; engine/daemon/cli tests added"
+      ],
+      "verification": "engine 40/40, daemon 34/34, cli count_off 3/3 green so far; full suite pending",
+      "branch": "ticket/transport-01",
       "issues": [
         {
           "ref": "#56",
           "url": "https://github.com/standuprey/carma/issues/56",
           "state": "open",
-          "checked": "2026-12-13T02:04Z"
+          "checked": "2026-12-13T02:09Z"
         }
-      ]
+      ],
+      "updated": "2026-12-13T02:16Z",
+      "worktree": "/home/standup/Projects/carma"
     },
     "02": {
       "status": "todo",
@@ -67,7 +75,7 @@
           "ref": "#57",
           "url": "https://github.com/standuprey/carma/issues/57",
           "state": "open",
-          "checked": "2026-12-13T02:04Z"
+          "checked": "2026-12-13T02:09Z"
         }
       ]
     },
@@ -78,7 +86,7 @@
           "ref": "#58",
           "url": "https://github.com/standuprey/carma/issues/58",
           "state": "open",
-          "checked": "2026-12-13T02:04Z"
+          "checked": "2026-12-13T02:09Z"
         }
       ]
     }
