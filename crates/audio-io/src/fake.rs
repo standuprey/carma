@@ -35,6 +35,17 @@ pub fn fake_devices() -> Vec<Device> {
             direction: Direction::Output,
             hardware_channels: vec![1, 2],
         },
+        // A second output stands in for an alternate monitor/interface pair,
+        // so a live route change (ticket 04) resolves to a *distinct* fake
+        // device and the sink swap is observable end-to-end in fake mode.
+        Device {
+            id: 4,
+            name: "fake-speakers".into(),
+            key: "fake-speakers".into(),
+            description: "Fake Speakers".into(),
+            direction: Direction::Output,
+            hardware_channels: vec![1, 2],
+        },
     ]
 }
 

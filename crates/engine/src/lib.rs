@@ -82,6 +82,11 @@ pub struct CarmaEngine {
     /// (a real sink swap is a separate later ticket). `None` for engines
     /// without an output sink (a clipless take, a bare engine).
     pub(crate) wired_output_port: Option<String>,
+    /// Whether a session was planned against the fake device surface (the
+    /// `CARMA_CAPTURE=fake` test hook). A live sink swap in
+    /// [`CarmaEngine::replan_session`] rebuilds the same kind of sink
+    /// (`FakeOutputSink` vs `PipeWireOutputSink`) the plan-time route opened.
+    pub(crate) fake: bool,
     /// Frames of capture discarded before recording starts (the count-off
     /// pre-roll). Clicks still play to the sink across this window.
     pub(crate) recording_offset: u64,

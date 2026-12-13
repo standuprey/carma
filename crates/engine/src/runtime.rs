@@ -134,6 +134,13 @@ impl CarmaEngine {
         self.loop_sections.lock().unwrap().clone()
     }
 
+    /// The output port id the session's sink is currently wired to (the
+    /// port a live re-plan swapped it to, or the value planned originally).
+    /// Lets the daemon observe a live sink swap adopted the new route.
+    pub fn wired_output_port(&self) -> Option<String> {
+        self.wired_output_port.clone()
+    }
+
     /// The write error the current take stopped on, if the record worker ended
     /// on one (e.g. disk full mid-take) before `stop` was called. Lets a
     /// supervisor surface the failure and finalize without waiting for `stop`.
@@ -175,9 +182,12 @@ impl CarmaEngine {
     /// playback session rebuilds its clip lines and loop sections; a take
     /// rebuilds its click + clip bed (its live metronome line handle is kept,
     /// so a tempo/meter rebase still works). A removed clip stops at the
-    /// boundary, a loop-end edit adopts the new region, and a gain change is
-    /// audible in the next quantum. No-op (with no error) with no session
-    /// plan; errors on a malformed document, leaving the old plan playing.
+    /// boundary, a loop-end edit adopts the new region, a gain change is
+    /// audible in the next quantum, and a rebuilt clip route differently
+    /// ported than the wired sink drains in-flight quanta to the current sink
+    /// then swaps the sink box at the same window boundary (no gap). No-op
+    /// (with no error) with no session plan; errors on a malformed document or
+    /// an unresolvable new route, leaving the old plan and sink playing.
     pub fn replan_session(&mut self) -> Result<(), String> {
         let Some((path, mode)) = self.plan_source.clone() else {
             return Ok(());
@@ -190,19 +200,25 @@ impl CarmaEngine {
             SessionMode::Playback => {
                 let built = playback::build_lines(&config, base, Some(&sections))
                     .map_err(|e| e.to_string())?;
-                self.replan_route_guard(&built)?;
+                let swapped = self.resolve_swapped_sink(&config, built.output_port.as_deref())?;
                 // The sections and the lines swap under both locks at once
-                // (`loop_sections` first, the render worker's order), so no
-                // window can interleave new sections with old lines.
+                // (`loop_sections` first, the render worker's order), and the
+                // fresh sink under the same lock pair: holding playback (render)
+                // and then sink (play) means no window can interleave new lines
+                // with the old sink or old lines with the new one.
                 let mut sections_guard = self.loop_sections.lock().unwrap();
                 let mut playback_guard = self.playback.lock().unwrap();
+                if let Some(new_sink) = swapped {
+                    *self.sink.lock().unwrap() = new_sink;
+                    self.wired_output_port = built.output_port.clone();
+                }
                 *sections_guard = sections;
                 *playback_guard = built.lines;
             }
             SessionMode::Take => {
                 let built =
                     playback::build_lines(&config, base, None).map_err(|e| e.to_string())?;
-                self.replan_route_guard(&built)?;
+                let swapped = self.resolve_swapped_sink(&config, built.output_port.as_deref())?;
                 let delay = self.recording_offset;
                 let mut lines: Vec<Box<dyn PlaybackSource + Send>> = Vec::new();
                 if let Some(shared) = &self.metronome_line {
@@ -219,33 +235,48 @@ impl CarmaEngine {
                         delay,
                     )));
                 }
-                // The take's click+clip bed replaces the timeline atomically;
-                // the shared metronome line handle is untouched so live
-                // tempo/meter rebase keeps working.
-                *self.playback.lock().unwrap() = lines;
+                // The take's click+clip bed replaces the timeline atomically
+                // (the shared metronome line handle is untouched so live
+                // tempo/meter rebase keeps working); a changed clip route
+                // swaps the sink under the same lock pair the worker uses.
+                let mut playback_guard = self.playback.lock().unwrap();
+                if let Some(new_sink) = swapped {
+                    *self.sink.lock().unwrap() = new_sink;
+                    self.wired_output_port = built.output_port.clone();
+                }
+                *playback_guard = lines;
             }
         }
         Ok(())
     }
 
-    /// Fails a live re-plan when the rebuilt doc routes its clips to an output
-    /// port the running session's sink is not wired to (the engine's single
-    /// sink is fixed at plan time; a real sink swap is a separate later
-    /// ticket). Only a rebuilt route differing from the wired port errors — a
-    /// clipless doc (`output_port` `None`) and a sinkless session leave the
-    /// old plan playing.
-    fn replan_route_guard(&self, built: &playback::BuiltLines) -> Result<(), String> {
-        if let (Some(built_port), Some(wired)) = (
-            built.output_port.as_deref(),
-            self.wired_output_port.as_deref(),
-        ) {
-            if built_port != wired {
-                return Err(format!(
-                    "replan: document routes clips to {built_port} but the session's output sink is wired to {wired}"
-                ));
-            }
+    /// Builds a fresh output sink for a rebuilt clip route when it differs
+    /// from the port the running session's sink is wired to, so the live
+    /// re-plan can swap devices at a quantum boundary. An unresolved route
+    /// (a port id missing from `ports.outputs`, or a name no device matches)
+    /// errors, leaving the old sink and plan playing, never a silent wrong
+    /// device. The same `fake` flag the route resolved against at plan time
+    /// picks the replacement: a `FakeOutputSink` for a fake session, a real
+    /// `PipeWireOutputSink` otherwise.
+    fn resolve_swapped_sink(
+        &self,
+        config: &config::FileConfig,
+        port_id: Option<&str>,
+    ) -> Result<Option<Box<dyn interfaces::OutputSink + Send>>, String> {
+        let Some(port_id) = port_id else {
+            return Ok(None); // clipless rebuilt doc: keep the running sink
+        };
+        if self.wired_output_port.as_deref() == Some(port_id) {
+            return Ok(None); // same route: no swap
         }
-        Ok(())
+        let dev = Self::resolve_clip_output_route(config, port_id, self.fake)
+            .map_err(|e| e.to_string())?;
+        let sink: Box<dyn interfaces::OutputSink + Send> = if self.fake {
+            Box::new(audio_io::FakeOutputSink::new())
+        } else {
+            Box::new(audio_io::PipeWireOutputSink::new(&dev).map_err(|e| format!("pipewire: {e}"))?)
+        };
+        Ok(Some(sink))
     }
 
     /// Renders one metronome beat from a project file and plays its click

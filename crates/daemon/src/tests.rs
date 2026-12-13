@@ -1168,7 +1168,7 @@ fn write_clip_loop_project(dir: &Path, loop_end_frames: u64) {
             r#"{{
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
-  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ] }},
+  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }}, {{ "id": "out-other", "name": "Fake Speakers" }} ] }},
   "sources": [ {{ "id": "src-1", "path": "media/tone.wav" }} ],
   "tracks": [
     {{
@@ -1291,6 +1291,100 @@ fn tracks_and_playback_loops_notify_replan_the_running_playback() {
             .playback_line_count(),
         1,
         "removing a clip must drop its line from the running playback"
+    );
+
+    let env = respond(
+        Message::Request {
+            id: "st".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn buses_route_notify_swaps_the_running_playback_sink() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_buses_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    write_clip_loop_project(&dir, 48_000);
+
+    let mut shared = idle_state();
+    shared.config_path = dir.join("project.json");
+    shared.fake_mode = true;
+    // Start the playback session, wired to the plan-time route (out-main).
+    let env = respond(
+        Message::Request {
+            id: "pl".into(),
+            cmd: "play".into(),
+            events: None,
+            port: None,
+            key: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    assert_eq!(
+        shared
+            .take
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .engine
+            .wired_output_port()
+            .as_deref(),
+        Some("out-main"),
+        "a session starts wired to its plan-time route"
+    );
+
+    // Re-route the master bus to the second output port and notify: the live
+    // apply swaps the sink at the boundary and the session's route follows.
+    let doc = std::fs::read_to_string(dir.join("project.json")).unwrap();
+    let doc = doc.replace(
+        r#""output": { "port": "out-main" }"#,
+        r#""output": { "port": "out-other" }"#,
+    );
+    std::fs::write(dir.join("project.json"), doc).unwrap();
+    let env = respond(
+        Message::Request {
+            id: "c1".into(),
+            cmd: "config".into(),
+            events: None,
+            port: None,
+            key: Some("buses[0].channel.output.port".into()),
+        },
+        &shared,
+        None,
+    );
+    match env.message {
+        Message::Ok { id, result } => {
+            assert_eq!(id, "c1");
+            assert_eq!(
+                result["effect"], "eligible",
+                "a buses route is live-eligible"
+            );
+        }
+        other => panic!("expected ok, got {other:?}"),
+    }
+    assert_eq!(
+        shared
+            .take
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .engine
+            .wired_output_port()
+            .as_deref(),
+        Some("out-other"),
+        "a buses route notify must swap the running playback sink"
     );
 
     let env = respond(

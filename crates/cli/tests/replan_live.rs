@@ -59,7 +59,8 @@ fn write_project(dir: &Path, loop_end_frames: u64) {
   "ticks_per_second": 282240000,
   "ports": {{
     "outputs": [
-      {{ "id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2] }}
+      {{ "id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2] }},
+      {{ "id": "out-other", "name": "Fake Speakers", "direction": "output", "hardware_channels": [1, 2] }}
     ]
   }},
   "sources": [ {{ "id": "src-1", "path": "media/tone.wav", "sample_rate": 48000, "channels": 2 }} ],
@@ -244,6 +245,74 @@ fn mid_session_loop_end_growth_replans_without_restarting() {
         "send reload mid-session: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+    let out = carma(&dir, &runtime, &["send", "stop"]);
+    assert!(
+        out.status.success(),
+        "send stop: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    kill_int(&mut child);
+    wait_exit(&mut child);
+}
+
+#[test]
+fn mid_session_bus_route_change_swaps_the_sink_without_a_glitch() {
+    let dir = scratch("route");
+    write_project(&dir, 96000);
+    let runtime = dir.join("runtime");
+    let socket = socket_path(&dir, &runtime);
+    let mut child = spawn_daemon(&dir, &runtime);
+    wait_for_socket(&socket);
+
+    let mut reader = position_subscriber(&socket);
+    let out = carma(&dir, &runtime, &["send", "play"]);
+    assert!(
+        out.status.success(),
+        "send play: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Audio reaches the running session at the plan-time route.
+    let p1 = next_position(&mut reader).expect("position event");
+    std::thread::sleep(Duration::from_millis(60));
+    let p2 = next_position(&mut reader).expect("position event");
+    assert!(p2 >= p1, "position must advance at the start");
+
+    // Re-route the master bus to the second output port mid-playback: config
+    // set writes the doc and notifies the daemon, which drains the old sink
+    // and swaps at a boundary. The session is not restarted — position keeps
+    // flowing and the audible swap itself is asserted at the engine level.
+    let out = carma(
+        &dir,
+        &runtime,
+        &["config", "set", "buses[0].channel.output.port", "out-other"],
+    );
+    assert!(
+        out.status.success(),
+        "config set bus route mid-session: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let val = carma(
+        &dir,
+        &runtime,
+        &["config", "get", "buses[0].channel.output.port"],
+    );
+    assert_eq!(
+        serde_json::from_str::<String>(String::from_utf8_lossy(&val.stdout).trim())
+            .unwrap_or_default(),
+        "out-other"
+    );
+
+    // Position keeps flowing across the route swap (no restart, no silence).
+    let q1 = next_position(&mut reader).expect("position after swap");
+    std::thread::sleep(Duration::from_millis(60));
+    let q2 = next_position(&mut reader).expect("position after swap");
+    assert!(
+        q2 >= q1,
+        "position must keep advancing across the sink swap: {q1} <= {q2}"
+    );
+
     let out = carma(&dir, &runtime, &["send", "stop"]);
     assert!(
         out.status.success(),

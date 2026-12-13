@@ -187,6 +187,7 @@ impl CarmaEngine {
             recording_offset: 0,
             plan_source: None,
             wired_output_port: None,
+            fake: false,
         }
     }
 }

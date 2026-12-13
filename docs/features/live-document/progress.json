@@ -1,7 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-13T00:46Z",
-  "next": "Gate 3 changes requested: Code fixes suggested; re-review optional",
+  "updated": "2026-12-13T01:10Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -106,11 +105,7 @@
       }
     },
     "03": {
-      "status": "review",
-      "next": "Gate 3 changes requested: Code fixes suggested; re-review optional",
-      "todo": [
-        "review findings fixed: replan fails on rebuilt route != wired sink; loop_sections+playback swapped under one lock pair; Ticket-03 comments renamed; ticket Done-when reworded; engine test added (221 pass, clippy clean)"
-      ],
+      "status": "done",
       "verification": "workspace cargo test 220 passed 0 failed; engine/playback replan swaps at next window (removed clip stops, loop-end growth adopted, gain audible within one quantum, take click+clip bed rebuilt preserving the metronome handle); daemon routes tracks/playback.loops notifies; playback.start stays next-session; fmt and clippy -D warnings clean; PR 53 opened",
       "branch": "ticket/live-document-03",
       "prs": [
@@ -131,24 +126,40 @@
           "checked": "2026-12-13T00:41Z"
         }
       ],
-      "updated": "2026-12-13T00:46Z",
+      "updated": "2026-12-13T00:47Z",
       "worktree": "/home/standup/Projects/carma",
       "acceptance": {
-        "state": "changes",
-        "at": "2026-12-13T00:46Z",
-        "note": "Code fixes suggested; re-review optional"
+        "state": "approved",
+        "at": "2026-12-13T00:47Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
       }
     },
     "04": {
-      "status": "todo",
+      "claim": {
+        "owner": "01a26cde-7359-7099-95c9-399e51ba291b",
+        "checkout": "/home/standup/Projects/carma",
+        "acquired": "2026-12-13T00:47Z"
+      },
+      "status": "in_progress",
+      "next": "engine drain-then-swap green (35 pass): option A take-sink-follows-clip-route, sink swap in replan_session with wired_output_port accessor, fake surface gained Fake Speakers; reworked 03 refuses test into drain-swap + unresolvable-fails; now daemon buses->is_replan_key + daemon notify test, then run sheet, README, fake suite verification + Scarlett sheet",
+      "todo": [
+        "Option A: take sink follows clip route; metronome port only for clipless takes/standalone; drop must-agree validation in plan_record",
+        "daemon: add buses to is_replan_key",
+        "fake surface: add Fake Speakers output device",
+        "rework 03 playback_replan_refuses test into drain-then-swap test",
+        "run sheet at docs/run-sheet-scarlett-live-apply.md"
+      ],
+      "branch": "ticket/live-document-04",
       "issues": [
         {
           "ref": "#47",
           "url": "https://github.com/standuprey/carma/issues/47",
           "state": "open",
-          "checked": "2026-12-13T00:41Z"
+          "checked": "2026-12-13T00:59Z"
         }
-      ]
+      ],
+      "updated": "2026-12-13T01:10Z",
+      "worktree": "/home/standup/Projects/carma"
     }
   }
 }

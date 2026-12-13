@@ -22,6 +22,26 @@ run sheet verify the live-apply behavior from tickets 02-04.
 - A written Scarlett run sheet a human follows: tempo changed mid-take clicks land on the beat;
   a route change mid-playback has no glitch.
 
+## Requirement confirmation (2026-12-13)
+
+Confirmed by the user in session:
+
+- **Sink authority (Option A):** a take's sink follows the clip route whenever clips exist; the
+  click rides the same sink. `metronome.output.port` remains the routing key only for clipless
+  takes and the standalone `carma metronome`. The plan-time "clips vs metronome must agree"
+  validation is removed; the take's output port is the resolved bus route.
+- A mid-session route/bus edit drains in-flight quanta to the current sink, then swaps at the
+  quantum boundary, for playback sessions and takes alike; capture input stays per
+  `send record -p` and is never a `config set` live target.
+- Fake surface gains a second output device ("Fake Speakers") so `CARMA_DEVICES=fake` can
+  resolve a distinct second route; `carma devices` fake output grows 2 → 3.
+- Daemon wires `buses` into `is_replan_key` (minimal change outside `touches`, mirroring 03's
+  daemon wiring for `tracks`/`playback.loops`), so a bus edit triggers `replan_session`.
+- Run sheet lives at `docs/run-sheet-scarlett-live-apply.md` (top-level).
+- 03's `playback_replan_refuses_a_document_routing_to_a_different_output_port` is reworked into
+  the drain-then-swap test: a route change now succeeds with a sink swap; an unresolvable route
+  still fails cleanly and keeps the old plan.
+
 ## Example
 ```text
 # change the master bus output port while a session plays
