@@ -524,6 +524,37 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
         other => panic!("expected err, got {other:?}"),
     }
 
+    // A corrupt later entry must fail the apply too: the map read would drop
+    // it and still return a valid map, so without the dropped-entry check the
+    // notify would be acked ok while the live grid silently diverges from the
+    // document.
+    std::fs::write(
+            &project,
+            r#"{"ports":{"inputs":[{"id":"in-1","name":"Fake Input 2"}],"outputs":[{"id":"out-main","name":"Fake Headphones"}]},"metronome":{"enabled":true,"count_off_bars":0,"first_beat":{"frequency_hz":880,"gain":0.8},"other_beats":{"frequency_hz":440,"gain":0.6},"output":{"port":"out-main"}},"tempo":[{"bpm":120},{"at":{"beats":8},"bpm":"abc"}],"meter":[{"numerator":4}]}"#,
+        )
+        .unwrap();
+    let env = respond(
+        Message::Request {
+            id: "c3".into(),
+            cmd: "config".into(),
+            events: None,
+            port: None,
+            key: Some("tempo[1].bpm".into()),
+        },
+        &shared,
+        None,
+    );
+    match env.message {
+        Message::Err { id, error } => {
+            assert_eq!(id.as_deref(), Some("c3"));
+            assert!(
+                error.contains("numeric bpm"),
+                "expected a dropped-entry error, got {error}"
+            );
+        }
+        other => panic!("expected err, got {other:?}"),
+    }
+
     // The take still stops cleanly after both notifies.
     let env = respond(
         Message::Request {

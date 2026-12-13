@@ -1,4 +1,4 @@
-//! End-to-end live tempo/meter apply (ticket 02): with a daemon running a
+//! End-to-end live tempo/meter apply: with a daemon running a
 //! metronome take under `CARMA_CAPTURE=fake`, `carma config set tempo[0].bpm`
 //! writes the file and re-grids the take's click line live — the notify is
 //! accepted and the session position keeps running with no jump or restart.

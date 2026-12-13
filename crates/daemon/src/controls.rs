@@ -3,7 +3,7 @@
 //! an active session at a quantum boundary). They own the live-apply
 //! whitelist and never write the document.
 
-use interfaces::{MeterChange, TempoChange};
+use interfaces::{Config, MeterChange, TempoChange};
 use protocol::{Envelope, LiveEffect, Message};
 use serde_json::json;
 
@@ -72,14 +72,37 @@ fn is_tempo_meter_key(key: &str) -> bool {
     matches!(key.split(['.', '[']).next(), Some("tempo") | Some("meter"))
 }
 
-/// Re-reads the document's full `tempo[]`/`meter[]` maps, in the same lossy
-/// way the engine planner reads them (non-numeric entries dropped).
+/// Re-reads the document's full `tempo[]`/`meter[]` maps. Entries without a
+/// numeric `bpm`/`numerator` fail the apply instead of being silently dropped
+/// (as the engine planner's lossy read would): a live re-grid must never run
+/// against a map that only partially matches the document, and a corrupted
+/// change must surface as the sync `err` this ticket's contract promises.
 fn document_tempo_meter(
     shared: &ServerState,
 ) -> Result<(Vec<TempoChange>, Vec<MeterChange>), String> {
     let config = config::FileConfig::open(&shared.config_path)
         .map_err(|e| format!("re-read failed: {e}"))?;
-    Ok((config.tempo_map(), config.meter_map()))
+    let tempo = config.tempo_map();
+    let meter = config.meter_map();
+    if dropped_entries(&config, "tempo", tempo.len()) {
+        return Err("tempo map has an entry without a numeric bpm".into());
+    }
+    if dropped_entries(&config, "meter", meter.len()) {
+        return Err("meter map has an entry without a numeric numerator".into());
+    }
+    Ok((tempo, meter))
+}
+
+/// Whether the raw `tempo`/`meter` array holds more entries than the typed
+/// map read parsed — i.e. at least one entry was dropped for lack of a
+/// numeric `bpm`/`numerator`. A value that is not an array is not treated as
+/// dropped here: `tempo_map`/`meter_map` return an empty map for it, which
+/// the rebase already rejects.
+fn dropped_entries(config: &config::FileConfig, key: &str, parsed: usize) -> bool {
+    config
+        .get(key)
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|a| a.len() != parsed)
 }
 
 /// Marshals the document's current tempo/meter maps into the active session's

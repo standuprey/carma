@@ -578,7 +578,7 @@ mod tests {
     }
 }
 
-// Scenario tests for the click renderer (ticket 02): a 120 bpm 4/4 metronome
+// Scenario tests for the click renderer: a 120 bpm 4/4 metronome
 // must put 880 Hz clicks on the downbeat, 440 Hz clicks on the other beats, at
 // a 24000-sample period, with a configurable count-off pre-roll of whole bars.
 #[cfg(test)]
@@ -991,7 +991,7 @@ mod map_tests {
     }
 }
 
-// Live mid-session rebase (ticket 02): a whitelisted tempo/meter change
+// Live mid-session rebase: a whitelisted tempo/meter change
 // re-anchors the grid at the currently sounding beat — played beats keep
 // their exact frames, the grid continues at the new document's values — and a
 // faster tempo jump that would put the next beat in the past slides the anchor

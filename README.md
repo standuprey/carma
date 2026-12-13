@@ -130,8 +130,10 @@ dot+index path (`tempo[0].bpm`, `meter[0].numerator`,
 other text is stored as a string, so plain ids need no quotes (write `"my id"`
 for strings with spaces). Malformed paths, unclosed brackets, and absurd
 indexes are rejected without touching the file. After a write the CLI notifies
-a running daemon so live-apply keys (tempo, meter, output route, armed inputs)
-take effect immediately; no daemon is not an error.
+a running daemon so the live-applied keys (tempo, meter) re-grid an active
+session's click immediately; the other live-eligible keys (tracks, playback,
+buses, metronome) are acknowledged and applied by later live-apply work. No
+daemon is not an error.
 
 **`import <file>...`** — decodes MP3, OGG/Vorbis, FLAC, AIFF, and WAV at any
 supported rate, converts them to 48 kHz / 24-bit PCM WAV under `media/`, and
@@ -286,5 +288,5 @@ scripts) able to talk to a running daemon over the socket.
 
 Active development toward a headless DAW. See `docs/directions.md` for the
 roadmap, `docs/history.md` for closed epics, and `docs/features/<slug>/` for
-per-epic specs, tickets, and verification (including the Scarlett run sheets
-in `docs/tests/`).
+per-epic specs and verification (including the Scarlett run sheets in
+`docs/tests/`).
