@@ -1026,7 +1026,16 @@ fn position_events_start_at_zero_during_count_off() {
             .expect("event during start");
         match event["type"].as_str() {
             Some("position") => first_frames = event["frames"].as_u64(),
-            Some("state") => assert_eq!(event["state"], "recording"),
+            // A count-off take announces `count-off` on record and `recording`
+            // once the capture offset is reached; either may precede the
+            // first position event.
+            Some("state") => assert!(
+                matches!(
+                    event["state"].as_str(),
+                    Some("count-off") | Some("recording")
+                ),
+                "unexpected state: {event}"
+            ),
             other => panic!("unexpected event type {other:?}: {event}"),
         }
     }
@@ -1037,13 +1046,19 @@ fn position_events_start_at_zero_during_count_off() {
     );
 
     // The take then runs past the pre-roll: positions keep growing beyond the
-    // 24_000-frame count-off window.
+    // 24_000-frame count-off window. The supervisor announces the count-off →
+    // recording transition once when the offset is reached, so that state
+    // event may interleave with the positions.
     let mut past_pre_roll = false;
     let mut last = first_frames;
     while Instant::now() < deadline {
         let Some(event) = conn.read_event(Duration::from_millis(400)) else {
             break;
         };
+        if event["type"] == "state" {
+            assert_eq!(event["state"], "recording", "unexpected: {event}");
+            continue;
+        }
         assert_eq!(event["type"], "position", "unexpected event: {event}");
         let frames = event["frames"].as_u64().unwrap();
         assert!(

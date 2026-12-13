@@ -70,6 +70,13 @@ pub struct Subscriber {
 pub struct ActiveSession {
     pub(crate) engine: CarmaEngine,
     pub(crate) kind: TakeKind,
+    /// Whether the take's `state: recording` transition (its capture offset
+    /// was reached) has been announced to subscribers. A fresh take starts
+    /// false; the supervisor announces the transition once and sets it. For
+    /// a take without a count-off (`recording_offset` 0) the record response
+    /// already announced `recording`, so the field starts true and the
+    /// supervisor never re-announces. Playback sessions never flip it.
+    pub(crate) capture_announced: bool,
 }
 
 /// Which session occupies the daemon's single slot.
@@ -78,6 +85,13 @@ pub enum TakeKind {
     Recording { out_path: PathBuf },
     /// A `send play` session rendering the project's clip lines.
     Playing,
+}
+
+impl TakeKind {
+    /// Whether the slot holds a recording take (vs a playback session).
+    pub(crate) fn is_recording(&self) -> bool {
+        matches!(self, TakeKind::Recording { .. })
+    }
 }
 
 /// Outcome of a `stop` request.

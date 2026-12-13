@@ -91,6 +91,110 @@ fn session_frames_counts_the_count_off_pre_roll() {
 }
 
 #[test]
+fn capture_started_flips_when_the_take_reaches_its_offset() {
+    let path = std::env::temp_dir().join(format!("carma_capflag_{}.wav", std::process::id()));
+    let mut engine = CarmaEngine::new();
+    // A 0.5 s count-off pre-roll (half of the real-time 1 s pacing below).
+    engine.recording_offset = 24_000;
+    engine.start(&path).unwrap();
+
+    // Well inside the pre-roll: nothing captured yet and the flag still
+    // says count-off, while the session clock has already advanced.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(
+        engine.status().written_frames,
+        0,
+        "pre-roll must not capture"
+    );
+    assert!(
+        !engine.capture_started(),
+        "capture must not be flagged during the pre-roll"
+    );
+    let pre_roll = engine.session_frames();
+    assert!(
+        pre_roll < 24_000,
+        "still inside the pre-roll, got {pre_roll}"
+    );
+
+    // Past the pre-roll the flag flips together with capture.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !engine.capture_started() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "capture flag never flipped"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(
+        engine.status().written_frames > 0,
+        "capture must have written frames once flagged"
+    );
+
+    // A clean stop clears the flag.
+    engine.stop().unwrap();
+    assert!(
+        !engine.capture_started(),
+        "a stopped engine must not report capture"
+    );
+
+    std::fs::remove_file(&path).ok();
+}
+
+#[test]
+fn a_take_without_count_off_starts_with_capture_flagged() {
+    let path = std::env::temp_dir().join(format!("carma_capzero_{}.wav", std::process::id()));
+    let mut engine = CarmaEngine::new();
+    engine.start(&path).unwrap();
+    assert!(
+        engine.capture_started(),
+        "a take without count-off records from its first block"
+    );
+    engine.stop().unwrap();
+    std::fs::remove_file(&path).ok();
+}
+
+#[test]
+fn abort_take_during_pre_roll_leaves_no_wav_and_clears_the_engine() {
+    let path = std::env::temp_dir().join(format!("carma_abort_{}.wav", std::process::id()));
+    let mut engine = CarmaEngine::new();
+    // A long pre-roll so the abort lands well inside it.
+    engine.recording_offset = 240_000;
+    engine.start(&path).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(!engine.capture_started(), "still in pre-roll");
+    assert!(path.exists(), "the recorder opens its file at start");
+
+    engine.abort_take().unwrap();
+    assert!(!engine.status().recording, "abort must stop the take");
+    assert_eq!(engine.status().written_frames, 0);
+    assert!(
+        !path.exists(),
+        "an aborted take must leave no WAV file on disk"
+    );
+
+    // Aborting again is a no-op.
+    assert!(engine.abort_take().is_ok());
+
+    // A fresh take on the same engine records normally: the abort fully
+    // cleared the take state.
+    engine.start(&path).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while engine.status().written_frames == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the fresh take must record"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    engine.stop().unwrap();
+    assert!(path.exists(), "a finalized take leaves its WAV");
+    let h = read_wav_header(&path).unwrap();
+    assert!(h.num_frames > 0, "the fresh take must have recorded frames");
+
+    std::fs::remove_file(&path).ok();
+}
+
+#[test]
 fn disk_full_yields_partial_wav_and_surfaces_error() {
     let path = std::env::temp_dir().join(format!("carma_diskfull_{}.wav", std::process::id()));
     // Room for 300 stereo frames (300 * 2 channels * 3 bytes) of body.

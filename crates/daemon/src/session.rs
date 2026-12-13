@@ -20,23 +20,37 @@ use crate::state::{ActiveSession, ServerState, StopResult, TakeKind};
 /// current take. Sync planning failures (bad project, unknown or absent input
 /// port, unresolved route) surface before anything starts. A second `record`
 /// while any session runs is refused: `"already playing"` while a playback
-/// session is active, `"already recording"` while a take is.
+/// session is active, `"already recording"` while a take is capturing. A
+/// `record` re-issued while a take still sits inside its count-off pre-roll
+/// instead restarts the take: the pending take is stopped without finalizing
+/// (no WAV file), then a fresh take is planned and started below from frame
+/// 0, so the count-off begins again.
 pub fn session_record(shared: &ServerState, port: Option<String>) -> Result<Value, String> {
     let mut slot = shared.take.lock().unwrap();
-    if slot.is_some() {
-        let playing = matches!(
-            slot.as_ref(),
-            Some(ActiveSession {
-                kind: TakeKind::Playing,
-                ..
-            })
-        );
-        return Err(if playing {
-            "already playing"
-        } else {
-            "already recording"
+    match &mut *slot {
+        Some(ActiveSession {
+            kind: TakeKind::Playing,
+            ..
+        }) => return Err("already playing".into()),
+        Some(ActiveSession {
+            engine,
+            kind: TakeKind::Recording { .. },
+            ..
+        }) if engine.capture_started() => return Err("already recording".into()),
+        Some(ActiveSession {
+            engine,
+            kind: TakeKind::Recording { .. },
+            ..
+        }) => {
+            // Still inside the count-off pre-roll: stop the pending take
+            // without finalizing (removes its partial file). Empty the slot so
+            // a plan failure below leaves the daemon idle rather than holding
+            // a stale (aborted) take; the fresh take planned below restarts
+            // from frame 0.
+            engine.abort_take().map_err(|e| e.to_string())?;
+            *slot = None;
         }
-        .into());
+        None => {}
     }
     let plan =
         CarmaEngine::plan_record(&shared.config_path, port.as_deref(), None, shared.fake_mode)
@@ -50,11 +64,13 @@ pub fn session_record(shared: &ServerState, port: Option<String>) -> Result<Valu
     if let Err(e) = engine.start(&out_path) {
         return Err(e.to_string());
     }
+    let capture_announced = engine.recording_offset() == 0;
     *slot = Some(ActiveSession {
         engine,
         kind: TakeKind::Recording {
             out_path: out_path.clone(),
         },
+        capture_announced,
     });
     Ok(json!({ "out": out_path }))
 }
@@ -99,6 +115,7 @@ pub fn session_play(shared: &ServerState) -> Result<Value, String> {
     *slot = Some(ActiveSession {
         engine,
         kind: TakeKind::Playing,
+        capture_announced: false,
     });
     Ok(json!({ "lines": line_count }))
 }
@@ -119,6 +136,7 @@ pub fn session_pause(shared: &ServerState) -> Result<Value, String> {
         Some(ActiveSession {
             engine,
             kind: TakeKind::Playing,
+            ..
         }) => {
             engine.pause_playback();
             Ok(json!({ "state": "paused" }))
@@ -130,7 +148,10 @@ pub fn session_pause(shared: &ServerState) -> Result<Value, String> {
 /// reports the written frames, a playback session stops its wall-clock worker
 /// and reports where the session clock stopped. Idle daemons
 /// refuse with `NotActive`; an engine that stopped on a mid-take write
-/// error surfaces it here as `Failed` after finalizing the partial WAV.
+/// error surfaces it here as `Failed` after finalizing the partial WAV. A
+/// take stopped inside its count-off pre-roll has captured nothing and is
+/// aborted instead of finalized, so no take file is left; the abort is
+/// reported distinctly as `{"aborted": "count-off"}`.
 pub fn session_stop(shared: &ServerState) -> StopResult {
     let mut slot = shared.take.lock().unwrap();
     let Some(active) = slot.take() else {
@@ -139,6 +160,19 @@ pub fn session_stop(shared: &ServerState) -> StopResult {
     let mut engine = active.engine;
     match active.kind {
         TakeKind::Recording { .. } => {
+            // A take still inside its count-off pre-roll: nothing was
+            // captured, and finalizing would leave an empty placeholder WAV.
+            // Abort instead (drop the recorder, remove the partial file) and
+            // report the abort distinctly from a normal take end.
+            if !engine.capture_started() {
+                return match engine.abort_take() {
+                    Ok(()) => StopResult::Ok(json!({ "aborted": "count-off" })),
+                    Err(e) => StopResult::Failed {
+                        error: e.to_string(),
+                        write_failure: false,
+                    },
+                };
+            }
             // `write_error` is only ever set by the record worker when it died
             // on an async write failure, and only cleared by `stop`; check it
             // before finalizing so a failure surfaced here is told apart from a
@@ -165,11 +199,13 @@ pub fn session_stop(shared: &ServerState) -> StopResult {
     }
 }
 
-/// The daemon-held state snapshot: `state` is `recording` while a take runs,
-/// `playing` while a playback session runs, and `idle` otherwise; `position`
-/// is the session clock frame count (count-off pre-roll included, so status
-/// shows pre-roll frames like position events do), and `take` carries the
-/// destination path of the active take (`null` while idle or playing).
+/// The daemon-held state snapshot: `state` is `count-off` while a take still
+/// sits inside its count-off pre-roll, `recording` once the take reached its
+/// capture offset, `playing` while a playback session runs, and `idle`
+/// otherwise; `position` is the session clock frame count (count-off pre-roll
+/// included, so status shows pre-roll frames like position events do), and
+/// `take` carries the destination path of the active take (`null` while idle
+/// or playing).
 pub fn status_snapshot(shared: &ServerState) -> Value {
     let slot = shared.take.lock().unwrap();
     match &*slot {
@@ -177,14 +213,16 @@ pub fn status_snapshot(shared: &ServerState) -> Value {
         Some(ActiveSession {
             engine,
             kind: TakeKind::Recording { out_path },
+            ..
         }) => json!({
-            "state": "recording",
+            "state": if engine.capture_started() { "recording" } else { "count-off" },
             "position": engine.session_frames(),
             "take": { "out": out_path },
         }),
         Some(ActiveSession {
             engine,
             kind: TakeKind::Playing,
+            ..
         }) => json!({
             "state": if engine.is_paused() { "paused" } else { "playing" },
             "position": engine.session_frames(),
@@ -197,7 +235,10 @@ pub fn status_snapshot(shared: &ServerState) -> Value {
 /// active, broadcasts its session position (count-off pre-roll included) to
 /// position subscribers, and on an async write failure (the record worker
 /// stopped on its own, e.g. disk full) finalizes the partially written WAV
-/// and broadcasts `error` then `state: idle`.
+/// and broadcasts `error` then `state: idle`. A take that reaches its
+/// capture offset leaves the count-off pre-roll: the `count-off` →
+/// `recording` transition is broadcast once, so subscribers see the state
+/// change without the supervisor repeating it.
 pub fn sample_take(shared: &ServerState) {
     let error = {
         let slot = shared.take.lock().unwrap();
@@ -222,13 +263,33 @@ pub fn sample_take(shared: &ServerState) {
         }
         return;
     }
-    let frames = shared
-        .take
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|t| t.engine.session_frames());
-    if let Some(frames) = frames {
-        broadcast(shared, &Message::Position { frames });
+    let (announce, frames) = {
+        let mut slot = shared.take.lock().unwrap();
+        let active = match slot.as_mut() {
+            Some(active) => active,
+            None => return,
+        };
+        let position = active.engine.session_frames();
+        // A take leaving the count-off pre-roll announces the recording
+        // transition exactly once (the record response already announced
+        // `count-off` for a pre-rolled take, or `recording` for one without a
+        // pre-roll, which set `capture_announced`). Playback sessions have no
+        // capture phase and never flip this.
+        let announce = active.kind.is_recording()
+            && active.engine.capture_started()
+            && !active.capture_announced;
+        if announce {
+            active.capture_announced = true;
+        }
+        (announce, position)
+    };
+    if announce {
+        broadcast(
+            shared,
+            &Message::State {
+                state: "recording".into(),
+            },
+        );
     }
+    broadcast(shared, &Message::Position { frames });
 }
