@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "updated": "2026-12-13T01:54Z",
+  "gates": {
+    "G0": {
+      "state": "approved",
+      "at": "2026-12-13T01:54Z",
+      "note": "Transport state machine: pause/play-as-resume for playback only, count-off as a real idle→count-off→recording state with restart/no-WAV abort, and send move (one-shot idle playhead + live jump, musical-position parsing). Additive protocol strings only; no persistence changes."
+    },
+    "G2": {
+      "state": "approved",
+      "at": "2026-12-13T01:54Z",
+      "note": "Transport state machine: pause/play-as-resume for playback only, count-off as a real idle→count-off→recording state with restart/no-WAV abort, and send move (one-shot idle playhead + live jump, musical-position parsing). Additive protocol strings only; no persistence changes."
+    }
+  },
+  "tickets": {
+    "00": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#55",
+          "url": "https://github.com/standuprey/carma/issues/55",
+          "state": "open"
+        }
+      ]
+    },
+    "01": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#56",
+          "url": "https://github.com/standuprey/carma/issues/56",
+          "state": "open"
+        }
+      ]
+    },
+    "02": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#57",
+          "url": "https://github.com/standuprey/carma/issues/57",
+          "state": "open"
+        }
+      ]
+    },
+    "03": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#58",
+          "url": "https://github.com/standuprey/carma/issues/58",
+          "state": "open"
+        }
+      ]
+    }
+  }
+}

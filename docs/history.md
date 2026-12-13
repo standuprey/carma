@@ -62,3 +62,40 @@ slot (the metronome's click line coexists as the shared clock/aligned lines).
   mixing with an input-only WAV, clean idle stop.
 
 Details: `docs/features/tracks-playback/`.
+
+## Live document application (closed 2026-12-13)
+
+`config set` stays the only persistence path, but a whitelisted write now notifies the daemon and
+re-plans the running engine at a quantum boundary. Note the deltas from the original epic brief: no
+file watcher (a `send reload` fallback instead), and "armed inputs" never became a live key — capture
+input stays per `send record -p`.
+
+- `carma config set <key>` writes `project.json` exactly as before, then sends a `config <key>` notify
+  over the control socket when a daemon is up; no daemon is not an error. Confirmations (applied vs
+  staged) are both sync responses and broadcast `config` events.
+- The daemon owns the whitelist: document top-level segments `tempo`, `meter`, `tracks`, `playback`,
+  `buses` apply live at the next boundary; anything else is acked `staged`. `carma send reload`
+  re-opens/validates the document and applies the live keys (the manual fallback for hand-edited
+  files; errs on invalid JSON).
+- Tempo/meter change rebases the click line mid-take from the change frame: the played grid stays
+  byte-identical up to the currently-sounding beat and continues from it at the new value; a faster
+  new tempo slides the anchor forward so no beat is ever doubled or skipped. Recorded take audio is
+  untouched. `send play` sessions carry no click line and are unaffected.
+- Track/clip/gain/`playback.loops` edits re-resolve the running playback plan and the take's
+  click+clip bed at a boundary, swapped atomically under the render workers' `playback` mutex: a
+  removed clip stops, a gain change is audible within one quantum, a loop-region edit folds remapped
+  at the next seam (no seam-preserving anchor; a mid-lap jump is accepted), the take bed resumes with
+  no gap or seam click. `playback.start` takes effect at the next `send play` only.
+- Output route / bus edits drain in-flight quanta to the current sink, then swap at the boundary. A
+  take's sink follows the clip route whenever clips exist (the click rides the same sink);
+  `metronome.output.port` stays the routing key only for clipless takes and standalone `carma
+  metronome`. Capture input is chosen per `send record -p` and is never a `config set` live target.
+- The daemon never writes the document. The fake surface gained a second output device ("Fake
+  Speakers"; `carma devices` fake outputs 2 → 3) so a distinct second route resolves headless; a
+  Scarlett run sheet (`docs/run-sheet-scarlett-live-apply.md`) covers the apply semantics on
+  hardware (HITL unverified on this machine).
+- Housekeeping: the single 2029-line daemon `lib.rs` split into state/transport/conn/dispatch/
+  controls/session/events/server; Unix socket code confined under `transport` per the transport-seam
+  rule added to AGENTS.md. The tracks-playback epic folded into history as ticket 00.
+
+Details: `docs/features/live-document/`.

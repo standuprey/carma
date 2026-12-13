@@ -1,7 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-13T01:34Z",
-  "next": "Gate 3: waiting for my decision (review verdict merge after fixes; fixes applied and verified (224 tests, fmt+clippy clean))",
+  "updated": "2026-12-13T01:36Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -136,11 +135,7 @@
       }
     },
     "04": {
-      "status": "review",
-      "next": "Gate 3: waiting for the merge decision (review verdict merge after fixes; fixes applied and verified (224 tests, fmt+clippy clean))",
-      "todo": [
-        "review fixes applied and verified: sink swap serialized at window boundary (workers play under playback then sink); stale wired_output_port doc rewired; ticket refs removed from code/docs; misleading test renamed; fake surface doc updated"
-      ],
+      "status": "done",
       "verification": "workspace cargo test 224 passed 0 failed; engine 35 incl. drain-then-swap on route change + take-sink-follows-clip-route; daemon 28 incl. buses notify swaps playback sink; cli replan_live 2 incl. mid-session route swap without restart; fmt + clippy clean; Scarlett run sheet written (HITL unverified on this machine)",
       "branch": "ticket/live-document-04",
       "prs": [
@@ -149,24 +144,24 @@
           "url": "https://github.com/standuprey/carma/pull/54",
           "branch": "ticket/live-document-04",
           "base": "master",
-          "state": "open",
-          "checked": "2026-12-13T01:30Z"
+          "state": "merged",
+          "checked": "2026-12-13T01:36Z"
         }
       ],
       "issues": [
         {
           "ref": "#47",
           "url": "https://github.com/standuprey/carma/issues/47",
-          "state": "open",
-          "checked": "2026-12-13T01:30Z"
+          "state": "closed",
+          "checked": "2026-12-13T01:36Z"
         }
       ],
-      "updated": "2026-12-13T01:34Z",
+      "updated": "2026-12-13T01:36Z",
       "worktree": "/home/standup/Projects/carma",
       "acceptance": {
-        "state": "pending",
-        "at": "2026-12-13T01:34Z",
-        "note": "review verdict merge after fixes; fixes applied and verified (224 tests, fmt+clippy clean)"
+        "state": "approved",
+        "at": "2026-12-13T01:36Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
       }
     }
   }
