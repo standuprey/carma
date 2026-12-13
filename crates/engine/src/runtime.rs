@@ -469,6 +469,11 @@ impl CarmaEngine {
         // from a paused session would otherwise leave the next run frozen.
         self.paused.store(false, Ordering::Release);
         self.playing.store(true, Ordering::Release);
+        // A fresh session renders from `playback_start` and has advanced no
+        // frames; a later `jump_playback` rebases and re-counts from here.
+        self.playback_base
+            .store(self.playback_start, Ordering::Release);
+        self.playback_rendered.store(0, Ordering::Release);
 
         let playback = Arc::clone(&self.playback);
         let sink = Arc::clone(&self.sink);
@@ -476,7 +481,8 @@ impl CarmaEngine {
         let playing = Arc::clone(&self.playing);
         let paused = Arc::clone(&self.paused);
         let sections = Arc::clone(&self.loop_sections);
-        let start_frame = self.playback_start;
+        let base = Arc::clone(&self.playback_base);
+        let rendered_box = Arc::clone(&self.playback_rendered);
         let handle = std::thread::spawn(move || {
             use std::time::{Duration, Instant};
             let started = Instant::now();
@@ -512,7 +518,10 @@ impl CarmaEngine {
                     continue;
                 }
                 let n = (target - rendered).min(QUANTUM as u64) as usize;
-                let pos = start_frame.wrapping_add(rendered);
+                // The render origin is read fresh every window, so a live
+                // `jump_playback` rebase lands the next window on the moved
+                // frame while the session keeps advancing from there.
+                let pos = base.load(Ordering::Relaxed).wrapping_add(rendered);
                 let resolved = sections.lock().unwrap().clone();
                 let mut lines = playback.lock().unwrap();
                 // Hold playback then sink — the same order `replan_session`
@@ -528,9 +537,34 @@ impl CarmaEngine {
                 drop(lines);
                 clock.lock().unwrap().advance(n as u64);
                 rendered = rendered.wrapping_add(n as u64);
+                rendered_box.store(rendered, Ordering::Relaxed);
             }
         });
         self.handle = Some(handle);
+        Ok(())
+    }
+
+    /// Jumps a running playback session to an absolute timeline frame `frame`
+    /// by rebasing the worker's render origin: the next rendered window starts
+    /// at `frame` and the session clock continues from there, so a `move`
+    /// while playing moves the playhead while playback keeps advancing at the
+    /// wall-clock rate. On a looped session the target is the absolute
+    /// timeline; the worker's normal loop folding applies from the new
+    /// position. Errors when no playback session is running (a recording take
+    /// or an idle engine); a paused session stays paused after the jump.
+    pub fn jump_playback(&self, frame: u64) -> Result<(), EngineError> {
+        if !self.playing.load(Ordering::Acquire) {
+            return Err(EngineError::Start("not playing".into()));
+        }
+        let rendered = self.playback_rendered.load(Ordering::Relaxed);
+        // Rebase so the next rendered window (at `playback_base + rendered`)
+        // lands exactly on `frame`; the session then grows from there. The
+        // session clock is reset to `frame` to match the new render origin.
+        self.playback_base
+            .store(frame.wrapping_sub(rendered), Ordering::Release);
+        let mut clk = self.clock.lock().unwrap();
+        clk.reset();
+        clk.advance(frame);
         Ok(())
     }
 

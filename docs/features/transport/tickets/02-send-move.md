@@ -43,6 +43,16 @@ carma send move 1.1            # error: "cannot move while recording"
 carma send move banana         # error: unparsable position
 ```
 
+## Requirement confirmation
+
+Confirmed 2026-12-13 (dev-turbo requirements interview, all three recommendations accepted):
+
+1. **Subdivision resolution:** the beat is subdivisible into a fixed constant of 4 equal parts (`bar.beat.subdiv` subdiv 1-based; subdiv 1 is the beat onset). `bar.beat` maps to a beat index and sample frame via the tempo/meter maps (`ClickLine` beat math); a sub-beat offset is `round`ed to a sample. The document's tick grid (`subdivisions_per_quarter_note`) is not used for `move` positions.
+2. **Bar boundaries follow the meter map:** `bar` is counted against the real `meter[]` map, so a meter change mid-song shortens/lengthens subsequent bars.
+3. **Idle one-shot lifetime:** the transient playhead lives in daemon memory (never project.json) until a later `send play` consumes it; a new idle `move` overwrites it; it has no expiry and a `record`/other command does not clear it.
+
+A successful `move` (idle or playing) answers `{"position": <frame>}`.
+
 ## Out of scope
 - `move` during recording or count-off (refused).
 - Persisting the playhead anywhere (it is transient daemon memory).

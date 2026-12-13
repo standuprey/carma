@@ -6,7 +6,9 @@ use protocol::{Envelope, Message, VERSION};
 
 use crate::controls::{config_notify, reload_document, subscribe};
 use crate::events::broadcast;
-use crate::session::{session_pause, session_play, session_record, session_stop, status_snapshot};
+use crate::session::{
+    session_move, session_pause, session_play, session_record, session_stop, status_snapshot,
+};
 use crate::state::{ActiveSession, ServerState, StopResult, TakeKind};
 
 /// Checks the wire version, then maps the request to its response. A message
@@ -49,6 +51,7 @@ pub fn respond(msg: Message, shared: &ServerState, sub: Option<u64>) -> Envelope
             events,
             port,
             key,
+            pos,
         } => match cmd.as_str() {
             "status" => Envelope::new(Message::Ok {
                 id,
@@ -118,6 +121,13 @@ pub fn respond(msg: Message, shared: &ServerState, sub: Option<u64>) -> Envelope
                     );
                     Envelope::new(Message::Ok { id, result })
                 }
+                Err(error) => Envelope::new(Message::Err {
+                    id: Some(id),
+                    error,
+                }),
+            },
+            "move" => match session_move(shared, pos) {
+                Ok(result) => Envelope::new(Message::Ok { id, result }),
                 Err(error) => Envelope::new(Message::Err {
                     id: Some(id),
                     error,

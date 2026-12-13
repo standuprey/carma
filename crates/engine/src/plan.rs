@@ -22,6 +22,20 @@ const DEFAULT_DOWNBEAT_GAIN: f64 = 0.8;
 const DEFAULT_OTHER_HZ: f64 = 440.0;
 const DEFAULT_OTHER_GAIN: f64 = 0.6;
 
+/// A parsed `carma send move <pos>` target: either an absolute timeline frame
+/// or a musical `bar.beat[.subdiv]` position (bar/beat/subdiv all 1-based).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MovePosition {
+    /// An absolute frame on the transport timeline.
+    Frame(u64),
+    /// `bar.beat`, with an optional `subdiv` of the beat.
+    Musical {
+        bar: u64,
+        beat: u64,
+        subdiv: Option<u64>,
+    },
+}
+
 impl CarmaEngine {
     /// Scaffolds a new project at `<base>/<slug>/project.json`. Device
     /// enumeration is best-effort: a missing PipeWire daemon still produces a
@@ -468,6 +482,67 @@ impl CarmaEngine {
     /// absent `metronome` block or `enabled:false` produces a silent line.
     pub fn metronome_line(file: &Path) -> Result<Box<dyn PlaybackSource + Send>, EngineError> {
         Ok(Box::new(Self::click_line_from_file(file)?))
+    }
+
+    /// Parses a `move <pos>` string into a [`MovePosition`]: an absolute frame
+    /// (a bare non-negative integer) or a musical `bar.beat[.subdiv]` (two or
+    /// three dot-separated positive integers). Anything else — an empty
+    /// string, `banana`, a zero bar/beat/subdiv, or an out-of-grid subdiv — is
+    /// an [`Err`] naming the failure, so the daemon answers a sync `err`.
+    pub fn parse_move_position(raw: &str) -> Result<MovePosition, String> {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return Err("empty position".into());
+        }
+        let parts: Vec<&str> = raw.split('.').collect();
+        if parts.len() > 1 {
+            if parts.len() > 3 {
+                return Err(format!("unparsable position: {raw}"));
+            }
+            let nums: Result<Vec<u64>, _> = parts.iter().map(|p| p.parse::<u64>()).collect();
+            let nums = nums.map_err(|_| format!("unparsable position: {raw}"))?;
+            if nums[0] == 0 {
+                return Err("bar must be at least 1".into());
+            }
+            if nums[1] == 0 {
+                return Err("beat must be at least 1".into());
+            }
+            let subdiv = if parts.len() == 3 {
+                Some(nums[2])
+            } else {
+                None
+            };
+            if subdiv == Some(0) {
+                return Err("subdiv must be at least 1".into());
+            }
+            Ok(MovePosition::Musical {
+                bar: nums[0],
+                beat: nums[1],
+                subdiv,
+            })
+        } else {
+            let frame = raw
+                .parse::<u64>()
+                .map_err(|_| format!("unparsable position: {raw}"))?;
+            Ok(MovePosition::Frame(frame))
+        }
+    }
+
+    /// Resolves a parsed [`MovePosition`] to an absolute timeline frame: an
+    /// absolute [`MovePosition::Frame`] passes through, and a
+    /// [`MovePosition::Musical`] position resolves its `bar.beat[.subdiv]`
+    /// through the document's tempo/meter maps ([`metronome::ClickLine`] beat
+    /// math) at `config_path` to a round sample frame. Errors (e.g. a missing
+    /// or malformed tempo/meter map, or a zero/out-of-grid subdiv) name the
+    /// failure, so a `move` can answer a sync `err`.
+    pub fn resolve_move(position: &MovePosition, config_path: &Path) -> Result<u64, String> {
+        match position {
+            MovePosition::Frame(frame) => Ok(*frame),
+            MovePosition::Musical { bar, beat, subdiv } => {
+                let line = Self::click_line_from_file(config_path).map_err(|e| e.to_string())?;
+                line.frame_at_bar_beat(*bar, *beat, *subdiv)
+            }
+        }
     }
 }
 

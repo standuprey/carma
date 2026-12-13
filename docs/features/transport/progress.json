@@ -1,7 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-13T02:25Z",
-  "next": "Gate 3 changes requested: Review fix applied: slot emptied after abort_take; daemon + full test suite green. Re-review optional.",
+  "updated": "2026-12-13T02:46Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -46,11 +45,7 @@
       }
     },
     "01": {
-      "status": "review",
-      "next": "Gate 3 changes requested: Review fix applied: slot emptied after abort_take; daemon + full test suite green. Re-review optional.",
-      "todo": [
-        "Fix applied: session_record empties daemon slot after abort_take so a plan failure leaves state idle, not a stale aborted count-off take; daemon+full tests pass."
-      ],
+      "status": "done",
       "verification": "cargo test 237 passed 0 failed (b2e7e65); engine 40 daemon 34 cli count_off 3 new scenarios + daemon.rs update; fmt clean; clippy --all-targets 0 warnings; PR 60 opened",
       "branch": "ticket/transport-01",
       "prs": [
@@ -71,24 +66,42 @@
           "checked": "2026-12-13T02:21Z"
         }
       ],
-      "updated": "2026-12-13T02:24Z",
+      "updated": "2026-12-13T02:26Z",
       "worktree": "/home/standup/Projects/carma",
       "acceptance": {
-        "state": "changes",
-        "at": "2026-12-13T02:25Z",
-        "note": "Review fix applied: slot emptied after abort_take; daemon + full test suite green. Re-review optional."
+        "state": "approved",
+        "at": "2026-12-13T02:26Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
       }
     },
     "02": {
-      "status": "todo",
+      "status": "review",
+      "next": "/dt-review transport 02",
+      "todo": [
+        "interface change: wire Request gains optional pos field (additive; other commands omit it)"
+      ],
+      "verification": "cargo test 257 passed 0 failed (fc7037c); fmt clean; clippy --all-targets 0 warnings; new: protocol pos roundtrip, metronome frame_at_bar_beat 3, engine move/jump 5, daemon move 5, cli move.rs 4 command-boundary scenarios",
+      "branch": "ticket/transport-02",
+      "prs": [
+        {
+          "number": 61,
+          "url": "https://github.com/standuprey/carma/pull/61",
+          "branch": "ticket/transport-02",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-13T02:46Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#57",
           "url": "https://github.com/standuprey/carma/issues/57",
           "state": "open",
-          "checked": "2026-12-13T02:21Z"
+          "checked": "2026-12-13T02:26Z"
         }
-      ]
+      ],
+      "updated": "2026-12-13T02:46Z",
+      "worktree": "/home/standup/Projects/carma"
     },
     "03": {
       "status": "todo",
@@ -97,7 +110,7 @@
           "ref": "#58",
           "url": "https://github.com/standuprey/carma/issues/58",
           "state": "open",
-          "checked": "2026-12-13T02:21Z"
+          "checked": "2026-12-13T02:26Z"
         }
       ]
     }

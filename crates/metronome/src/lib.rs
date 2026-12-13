@@ -444,6 +444,95 @@ impl ClickLine {
         (self.tempo_frame[i] + local * seg.period).round() as u64
     }
 
+    /// The beat index of the `n`-th downbeat (0-based) under the meter map:
+    /// the beat where bar `n + 1` begins. A meter change at beat `B` shortens
+    /// or lengthens bars after it, so each bar is counted against the meter in
+    /// effect along the way, never a single assumed numerator. Computed
+    /// arithmetically over the meter segments — each segment's first beat is a
+    /// downbeat (its onset, so `(beat - at_beat) % numerator == 0` re-phases
+    /// there) and the grid repeats every `numerator` beats — so any bar
+    /// resolves in O(#meter changes) and a huge user-typed position can never
+    /// stall a caller. Saturating arithmetic keeps an absurdly large position
+    /// monotonic (a frame at least as far as any real beat) instead of
+    /// wrapping.
+    fn beat_of_downbeat(&self, n: u64) -> u64 {
+        let mut remaining = n;
+        for (i, seg) in self.meter.iter().enumerate() {
+            let numerator = u64::from(seg.numerator.max(1));
+            let next_beat = self.meter.get(i + 1).map_or(u64::MAX, |s| s.at_beat);
+            let span = next_beat.saturating_sub(seg.at_beat);
+            // Downbeats in `[at_beat, next_beat)`: every `numerator`-th beat,
+            // i.e. ceil(span / numerator). The last segment covers every beat
+            // from its start on, so it always holds the remaining downbeat and
+            // the loop necessarily returns there.
+            let in_segment = if span == u64::MAX {
+                u64::MAX
+            } else {
+                span.saturating_add(numerator - 1) / numerator
+            };
+            if remaining < in_segment {
+                return seg
+                    .at_beat
+                    .saturating_add(remaining.saturating_mul(numerator));
+            }
+            remaining = remaining.saturating_sub(in_segment);
+        }
+        // Unreachable: the map is non-empty (`from_maps` validates it) and the
+        // open-ended last segment holds every remaining downbeat.
+        unreachable!("meter map is empty")
+    }
+
+    /// Subdivisions one beat is divided into for a `bar.beat.subdiv` position
+    /// (subdiv is a 1-based index within the beat). A fixed quarter-note grid:
+    /// 4 gives sixteenth-note resolution in 4/4. No per-project field exists
+    /// for a transport `move`, so the resolution is a code constant.
+    pub const SUBDIVISIONS_PER_BEAT: u64 = 4;
+
+    /// The start frame of the given 1-based musical position `bar.beat`, with
+    /// an optional 1-based `subdiv` of the beat, under the tempo/meter maps
+    /// (the [`ClickLine::frame_of_beat`] beat math; subdiv 1 and no subdiv are
+    /// the beat onset). Sub-beat offsets are rounded to a sample. Errors on a
+    /// zero bar/beat/subdiv or a subdiv past the per-beat grid.
+    pub fn frame_at_bar_beat(
+        &self,
+        bar: u64,
+        beat: u64,
+        subdiv: Option<u64>,
+    ) -> Result<u64, String> {
+        if bar == 0 {
+            return Err("bar must be at least 1".into());
+        }
+        if beat == 0 {
+            return Err("beat must be at least 1".into());
+        }
+        if let Some(s) = subdiv {
+            if s == 0 {
+                return Err("subdiv must be at least 1".into());
+            }
+            if s > Self::SUBDIVISIONS_PER_BEAT {
+                return Err(format!(
+                    "subdiv {s} exceeds the {} per-beat grid",
+                    Self::SUBDIVISIONS_PER_BEAT
+                ));
+            }
+        }
+        let start_beat = self.beat_of_downbeat(bar - 1);
+        let k = start_beat + (beat - 1);
+        let frame = self.frame_of_beat(k);
+        match subdiv {
+            None | Some(1) => Ok(frame),
+            Some(s) => {
+                // Subdivide the actual played span of this beat (its start to
+                // its next beat's start) so a tempo change mid-beat still
+                // resolves a sub-beat onto the real grid, and round to sample.
+                let span = self.frame_of_beat(k + 1).saturating_sub(frame);
+                let sub = (span as f64 * (s - 1) as f64 / Self::SUBDIVISIONS_PER_BEAT as f64)
+                    .round() as u64;
+                Ok(frame + sub)
+            }
+        }
+    }
+
     /// The greatest beat whose start frame is at or before `f`; the beat a
     /// captured/rendered frame budget currently falls in.
     pub fn beat_at_frame(&self, f: u64) -> u64 {
@@ -575,6 +664,118 @@ mod tests {
             let expect_downbeat = i % 4 == 0;
             assert_eq!(beats[i].is_downbeat, expect_downbeat, "beat {i} downbeat");
         }
+    }
+
+    fn grid_120_44() -> ClickLine {
+        ClickLine::from_maps(
+            ClickLineConfig {
+                enabled: true,
+                count_off_bars: 0,
+                bpm: 120.0,
+                numerator: 4,
+                first_beat: ClickTone {
+                    frequency_hz: 880.0,
+                    gain: 0.8,
+                },
+                other_beats: ClickTone {
+                    frequency_hz: 440.0,
+                    gain: 0.6,
+                },
+            },
+            &[TempoChange {
+                at_beat: 0,
+                bpm: 120.0,
+            }],
+            &[MeterChange {
+                at_beat: 0,
+                numerator: 4,
+            }],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn frame_at_bar_beat_resolves_1_based_bars_beats_and_subdivs() {
+        let line = grid_120_44();
+        // 120 bpm at 48k: a 24000-frame beat, a 96000-frame bar.
+        assert_eq!(line.frame_at_bar_beat(1, 1, None).unwrap(), 0);
+        assert_eq!(line.frame_at_bar_beat(1, 2, None).unwrap(), 24_000);
+        assert_eq!(line.frame_at_bar_beat(2, 1, None).unwrap(), 96_000);
+        assert_eq!(line.frame_at_bar_beat(3, 2, None).unwrap(), 216_000);
+        // Subdiv 1 is the beat onset; the beat is divided into 4 equal parts.
+        assert_eq!(line.frame_at_bar_beat(3, 2, Some(1)).unwrap(), 216_000);
+        assert_eq!(line.frame_at_bar_beat(3, 2, Some(2)).unwrap(), 222_000);
+        assert_eq!(line.frame_at_bar_beat(3, 2, Some(4)).unwrap(), 234_000);
+    }
+
+    #[test]
+    fn frame_at_bar_beat_counts_bars_against_the_real_meter_map() {
+        // 4/4 for two bars, then 3/4 from beat 8: bars 1-2 have 4 beats, bar
+        // 3 (beats 8-10) has 3, so bar 4 starts at beat 11, not beat 12.
+        let line = ClickLine::from_maps(
+            ClickLineConfig {
+                enabled: true,
+                count_off_bars: 0,
+                bpm: 120.0,
+                numerator: 4,
+                first_beat: ClickTone {
+                    frequency_hz: 880.0,
+                    gain: 0.8,
+                },
+                other_beats: ClickTone {
+                    frequency_hz: 440.0,
+                    gain: 0.6,
+                },
+            },
+            &[TempoChange {
+                at_beat: 0,
+                bpm: 120.0,
+            }],
+            &[
+                MeterChange {
+                    at_beat: 0,
+                    numerator: 4,
+                },
+                MeterChange {
+                    at_beat: 8,
+                    numerator: 3,
+                },
+            ],
+        )
+        .unwrap();
+        assert_eq!(line.frame_at_bar_beat(3, 1, None).unwrap(), 8 * 24_000);
+        assert_eq!(line.frame_at_bar_beat(4, 1, None).unwrap(), 11 * 24_000);
+        assert_eq!(line.frame_at_bar_beat(5, 1, None).unwrap(), 14 * 24_000);
+    }
+
+    #[test]
+    fn frame_at_bar_beat_rejects_zero_and_out_of_grid_subdivs() {
+        let line = grid_120_44();
+        assert!(line.frame_at_bar_beat(0, 1, None).is_err());
+        assert!(line.frame_at_bar_beat(1, 0, None).is_err());
+        assert!(line.frame_at_bar_beat(1, 1, Some(0)).is_err());
+        assert!(line.frame_at_bar_beat(1, 1, Some(5)).is_err());
+    }
+
+    #[test]
+    fn frame_at_bar_beat_resolves_huge_bars_in_bounded_time_and_stays_exact() {
+        let line = grid_120_44();
+        // Multi-million-bar positions match the exact 4/4 beat math (downbeat
+        // `(bar - 1) * 4` at a 24000-frame beat); the arithmetic segment walk
+        // must resolve them in O(#meter changes) instead of a one-beat scan,
+        // which u64::MAX bars would never finish.
+        for bar in [1u64, 2, 1_000, 10_000_000] {
+            assert_eq!(
+                line.frame_at_bar_beat(bar, 1, None).unwrap(),
+                (bar - 1) * 4 * 24_000,
+                "bar {bar}"
+            );
+        }
+        // An absurdly large bar resolves instantly and stays monotonic: at or
+        // past the frame of the last real beat, never wrapped backwards.
+        let last_real_downbeat = u64::MAX / 4 * 4;
+        let frame = line.frame_at_bar_beat(u64::MAX, 1, None).unwrap();
+        assert!(frame >= line.frame_of_beat(last_real_downbeat));
     }
 }
 

@@ -66,6 +66,7 @@ impl Daemon {
         let shared = Arc::new(ServerState {
             config_path: config.to_path_buf(),
             take: Mutex::new(None),
+            playhead: Mutex::new(None),
             subscribers: Mutex::new(Vec::new()),
             next_sub: AtomicU64::new(0),
             fake_mode,

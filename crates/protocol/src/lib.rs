@@ -58,9 +58,11 @@ pub enum Message {
     /// A client command; the daemon echoes `id` in its response. The
     /// optional `events` list carries the event-name list of a `subscribe`
     /// command, the optional `port` an input-port id for commands that
-    /// capture (only `record` uses it today), and the optional `key` a path
+    /// capture (only `record` uses it today), the optional `key` a path
     /// for document commands (`config` notifies the written key; `reload`
-    /// omits it). Other commands omit all three.
+    /// omits it), and the optional `pos` the musical position or absolute
+    /// frame of a `move` command (others omit it). Other commands omit all
+    /// three.
     #[serde(rename = "request")]
     Request {
         id: String,
@@ -71,6 +73,8 @@ pub enum Message {
         port: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         key: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pos: Option<String>,
     },
     /// Live-document confirmation for a `config` notify: `key` is the written
     /// path and `effect` whether the daemon treats it as live-eligible
@@ -126,6 +130,7 @@ mod tests {
             events: None,
             port: None,
             key: None,
+            pos: None,
         });
         let text = serde_json::to_string(&env).unwrap();
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -179,6 +184,7 @@ mod tests {
             events: Some(vec!["state".into(), "position".into()]),
             port: None,
             key: None,
+            pos: None,
         });
         let text = serde_json::to_string(&env).unwrap();
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -205,6 +211,7 @@ mod tests {
             events: None,
             port: Some("in-stereo".into()),
             key: None,
+            pos: None,
         });
         let value: serde_json::Value =
             serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
@@ -221,9 +228,41 @@ mod tests {
             events: None,
             port: None,
             key: None,
+            pos: None,
         }))
         .unwrap()
         .contains("\"port\""));
+    }
+
+    #[test]
+    fn move_request_carries_a_position() {
+        let env = Envelope::new(Message::Request {
+            id: "abc".into(),
+            cmd: "move".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: Some("3.2.1".into()),
+        });
+        let value: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
+        assert_eq!(
+            value,
+            json!({"v":1,"type":"request","id":"abc","cmd":"move","pos":"3.2.1"})
+        );
+        let back: Envelope = serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
+        assert_eq!(back, env);
+        // A request without a position omits it, staying wire-compatible.
+        assert!(!serde_json::to_string(&Envelope::new(Message::Request {
+            id: "abc".into(),
+            cmd: "status".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+        }))
+        .unwrap()
+        .contains("\"pos\""));
     }
 
     #[test]
@@ -234,6 +273,7 @@ mod tests {
             events: None,
             port: None,
             key: Some("tempo[0].bpm".into()),
+            pos: None,
         });
         let value: serde_json::Value =
             serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
@@ -250,6 +290,7 @@ mod tests {
             events: None,
             port: None,
             key: None,
+            pos: None,
         }))
         .unwrap()
         .contains("\"key\""));

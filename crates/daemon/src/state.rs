@@ -43,6 +43,12 @@ pub enum DaemonError {
 pub struct ServerState {
     pub(crate) config_path: PathBuf,
     pub(crate) take: Mutex<Option<ActiveSession>>,
+    /// Transient one-shot playhead from an idle `move`: the absolute timeline
+    /// frame the next `send play` starts a fresh session from instead of
+    /// `playback.start`, cleared (consumed) by that play. Only in daemon
+    /// memory — never project.json — and it has no expiry; a later idle
+    /// `move` overwrites it and a `record`/other command leaves it in place.
+    pub(crate) playhead: Mutex<Option<u64>>,
     pub(crate) subscribers: Mutex<Vec<Subscriber>>,
     pub(crate) next_sub: AtomicU64,
     /// True when every device resolves against the fake surface

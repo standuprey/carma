@@ -73,6 +73,17 @@ pub struct CarmaEngine {
     /// Initial timeline frame where the next `run_playback` session starts
     /// (`playback.start.audio` resolved to frames; 0 by default).
     pub(crate) playback_start: u64,
+    /// The render origin of the live playback worker: each rendered window
+    /// sits at `playback_base + rendered`. Reset to `playback_start` when a
+    /// session starts; [`CarmaEngine::jump_playback`] rebases it so a `move`
+    /// while playing continues the clock from the moved frame. Reads/writes
+    /// are atomic (the worker loads it every window; `jump_playback` stores a
+    /// new origin), so a move snaps position within one quantum.
+    pub(crate) playback_base: Arc<AtomicU64>,
+    /// The frame count the live playback worker has advanced since the session
+    /// started (unaffected by a move's rebase), so a jump can compute a new
+    /// `playback_base` that lands the next rendered window on the target frame.
+    pub(crate) playback_rendered: Arc<AtomicU64>,
     /// The live metronome line of the active take, shared with the click
     /// renderer on the playback timeline through [`SharedClickLine`]. A live
     /// tempo/meter rebase ([`CarmaEngine::apply_tempo_meter`]) swaps its
