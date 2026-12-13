@@ -146,8 +146,8 @@ impl CarmaEngine {
         // has a single sink; when clips exist it follows the clip route (the
         // click rides that same sink, so the metronome's own output port is
         // only a routing key for a clipless take or the standalone carma
-        // metronome — ticket 04, Option A). Without clips the metronome port
-        // wires the sink, as before.
+        // metronome). Without clips the metronome port wires the sink, as
+        // before.
         let input_dev = Self::resolve_port_device(&input_name, Direction::Input, fake)?
             .ok_or_else(|| {
                 EngineError::Start(format!("no capture device for input port {input_name}"))
@@ -183,7 +183,7 @@ impl CarmaEngine {
         // The port id the take's single output sink resolves to: the clip route
         // when clips exist (the metronome rides that sink), else the metronome
         // port for a clipless take. A live re-plan swaps the sink when the
-        // rebuilt doc routes clips to a different port (ticket 04).
+        // rebuilt doc routes clips to a different port.
         engine.wired_output_port = built.output_port.clone().or_else(|| {
             metronome_enabled.then(|| {
                 config

@@ -1,7 +1,8 @@
 # Manual hardware test — live document apply on the real Scarlett Solo
 
 This is a manual (human-in-the-loop) verification of the live-apply behavior
-built across tickets 02–04 against the Focusrite Scarlett Solo USB interface
+built in the live-apply work to date (tempo/meter rebase, track/loop re-plan,
+and the route sink swap) against the Focusrite Scarlett Solo USB interface
 on this machine: a tempo change lands on the current beat mid-take (no doubled
 or skipped click), and an output-route change mid-playback swaps the sink at a
 quantum boundary with no audible glitch gap. These are the acceptance cues
@@ -127,8 +128,8 @@ the `send record` that started it and never changes mid-take from `config set`.
 
 ## Acceptance notes
 
-- Step 3 confirms ticket 02's tempo rebase on the beat; Step 4 confirms
-  ticket 04's drain-then-swap (03's track/loop re-plan is audible as the
+- Step 3 confirms the tempo rebase lands on the current beat; Step 4 confirms
+  the drain-then-swap route change (the track/loop re-plan is audible as the
   removed-clip/gain boundaries in the same engine, covered by the fake suite).
 - Any incorrect behavior to look for: an audible pause at the tempo change, a
   doubled/skipped click, a silence gap or crackle at the route swap, or the

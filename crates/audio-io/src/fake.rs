@@ -6,8 +6,8 @@ use crate::{Device, Direction};
 use interfaces::{AudioSource, OutputSink, CHANNELS, SAMPLE_RATE};
 
 /// A small, deterministic device surface for `carma devices` / `carma create`
-/// when driven by the `CARMA_DEVICES=fake` test hook: two inputs and one
-/// output with stable names, directions and channel indices, so command-boundary
+/// when driven by the `CARMA_DEVICES=fake` test hook: two inputs and two
+/// outputs with stable names, directions and channel indices, so command-boundary
 /// scenarios assert the JSON shape without a PipeWire daemon.
 pub fn fake_devices() -> Vec<Device> {
     vec![
@@ -36,8 +36,8 @@ pub fn fake_devices() -> Vec<Device> {
             hardware_channels: vec![1, 2],
         },
         // A second output stands in for an alternate monitor/interface pair,
-        // so a live route change (ticket 04) resolves to a *distinct* fake
-        // device and the sink swap is observable end-to-end in fake mode.
+        // so a live route change resolves to a *distinct* fake device and the
+        // sink swap is observable end-to-end in fake mode.
         Device {
             id: 4,
             name: "fake-speakers".into(),

@@ -203,9 +203,10 @@ impl CarmaEngine {
                 let swapped = self.resolve_swapped_sink(&config, built.output_port.as_deref())?;
                 // The sections and the lines swap under both locks at once
                 // (`loop_sections` first, the render worker's order), and the
-                // fresh sink under the same lock pair: holding playback (render)
-                // and then sink (play) means no window can interleave new lines
-                // with the old sink or old lines with the new one.
+                // fresh sink under the same lock pair: the worker renders and
+                // plays a window holding playback then sink, so no window
+                // interleaves new lines with the old sink or old lines with
+                // the new one — an in-flight window drains to the current sink.
                 let mut sections_guard = self.loop_sections.lock().unwrap();
                 let mut playback_guard = self.playback.lock().unwrap();
                 if let Some(new_sink) = swapped {
@@ -473,14 +474,17 @@ impl CarmaEngine {
                 let pos = start_frame.wrapping_add(rendered);
                 let resolved = sections.lock().unwrap().clone();
                 let mut lines = playback.lock().unwrap();
+                // Hold playback then sink — the same order `replan_session`
+                // acquires them — so a live sink swap serializes against
+                // in-flight windows: an already-rendered window drains to the
+                // current sink and the replacement takes over only at the next
+                // boundary, never mid-window.
                 if !lines.is_empty() {
                     let (mix, scratch) = (&mut buf[..n * CHANNELS], &mut scratch[..n * CHANNELS]);
                     render_lines_window(&mut lines, &resolved, pos, mix, scratch);
-                    drop(lines);
                     sink.lock().unwrap().play(mix);
-                } else {
-                    drop(lines);
                 }
+                drop(lines);
                 clock.lock().unwrap().advance(n as u64);
                 rendered = rendered.wrapping_add(n as u64);
             }

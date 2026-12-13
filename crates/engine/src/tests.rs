@@ -1021,7 +1021,7 @@ fn plan_record_fails_fast_when_a_clip_source_is_missing() {
 }
 
 #[test]
-fn plan_record_refuses_clips_routed_to_a_different_port_than_the_metronome() {
+fn plan_record_take_sink_follows_the_clip_route_when_clips_exist() {
     let dir = std::env::temp_dir().join(format!("carma_planport_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     write_constant_wav(&dir.join("media/tone.wav"), 48_000, 0.25);
