@@ -2578,3 +2578,579 @@ fn playback_replan_fails_on_an_unresolvable_route_leaving_the_old_plan() {
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+// --- Automation curve playback (ticket: play automation curves from the doc)
+
+/// Renders a single frame at `position` through the shared offline mixer and
+/// returns the stereo pair `(L, R)`.
+fn render_frame(engine: &mut CarmaEngine, position: u64) -> (f32, f32) {
+    let mut out = [0.0f32; CHANNELS];
+    engine.render_quantum(position, &mut out);
+    (out[0], out[1])
+}
+
+/// Writes a one-clip playback project: a constant `content` bed on `trk-1`
+/// routed through the Master bus, at `bpm`, with the track's static gain and
+/// the given `automation` member text (an empty string omits the member;
+/// otherwise it starts with a comma+newline so it slots in before the closing
+/// brace).
+fn write_automation_project(
+    dir: &Path,
+    bed_frames: usize,
+    content: f32,
+    bpm: f64,
+    track_gain: f64,
+    automation: &str,
+) {
+    write_constant_wav(&dir.join("media/tone.wav"), bed_frames, content);
+    std::fs::write(
+        dir.join("project.json"),
+        format!(
+            r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ] }},
+  "tempo": [{{ "at": {{ "beats": 0 }}, "bpm": {bpm} }}],
+  "meter": [{{ "at": {{ "beats": 0 }}, "numerator": 4 }}],
+  "sources": [ {{ "id": "src-1", "path": "media/tone.wav" }} ],
+  "tracks": [
+    {{
+      "id": "trk-1",
+      "channel": {{ "gain": {{ "value": {track_gain} }}, "output": {{ "bus": "bus-master" }} }},
+      "clips": [
+        {{
+          "id": "clip-1",
+          "position": {{ "audio": 0 }},
+          "length": {{ "audio": {} }},
+          "content": {{ "type": "audio", "source": "src-1", "offset": 0 }}
+        }}
+      ]
+    }}
+  ],
+  "buses": [
+    {{ "id": "bus-master", "name": "Master", "channel": {{ "output": {{ "port": "out-main" }} }} }}
+  ]{automation}
+}}"#,
+            ticks(bed_frames as u64)
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn playback_automation_linear_gain_curve_renders_at_beat_frames() {
+    // 120 bpm 4/4: beat 0 at frame 0, beat 4 at frame 96000. A linear gain
+    // curve 0.5 -> 1.0 over beats 0..4 replaces the track's gain in the
+    // offline render: exactly 0.5 at beat 0, 1.0 at beat 4, interpolated
+    // between, and sustained after the last point.
+    let dir = std::env::temp_dir().join(format!("carma_autogain_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_automation_project(
+        &dir,
+        6 * 24_000,
+        1.0,
+        120.0,
+        1.0,
+        r#",
+  "automation": {
+    "tracks": {
+      "trk-1": {
+        "gain": [
+          { "at": { "beats": 0.0 }, "value": 0.5 },
+          { "at": { "beats": 4.0 }, "value": 1.0, "intp": "linear" }
+        ]
+      }
+    }
+  }"#,
+    );
+
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    assert_eq!(plan.lines.len(), 1, "one clip resolves to one line");
+    let mut engine = plan.engine;
+    engine.run_playback(plan.lines).unwrap();
+    engine.stop_playback();
+
+    assert!(
+        (render_frame(&mut engine, 0).0 - 0.5).abs() < 1e-6,
+        "beat 0 must carry the first point value"
+    );
+    assert!(
+        (render_frame(&mut engine, 24_000).0 - 0.625).abs() < 1e-6,
+        "beat 1 must be a quarter up the ramp"
+    );
+    assert!(
+        (render_frame(&mut engine, 48_000).0 - 0.75).abs() < 1e-6,
+        "beat 2 must interpolate at the halfway point"
+    );
+    assert!(
+        (render_frame(&mut engine, 96_000).0 - 1.0).abs() < 1e-6,
+        "beat 4 must carry the second point value"
+    );
+    assert!(
+        (render_frame(&mut engine, 120_000).0 - 1.0).abs() < 1e-6,
+        "the gain must sustain past the last point"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn playback_automation_hold_curve_jumps_at_the_second_point() {
+    // A hold pair (no `intp` on the second point) keeps the first value
+    // through the segment and jumps exactly at the second point's frame:
+    // 0.25 up to beat 2 (48000), 1.0 from that frame on.
+    let dir = std::env::temp_dir().join(format!("carma_autohold_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_automation_project(
+        &dir,
+        4 * 24_000,
+        1.0,
+        120.0,
+        1.0,
+        r#",
+  "automation": {
+    "tracks": {
+      "trk-1": {
+        "gain": [
+          { "at": { "beats": 0.0 }, "value": 0.25 },
+          { "at": { "beats": 2.0 }, "value": 1.0 }
+        ]
+      }
+    }
+  }"#,
+    );
+
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let mut engine = plan.engine;
+    engine.run_playback(plan.lines).unwrap();
+    engine.stop_playback();
+    assert!(
+        (render_frame(&mut engine, 0).0 - 0.25).abs() < 1e-6,
+        "the segment before the point holds the first value"
+    );
+    assert!(
+        (render_frame(&mut engine, 23_999).0 - 0.25).abs() < 1e-6,
+        "the last frame before the point still holds"
+    );
+    assert!(
+        (render_frame(&mut engine, 48_000).0 - 1.0).abs() < 1e-6,
+        "the jump lands exactly on the second point's frame"
+    );
+    assert!(
+        (render_frame(&mut engine, 70_000).0 - 1.0).abs() < 1e-6,
+        "the second value sustains after the jump"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn playback_automation_replaces_static_gain_and_leaves_uncovered_tracks_static() {
+    // The `automation` member covers trk-1's gain while trk-1 also keeps a
+    // static channel.gain of 2.0: the flat 0.5 curve replaces it (no double
+    // application), so the rendered value is 0.5, never 2.0 x 0.5. The
+    // uncovered trk-2 (static 0.5) stays on its static value, so the shared
+    // Master sum at frame 0 is exactly 0.5 + 0.5 = 1.0.
+    let dir = std::env::temp_dir().join(format!("carma_automix_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_constant_wav(&dir.join("media/tone.wav"), 48_000, 1.0);
+    std::fs::write(
+        dir.join("project.json"),
+        r#"{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": { "outputs": [ { "id": "out-main", "name": "Fake Headphones" } ] },
+  "tempo": [ { "at": { "beats": 0 }, "bpm": 120.0 } ],
+  "meter": [ { "at": { "beats": 0 }, "numerator": 4 } ],
+  "sources": [ { "id": "src-1", "path": "media/tone.wav" } ],
+  "tracks": [
+    {
+      "id": "trk-1",
+      "channel": { "gain": { "value": 2.0 }, "output": { "bus": "bus-master" } },
+      "clips": [
+        {
+          "id": "clip-1",
+          "position": { "audio": 0 },
+          "length": { "audio": 282240000 },
+          "content": { "type": "audio", "source": "src-1", "offset": 0 }
+        }
+      ]
+    },
+    {
+      "id": "trk-2",
+      "channel": { "gain": { "value": 0.5 }, "output": { "bus": "bus-master" } },
+      "clips": [
+        {
+          "id": "clip-2",
+          "position": { "audio": 0 },
+          "length": { "audio": 282240000 },
+          "content": { "type": "audio", "source": "src-1", "offset": 0 }
+        }
+      ]
+    }
+  ],
+  "buses": [
+    { "id": "bus-master", "name": "Master", "channel": { "output": { "port": "out-main" } } }
+  ],
+  "automation": {
+    "tracks": {
+      "trk-1": {
+        "gain": [
+          { "at": { "beats": 0.0 }, "value": 0.5 },
+          { "at": { "beats": 1.0 }, "value": 0.5, "intp": "linear" }
+        ]
+      }
+    }
+  }
+}"#,
+    )
+    .unwrap();
+
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    assert_eq!(plan.lines.len(), 2);
+    let mut engine = plan.engine;
+    engine.run_playback(plan.lines).unwrap();
+    engine.stop_playback();
+    // Replaced curve (0.5) + static 0.5. A double-application bug would add
+    // trk-1's static 2.0 on top and render 1.5 here.
+    assert!(
+        (render_frame(&mut engine, 0).0 - 1.0).abs() < 1e-6,
+        "the curve must replace the static gain, not stack on it"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn playback_automation_bus_gain_curve_scales_the_mixed_output() {
+    // A bus gain curve 0.5 -> 1.0 (linear) over beats 0..4 scales the mix of
+    // the track routed to the bus: with unit track gain, the rendered output
+    // is 0.5 at beat 0, 0.75 at beat 2 and 1.0 at beat 4.
+    let dir = std::env::temp_dir().join(format!("carma_autobus_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_constant_wav(&dir.join("media/tone.wav"), 5 * 24_000, 1.0);
+    std::fs::write(
+        dir.join("project.json"),
+        r#"{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": { "outputs": [ { "id": "out-main", "name": "Fake Headphones" } ] },
+  "tempo": [ { "at": { "beats": 0 }, "bpm": 120.0 } ],
+  "meter": [ { "at": { "beats": 0 }, "numerator": 4 } ],
+  "sources": [ { "id": "src-1", "path": "media/tone.wav" } ],
+  "tracks": [
+    {
+      "id": "trk-1",
+      "channel": { "gain": { "value": 1.0 }, "output": { "bus": "bus-master" } },
+      "clips": [
+        {
+          "id": "clip-1",
+          "position": { "audio": 0 },
+          "length": { "audio": 705600000 },
+          "content": { "type": "audio", "source": "src-1", "offset": 0 }
+        }
+      ]
+    }
+  ],
+  "buses": [
+    { "id": "bus-master", "name": "Master", "channel": { "output": { "port": "out-main" } } }
+  ],
+  "automation": {
+    "buses": {
+      "bus-master": {
+        "gain": [
+          { "at": { "beats": 0.0 }, "value": 0.5 },
+          { "at": { "beats": 4.0 }, "value": 1.0, "intp": "linear" }
+        ]
+      }
+    }
+  }
+}"#,
+    )
+    .unwrap();
+
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let mut engine = plan.engine;
+    engine.run_playback(plan.lines).unwrap();
+    engine.stop_playback();
+    assert!(
+        (render_frame(&mut engine, 0).0 - 0.5).abs() < 1e-6,
+        "bus gain scales the mix at beat 0"
+    );
+    assert!(
+        (render_frame(&mut engine, 48_000).0 - 0.75).abs() < 1e-6,
+        "bus gain interpolates at beat 2"
+    );
+    assert!(
+        (render_frame(&mut engine, 96_000).0 - 1.0).abs() < 1e-6,
+        "bus gain reaches its peak at beat 4"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn playback_automation_pan_curve_moves_stereo_balance() {
+    // A track pan curve from hard left (-1) at beat 0 to hard right (+1) at
+    // beat 4 moves the stereo balance across the beat span: (L, R) =
+    // (1, 0) -> (1, 0.5) -> (1, 1) -> (0.5, 1) -> (0, 1).
+    let dir = std::env::temp_dir().join(format!("carma_autopan_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_automation_project(
+        &dir,
+        5 * 24_000,
+        1.0,
+        120.0,
+        1.0,
+        r#",
+  "automation": {
+    "tracks": {
+      "trk-1": {
+        "pan": [
+          { "at": { "beats": 0.0 }, "value": -1.0 },
+          { "at": { "beats": 4.0 }, "value": 1.0, "intp": "linear" }
+        ]
+      }
+    }
+  }"#,
+    );
+
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let mut engine = plan.engine;
+    engine.run_playback(plan.lines).unwrap();
+    engine.stop_playback();
+
+    let (l, r) = render_frame(&mut engine, 0);
+    assert!(
+        (l - 1.0).abs() < 1e-6 && (r - 0.0).abs() < 1e-6,
+        "hard left at beat 0"
+    );
+    let (l, r) = render_frame(&mut engine, 24_000);
+    assert!(
+        (l - 1.0).abs() < 1e-6 && (r - 0.5).abs() < 1e-6,
+        "beat 1 pans one-third toward the center (pan -0.5)"
+    );
+    let (l, r) = render_frame(&mut engine, 48_000);
+    assert!(
+        (l - 1.0).abs() < 1e-6 && (r - 1.0).abs() < 1e-6,
+        "center (pan 0) is unity on both channels at beat 2"
+    );
+    let (l, r) = render_frame(&mut engine, 72_000);
+    assert!(
+        (l - 0.5).abs() < 1e-6 && (r - 1.0).abs() < 1e-6,
+        "beat 3 pans past the center (pan +0.5)"
+    );
+    let (l, r) = render_frame(&mut engine, 96_000);
+    assert!(
+        (l - 0.0).abs() < 1e-6 && (r - 1.0).abs() < 1e-6,
+        "hard right at beat 4"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn playback_automation_tempo_replan_relocates_the_curve_with_the_grid() {
+    // The beat-4 point binds through the same metronome frame math that
+    // places the click: at 120 bpm it lands on frame 96000. Editing
+    // tempo[0] to 100 bpm and re-planning re-binds it to 4 x 48000 x 60 / 100
+    // = 115200, so the gain value follows the new grid and leaves its old
+    // frame.
+    let dir = std::env::temp_dir().join(format!("carma_autotempo_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_automation_project(
+        &dir,
+        5 * 24_000,
+        1.0,
+        120.0,
+        1.0,
+        r#",
+  "automation": {
+    "tracks": {
+      "trk-1": {
+        "gain": [
+          { "at": { "beats": 0.0 }, "value": 0.5 },
+          { "at": { "beats": 4.0 }, "value": 1.0, "intp": "linear" }
+        ]
+      }
+    }
+  }"#,
+    );
+
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let mut engine = plan.engine;
+    engine.run_playback(plan.lines).unwrap();
+    engine.stop_playback();
+    assert!(
+        (render_frame(&mut engine, 96_000).0 - 1.0).abs() < 1e-6,
+        "at 120 bpm beat 4 lands on frame 96000"
+    );
+
+    // The document changes tempo to 100 bpm and re-plans the session.
+    let doc = std::fs::read_to_string(dir.join("project.json")).unwrap();
+    std::fs::write(
+        dir.join("project.json"),
+        doc.replace("\"bpm\": 120", "\"bpm\": 100"),
+    )
+    .unwrap();
+    engine.replan_session().unwrap();
+
+    assert!(
+        (render_frame(&mut engine, 115_200).0 - 1.0).abs() < 1e-6,
+        "at 100 bpm beat 4 lands on the new grid frame (4 x 28800)"
+    );
+    let old = render_frame(&mut engine, 96_000).0;
+    assert!(
+        (old - 1.0).abs() > 1e-2,
+        "the old frame must no longer carry the point (got {old})"
+    );
+    assert!(
+        (old - 11.0 / 12.0).abs() < 1e-4,
+        "the old frame interpolates on the new grid (got {old})"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn take_monitor_mix_applies_automation_curves() {
+    // A `plan_record` take with the metronome disabled wires a clip-only
+    // monitor bed; the same offline render path (render_quantum over the
+    // planned take) carries the curve values: 0.5 at beat 0, 1.0 at beat 4.
+    // No count-off pre-roll exists without a metronome, so take frame ==
+    // grid frame and the curve stays in phase with the click grid.
+    let dir = std::env::temp_dir().join(format!("carma_autotake_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_constant_wav(&dir.join("media/tone.wav"), 5 * 24_000, 1.0);
+    std::fs::write(
+        dir.join("project.json"),
+        r#"{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {
+    "inputs": [ { "id": "in-mono", "name": "Fake Input 1", "hardware_channels": [1] } ],
+    "outputs": [ { "id": "out-main", "name": "Fake Headphones" } ]
+  },
+  "tempo": [ { "at": { "beats": 0 }, "bpm": 120.0 } ],
+  "meter": [ { "at": { "beats": 0 }, "numerator": 4 } ],
+  "sources": [ { "id": "src-1", "path": "media/tone.wav" } ],
+  "tracks": [
+    {
+      "id": "trk-1",
+      "channel": { "gain": { "value": 1.0 }, "output": { "bus": "bus-master" } },
+      "clips": [
+        {
+          "id": "clip-1",
+          "position": { "audio": 0 },
+          "length": { "audio": 705600000 },
+          "content": { "type": "audio", "source": "src-1", "offset": 0 }
+        }
+      ]
+    }
+  ],
+  "buses": [
+    { "id": "bus-master", "name": "Master", "channel": { "output": { "port": "out-main" } } }
+  ],
+  "automation": {
+    "tracks": {
+      "trk-1": {
+        "gain": [
+          { "at": { "beats": 0.0 }, "value": 0.5 },
+          { "at": { "beats": 4.0 }, "value": 1.0, "intp": "linear" }
+        ]
+      }
+    }
+  }
+}"#,
+    )
+    .unwrap();
+
+    let plan = CarmaEngine::plan_record(&dir.join("project.json"), None, None, true)
+        .unwrap_or_else(|e| panic!("a clipless-metronome take must plan: {e}"));
+    let mut engine = plan.engine;
+    assert_eq!(
+        engine.playback_line_count(),
+        1,
+        "with the metronome off the take bed is the clip only"
+    );
+    assert!(
+        (render_frame(&mut engine, 0).0 - 0.5).abs() < 1e-6,
+        "the monitor mix carries the curve at beat 0"
+    );
+    assert!(
+        (render_frame(&mut engine, 96_000).0 - 1.0).abs() < 1e-6,
+        "the monitor mix carries the curve at beat 4"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn playback_automation_follows_a_looped_section() {
+    // A forever loop [0, 24000) cycles the session; the automation line
+    // receives the same folded position as the clip content, so the curve
+    // re-triggers with the loop: a linear 0 -> 1 sweep over the beat reads
+    // 0.5 at folded frame 12000 on every pass.
+    let dir = std::env::temp_dir().join(format!("carma_autoloop_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_constant_wav(&dir.join("media/tone.wav"), 24_000, 1.0);
+    std::fs::write(
+        dir.join("project.json"),
+        format!(
+            r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ] }},
+  "tempo": [{{ "at": {{ "beats": 0 }}, "bpm": 120.0 }}],
+  "meter": [{{ "at": {{ "beats": 0 }}, "numerator": 4 }}],
+  "sources": [ {{ "id": "src-1", "path": "media/tone.wav" }} ],
+  "tracks": [
+    {{
+      "id": "trk-1",
+      "channel": {{ "gain": {{ "value": 1.0 }}, "output": {{ "bus": "bus-master" }} }},
+      "clips": [
+        {{
+          "id": "clip-1",
+          "position": {{ "audio": 0 }},
+          "length": {{ "audio": {} }},
+          "content": {{ "type": "audio", "source": "src-1", "offset": 0 }}
+        }}
+      ]
+    }}
+  ],
+  "playback": {{ "start": {{ "audio": 0 }}, "loops": [ {} ] }},
+  "buses": [
+    {{ "id": "bus-master", "name": "Master", "channel": {{ "output": {{ "port": "out-main" }} }} }}
+  ],
+  "automation": {{
+    "tracks": {{
+      "trk-1": {{
+        "gain": [
+          {{ "at": {{ "beats": 0.0 }}, "value": 0.0 }},
+          {{ "at": {{ "beats": 1.0 }}, "value": 1.0, "intp": "linear" }}
+        ]
+      }}
+    }}
+  }}
+}}"#,
+            ticks(24_000),
+            loop_entry(0, 24_000, "forever", true)
+        ),
+    )
+    .unwrap();
+
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let mut engine = plan.engine;
+    engine.run_playback(plan.lines).unwrap();
+    engine.stop_playback();
+
+    // Lap 1 (position 12000), lap 2 (36000 -> folded 12000), lap 3 (60000).
+    for position in [12_000u64, 36_000, 60_000] {
+        assert!(
+            (render_frame(&mut engine, position).0 - 0.5).abs() < 1e-6,
+            "position {position} must read the folded frame's curve value"
+        );
+    }
+
+    std::fs::remove_dir_all(&dir).ok();
+}
