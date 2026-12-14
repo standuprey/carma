@@ -23,6 +23,7 @@ use interfaces::{
 };
 
 mod device;
+mod live;
 mod plan;
 mod route;
 mod runtime;
@@ -116,6 +117,16 @@ pub struct CarmaEngine {
     /// ([`CarmaEngine::abort_take`]) can remove the partially-created file.
     /// `None` while no take is recording.
     pub(crate) out_path: Option<PathBuf>,
+    /// The live automation state of a take planned for capture: the grid
+    /// arrival frames convert against, the in-memory episode, and the
+    /// per-clip channel mixes that adopt captured points. `None` for engines
+    /// without a live capture take (a bare engine, a metronome run, a playback
+    /// session).
+    pub(crate) live: Option<live::LiveTake>,
+    /// Whether the current take captures automation only (no WAV recorder and
+    /// no input device). The record worker still renders the monitor bed and
+    /// paces the session clock, and `autom` capture works normally.
+    pub(crate) automation_only: bool,
 }
 
 /// What kind of session a re-plan targets: its playback timeline is rebuilt
@@ -137,6 +148,9 @@ pub struct ProjectRecord {
     /// The metronome click line when the metronome is enabled, driving the
     /// live per-beat indicator (`None` when disabled, so no dots are printed).
     pub line: Option<metronome::ClickLine>,
+    /// Whether the take captures automation only (no WAV recorder, no input
+    /// device); the planned `out_path` is parked unused then.
+    pub automation_only: bool,
 }
 
 /// A standalone metronome run ready to play: the wired engine (its sink is
@@ -167,9 +181,14 @@ impl Engine for CarmaEngine {
         if self.recording.load(Ordering::Acquire) {
             return Err(EngineError::Start("already recording".into()));
         }
-        let recorder =
-            (self.recorder_factory)(out_path).map_err(|e| EngineError::Start(e.to_string()))?;
-        *self.recorder.lock().unwrap() = Some(recorder);
+        // An automation-only take parks no recorder: its session clock still
+        // paces and its monitor bed still plays, but nothing is written to a
+        // WAV. A default take always opens the recorder before the worker runs.
+        if !self.automation_only {
+            let recorder =
+                (self.recorder_factory)(out_path).map_err(|e| EngineError::Start(e.to_string()))?;
+            *self.recorder.lock().unwrap() = Some(recorder);
+        }
         self.write_error.lock().unwrap().take();
         self.clock.lock().unwrap().reset();
         self.frames.store(0, Ordering::Relaxed);
@@ -244,7 +263,9 @@ impl Engine for CarmaEngine {
                                 *write_error.lock().unwrap() = Some(e);
                                 break;
                             }
-                            None => break,
+                            // No recorder (an automation-only take): nothing to
+                            // persist, but the session clock already advanced.
+                            None => {}
                         }
                     }
                 }

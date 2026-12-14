@@ -183,12 +183,20 @@ impl CarmaEngine {
         tempo: &[TempoChange],
         meter: &[MeterChange],
     ) -> Result<(), String> {
-        let Some(arc) = &self.metronome_line else {
-            return Ok(());
-        };
         let at_frame = self.clock.lock().unwrap().now();
-        let mut line = arc.lock().unwrap();
-        *line = line.rebased_from(tempo, meter, at_frame)?;
+        if let Some(arc) = &self.metronome_line {
+            let mut line = arc.lock().unwrap();
+            *line = line.rebased_from(tempo, meter, at_frame)?;
+        }
+        // The take's live automation grid follows an independent rebase (in
+        // `None` until first use), so points captured after a tempo change
+        // convert against the new grid.
+        if let Some(live) = &self.live {
+            let mut g = live.grid.lock().unwrap();
+            if let Some(line) = g.as_mut() {
+                *line = line.rebased_from(tempo, meter, at_frame)?;
+            }
+        }
         Ok(())
     }
 
