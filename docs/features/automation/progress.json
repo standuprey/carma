@@ -1,6 +1,7 @@
 {
   "version": 1,
-  "updated": "2026-12-14T00:38Z",
+  "updated": "2026-12-14T03:37Z",
+  "next": "Gate 3 changes requested: Code review: 4 nits all applied and pushed (grid built once, pub(crate) curve types, cursor-hinted lookup, progress.json out of PR); workspace tests, fmt and clippy green at 95ae93f",
   "gates": {
     "G0": {
       "state": "approved",
@@ -16,6 +17,10 @@
   "tickets": {
     "00": {
       "status": "todo",
+      "next": "/dt-lane 00",
+      "todo": [
+        "pre-existing wall-clock flake: take_mixes_click_and_clip_into_the_sink can straddle a click under parallel test load"
+      ],
       "issues": [
         {
           "ref": "#64",
@@ -23,7 +28,13 @@
           "state": "open",
           "checked": "2026-12-14T00:38Z"
         }
-      ]
+      ],
+      "updated": "2026-12-14T03:37Z",
+      "acceptance": {
+        "state": "changes",
+        "at": "2026-12-14T03:37Z",
+        "note": "Code review: 4 nits all applied and pushed (grid built once, pub(crate) curve types, cursor-hinted lookup, progress.json out of PR); workspace tests, fmt and clippy green at 95ae93f"
+      }
     },
     "01": {
       "status": "todo",
