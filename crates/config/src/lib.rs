@@ -21,7 +21,10 @@ mod project;
 mod source;
 mod tracks;
 
-pub use automation::{AutomationConfig, ChannelAutomation, CurvePoint, Interpolation};
+pub use automation::{
+    merge_automation_episode, AutomationConfig, ChannelAutomation, CurvePoint, EpisodeCurve,
+    Interpolation,
+};
 pub use file::{get_value, set_value, FileConfig};
 pub use metronome::{MetronomeConfig, ToneConfig};
 pub use project::{create_project, slugify, CreateError, PortDirection, PortSpec};

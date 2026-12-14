@@ -6,10 +6,13 @@
 
 #![forbid(unsafe_code)]
 
-use interfaces::Config;
-use serde_json::Value;
+use std::path::Path;
+
+use interfaces::{Config, ConfigError};
+use serde_json::{json, Value};
 
 use crate::file::FileConfig;
+use crate::source::with_project_lock;
 
 /// How a curve interpolates from the previous breakpoint into this one;
 /// a missing or unknown `intp` string means [`Interpolation::Hold`].
@@ -48,6 +51,15 @@ pub struct AutomationConfig {
     pub buses: Vec<(String, ChannelAutomation)>,
 }
 
+/// One episode entry handed to [`merge_automation_episode`]: the wire target
+/// (`tracks.<id>.gain` / `buses.<id>.pan`) and its captured `(beat, value)`
+/// points in ascending beat order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EpisodeCurve {
+    pub target: String,
+    pub points: Vec<(f64, f64)>,
+}
+
 impl FileConfig {
     /// Reads the `automation` member: `automation.tracks.<id>.gain|pan` and
     /// `automation.buses.<id>.gain|pan` as ordered breakpoint arrays. A
@@ -82,6 +94,217 @@ fn read_automation_block(block: Option<&Value>) -> Vec<(String, ChannelAutomatio
             ))
         })
         .collect()
+}
+
+/// Merges a take's captured automation episode into the document's `automation`
+/// member under the shared project lock, the same write-back pattern the
+/// daemon uses to append a take source. For each episode target, the existing
+/// curve for that target+parameter keeps the points strictly outside the
+/// performed span (first to last live beat of that curve) and replaces the
+/// points inside it with the captured ones, which are ordered ascending on
+/// their first appearance; a missing curve member is created, and consecutive
+/// captured points with an identical value collapse into a single point. A
+/// curve that ends up with one or zero points after collapsing is dropped
+/// entirely (the member is removed). The first captured point writes `hold`
+/// (it steps in from the preceding doc/static value, like the live monitor),
+/// later captured points write `linear`. Returns the changed keys — one
+/// `automation.tracks.<id>.<param>` / `automation.buses.<id>.<param>` per
+/// merged or dropped curve — so the daemon can announce each with a staged
+/// `config` event.
+pub fn merge_automation_episode(
+    config_path: &Path,
+    episode: &[EpisodeCurve],
+) -> Result<Vec<String>, ConfigError> {
+    with_project_lock(config_path, |config| {
+        let mut changed = Vec::new();
+        let mut automation = config
+            .get("automation")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        if !automation.is_object() {
+            automation = json!({});
+        }
+        for curve in episode {
+            if curve.points.is_empty() {
+                continue;
+            }
+            if let Some(key) = merge_curve(&mut automation, curve)? {
+                changed.push(key);
+            }
+        }
+        if !changed.is_empty() {
+            config.set("automation", automation)?;
+        }
+        Ok(changed)
+    })
+}
+
+/// Merges one target's captured points into `automation` (the whole member,
+/// mutated in place), returning the changed key or `None` when the merge left
+/// the member identical.
+fn merge_curve(
+    automation: &mut Value,
+    curve: &EpisodeCurve,
+) -> Result<Option<String>, ConfigError> {
+    let (category, id, param) = parse_target(&curve.target).ok_or_else(|| {
+        ConfigError::InvalidJson(format!(
+            "episode target is not an automation path: {}",
+            curve.target
+        ))
+    })?;
+    // Pull the target's category/id container out of the member so the merge
+    // works on owned values and only touches the single parameter being
+    // merged; other targets stay exactly as stored.
+    let mut container = automation
+        .get(category)
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    if !container.is_object() {
+        container = json!({});
+    }
+    let mut entry = container.get(id).cloned().unwrap_or_else(|| json!({}));
+    if !entry.is_object() {
+        entry = json!({});
+    }
+    let existing = entry.get(param).cloned();
+    let merged = merge_curve_value(existing.as_ref(), &curve.points);
+
+    // Compare the merged result against the stored value so an identical
+    // re-merge (same span, same values) never announces a spurious write.
+    let same = match (&merged, existing) {
+        (Some(m), Some(e)) => m == &e,
+        (None, None) => true,
+        _ => false,
+    };
+    if same {
+        return Ok(None);
+    }
+    let key = format!("automation.{category}.{id}.{param}");
+    match merged {
+        Some(points) => {
+            entry
+                .as_object_mut()
+                .expect("entry is an object")
+                .insert(param.to_string(), points);
+        }
+        None => {
+            entry
+                .as_object_mut()
+                .expect("entry is an object")
+                .remove(param);
+        }
+    }
+    container
+        .as_object_mut()
+        .expect("container is an object")
+        .insert(id.to_string(), entry);
+    automation
+        .as_object_mut()
+        .expect("automation is an object")
+        .insert(category.to_string(), container);
+    Ok(Some(key))
+}
+
+/// Splits a wire target `tracks.<id>.gain|pan` / `buses.<id>.gain|pan` into
+/// its (category, id, param) parts, or `None` on any malformation.
+fn parse_target(target: &str) -> Option<(&str, &str, &str)> {
+    let mut parts = target.split('.');
+    let category = parts.next()?;
+    let id = parts.next()?;
+    let param = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    if id.is_empty() {
+        return None;
+    }
+    if !matches!(category, "tracks" | "buses") {
+        return None;
+    }
+    if !matches!(param, "gain" | "pan") {
+        return None;
+    }
+    Some((category, id, param))
+}
+
+/// Merges one parameter's existing curve value with the captured points:
+/// keeps existing points strictly outside the performed span (first to last
+/// captured beat) and replaces the inside with the collapsed captured points,
+/// all kept in ascending beat order. Returns `None` when the merged curve ends
+/// up with one or zero points (the curve is dropped entirely).
+fn merge_curve_value(existing: Option<&Value>, live: &[(f64, f64)]) -> Option<Value> {
+    if live.is_empty() {
+        return None;
+    }
+    let origin = existing.and_then(Value::as_array).map_or(0, |a| a.len());
+    let mut doc: Vec<(f64, Value)> = Vec::with_capacity(origin);
+    if let Some(arr) = existing.and_then(Value::as_array) {
+        for p in arr {
+            let beat = p
+                .get("at")
+                .and_then(|at| at.get("beats"))
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            doc.push((beat, p.clone()));
+        }
+    }
+    let first = live[0].0;
+    let last = live[live.len() - 1].0;
+
+    // Drop doc points inside the performed span; collapse the captured run;
+    // then merge the surviving doc points and the captured breakpoints in
+    // ascending beat order (doc points are ascending, live points ascend on
+    // their first appearance, and the two never overlap in beat by span).
+    let doc_survivors: Vec<(f64, Value)> = doc
+        .into_iter()
+        .filter(|(beat, _)| *beat < first || *beat > last)
+        .collect();
+    let captured: Vec<Value> = collapse(live)
+        .into_iter()
+        .enumerate()
+        .map(|(i, (beat, value))| {
+            json!({ "at": { "beats": beat }, "value": value,
+                    "intp": if i == 0 { "hold" } else { "linear" } })
+        })
+        .collect();
+    let mut out: Vec<Value> = Vec::with_capacity(doc_survivors.len() + captured.len());
+    let mut ci = 0usize;
+    for (beat, point) in doc_survivors {
+        while ci < captured.len() {
+            let cbeat = captured[ci]["at"]["beats"].as_f64().unwrap_or(0.0);
+            if cbeat <= beat {
+                out.push(captured[ci].clone());
+                ci += 1;
+            } else {
+                break;
+            }
+        }
+        out.push(point);
+    }
+    out.extend(captured.into_iter().skip(ci));
+    if out.len() <= 1 {
+        return None;
+    }
+    Some(Value::Array(out))
+}
+
+/// Collapses consecutive captured points with an identical value into a single
+/// point (the first of the run), so a held move leaves one breakpoint. A later
+/// point sharing an earlier beat keeps the later value, mirroring the engine's
+/// live-mix merge for degenerate arrivals.
+fn collapse(live: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for &(beat, value) in live {
+        if let Some((prev_beat, prev_value)) = out.last() {
+            if *prev_beat == beat {
+                out.pop();
+            } else if *prev_value == value {
+                continue;
+            }
+        }
+        out.push((beat, value));
+    }
+    out
 }
 
 /// Reads one curve array, dropping points without a numeric `value`; a
@@ -122,6 +345,25 @@ mod tests {
         let cfg = FileConfig::open(&path).unwrap();
         std::fs::remove_file(&path).ok();
         cfg
+    }
+
+    /// Writes `doc` to a temp project, merges `episode` into it, and returns
+    /// the changed keys plus the re-read document root.
+    fn merge_project(
+        label: &str,
+        doc: &str,
+        episode: &[EpisodeCurve],
+    ) -> (Vec<String>, serde_json::Value) {
+        let dir = std::env::temp_dir().join(format!("carma_merge_{label}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("project.json");
+        std::fs::write(&path, doc).unwrap();
+        let keys = merge_automation_episode(&path, episode).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let value = serde_json::from_str(&text).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        (keys, value)
     }
 
     #[test]
@@ -240,5 +482,167 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn merge_creates_a_curve_and_replaces_only_the_performed_span() {
+        // The doc has no automation yet; a take performs gain between beats 4
+        // and 8. A fresh curve is created with the captured points; the first
+        // capture steps in (hold) and later ones glide (linear), with a doc
+        // point at beat 16 surviving the merge.
+        let (keys, value) = merge_project(
+            "create",
+            r#"{
+  "automation": {
+    "tracks": {
+      "trk-1": {
+        "gain": [ { "at": { "beats": 16.0 }, "value": 1.0 } ]
+      }
+    }
+  }
+}"#,
+            &[EpisodeCurve {
+                target: "tracks.trk-1.gain".into(),
+                points: vec![(4.0, 0.5), (6.0, 0.7), (8.0, 0.9)],
+            }],
+        );
+        assert_eq!(keys, vec!["automation.tracks.trk-1.gain".to_string()]);
+        let gain = value["automation"]["tracks"]["trk-1"]["gain"]
+            .as_array()
+            .unwrap();
+        let beats: Vec<f64> = gain
+            .iter()
+            .map(|p| p["at"]["beats"].as_f64().unwrap())
+            .collect();
+        assert_eq!(beats, vec![4.0, 6.0, 8.0, 16.0]);
+        let values: Vec<f64> = gain.iter().map(|p| p["value"].as_f64().unwrap()).collect();
+        assert_eq!(values, vec![0.5, 0.7, 0.9, 1.0]);
+        assert_eq!(gain[0]["intp"], "hold", "first capture steps in");
+        assert_eq!(gain[1]["intp"], "linear", "later captures glide");
+        assert_eq!(
+            gain[3]["intp"],
+            Value::Null,
+            "surviving doc point keeps its stored intp (missing = hold)"
+        );
+    }
+
+    #[test]
+    fn a_second_take_replaces_only_its_span_and_loses_the_points_inside() {
+        // First take wrote beat 4 -> 8 (0.5/0.7/0.9). A second take over the
+        // same span with different values must replace only beats 4..8 and
+        // leave the beat-16 point alone.
+        let (_, value) = merge_project(
+            "refine",
+            r#"{
+  "automation": {
+    "tracks": {
+      "trk-1": {
+        "gain": [
+          { "at": { "beats": 4.0 }, "value": 0.5, "intp": "hold" },
+          { "at": { "beats": 6.0 }, "value": 0.7, "intp": "linear" },
+          { "at": { "beats": 8.0 }, "value": 0.9, "intp": "linear" },
+          { "at": { "beats": 16.0 }, "value": 1.0 }
+        ]
+      }
+    }
+  }
+}"#,
+            &[EpisodeCurve {
+                target: "tracks.trk-1.gain".into(),
+                points: vec![(5.0, 0.2), (6.5, 0.3)],
+            }],
+        );
+        let gain = value["automation"]["tracks"]["trk-1"]["gain"]
+            .as_array()
+            .unwrap();
+        let beats: Vec<f64> = gain
+            .iter()
+            .map(|p| p["at"]["beats"].as_f64().unwrap())
+            .collect();
+        assert_eq!(
+            beats,
+            vec![4.0, 5.0, 6.5, 8.0, 16.0],
+            "only points strictly inside the new span [5, 6.5] are replaced (8 and the doc 4/8/16 survive)"
+        );
+        let values: Vec<f64> = gain.iter().map(|p| p["value"].as_f64().unwrap()).collect();
+        assert_eq!(values, vec![0.5, 0.2, 0.3, 0.9, 1.0]);
+    }
+
+    #[test]
+    fn identical_consecutive_values_collapse_into_one_point() {
+        // A performer holds a single value across several captures: the run
+        // collapses to its first breakpoint.
+        let (_, value) = merge_project(
+            "collapse",
+            r#"{"tracks": [], "buses": []}"#,
+            &[EpisodeCurve {
+                target: "tracks.trk-1.gain".into(),
+                points: vec![(1.0, 0.5), (2.0, 0.5), (3.0, 0.5), (5.0, 0.8)],
+            }],
+        );
+        let gain = value["automation"]["tracks"]["trk-1"]["gain"]
+            .as_array()
+            .unwrap();
+        let beats: Vec<f64> = gain
+            .iter()
+            .map(|p| p["at"]["beats"].as_f64().unwrap())
+            .collect();
+        assert_eq!(
+            beats,
+            vec![1.0, 5.0],
+            "the held 0.5 run collapses to its first beat"
+        );
+        assert_eq!(gain.len(), 2);
+    }
+
+    #[test]
+    fn a_curve_reduced_to_one_point_is_dropped_entirely() {
+        // A fresh gain curve receiving a single identical run collapses to one
+        // point, which is too little to be a curve: the member is removed.
+        let (keys, value) = merge_project(
+            "drop",
+            r#"{"tracks": [], "buses": []}"#,
+            &[EpisodeCurve {
+                target: "buses.master.gain".into(),
+                points: vec![(2.0, 0.7), (3.0, 0.7)],
+            }],
+        );
+        assert_eq!(
+            keys,
+            Vec::<String>::new(),
+            "a single-point curve is never created"
+        );
+        assert!(
+            value.get("automation").is_none(),
+            "a single-point curve is dropped entirely, leaving an empty automation member"
+        );
+    }
+
+    #[test]
+    fn malformed_target_and_empty_episode_are_refused_or_noop() {
+        // An empty episode changes nothing and reports no keys.
+        let dir = std::env::temp_dir().join(format!("carma_merge_noop_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("project.json");
+        std::fs::write(&path, r#"{"name":"x"}"#).unwrap();
+        assert_eq!(
+            merge_automation_episode(&path, &[]).unwrap(),
+            Vec::<String>::new()
+        );
+        // A malformed target is an error, never a silent no-op.
+        let err = merge_automation_episode(
+            &path,
+            &[EpisodeCurve {
+                target: "nope".into(),
+                points: vec![(0.0, 1.0)],
+            }],
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("not an automation path"),
+            "got {err}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

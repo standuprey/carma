@@ -158,10 +158,13 @@ project's socket. Prints the socket path on start.
 take/playback) as compact JSON. Fails fast if no daemon is running.
 
 **`send <cmd>`** — thin client forwarding one command to the daemon:
-`record` (start a take, optionally `-p <port>`), `play` (play the project's
-clips to their resolved output), `stop` (end the current take or playback),
-`status`, and `reload` (force a full re-read of `project.json` after manual
-edits). All fail fast without a daemon.
+`record` (start a take, optionally `-p <port>` and `--automation-only` to
+capture automation without writing a WAV), `autom <target> <value>` (one live
+automation point, e.g. `send autom tracks.trk-1.gain 0.7`, recorded into the
+take's episode), `play` (play the project's clips to their resolved output),
+`stop` (end the current take or playback), `status`, and `reload` (force a
+full re-read of `project.json` after manual edits). All fail fast without a
+daemon.
 
 ### Listening to daemon events
 
@@ -203,10 +206,15 @@ Events (each its own JSONL line):
 - `{"v":1,"type":"config","key":"tempo[0].bpm","effect":"eligible"}` —
   a live-document notify outcome: `eligible` means the daemon accepted the
   key for live application, `staged` means written-and-acknowledged only.
+  A `stop` that appended a take source or merged captured automation also
+  stages one `config` event per written key (`sources[i]`, or
+  `automation.tracks.<id>.gain|pan` / `automation.buses.<id>.<param>`).
 - `{"v":1,"type":"reload"}` — the daemon re-read `project.json`.
 - `{"v":1,"type":"hotplug"}` — declared, no emitter yet.
 - `{"v":1,"type":"error","error":"..."}` — async failures (e.g. disk
-  full mid-take), emitted before the subsequent `idle` transition.
+  full mid-take) and a take that finalized but could not write back to
+  `project.json` (a take source or its automation curves were not saved),
+  emitted before the subsequent `idle` transition.
 
 A minimal client, line-oriented like the daemon expects:
 
@@ -264,9 +272,11 @@ scaffolded file contains:
   first output), `playback` (start position and `loops[]`)
 
 Transport state (position, active take, trips) lives in daemon memory, never
-in the file. `config set` is the single persistence path. Frontends read the
-live state from the daemon's event stream (see "Listening to daemon events")
-and from `status` snapshots.
+in the file. `config set` is the single persistence path; the one sanctioned
+session write-back is `stop`, which appends finalized takes to `sources[]` and
+merges a take's captured automation episode into `automation`. Frontends read
+the live state from the daemon's event stream (see "Listening to daemon
+events") and from `status` snapshots.
 
 ## Architecture
 
