@@ -1633,10 +1633,31 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
         None,
     );
     assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    // The worker checks the pause flag once per render window, so an in-flight
+    // window (up to one quantum) can complete after the flag flips; wait for
+    // the position to settle, then assert it stays frozen from there.
+    let settle_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut settled = status_snapshot(&shared)["position"].as_u64().unwrap();
+    loop {
+        std::thread::sleep(Duration::from_millis(2));
+        let now = status_snapshot(&shared)["position"].as_u64().unwrap();
+        if now == settled {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < settle_deadline,
+            "paused position never settles"
+        );
+        settled = now;
+    }
+    assert!(
+        settled <= before + interfaces::QUANTUM as u64,
+        "pause must settle within one in-flight window"
+    );
     std::thread::sleep(std::time::Duration::from_millis(120));
     let after = status_snapshot(&shared);
     assert_eq!(after["state"], "paused");
-    assert_eq!(after["position"].as_u64().unwrap(), before);
+    assert_eq!(after["position"].as_u64().unwrap(), settled);
 
     // A second pause is a no-op (still ok, still paused).
     let env = respond(
@@ -1676,7 +1697,7 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
     );
     assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while status_snapshot(&shared)["position"].as_u64().unwrap() <= before {
+    while status_snapshot(&shared)["position"].as_u64().unwrap() <= settled {
         assert!(
             std::time::Instant::now() < deadline,
             "resumed playback worker stalled"
@@ -1684,7 +1705,7 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert_eq!(status_snapshot(&shared)["state"], "playing");
-    assert!(status_snapshot(&shared)["position"].as_u64().unwrap() > before);
+    assert!(status_snapshot(&shared)["position"].as_u64().unwrap() > settled);
 
     let env = respond(
         Message::Request {

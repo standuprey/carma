@@ -651,7 +651,11 @@ fn take_mix_clip_starts_after_the_count_off_pre_roll() {
     let path = std::env::temp_dir().join(format!("carma_takemix_{}.wav", std::process::id()));
     engine.start(&path).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while engine.status().written_frames < total - offset - 2048 {
+    // Wait for the take to capture every source frame: the sink total below is
+    // asserted exactly, and the worker checks `stop` only between windows, so
+    // stopping before the source is drained would cut unread frames from the
+    // sink (and the WAV) under thread starvation.
+    while engine.status().written_frames < total - offset {
         assert!(std::time::Instant::now() < deadline, "worker stalled");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
@@ -726,7 +730,9 @@ fn take_mix_loops_the_bed_and_click_inside_the_loop_section() {
     let path = std::env::temp_dir().join(format!("carma_takemixloop_{}.wav", std::process::id()));
     engine.start(&path).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while engine.status().written_frames < total - 2048 {
+    // Drain every source frame before stopping (see the takemix test): the
+    // sink total below is asserted exactly.
+    while engine.status().written_frames < total {
         assert!(std::time::Instant::now() < deadline, "worker stalled");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
@@ -986,28 +992,49 @@ fn pause_freezes_the_session_clock_and_resume_continues_it() {
     }
     let before = engine.session_frames();
 
-    // Pause: the clock must freeze.
+    // Pause: the clock must freeze. The worker checks the pause flag once per
+    // render window, so an in-flight window can complete (up to one quantum)
+    // after `pause_playback` returns; wait for the clock to settle, then assert
+    // it stays frozen from the settled position.
     engine.pause_playback();
+    let pause_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut settled = engine.session_frames();
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let now = engine.session_frames();
+        if now == settled {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < pause_deadline,
+            "paused clock never settles"
+        );
+        settled = now;
+    }
+    assert!(
+        settled <= before + interfaces::QUANTUM as u64,
+        "pause must settle within one in-flight window"
+    );
     std::thread::sleep(std::time::Duration::from_millis(120));
     assert_eq!(
         engine.session_frames(),
-        before,
+        settled,
         "paused playback must not advance the session clock"
     );
     assert!(engine.is_paused());
 
-    // Resume: the clock continues from the frozen position.
+    // Resume: the clock continues from the frozen position. As with the pause
+    // settling, a resume window may be in flight by the time the position is
+    // read, so the observed position must not jump ahead more than one window.
     engine.resume_playback();
     assert!(!engine.is_paused());
-    // A resume must not jump ahead: the immediately observed position is still
-    // the frozen one (the worker re-synchronizes to the wall clock).
-    assert_eq!(
-        engine.session_frames(),
-        before,
+    let after_resume = engine.session_frames();
+    assert!(
+        after_resume <= settled + interfaces::QUANTUM as u64,
         "resume starts from the frozen position"
     );
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while engine.session_frames() <= before {
+    while engine.session_frames() <= settled {
         assert!(
             std::time::Instant::now() < deadline,
             "resumed playback worker stalled"
@@ -1244,7 +1271,7 @@ fn jump_playback_folds_a_looped_session_from_the_moved_frame() {
 
 #[test]
 fn take_mixes_click_and_clip_into_the_sink_but_the_wav_stays_pure_input() {
-    let dir = std::env::temp_dir().join(format!("carma_takemix_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("carma_takemixpure_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     write_constant_wav(&dir.join("media/tone.wav"), 48_000, 0.25);
     std::fs::write(
@@ -1322,10 +1349,13 @@ fn take_mixes_click_and_clip_into_the_sink_but_the_wav_stays_pure_input() {
     })));
     engine.add_playback(built.lines.remove(0));
 
-    let path = std::env::temp_dir().join(format!("carma_takemix_{}.wav", std::process::id()));
+    let path = std::env::temp_dir().join(format!("carma_takemixpure_{}.wav", std::process::id()));
     engine.start(&path).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while engine.status().written_frames < total - 2048 {
+    // Drain every source frame before stopping (the sink and WAV totals below
+    // are asserted exactly; stopping early would cut unread frames from both
+    // when the worker is descheduled).
+    while engine.status().written_frames < total {
         assert!(std::time::Instant::now() < deadline, "worker stalled");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
