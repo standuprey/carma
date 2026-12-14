@@ -11,25 +11,7 @@ Neither approved features nor tickets — the trace for a future planning sessio
 What already ships is noted per epic as "present", so a planning session plans only the delta.
 Closed epics: `history.md`; per-epic detail (spec, tickets, verification) lives in `docs/features/<slug>/`.
 
-## 1. Transport state machine
-
-Present: `play`/`record`/`stop` are daemon commands over one active-session slot (Recording vs
-Playing; a second session is refused); `status` snapshot and `state`/`position` events (~20 Hz)
-stream from the daemon, which is the one authority — frontends are dumb clients of it. The clock is
-a passive frame counter (`clock::FrameClock`), the only position source.
-
-Remaining:
-
-- `pause`/`resume` on the active session — today there is nothing but `stop`.
-- Count-off as a transport state. It exists only as take pre-roll (`metronome.count_off_bars`,
-  counted in the session clock); there is no idle → count-off → recording transition, and the
-  planned "`record` during count-off cancels it" doesn't exist — a busy daemon refuses outright.
-- `send move` with absolute frame or musical position (`3.2.1`) resolved through the tempo map in
-  the daemon, never in the client.
-- Bar-boundary stop semantics generalized from the metronome (which already has `end_frame_of_bars`
-  via `carma metronome --bars`) to the transport; today a `send stop` lands wherever it happens to be.
-
-## 2. Automation: capture, store, apply
+## 1. Automation: capture, store, apply
 
 Nothing implemented yet. The live-apply machinery from the closed live-document epic (see
 `history.md`) is the hook: a `config` notify rides the whitelisted-key path (`tempo`, `meter`,
@@ -39,11 +21,36 @@ Nothing implemented yet. The live-apply machinery from the closed live-document 
   project.json as part of the timeline — a regular, inspectable document member.
 - Capture: real-time recording of parameter changes during a take (episode data), committed to
   the document at stop — the one sanctioned session write-back.
+- Capture sources: one inlet for now — any frontend sends `carma send autom <tracks|buses>.<id>.<gain|pan> <value>`
+  into the daemon, which timestamps it on the session clock and buffers it until stop. MIDI input
+  comes later as a bridge client reading a MIDI port and emitting `send autom` (no daemon change;
+  the Scarlett Solo has no MIDI ports, so hardware is untestable here anyway).
 - Playback: curves applied live through that live-apply machinery at quantum boundaries; automation
   is just another volatile document member.
 - Decide the document/episode wrinkle explicitly: who writes curves (daemon write-back vs a
   commit-style command) — the exception to "config set is the only persistence path".
 - The engine only records and applies; curve editing/freehand is a frontend concern.
+
+## 2. MIDI tracks and virtual keyboard
+
+Nothing MIDI exists yet: tracks are audio-only, input is by audio port, and the clock speaks
+audio frames. The protocol shell (v1 JSONL, `subscribe` events) and the track/channel surface
+are in place as the hook.
+
+- MIDI tracks: `"type": "midi"` alongside `"audio"`, holding note clips (pitch, velocity, gate)
+  positioned in the timeline; notes travel the same live-apply path as automation curves at
+  quantum boundaries. Sync resolution (beats vs audio frames) needs an explicit decision.
+- Note input path: a note-event command/event pair on the JSONL socket; recorded note-ons/offs
+  land in a take (episode data) and commit to the document at stop — reusing the
+  document/episode wrinkle from epic 1.
+- Virtual keyboard: a client that maps computer keys to notes (octave shift, velocity, gate),
+  speaking the same protocol — a frontend, not engine UI; the engine stays UI-free. Doubles as
+  proof the protocol carries timed input.
+- Audible result: decide whether a minimal internal tone renderer ships for midi playback or
+  notes route to an external soft-synth sink; keep that behind the audio/midi I/O seam.
+- Verification: with no Scarlett attached, record a take with the virtual keyboard against the
+  metronome into a midi track, octave-shift it, play back — reproducible in tests like offline
+  render.
 
 ## 3. Offline render and stems
 

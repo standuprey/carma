@@ -99,3 +99,37 @@ input stays per `send record -p`.
   rule added to AGENTS.md. The tracks-playback epic folded into history as ticket 00.
 
 Details: `docs/features/live-document/`.
+
+## Transport state machine (closed 2026-12-13)
+
+Pause/resume for playback, count-off as a real transport state, and a moveable one-shot playhead —
+all additive protocol strings, no persistence change. `carma daemon` remains the only authority; the
+clock is still a passive frame counter.
+
+- `carma send pause` freezes a live playback session: status/events say `paused`, the session clock
+  and render stop advancing (position stays frozen); `carma send play` resumes from exactly the
+  frozen position (no separate `resume` command; a second `play` on an active session still
+  refuses). `pause` is refused while idle, recording, or in count-off; a second `pause` on an
+  already-paused session is a no-op; `stop` still works while paused.
+- Count-off is now its own transport state: a take reports `count-off` during the pre-roll
+  (`metronome.count_off_bars`) and `recording` only once capture starts. Re-issuing `record`
+  mid-count-off restarts the take from frame 0 (the original plan's "record during count-off
+  cancels it" became restarts-from-frame-0); `stop` mid-count-off aborts the take and leaves **no
+  WAV file** (a normal take's finalized WAV is untouched). Took the count-off win from the busy
+  daemon refusing outright.
+- `carma send move <pos>` sets the transport position from a musical position (`bar.beat[.subdiv]`,
+  resolved through the tempo/meter maps via metronome frame math) or an absolute frame. While idle
+  it sets a one-shot transient playhead in daemon memory that the next `send play` starts from
+  (`playback.start` and project.json stay unchanged); while playing it jumps the running session to
+  that frame and continues (loop folding applies from the new position). `move` is refused while
+  recording or in count-off; missing/unparsable positions answer a sync error.
+- Scarlett run sheet `docs/tests/05-transport-state-machine.md` covers pause, play-as-resume,
+  count-off → recording, `move` idle and mid-playback, and the count-off abort/restart path; the
+  earlier sheets were renamed under `docs/tests/` numbered by epic (01–04).
+- Verification: `cargo test` 257 passed at the end of the epic (228 → 237 → 257 across tickets),
+  fmt + clippy clean per ticket; HITL run of the Scarlett sheet still pending on hardware.
+- Delta from the epic brief: "bar-boundary stop semantics" (generalizing the metronome's
+  `end_frame_of_bars` stop to the transport, so a `send stop` lands on a bar boundary) was **not**
+  implemented and has no ticket — a `send stop` still lands wherever the session happens to be.
+
+Details: `docs/features/transport/`.
