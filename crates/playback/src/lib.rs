@@ -18,7 +18,7 @@
 
 #![forbid(unsafe_code)]
 
-mod automation;
+pub mod automation;
 mod builder;
 mod clip;
 mod loop_region;
@@ -28,7 +28,8 @@ mod wav;
 #[cfg(test)]
 mod test_util;
 
-pub use builder::{build_lines, BuiltLines};
+pub use automation::{ChannelMix, Curve, LiveMixLine};
+pub use builder::{build_lines, build_take_recipes, BuiltLines, TakeClipRecipe};
 pub use clip::ClipLine;
 pub use loop_region::{active_section, fold_window, folded_position, resolve_loops, LoopSection};
 pub use take::{FoldedLine, TakeClickLine, TakeClipLine};

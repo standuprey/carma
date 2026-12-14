@@ -87,8 +87,9 @@ pub struct ActiveSession {
 
 /// Which session occupies the daemon's single slot.
 pub enum TakeKind {
-    /// A take capturing input to `out_path`.
-    Recording { out_path: PathBuf },
+    /// A take capturing input to `out` (an audio take) or capturing automation
+    /// only (`out` is `None` — no WAV is written).
+    Recording { out: Option<PathBuf> },
     /// A `send play` session rendering the project's clip lines.
     Playing,
 }

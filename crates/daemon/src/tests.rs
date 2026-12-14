@@ -87,6 +87,9 @@ fn status_request_answers_ok_with_the_idle_snapshot() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -111,6 +114,9 @@ fn unknown_command_answers_err_echoing_the_id() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -156,6 +162,9 @@ fn unsupported_protocol_version_answers_err_echoing_the_id() {
                 port: None,
                 key: None,
                 pos: None,
+                target: None,
+                value: None,
+                automation_only: None,
             },
         },
         &shared,
@@ -181,6 +190,9 @@ fn stop_with_no_session_answers_not_recording_or_playing() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -204,7 +216,7 @@ fn record_while_recording_answers_already_recording() {
         take: Mutex::new(Some(ActiveSession {
             engine,
             kind: TakeKind::Recording {
-                out_path: out.clone(),
+                out: Some(out.clone()),
             },
             capture_announced: true,
         })),
@@ -223,6 +235,9 @@ fn record_while_recording_answers_already_recording() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -319,6 +334,9 @@ fn subscribe_sets_the_connection_event_filter() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         Some(1),
@@ -359,6 +377,9 @@ fn subscribe_rejects_unknown_and_empty_event_lists() {
                 port: None,
                 key: None,
                 pos: None,
+                target: None,
+                value: None,
+                automation_only: None,
             },
             &shared,
             Some(1),
@@ -396,6 +417,9 @@ fn config_notify_marks_whitelisted_eligible_and_stages_others() {
                 port: None,
                 key: Some(key.into()),
                 pos: None,
+                target: None,
+                value: None,
+                automation_only: None,
             },
             &shared,
             None,
@@ -421,6 +445,9 @@ fn config_notify_without_a_key_is_refused() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -445,6 +472,9 @@ fn config_ack_is_broadcast_to_config_subscribers() {
             port: None,
             key: Some("folder".into()),
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         Some(1),
@@ -482,6 +512,9 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -498,6 +531,9 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
             port: None,
             key: Some("tempo[0].bpm".into()),
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -526,6 +562,9 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
             port: None,
             key: Some("tempo[0].bpm".into()),
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -558,6 +597,9 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
             port: None,
             key: Some("tempo[1].bpm".into()),
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -582,6 +624,9 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -608,6 +653,9 @@ fn reload_validates_the_document_and_broadcasts_its_ack() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         Some(1),
@@ -640,6 +688,9 @@ fn reload_of_an_invalid_document_is_refused() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -731,6 +782,9 @@ fn take_finalize_appends_a_source_and_broadcasts_a_staged_config_event() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         Some(1),
@@ -751,6 +805,9 @@ fn take_finalize_appends_a_source_and_broadcasts_a_staged_config_event() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         Some(1),
@@ -873,6 +930,9 @@ fn position_and_state_events_flow_to_subscribers_while_a_take_runs() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         Some(1),
@@ -904,6 +964,9 @@ fn position_and_state_events_flow_to_subscribers_while_a_take_runs() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         Some(1),
@@ -999,6 +1062,9 @@ fn position_events_report_the_cycling_position_inside_a_loop() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         Some(1),
@@ -1034,6 +1100,9 @@ fn position_events_report_the_cycling_position_inside_a_loop() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         Some(1),
@@ -1096,6 +1165,9 @@ fn disk_full_take_broadcasts_error_then_idle_and_finalizes_the_wav() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         Some(1),
@@ -1197,6 +1269,9 @@ fn stop_of_a_take_that_died_on_disk_full_broadcasts_error_then_idle() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         Some(1),
@@ -1232,6 +1307,9 @@ fn stop_of_a_take_that_died_on_disk_full_broadcasts_error_then_idle() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         Some(1),
@@ -1387,6 +1465,9 @@ fn tracks_and_playback_loops_notify_replan_the_running_playback() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -1408,6 +1489,9 @@ fn tracks_and_playback_loops_notify_replan_the_running_playback() {
             port: None,
             key: Some("playback.loops[0].end".into()),
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -1451,6 +1535,9 @@ fn tracks_and_playback_loops_notify_replan_the_running_playback() {
             port: None,
             key: Some("tracks[0].clips".into()),
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -1477,6 +1564,9 @@ fn tracks_and_playback_loops_notify_replan_the_running_playback() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -1505,6 +1595,9 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -1532,15 +1625,39 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
     );
     assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    // The worker checks the pause flag once per render window, so an in-flight
+    // window (up to one quantum) can complete after the flag flips; wait for
+    // the position to settle, then assert it stays frozen from there.
+    let settle_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut settled = status_snapshot(&shared)["position"].as_u64().unwrap();
+    loop {
+        std::thread::sleep(Duration::from_millis(2));
+        let now = status_snapshot(&shared)["position"].as_u64().unwrap();
+        if now == settled {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < settle_deadline,
+            "paused position never settles"
+        );
+        settled = now;
+    }
+    assert!(
+        settled <= before + interfaces::QUANTUM as u64,
+        "pause must settle within one in-flight window"
+    );
     std::thread::sleep(std::time::Duration::from_millis(120));
     let after = status_snapshot(&shared);
     assert_eq!(after["state"], "paused");
-    assert_eq!(after["position"].as_u64().unwrap(), before);
+    assert_eq!(after["position"].as_u64().unwrap(), settled);
 
     // A second pause is a no-op (still ok, still paused).
     let env = respond(
@@ -1551,6 +1668,9 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -1568,13 +1688,16 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
     );
     assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while status_snapshot(&shared)["position"].as_u64().unwrap() <= before {
+    while status_snapshot(&shared)["position"].as_u64().unwrap() <= settled {
         assert!(
             std::time::Instant::now() < deadline,
             "resumed playback worker stalled"
@@ -1582,7 +1705,7 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert_eq!(status_snapshot(&shared)["state"], "playing");
-    assert!(status_snapshot(&shared)["position"].as_u64().unwrap() > before);
+    assert!(status_snapshot(&shared)["position"].as_u64().unwrap() > settled);
 
     let env = respond(
         Message::Request {
@@ -1592,6 +1715,9 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -1621,6 +1747,9 @@ fn pause_while_idle_or_recording_is_refused() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -1664,6 +1793,9 @@ fn pause_while_idle_or_recording_is_refused() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -1677,6 +1809,9 @@ fn pause_while_idle_or_recording_is_refused() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -1696,6 +1831,9 @@ fn pause_while_idle_or_recording_is_refused() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -1722,6 +1860,9 @@ fn buses_route_notify_swaps_the_running_playback_sink() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -1757,6 +1898,9 @@ fn buses_route_notify_swaps_the_running_playback_sink() {
             port: None,
             key: Some("buses[0].channel.output.port".into()),
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -1793,6 +1937,9 @@ fn buses_route_notify_swaps_the_running_playback_sink() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -1894,6 +2041,9 @@ fn a_count_off_take_reports_count_off_then_recording_in_status_and_events() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         Some(1),
@@ -1939,6 +2089,9 @@ fn a_count_off_take_reports_count_off_then_recording_in_status_and_events() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         Some(1),
@@ -1975,6 +2128,9 @@ fn record_during_count_off_restarts_it_at_frame_0_without_leaving_a_wav() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -1994,6 +2150,9 @@ fn record_during_count_off_restarts_it_at_frame_0_without_leaving_a_wav() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -2026,6 +2185,9 @@ fn record_during_count_off_restarts_it_at_frame_0_without_leaving_a_wav() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -2063,6 +2225,9 @@ fn a_restarted_take_still_completes_to_a_finalized_wav() {
                 port: None,
                 key: None,
                 pos: None,
+                target: None,
+                value: None,
+                automation_only: None,
             },
             &shared,
             None,
@@ -2082,6 +2247,9 @@ fn a_restarted_take_still_completes_to_a_finalized_wav() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -2126,6 +2294,9 @@ fn stop_during_count_off_aborts_with_no_wav_and_a_distinct_result() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         Some(1),
@@ -2144,6 +2315,9 @@ fn stop_during_count_off_aborts_with_no_wav_and_a_distinct_result() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         Some(1),
@@ -2188,6 +2362,9 @@ fn playback_start_notify_does_not_replan_the_running_session() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -2213,6 +2390,9 @@ fn playback_start_notify_does_not_replan_the_running_session() {
             port: None,
             key: Some("playback.start.audio".into()),
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -2245,6 +2425,9 @@ fn playback_start_notify_does_not_replan_the_running_session() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -2294,6 +2477,9 @@ fn move_while_idle_stores_a_one_shot_playhead_the_next_play_consumes() {
             port: None,
             key: None,
             pos: Some("3.2".into()),
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -2321,6 +2507,9 @@ fn move_while_idle_stores_a_one_shot_playhead_the_next_play_consumes() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -2360,6 +2549,9 @@ fn move_while_idle_stores_a_one_shot_playhead_the_next_play_consumes() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -2373,6 +2565,9 @@ fn move_while_idle_stores_a_one_shot_playhead_the_next_play_consumes() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -2398,6 +2593,9 @@ fn move_while_idle_stores_a_one_shot_playhead_the_next_play_consumes() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -2425,6 +2623,9 @@ fn move_while_playing_jumps_the_live_session_and_it_continues() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -2457,6 +2658,9 @@ fn move_while_playing_jumps_the_live_session_and_it_continues() {
             port: None,
             key: None,
             pos: Some("100000".into()),
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -2520,6 +2724,9 @@ fn move_while_playing_jumps_the_live_session_and_it_continues() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -2539,7 +2746,7 @@ fn move_is_refused_while_a_take_is_recording() {
         take: Mutex::new(Some(ActiveSession {
             engine,
             kind: TakeKind::Recording {
-                out_path: out.clone(),
+                out: Some(out.clone()),
             },
             capture_announced: true,
         })),
@@ -2558,6 +2765,9 @@ fn move_is_refused_while_a_take_is_recording() {
             port: None,
             key: None,
             pos: Some("1.1".into()),
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -2606,6 +2816,9 @@ fn move_is_refused_during_the_count_off_pre_roll() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -2632,6 +2845,9 @@ fn move_is_refused_during_the_count_off_pre_roll() {
             port: None,
             key: None,
             pos: Some("2.1".into()),
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -2652,6 +2868,9 @@ fn move_is_refused_during_the_count_off_pre_roll() {
             port: None,
             key: None,
             pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
         },
         &shared,
         None,
@@ -2685,6 +2904,9 @@ fn move_with_missing_or_unparsable_positions_answers_an_error() {
                 port: None,
                 key: None,
                 pos,
+                target: None,
+                value: None,
+                automation_only: None,
             },
             &shared,
             None,
@@ -2704,5 +2926,310 @@ fn move_with_missing_or_unparsable_positions_answers_an_error() {
             "a failed move must not store a playhead"
         );
     }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+// --- Live automation capture (ticket 01): send autom dispatch ---
+
+/// A project with a `trk-1` track and `bus-master` bus (so `autom` targets
+/// validate), a 120 bpm tempo map (so arrival frames convert to beats), input
+/// and output ports and an optional count-off pre-roll.
+fn write_autom_capture_project(dir: &Path, count_off_bars: u64) {
+    std::fs::write(
+        dir.join("project.json"),
+        format!(
+            r#"{{
+  "ports": {{
+    "inputs": [ {{"id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2]}} ],
+    "outputs": [ {{"id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2]}} ]
+  }},
+  "metronome": {{ "enabled": true, "count_off_bars": {count_off_bars}, "first_beat": {{"frequency_hz": 880, "gain": 0.8}}, "other_beats": {{"frequency_hz": 440, "gain": 0.6}}, "output": {{"port": "out-main"}} }},
+  "tempo": [ {{"at": {{"beats": 0}}, "bpm": 120}} ],
+  "meter": [ {{"at": {{"beats": 0}}, "numerator": 4}} ],
+  "sources": [],
+  "tracks": [ {{"id": "trk-1", "channel": {{"output": {{"bus": "bus-master"}}}}, "clips": []}} ],
+  "buses": [ {{"id": "bus-master", "name": "Master", "channel": {{"output": {{"port": "out-main"}}}} }} ]
+}}"#
+        ),
+    )
+    .unwrap();
+}
+
+/// A `send autom <target> <value>` request (or an `autom` missing a field).
+fn autom_request(id: &str, target: Option<&str>, value: Option<f64>) -> Message {
+    Message::Request {
+        id: id.into(),
+        cmd: "autom".into(),
+        events: None,
+        port: None,
+        key: None,
+        pos: None,
+        target: target.map(|s| s.to_string()),
+        value,
+        automation_only: Some(false),
+    }
+}
+
+#[test]
+fn autom_during_a_take_is_acked_and_the_episode_holds_ascending_beats() {
+    let dir = std::env::temp_dir().join(format!("carma_auto_ack_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_autom_capture_project(&dir, 0);
+
+    let mut shared = idle_state();
+    shared.config_path = dir.join("project.json");
+    shared.fake_mode = true;
+
+    let env = respond(
+        Message::Request {
+            id: "rec".into(),
+            cmd: "record".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+
+    // Capture starts immediately (no count-off): the first `autom` is acked
+    // and echoes its fractional beat; a later one lands on a strictly later
+    // beat, and the episode holds them ascending with the echoed values.
+    let first = respond(
+        autom_request("a1", Some("tracks.trk-1.gain"), Some(0.7)),
+        &shared,
+        None,
+    );
+    let (fbeat, fval) = match first.message {
+        Message::Ok { result, .. } => (
+            result["beat"].as_f64().unwrap(),
+            result["value"].as_f64().unwrap(),
+        ),
+        other => panic!("expected ok, got {other:?}"),
+    };
+    assert_eq!(fval, 0.7);
+    std::thread::sleep(Duration::from_millis(30));
+
+    let second = respond(
+        autom_request("a2", Some("tracks.trk-1.gain"), Some(0.6)),
+        &shared,
+        None,
+    );
+    let sbeat = match second.message {
+        Message::Ok { result, .. } => result["beat"].as_f64().unwrap(),
+        other => panic!("expected ok, got {other:?}"),
+    };
+    assert!(sbeat > fbeat, "later capture must land on a later beat");
+
+    let episode = shared
+        .take
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .engine
+        .automation_episode();
+    let gain = episode
+        .iter()
+        .find(|(t, _)| t == "tracks.trk-1.gain")
+        .cloned()
+        .unwrap()
+        .1;
+    assert_eq!(gain, vec![(fbeat, 0.7), (sbeat, 0.6)]);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn autom_refuses_when_idle_during_count_off_during_playback_and_for_bad_targets() {
+    let dir = std::env::temp_dir().join(format!("carma_auto_ref_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_autom_capture_project(&dir, 0);
+
+    let mut shared = idle_state();
+    shared.config_path = dir.join("project.json");
+    shared.fake_mode = true;
+
+    // Idle: no take to capture into.
+    let idle = respond(
+        autom_request("i", Some("tracks.trk-1.gain"), Some(0.5)),
+        &shared,
+        None,
+    );
+    assert!(matches!(idle.message, Message::Err { .. }), "{idle:?}");
+
+    // Playback session: `autom` while playing is refused.
+    let play = respond(
+        Message::Request {
+            id: "pl".into(),
+            cmd: "play".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(play.message, Message::Ok { .. }), "{play:?}");
+    let during_play = respond(
+        autom_request("p", Some("tracks.trk-1.gain"), Some(0.5)),
+        &shared,
+        None,
+    );
+    assert!(
+        matches!(during_play.message, Message::Err { .. }),
+        "{during_play:?}"
+    );
+    let stop = respond(
+        Message::Request {
+            id: "st".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(stop.message, Message::Ok { .. }), "{stop:?}");
+
+    // A take with a one-bar count-off: `autom` before capture is refused.
+    let co_dir = std::env::temp_dir().join(format!("carma_auto_co_{}", std::process::id()));
+    std::fs::create_dir_all(&co_dir).unwrap();
+    write_autom_capture_project(&co_dir, 1);
+    let mut cosh = idle_state();
+    cosh.config_path = co_dir.join("project.json");
+    cosh.fake_mode = true;
+    let rec = respond(
+        Message::Request {
+            id: "rc".into(),
+            cmd: "record".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
+        },
+        &cosh,
+        None,
+    );
+    assert!(matches!(rec.message, Message::Ok { .. }), "{rec:?}");
+    let in_count_off = respond(
+        autom_request("c", Some("tracks.trk-1.gain"), Some(0.5)),
+        &cosh,
+        None,
+    );
+    assert!(
+        matches!(in_count_off.message, Message::Err { .. }),
+        "{in_count_off:?}"
+    );
+
+    // Unknown id, unknown parameter and a missing value during a taken take.
+    let bad_id = respond(
+        autom_request("b1", Some("tracks.nope.gain"), Some(0.5)),
+        &cosh,
+        None,
+    );
+    assert!(matches!(bad_id.message, Message::Err { .. }), "{bad_id:?}");
+    let bad_param = respond(
+        autom_request("b2", Some("tracks.trk-1.mute"), Some(0.5)),
+        &cosh,
+        None,
+    );
+    assert!(
+        matches!(bad_param.message, Message::Err { .. }),
+        "{bad_param:?}"
+    );
+    let no_value = respond(
+        autom_request("b3", Some("tracks.trk-1.gain"), None),
+        &cosh,
+        None,
+    );
+    assert!(
+        matches!(no_value.message, Message::Err { .. }),
+        "{no_value:?}"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::remove_dir_all(&co_dir).ok();
+}
+
+#[test]
+fn automation_only_take_accepts_autom_and_stop_writes_no_wav() {
+    let dir = std::env::temp_dir().join(format!("carma_auto_only_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_autom_capture_project(&dir, 0);
+
+    let mut shared = idle_state();
+    shared.config_path = dir.join("project.json");
+    shared.fake_mode = true;
+
+    let env = respond(
+        Message::Request {
+            id: "rec".into(),
+            cmd: "record".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+            target: None,
+            value: None,
+            automation_only: Some(true),
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    assert_eq!(
+        status_snapshot(&shared)["take"]["automation_only"],
+        serde_json::json!(true)
+    );
+
+    // Automation capture works while no audio is recorded.
+    let ack = respond(
+        autom_request("a", Some("tracks.trk-1.gain"), Some(0.7)),
+        &shared,
+        None,
+    );
+    assert!(matches!(ack.message, Message::Ok { .. }), "{ack:?}");
+    std::thread::sleep(Duration::from_millis(30));
+
+    let stop = respond(
+        Message::Request {
+            id: "st".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(stop.message, Message::Ok { .. }), "{stop:?}");
+    assert_eq!(status_snapshot(&shared)["state"], "idle");
+    assert!(
+        !media_has_wav(&dir),
+        "an automation-only take must leave no WAV"
+    );
+
     std::fs::remove_dir_all(&dir).ok();
 }

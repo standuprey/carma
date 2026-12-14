@@ -193,6 +193,35 @@ impl CarmaEngine {
             plan_source: None,
             wired_output_port: None,
             fake: false,
+            live: None,
+            automation_only: false,
         }
+    }
+
+    /// Builds a capture-less engine for an automation-only take: no input
+    /// device, a silent fake source parked in place purely to pace the session
+    /// clock, and the resolved output sink for the monitor bed (a fake sink in
+    /// fake mode or under `CARMA_CAPTURE=fake`, a real device when one is
+    /// routed otherwise). The default WAV recorder is parked but never opened
+    /// for an automation-only take.
+    pub(crate) fn for_automation_only(
+        output: Option<Device>,
+        fake: bool,
+    ) -> Result<Self, EngineError> {
+        let source: Box<dyn AudioSource + Send> = Box::new(FakeAudioSource::new());
+        let sink: Box<dyn OutputSink + Send> = if fake {
+            Box::new(FakeOutputSink::new())
+        } else {
+            match output {
+                Some(dev) => Box::new(
+                    PipeWireOutputSink::new(&dev)
+                        .map_err(|e| EngineError::Start(format!("pipewire: {e}")))?,
+                ),
+                None => Box::new(FakeOutputSink::new()),
+            }
+        };
+        let mut engine = Self::with_parts(source, sink, Box::new(Self::default_recorder));
+        engine.automation_only = true;
+        Ok(engine)
     }
 }

@@ -24,8 +24,12 @@ USAGE:
                                                WAV and register them as sources
     carma daemon [-c <project.json>]           run the daemon until SIGINT/SIGTERM
     carma status [-c <project.json>]           print the daemon's status snapshot
-    carma send record [-p <input_port_id>] [-c <project.json>]
-                                               start a take on the daemon
+    carma send record [-p <input_port_id>] [--automation-only] [-c <project.json>]
+                                               start a take on the daemon (add
+                                               --automation-only to capture automation
+                                               without recording a WAV)
+    carma send autom <target> <value> [-c <project.json>]
+                                               feed a live automation value during a take
     carma send play [-c <project.json>]        play the project's clips to their resolved output
                                                until stop (resumes a paused playback session)
     carma send pause [-c <project.json>]       pause the running playback session (play resumes it)
@@ -212,7 +216,7 @@ fn status(args: impl Iterator<Item = String>) -> ExitCode {
         eprintln!("unexpected extra argument: {extra}\n\n{USAGE}");
         return ExitCode::from(2);
     }
-    match send_cmd(&file, "status", None, None) {
+    match send_cmd(&file, "status", None, None, None, None, false) {
         Ok(result) => {
             println!("{result}");
             ExitCode::SUCCESS
@@ -242,6 +246,7 @@ fn send(mut args: impl Iterator<Item = String>) -> ExitCode {
         "pause" => send_fixed("pause", args),
         "stop" => send_fixed("stop", args),
         "move" => send_move(args),
+        "autom" => send_autom(args),
         "reload" => send_reload(args),
         other => {
             eprintln!("unknown send command: {other}\n\n{USAGE}");
@@ -259,14 +264,16 @@ fn send_reload(args: impl Iterator<Item = String>) -> ExitCode {
     send_fixed("reload", args)
 }
 
-/// Sends `record` to the daemon, accepting the shared `-c/--config` override
-/// plus an explicit `-p/--port <id>` input port to capture, and prints the
-/// response's `result` on success. `-p` and `--config` may appear in any
-/// order; other options and stray positionals are usage errors. The daemon
-/// itself refuses an unknown port before anything starts.
+/// Sends `record` to the daemon, accepting the shared `-c/--config` override,
+/// an explicit `-p/--port <id>` input port to capture, and `--automation-only`
+/// to capture automation without recording a WAV (and without resolving an
+/// input device). It prints the response's `result` on success. Options may
+/// appear in any order; other options and stray positionals are usage errors.
+/// The daemon itself refuses an unknown port before anything starts.
 fn send_record(mut args: impl Iterator<Item = String>) -> ExitCode {
     let mut file = PathBuf::from("project.json");
     let mut port: Option<String> = None;
+    let mut automation_only = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-c" | "--config" | "-p" | "--port" => match args.next() {
@@ -282,6 +289,7 @@ fn send_record(mut args: impl Iterator<Item = String>) -> ExitCode {
                     return ExitCode::from(2);
                 }
             },
+            "--automation-only" => automation_only = true,
             "--help" | "-h" => {
                 println!("{USAGE}");
                 return ExitCode::SUCCESS;
@@ -296,7 +304,15 @@ fn send_record(mut args: impl Iterator<Item = String>) -> ExitCode {
             }
         }
     }
-    match send_cmd(&file, "record", port.as_deref(), None) {
+    match send_cmd(
+        &file,
+        "record",
+        port.as_deref(),
+        None,
+        None,
+        None,
+        automation_only,
+    ) {
         Ok(result) => {
             println!("{result}");
             ExitCode::SUCCESS
@@ -323,7 +339,52 @@ fn send_move(args: impl Iterator<Item = String>) -> ExitCode {
         return ExitCode::from(2);
     }
     let pos = positionals[0].clone();
-    match send_cmd(&file, "move", None, Some(&pos)) {
+    match send_cmd(&file, "move", None, Some(&pos), None, None, false) {
+        Ok(result) => {
+            println!("{result}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `carma send autom <target> <value> [-c <project.json>]`: tells the running
+/// daemon to feed one live automation value for `target` (`tracks|<buses>.<id>
+/// .<gain|pan>`) into the current take. `<value>` is a number; the daemon
+/// refuses when no take is recording (or during count-off / a playback
+/// session) or on an unknown target. Accepts only the shared `-c/--config`
+/// override; a missing or extra argument is a usage error.
+fn send_autom(args: impl Iterator<Item = String>) -> ExitCode {
+    let (file, positionals) = match split_config_args(args) {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
+    if positionals.len() != 2 {
+        eprintln!("autom requires a target (tracks|buses.<id>.<gain|pan>) and a value\n\n{USAGE}");
+        return ExitCode::from(2);
+    }
+    let value: f64 = match positionals[1].parse() {
+        Ok(v) => v,
+        Err(_) => {
+            eprintln!(
+                "autom value must be a number, got {}\n\n{USAGE}",
+                positionals[1]
+            );
+            return ExitCode::from(2);
+        }
+    };
+    match send_cmd(
+        &file,
+        "autom",
+        None,
+        None,
+        Some(&positionals[0]),
+        Some(value),
+        false,
+    ) {
         Ok(result) => {
             println!("{result}");
             ExitCode::SUCCESS
@@ -347,7 +408,7 @@ fn send_fixed(cmd: &str, args: impl Iterator<Item = String>) -> ExitCode {
         eprintln!("unexpected extra argument: {extra}\n\n{USAGE}");
         return ExitCode::from(2);
     }
-    match send_cmd(&file, cmd, None, None) {
+    match send_cmd(&file, cmd, None, None, None, None, false) {
         Ok(result) => {
             println!("{result}");
             ExitCode::SUCCESS
@@ -361,13 +422,19 @@ fn send_fixed(cmd: &str, args: impl Iterator<Item = String>) -> ExitCode {
 
 /// Sends one `cmd` request to the daemon over the project's control socket
 /// and returns the `result` of its `ok` response. `port` is the input-port
-/// id a `record` request wants to capture from; other commands pass `None`.
-/// Fails fast with a clear message when no daemon is reachable.
+/// id a `record` request wants to capture from, `pos` the position a `move`
+/// wants, `target`/`value` the automation target and value an `autom` wants,
+/// and `automation_only` the `record` flag for an automation-only take; most
+/// commands pass `None`/`false`. Fails fast with a clear message when no
+/// daemon is reachable.
 fn send_cmd(
     config_path: &std::path::Path,
     cmd: &str,
     port: Option<&str>,
     pos: Option<&str>,
+    target: Option<&str>,
+    value: Option<f64>,
+    automation_only: bool,
 ) -> Result<serde_json::Value, String> {
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixStream;
@@ -383,6 +450,9 @@ fn send_cmd(
         port: port.map(String::from),
         key: None,
         pos: pos.map(String::from),
+        target: target.map(String::from),
+        value,
+        automation_only: automation_only.then_some(true),
     });
     let line = serde_json::to_string(&request).map_err(|e| format!("encode request: {e}"))?;
     writeln!(stream, "{line}").map_err(|e| format!("write request: {e}"))?;
@@ -500,15 +570,19 @@ fn record(mut args: impl Iterator<Item = String>) -> ExitCode {
         Err(code) => return code,
     };
 
-    let plan =
-        match CarmaEngine::plan_record(&config_path, port.as_deref(), out.as_deref(), fake_capture)
-        {
-            Ok(p) => p,
-            Err(e) => {
-                eprintln!("record failed: {e}");
-                return ExitCode::FAILURE;
-            }
-        };
+    let plan = match CarmaEngine::plan_record(
+        &config_path,
+        port.as_deref(),
+        out.as_deref(),
+        fake_capture,
+        false,
+    ) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("record failed: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     let out = plan.out_path.clone();
     let input_name = plan.input_port_name.clone();
     let line = plan.line;
@@ -841,6 +915,9 @@ fn send_config_notify(config_path: &std::path::Path, key: &str) -> Result<(), St
         port: None,
         key: Some(key.to_string()),
         pos: None,
+        target: None,
+        value: None,
+        automation_only: None,
     });
     let line = match serde_json::to_string(&request) {
         Ok(l) => l,
