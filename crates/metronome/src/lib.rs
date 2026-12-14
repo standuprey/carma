@@ -444,6 +444,27 @@ impl ClickLine {
         (self.tempo_frame[i] + local * seg.period).round() as u64
     }
 
+    /// Start frame of a fractional beat `k`, interpolating linearly between
+    /// the surrounding whole beats: beat 4.5 at 120 bpm and 48 kHz sits
+    /// halfway between beat 4 (frame 96000) and beat 5 (frame 120000), i.e.
+    /// frame 108000. Inside a constant-tempo segment the beat→frame mapping
+    /// is linear, so the interpolated frame is exact; across a tempo boundary
+    /// the fraction stays within the beat's own frame span, the difference of
+    /// the two whole-beat frames (`frame_of_beat(k+1) - frame_of_beat(k)`),
+    /// matching the played grid. Negative beats clamp to beat 0 (the timeline
+    /// origin). Used to bind beat-keyed automation breakpoints to sample
+    /// frames once per plan.
+    pub fn frame_of_fractional_beat(&self, k: f64) -> u64 {
+        let k = k.max(0.0);
+        let whole = k.floor() as u64;
+        let frac = k - k.floor();
+        let base = self.frame_of_beat(whole);
+        let span = self
+            .frame_of_beat(whole.saturating_add(1))
+            .saturating_sub(base);
+        (base as f64 + frac * span as f64).round() as u64
+    }
+
     /// The beat index of the `n`-th downbeat (0-based) under the meter map:
     /// the beat where bar `n + 1` begins. A meter change at beat `B` shortens
     /// or lengthens bars after it, so each bar is counted against the meter in
@@ -746,6 +767,64 @@ mod tests {
         assert_eq!(line.frame_at_bar_beat(3, 1, None).unwrap(), 8 * 24_000);
         assert_eq!(line.frame_at_bar_beat(4, 1, None).unwrap(), 11 * 24_000);
         assert_eq!(line.frame_at_bar_beat(5, 1, None).unwrap(), 14 * 24_000);
+    }
+
+    #[test]
+    fn frame_of_fractional_beat_interpolates_within_the_containing_segment() {
+        let line = grid_120_44();
+        // 120 bpm: a 24000-frame beat, so beat 2.25 is a quarter into the
+        // beat-2 span (48000 + 6000) and beat 4.5 halfway between 4 and 5.
+        assert_eq!(line.frame_of_fractional_beat(0.0), 0);
+        assert_eq!(line.frame_of_fractional_beat(2.25), 54_000);
+        assert_eq!(line.frame_of_fractional_beat(4.0), 96_000);
+        assert_eq!(line.frame_of_fractional_beat(4.5), 108_000);
+        assert_eq!(
+            line.frame_of_fractional_beat(4.0),
+            line.frame_of_beat(4),
+            "a whole beat lands on its exact grid frame"
+        );
+        // Negative beats clamp to beat 0, the timeline origin.
+        assert_eq!(line.frame_of_fractional_beat(-3.0), 0);
+    }
+
+    #[test]
+    fn frame_of_fractional_beat_stays_inside_the_beat_span_across_a_tempo_boundary() {
+        // 120 -> 240 bpm at beat 4: beat 4.5's span is the beat-4 span only
+        // (12000 frames), so it lands at 96000 + 6000, not on the old
+        // 120-bpm span.
+        let line = ClickLine::from_maps(
+            ClickLineConfig {
+                enabled: true,
+                count_off_bars: 0,
+                bpm: 120.0,
+                numerator: 4,
+                first_beat: ClickTone {
+                    frequency_hz: 880.0,
+                    gain: 0.8,
+                },
+                other_beats: ClickTone {
+                    frequency_hz: 440.0,
+                    gain: 0.6,
+                },
+            },
+            &[
+                TempoChange {
+                    at_beat: 0,
+                    bpm: 120.0,
+                },
+                TempoChange {
+                    at_beat: 4,
+                    bpm: 240.0,
+                },
+            ],
+            &[MeterChange {
+                at_beat: 0,
+                numerator: 4,
+            }],
+        )
+        .unwrap();
+        assert_eq!(line.frame_of_fractional_beat(4.25), 96_000 + 3_000);
+        assert_eq!(line.frame_of_fractional_beat(5.5), 96_000 + 12_000 + 6_000);
     }
 
     #[test]
