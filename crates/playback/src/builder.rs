@@ -25,31 +25,52 @@ pub struct BuiltLines {
     pub output_port: Option<String>,
 }
 
-/// Walks `tracks[].clips[]` and builds one [`ClipLine`] per clip, resolving
-/// each `content.source` against `sources[]` and the output route
-/// track→`channel.output.bus`→`buses[].channel.output.port`. All lines must
-/// resolve to the same port (one sink per project). Any miss — unknown source
-/// id, missing file, non-48k source, clip without a `length`, track without a
-/// bus, unknown bus, bus without an output port, clips on multiple ports —
-/// is an error before anything starts. Audio-tick positions resolve strictly;
-/// a count that does not land on an exact frame is an error, never floored.
-///
-/// `sections` carries the document's enabled loop sections for a playback
-/// session (each line folds its content against them while one is active);
-/// a take passes `None` and every line stays linear at its absolute position.
-pub fn build_lines(
+/// One take clip: the raw content line plus the routing/config recipe needed
+/// to (re)build its channel mix from the document `automation` and any
+/// live-captured episode points. [`build_take_recipes`] returns these so the
+/// engine's take path can wrap each content line in a swappable `LiveMixLine`
+/// instead of a fixed `AutomationLine`, letting a running take adopt captured
+/// automation without re-opening content.
+pub struct TakeClipRecipe {
+    /// The raw clip content, unmixed (`ClipLine` at unity gain).
+    pub inner: Box<dyn PlaybackSource + Send>,
+    pub track: config::TrackConfig,
+    pub bus: config::BusConfig,
+    pub track_auto: Option<config::ChannelAutomation>,
+    pub bus_auto: Option<config::ChannelAutomation>,
+}
+
+/// Whether a channel has any curve on either parameter, so the grid is only
+/// bound when a curve actually exists.
+fn has_any_curve(a: &config::ChannelAutomation) -> bool {
+    !a.gain.is_empty() || !a.pan.is_empty()
+}
+
+/// One built take clip before the mix wrapper is chosen: the raw line plus
+/// the recipe that rebuilds its mix.
+struct BuiltClip {
+    line: ClipLine,
+    track: config::TrackConfig,
+    bus: config::BusConfig,
+    track_auto: Option<config::ChannelAutomation>,
+    bus_auto: Option<config::ChannelAutomation>,
+}
+
+/// Resolves every clip into a raw [`ClipLine`] plus its mix recipe, validating
+/// the single-output-port route and every content/reference miss exactly like
+/// [`build_lines`]. Shared by [`build_lines`] (which wraps each in an
+/// [`AutomationLine`]) and [`build_take_recipes`] (which hands the raw clip
+/// out for live mixing).
+fn resolve_clips(
     config: &FileConfig,
     base: &Path,
     sections: Option<&[LoopSection]>,
-) -> Result<BuiltLines, String> {
+) -> Result<(Vec<BuiltClip>, Option<String>), String> {
     let sources = config.sources();
     let buses = config.buses();
     let automation = config.automation();
-    let mut lines: Vec<Box<dyn PlaybackSource + Send>> = Vec::new();
+    let mut out: Vec<BuiltClip> = Vec::new();
     let mut output_port: Option<String> = None;
-    // The grid automation curves bind to is built once, on first use, from
-    // the same tempo/meter map for every automated track (never per track).
-    let mut grid: Option<ClickLine> = None;
     for track in config.tracks() {
         if track.clips.is_empty() {
             continue;
@@ -78,11 +99,6 @@ pub fn build_lines(
             }
             _ => output_port = Some(port.to_string()),
         }
-        // Channel automation: the track's and bus's mixes, where any
-        // `automation` curves for this id replace the static channel value of
-        // the covered parameter (no double application). The grid is bound
-        // only when a curve actually applies — the same tempo/meter machinery
-        // as the click line — so documents without automation never touch it.
         let track_auto = automation
             .tracks
             .iter()
@@ -93,12 +109,6 @@ pub fn build_lines(
             .iter()
             .find(|(id, _)| bus.id.as_deref() == Some(id.as_str()))
             .map(|(_, a)| a);
-        let has_curve = track_auto.is_some_and(|a| !a.gain.is_empty() || !a.pan.is_empty())
-            || bus_auto.is_some_and(|a| !a.gain.is_empty() || !a.pan.is_empty());
-        if has_curve && grid.is_none() {
-            grid = Some(automation_grid(config)?);
-        }
-        let mix = ChannelMix::from_automation(&track, bus, track_auto, bus_auto, grid.as_ref())?;
         for clip in &track.clips {
             let label = clip.id.as_deref().unwrap_or("<unnamed>");
             let length_ticks = clip
@@ -127,14 +137,8 @@ pub fn build_lines(
                 None => 0,
             };
             let wav = WavSource::open(&base.join(&src.path))?;
-            // A known length clamps at the source end; an offset beyond the
-            // source renders nothing.
             let avail = wav.frames().saturating_sub(source_offset);
-            // The clip carries the raw content; the channel mix (static or
-            // automated) is applied by the wrapping [`AutomationLine`] per
-            // frame, so a curve replaces the static value instead of stacking
-            // on top of it.
-            let inner = ClipLine {
+            let line = ClipLine {
                 source: wav,
                 start,
                 length: length.min(avail),
@@ -144,9 +148,92 @@ pub fn build_lines(
                 fade_in_frames,
                 sections: sections.unwrap_or(&[]).to_vec(),
             };
-            lines.push(Box::new(AutomationLine::new(Box::new(inner), mix.clone()))
-                as Box<dyn PlaybackSource + Send>);
+            out.push(BuiltClip {
+                line,
+                track: track.clone(),
+                bus: bus.clone(),
+                track_auto: track_auto.cloned(),
+                bus_auto: bus_auto.cloned(),
+            });
         }
+    }
+    Ok((out, output_port))
+}
+
+/// Builds the raw take clips and their mix recipes for a plan. See
+/// [`TakeClipRecipe`]. `sections` is `None` for a take (clips stay linear); a
+/// playback session uses [`build_lines`] which wraps the mixes statically.
+pub fn build_take_recipes(
+    config: &FileConfig,
+    base: &Path,
+) -> Result<(Vec<TakeClipRecipe>, Option<String>), String> {
+    let (clips, output_port) = resolve_clips(config, base, None)?;
+    let recipes = clips
+        .into_iter()
+        .map(|bc| TakeClipRecipe {
+            inner: Box::new(bc.line) as Box<dyn PlaybackSource + Send>,
+            track: bc.track,
+            bus: bc.bus,
+            track_auto: bc.track_auto,
+            bus_auto: bc.bus_auto,
+        })
+        .collect();
+    Ok((recipes, output_port))
+}
+
+/// Computes a document-automation-only [`ChannelMix`] for one track→bus pair,
+/// sharing the grid-binding rules of [`build_lines`]. `grid` is the bound
+/// automation grid (`None` when no curve applies).
+fn automation_mix(
+    track: &config::TrackConfig,
+    bus: &config::BusConfig,
+    track_auto: Option<&config::ChannelAutomation>,
+    bus_auto: Option<&config::ChannelAutomation>,
+    grid: Option<&metronome::ClickLine>,
+) -> Result<ChannelMix, String> {
+    ChannelMix::from_automation(track, bus, track_auto, bus_auto, grid)
+}
+
+/// Walks `tracks[].clips[]` and builds one [`ClipLine`] per clip, resolving
+/// each `content.source` against `sources[]` and the output route
+/// track→`channel.output.bus`→`buses[].channel.output.port`. All lines must
+/// resolve to the same port (one sink per project). Any miss — unknown source
+/// id, missing file, non-48k source, clip without a `length`, track without a
+/// bus, unknown bus, bus without an output port, clips on multiple ports —
+/// is an error before anything starts. Audio-tick positions resolve strictly;
+/// a count that does not land on an exact frame is an error, never floored.
+///
+/// `sections` carries the document's enabled loop sections for a playback
+/// session (each line folds its content against them while one is active);
+/// a take passes `None` and every line stays linear at its absolute position.
+pub fn build_lines(
+    config: &FileConfig,
+    base: &Path,
+    sections: Option<&[LoopSection]>,
+) -> Result<BuiltLines, String> {
+    let (clips, output_port) = resolve_clips(config, base, sections)?;
+    let mut grid: Option<ClickLine> = None;
+    let mut lines: Vec<Box<dyn PlaybackSource + Send>> = Vec::new();
+    for bc in clips {
+        // The channel mix (static or automated) applies the document's
+        // curves; a curve replaces the static value instead of stacking on
+        // top of it. The grid is bound once, on first use, from the same
+        // tempo/meter map for every automated line (never per line).
+        let has_curve = bc.track_auto.as_ref().is_some_and(has_any_curve)
+            || bc.bus_auto.as_ref().is_some_and(has_any_curve);
+        if has_curve && grid.is_none() {
+            grid = Some(automation_grid(config)?);
+        }
+        let mix = automation_mix(
+            &bc.track,
+            &bc.bus,
+            bc.track_auto.as_ref(),
+            bc.bus_auto.as_ref(),
+            grid.as_ref(),
+        )?;
+        lines
+            .push(Box::new(AutomationLine::new(Box::new(bc.line), mix))
+                as Box<dyn PlaybackSource + Send>);
     }
     Ok(BuiltLines { lines, output_port })
 }

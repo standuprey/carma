@@ -14,6 +14,7 @@
 use config::{BusConfig, ChannelAutomation, CurvePoint, Interpolation, TrackConfig};
 use interfaces::{PlaybackSource, CHANNELS};
 use metronome::ClickLine;
+use std::sync::{Arc, Mutex};
 
 /// A gain/pan breakpoint curve bound to the sample grid: `frames[i]` is the
 /// grid frame of `points[i].at.beats`, in strictly ascending order. `intp[i]`
@@ -145,8 +146,10 @@ impl ChannelMix {
     /// Builds the mix for one track→bus pair from the channel configs and any
     /// `automation` curves for their ids. `grid` binds any present curves to
     /// the sample grid; it is `None` when no curve applies, so a document
-    /// without automation never touches the metronome machinery.
-    pub(crate) fn from_automation(
+    /// without automation never touches the metronome machinery. A caller
+    /// re-invokes it to swap in merged document + live-captured points for a
+    /// running take's monitor mix.
+    pub fn from_automation(
         track: &TrackConfig,
         bus: &BusConfig,
         track_auto: Option<&ChannelAutomation>,
@@ -174,7 +177,7 @@ impl ChannelMix {
     }
 
     /// The stereo gains applied at `frame` under the mix.
-    fn gains_at(&self, frame: u64) -> (f32, f32) {
+    pub fn gains_at(&self, frame: u64) -> (f32, f32) {
         if self.muted {
             return (0.0, 0.0);
         }
@@ -192,7 +195,7 @@ impl ChannelMix {
 
     /// Whether every parameter is static (no curve): the gains are constant,
     /// so the line can scale once per window instead of per frame.
-    fn is_static(&self) -> bool {
+    pub fn is_static(&self) -> bool {
         !self.muted
             && !self.track_gain.has_curve()
             && !self.track_pan.has_curve()
@@ -215,6 +218,51 @@ pub struct AutomationLine {
 impl AutomationLine {
     pub(crate) fn new(inner: Box<dyn PlaybackSource + Send>, mix: ChannelMix) -> Self {
         Self { inner, mix }
+    }
+}
+
+/// Wraps a rendered line with a channel mix held behind a shared handle, so a
+/// live take can swap in merged document + captured-automation points without
+/// rebuilding or re-opening the underlying content. Rendering behaves exactly
+/// like [`AutomationLine`]: the inner content renders first, then each sample
+/// is scaled by the mix's gains at its grid frame (an all-static mix scales
+/// once per window; a curve is evaluated sample-exactly). The mix handle is
+/// read under a short lock per window, so a daemon swapping the mix on a
+/// captured point is observed from the next render boundary.
+pub struct LiveMixLine {
+    inner: Box<dyn PlaybackSource + Send>,
+    mix: Arc<Mutex<ChannelMix>>,
+}
+
+impl LiveMixLine {
+    /// Wraps `inner` so its content is scaled by whatever `mix` currently
+    /// holds, read fresh each render window.
+    pub fn new(inner: Box<dyn PlaybackSource + Send>, mix: Arc<Mutex<ChannelMix>>) -> Self {
+        Self { inner, mix }
+    }
+}
+
+impl PlaybackSource for LiveMixLine {
+    fn render(&mut self, position: u64, out: &mut [f32]) {
+        self.inner.render(position, out);
+        let frames = out.len() / CHANNELS;
+        let mix = self.mix.lock().unwrap();
+        if mix.is_static() {
+            let (l, r) = mix.gains_at(position);
+            if l == 1.0 && r == 1.0 {
+                return;
+            }
+            for f in 0..frames {
+                out[f * CHANNELS] *= l;
+                out[f * CHANNELS + 1] *= r;
+            }
+            return;
+        }
+        for f in 0..frames {
+            let (l, r) = mix.gains_at(position + f as u64);
+            out[f * CHANNELS] *= l;
+            out[f * CHANNELS + 1] *= r;
+        }
     }
 }
 
