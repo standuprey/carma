@@ -13,6 +13,7 @@
 
 #![forbid(unsafe_code)]
 
+mod automation;
 mod file;
 mod metronome;
 mod path;
@@ -20,6 +21,7 @@ mod project;
 mod source;
 mod tracks;
 
+pub use automation::{AutomationConfig, ChannelAutomation, CurvePoint, Interpolation};
 pub use file::{get_value, set_value, FileConfig};
 pub use metronome::{MetronomeConfig, ToneConfig};
 pub use project::{create_project, slugify, CreateError, PortDirection, PortSpec};
