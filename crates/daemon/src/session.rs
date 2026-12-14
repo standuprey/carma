@@ -25,7 +25,11 @@ use crate::state::{ActiveSession, ServerState, StopResult, TakeKind};
 /// instead restarts the take: the pending take is stopped without finalizing
 /// (no WAV file), then a fresh take is planned and started below from frame
 /// 0, so the count-off begins again.
-pub fn session_record(shared: &ServerState, port: Option<String>) -> Result<Value, String> {
+pub fn session_record(
+    shared: &ServerState,
+    port: Option<String>,
+    automation_only: bool,
+) -> Result<Value, String> {
     let mut slot = shared.take.lock().unwrap();
     match &mut *slot {
         Some(ActiveSession {
@@ -52,14 +56,23 @@ pub fn session_record(shared: &ServerState, port: Option<String>) -> Result<Valu
         }
         None => {}
     }
-    let plan =
-        CarmaEngine::plan_record(&shared.config_path, port.as_deref(), None, shared.fake_mode)
-            .map_err(|e| e.to_string())?;
+    let plan = CarmaEngine::plan_record(
+        &shared.config_path,
+        port.as_deref(),
+        None,
+        shared.fake_mode,
+        automation_only,
+    )
+    .map_err(|e| e.to_string())?;
     let out_path = plan.out_path.clone();
     let mut engine = plan.engine;
-    if let Some(factory) = &shared.recorder_factory {
-        let factory = Arc::clone(factory);
-        engine.set_recorder_factory(Box::new(move |p| factory(p)));
+    // The default WAV recorder is injected only for an audio take; an
+    // automation-only take parks no recorder (the engine skips it in `start`).
+    if !automation_only {
+        if let Some(factory) = &shared.recorder_factory {
+            let factory = Arc::clone(factory);
+            engine.set_recorder_factory(Box::new(move |p| factory(p)));
+        }
     }
     if let Err(e) = engine.start(&out_path) {
         return Err(e.to_string());
@@ -68,11 +81,101 @@ pub fn session_record(shared: &ServerState, port: Option<String>) -> Result<Valu
     *slot = Some(ActiveSession {
         engine,
         kind: TakeKind::Recording {
-            out_path: out_path.clone(),
+            out: if automation_only {
+                None
+            } else {
+                Some(out_path.clone())
+            },
         },
         capture_announced,
     });
-    Ok(json!({ "out": out_path }))
+    Ok(if automation_only {
+        json!({ "automation_only": true })
+    } else {
+        json!({ "out": out_path })
+    })
+}
+
+/// Feeds one live automation point into the running take via `send autom`. The
+/// target must be a `tracks|<buses>.<id>.<gain|pan>` path whose id names a real
+/// track or bus in the document, a numeric value is required, and the daemon
+/// must be mid-take with capture started. The engine converts the current
+/// session frame to a fractional beat against the live grid, records `{ beat,
+/// value }` in the episode and applies it to the monitor mix. Idle, during
+/// count-off, during a playback session, and on a malformed or unknown target
+/// the request answers a sync `err`. Returns the point the engine landed on.
+pub(crate) fn session_autom(
+    shared: &ServerState,
+    target: Option<String>,
+    value: Option<f64>,
+) -> Result<Value, String> {
+    let target = target.ok_or_else(|| "autom requires a target".to_string())?;
+    let value = value.ok_or_else(|| "autom requires a value".to_string())?;
+    ensure_known_autom_target(&shared.config_path, &target)?;
+    let slot = shared.take.lock().unwrap();
+    match slot.as_ref() {
+        None => Err("no recording take".into()),
+        Some(ActiveSession {
+            kind: TakeKind::Playing,
+            ..
+        }) => Err("no recording take".into()),
+        Some(ActiveSession {
+            engine,
+            kind: TakeKind::Recording { .. },
+            ..
+        }) => {
+            if !engine.capture_started() {
+                return Err("no recording take".into());
+            }
+            let frame = engine.session_frames();
+            let beat = engine.push_automation(&target, frame, value)?;
+            Ok(json!({ "target": target, "beat": beat, "value": value }))
+        }
+    }
+}
+
+/// Validates an `autom` target against the document: the shape must be
+/// `tracks|<buses>.<id>.<gain|pan>` with a non-empty id and a known parameter,
+/// and the id must name an actual track or bus. Anything else is an error, so a
+/// hand-typed `send autom` never records a curve to nowhere.
+fn ensure_known_autom_target(config_path: &std::path::Path, target: &str) -> Result<(), String> {
+    let parts: Vec<&str> = target.split('.').collect();
+    if parts.len() != 3 {
+        return Err(format!(
+            "expected tracks|buses.<id>.<gain|pan>, got {target}"
+        ));
+    }
+    if !matches!(parts[2], "gain" | "pan") {
+        return Err(format!(
+            "unknown automation parameter {} (want gain or pan)",
+            parts[2]
+        ));
+    }
+    if parts[1].is_empty() {
+        return Err(format!("automation target needs a non-empty id: {target}"));
+    }
+    let config = config::FileConfig::open(config_path).map_err(|e| format!("read project: {e}"))?;
+    let known = match parts[0] {
+        "tracks" => config
+            .tracks()
+            .iter()
+            .any(|t| t.id.as_deref() == Some(parts[1])),
+        "buses" => config
+            .buses()
+            .iter()
+            .any(|b| b.id.as_deref() == Some(parts[1])),
+        _ => {
+            return Err(format!(
+                "unknown automation category {} (want tracks or buses)",
+                parts[0]
+            ));
+        }
+    };
+    if known {
+        Ok(())
+    } else {
+        Err(format!("no track or bus with id {}", parts[1]))
+    }
 }
 
 /// Starts a playback session: plans the project's clip lines exactly like
@@ -205,7 +308,7 @@ pub fn session_stop(shared: &ServerState) -> StopResult {
     };
     let mut engine = active.engine;
     match active.kind {
-        TakeKind::Recording { out_path } => {
+        TakeKind::Recording { out } => {
             // A take still inside its count-off pre-roll: nothing was
             // captured, and finalizing would leave an empty placeholder WAV.
             // Abort instead (drop the recorder, remove the partial file) and
@@ -219,6 +322,17 @@ pub fn session_stop(shared: &ServerState) -> StopResult {
                     },
                 };
             }
+            // An automation-only take has no WAV to finalize or register: just
+            // stop the session and report the automation-only outcome.
+            let Some(out_path) = out else {
+                return match engine.stop() {
+                    Ok(()) => StopResult::Ok(json!({ "automation_only": true })),
+                    Err(e) => StopResult::Failed {
+                        error: e.to_string(),
+                        write_failure: engine.write_error().is_some(),
+                    },
+                };
+            };
             // `write_error` is only ever set by the record worker when it died
             // on an async write failure, and only cleared by `stop`; check it
             // before finalizing so a failure surfaced here is told apart from a
@@ -319,12 +433,23 @@ pub fn status_snapshot(shared: &ServerState) -> Value {
         None => json!({ "state": "idle", "position": 0, "take": null }),
         Some(ActiveSession {
             engine,
-            kind: TakeKind::Recording { out_path },
+            kind: TakeKind::Recording {
+                out: Some(out_path),
+            },
             ..
         }) => json!({
             "state": if engine.capture_started() { "recording" } else { "count-off" },
             "position": engine.session_frames(),
             "take": { "out": out_path },
+        }),
+        Some(ActiveSession {
+            engine,
+            kind: TakeKind::Recording { out: None },
+            ..
+        }) => json!({
+            "state": if engine.capture_started() { "recording" } else { "count-off" },
+            "position": engine.session_frames(),
+            "take": { "automation_only": true },
         }),
         Some(ActiveSession {
             engine,
