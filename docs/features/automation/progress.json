@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-14T00:38Z",
+  "updated": "2026-12-14T03:26Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -15,7 +15,15 @@
   },
   "tickets": {
     "00": {
-      "status": "todo",
+      "claim": {
+        "owner": "01a271fc-7fc1-7739-8109-7b8458c1f208",
+        "checkout": "/home/standup/Projects/carma",
+        "acquired": "2026-12-14T00:39Z"
+      },
+      "status": "in_progress",
+      "next": "scenarios + unit tests green; run full workspace test/fmt/clippy, then commit+push+PR",
+      "verification": "8 engine automation scenarios + config/metronome/playback unit tests pass after implementation",
+      "branch": "ticket/automation-00",
       "issues": [
         {
           "ref": "#64",
@@ -23,7 +31,9 @@
           "state": "open",
           "checked": "2026-12-14T00:38Z"
         }
-      ]
+      ],
+      "updated": "2026-12-14T03:26Z",
+      "worktree": "/home/standup/Projects/carma"
     },
     "01": {
       "status": "todo",
