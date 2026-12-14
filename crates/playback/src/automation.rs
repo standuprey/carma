@@ -19,11 +19,23 @@ use metronome::ClickLine;
 /// grid frame of `points[i].at.beats`, in strictly ascending order. `intp[i]`
 /// is the interpolation of the segment *into* point `i` from point `i - 1`
 /// (the first point's flag is unused; a missing flag means hold).
-#[derive(Debug, Clone, PartialEq)]
+///
+/// `cursor` is a cache for the render walk: per-frame lookups arrive in
+/// ascending frame order, so each lookup resumes from the previously found
+/// segment instead of re-searching from the start. It is a cache, not data,
+/// so it is excluded from equality.
+#[derive(Debug, Clone)]
 pub struct Curve {
     frames: Vec<u64>,
     values: Vec<f64>,
     intp: Vec<Interpolation>,
+    cursor: std::cell::Cell<usize>,
+}
+
+impl PartialEq for Curve {
+    fn eq(&self, other: &Self) -> bool {
+        self.frames == other.frames && self.values == other.values && self.intp == other.intp
+    }
 }
 
 impl Curve {
@@ -47,6 +59,7 @@ impl Curve {
             frames,
             values: points.iter().map(|p| p.value).collect(),
             intp: points.iter().map(|p| p.intp).collect(),
+            cursor: std::cell::Cell::new(0),
         })
     }
 
@@ -54,20 +67,32 @@ impl Curve {
     /// and the last value after the last point (edge sustain); between
     /// points, `hold` keeps the left value (jumping at the right point's
     /// frame) and `linear` interpolates across the segment.
+    ///
+    /// Sequential per-frame lookups (the render walk) resume from the
+    /// previously found segment, so a window evaluates in O(1) amortized
+    /// time; out-of-order lookups (tests, loop re-entry) fall back to a full
+    /// search. Lookups are always exact: the cursor is only a search hint.
     pub fn value_at(&self, frame: u64) -> f64 {
         let n = self.frames.len();
         if n == 0 {
+            self.cursor.set(0);
             return 0.0;
         }
         if frame <= self.frames[0] {
+            self.cursor.set(0);
             return self.values[0];
         }
-        if let Some(last) = self.frames.last() {
-            if frame >= *last {
-                return self.values[n - 1];
-            }
+        if frame >= self.frames[n - 1] {
+            self.cursor.set(n - 1);
+            return self.values[n - 1];
         }
-        let i = self.frames.partition_point(|&f| f <= frame) - 1;
+        // The segment `i` with `frames[i] <= frame < frames[i + 1]`. When
+        // frames arrive ascending (the render walk), the answer cannot sit
+        // before the cursor, so search forward from it only.
+        let hint = self.cursor.get().min(n - 2);
+        let start = if frame >= self.frames[hint] { hint } else { 0 };
+        let i = start + self.frames[start + 1..].partition_point(|&f| f <= frame);
+        self.cursor.set(i);
         if self.intp[i + 1] == Interpolation::Hold {
             return self.values[i];
         }

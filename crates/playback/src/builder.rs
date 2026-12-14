@@ -47,6 +47,9 @@ pub fn build_lines(
     let automation = config.automation();
     let mut lines: Vec<Box<dyn PlaybackSource + Send>> = Vec::new();
     let mut output_port: Option<String> = None;
+    // The grid automation curves bind to is built once, on first use, from
+    // the same tempo/meter map for every automated track (never per track).
+    let mut grid: Option<ClickLine> = None;
     for track in config.tracks() {
         if track.clips.is_empty() {
             continue;
@@ -92,11 +95,9 @@ pub fn build_lines(
             .map(|(_, a)| a);
         let has_curve = track_auto.is_some_and(|a| !a.gain.is_empty() || !a.pan.is_empty())
             || bus_auto.is_some_and(|a| !a.gain.is_empty() || !a.pan.is_empty());
-        let grid = if has_curve {
-            Some(automation_grid(config)?)
-        } else {
-            None
-        };
+        if has_curve && grid.is_none() {
+            grid = Some(automation_grid(config)?);
+        }
         let mix = ChannelMix::from_automation(&track, bus, track_auto, bus_auto, grid.as_ref())?;
         for clip in &track.clips {
             let label = clip.id.as_deref().unwrap_or("<unnamed>");
