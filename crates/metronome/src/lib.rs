@@ -554,6 +554,33 @@ impl ClickLine {
         }
     }
 
+    /// The fractional beat at frame `f`, interpolating linearly inside the
+    /// containing tempo segment: the inverse of [`ClickLine::frame_of_fractional_beat`],
+    /// so a capture at a grid frame lands back on its exact beat. Inside a
+    /// constant-tempo segment the beat→frame mapping is linear, so a frame
+    /// a fraction into a beat recovers that fraction exactly; the fraction
+    /// is measured against the beat's own played span across a tempo
+    /// boundary, matching the grid `frame_of_fractional_beat` uses. Used to
+    /// timestamp a live automation arrival against the grid so sub-beat
+    /// capture positions survive a mid-take rebase. Beats before the origin
+    /// clamp to beat 0.
+    pub fn fractional_beat_at_frame(&self, f: u64) -> f64 {
+        if f <= self.frame_of_beat(0) {
+            return 0.0;
+        }
+        let whole = self.beat_at_frame(f);
+        let base = self.frame_of_beat(whole);
+        let span = self
+            .frame_of_beat(whole.saturating_add(1))
+            .saturating_sub(base);
+        let frac = if span == 0 {
+            0.0
+        } else {
+            (f - base) as f64 / span as f64
+        };
+        whole as f64 + frac.clamp(0.0, 1.0)
+    }
+
     /// The greatest beat whose start frame is at or before `f`; the beat a
     /// captured/rendered frame budget currently falls in.
     pub fn beat_at_frame(&self, f: u64) -> u64 {
@@ -767,6 +794,72 @@ mod tests {
         assert_eq!(line.frame_at_bar_beat(3, 1, None).unwrap(), 8 * 24_000);
         assert_eq!(line.frame_at_bar_beat(4, 1, None).unwrap(), 11 * 24_000);
         assert_eq!(line.frame_at_bar_beat(5, 1, None).unwrap(), 14 * 24_000);
+    }
+
+    #[test]
+    fn fractional_beat_at_frame_recovers_exact_grid_frames() {
+        let line = grid_120_44();
+        // Round-trip against `frame_of_fractional_beat`: every exact grid
+        // frame lands back on its beat, fractional sub-beat included.
+        for k in [0.0f64, 1.0, 2.25, 4.0, 4.5, 8.75] {
+            let frame = line.frame_of_fractional_beat(k);
+            assert_eq!(
+                line.fractional_beat_at_frame(frame),
+                k,
+                "beat {k} must round-trip from frame {frame}"
+            );
+        }
+        // A mid-beat frame recovers the same fraction as the forward mapping
+        // (120 bpm, 24000-frame beat: frame 54000 is beat 2.25).
+        assert_eq!(line.fractional_beat_at_frame(54_000), 2.25);
+        assert_eq!(line.fractional_beat_at_frame(108_000), 4.5);
+        assert_eq!(line.fractional_beat_at_frame(0), 0.0);
+    }
+
+    #[test]
+    fn fractional_beat_at_frame_inverts_across_a_tempo_boundary() {
+        // 120 -> 240 bpm at beat 4: beat 4.25's frame is 99000, beat 5.5's
+        // (with the 12000-frame beat span from beat 4 on) is 114000. The
+        // inverse must recover the same beats.
+        let line = ClickLine::from_maps(
+            ClickLineConfig {
+                enabled: true,
+                count_off_bars: 0,
+                bpm: 120.0,
+                numerator: 4,
+                first_beat: ClickTone {
+                    frequency_hz: 880.0,
+                    gain: 0.8,
+                },
+                other_beats: ClickTone {
+                    frequency_hz: 440.0,
+                    gain: 0.6,
+                },
+            },
+            &[
+                TempoChange {
+                    at_beat: 0,
+                    bpm: 120.0,
+                },
+                TempoChange {
+                    at_beat: 4,
+                    bpm: 240.0,
+                },
+            ],
+            &[MeterChange {
+                at_beat: 0,
+                numerator: 4,
+            }],
+        )
+        .unwrap();
+        for k in [4.25, 4.5, 5.0, 5.5, 8.0] {
+            let frame = line.frame_of_fractional_beat(k);
+            assert_eq!(
+                line.fractional_beat_at_frame(frame),
+                k,
+                "beat {k} must round-trip across the tempo boundary"
+            );
+        }
     }
 
     #[test]
