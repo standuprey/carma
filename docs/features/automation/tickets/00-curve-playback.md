@@ -46,6 +46,29 @@ Capture (`send autom`), the stop-time document merge, live curve edits via `conf
 MIDI capture, route/mute/plugin-parameter automation, curve editing UI, writing automation
 into the recorded take WAV (stays input-only).
 
+## Requirement confirmation
+
+Confirmed in the start interview (2026-12-14):
+
+- **Config:** `FileConfig::automation()` reads `automation.tracks.<id>.gain|pan` and
+  `automation.buses.<id>.gain|pan` as ordered breakpoint arrays
+  `{ at: { beats: <f64> }, value: <number>, intp?: "hold"|"linear" }`; missing `intp` is `hold`.
+  Malformed points (non-numeric `value` or `at.beats`) are dropped; an unknown `intp` string falls
+  back to `hold`. Writes stay on the generic `config set` path.
+- **Engine application:** a curve *replaces* the static `channel.gain`/`pan` of its channel over
+  the whole timeline (edge-sustained outside the first/last point — never curve × static, never
+  static on top of curve). Parameters without a curve keep their static value; a track or bus mute
+  stays a hard zero regardless of curves. Track and bus curves compose multiplicatively.
+- **Sampling:** per-frame exact evaluation (piecewise hold/linear) — values glide and exact beat
+  frames are exact; no once-per-quantum sampling artifacts.
+- **Binding:** beat-keyed points bind to grid frames once per plan via the metronome line
+  (fractional-beat aware); a tempo/meter change + re-plan re-binds and relocates the curve.
+- **Loops:** in a looped session the curve follows the folded position (re-triggers with the
+  loop), consistent with how clip content loops.
+- **Dangling ids:** a curve keyed by an id matching no track/bus is silently ignored at plan time.
+- **Boundaries:** playback sessions and a take's monitor mix both apply the curves; the take WAV
+  stays input-only; documents without `automation` render byte-identical to today.
+
 ## Done when
 - Offline rendering a project with the curve above yields the gain values 0.5 at beat 0, 1.0 at
   beat 4, interpolated between, sustained before and after — asserted via `render_quantum` at

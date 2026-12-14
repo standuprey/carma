@@ -10,7 +10,9 @@ use std::path::Path;
 
 use config::FileConfig;
 use interfaces::PlaybackSource;
+use metronome::{ClickLine, ClickLineConfig, ClickTone};
 
+use crate::automation::{AutomationLine, ChannelMix};
 use crate::clip::ClipLine;
 use crate::loop_region::LoopSection;
 use crate::wav::WavSource;
@@ -42,8 +44,12 @@ pub fn build_lines(
 ) -> Result<BuiltLines, String> {
     let sources = config.sources();
     let buses = config.buses();
+    let automation = config.automation();
     let mut lines: Vec<Box<dyn PlaybackSource + Send>> = Vec::new();
     let mut output_port: Option<String> = None;
+    // The grid automation curves bind to is built once, on first use, from
+    // the same tempo/meter map for every automated track (never per track).
+    let mut grid: Option<ClickLine> = None;
     for track in config.tracks() {
         if track.clips.is_empty() {
             continue;
@@ -72,16 +78,27 @@ pub fn build_lines(
             }
             _ => output_port = Some(port.to_string()),
         }
-        let muted = track.mute.unwrap_or(false) || bus.mute.unwrap_or(false);
-        let base_gain = if muted {
-            0.0
-        } else {
-            (track.gain.unwrap_or(1.0) * bus.gain.unwrap_or(1.0)) as f32
-        };
-        let (tl, tr) = pan_gains(track.pan.unwrap_or(0.0));
-        let (bl, br) = pan_gains(bus.pan.unwrap_or(0.0));
-        let gain_l = base_gain * tl * bl;
-        let gain_r = base_gain * tr * br;
+        // Channel automation: the track's and bus's mixes, where any
+        // `automation` curves for this id replace the static channel value of
+        // the covered parameter (no double application). The grid is bound
+        // only when a curve actually applies — the same tempo/meter machinery
+        // as the click line — so documents without automation never touch it.
+        let track_auto = automation
+            .tracks
+            .iter()
+            .find(|(id, _)| track.id.as_deref() == Some(id.as_str()))
+            .map(|(_, a)| a);
+        let bus_auto = automation
+            .buses
+            .iter()
+            .find(|(id, _)| bus.id.as_deref() == Some(id.as_str()))
+            .map(|(_, a)| a);
+        let has_curve = track_auto.is_some_and(|a| !a.gain.is_empty() || !a.pan.is_empty())
+            || bus_auto.is_some_and(|a| !a.gain.is_empty() || !a.pan.is_empty());
+        if has_curve && grid.is_none() {
+            grid = Some(automation_grid(config)?);
+        }
+        let mix = ChannelMix::from_automation(&track, bus, track_auto, bus_auto, grid.as_ref())?;
         for clip in &track.clips {
             let label = clip.id.as_deref().unwrap_or("<unnamed>");
             let length_ticks = clip
@@ -113,29 +130,52 @@ pub fn build_lines(
             // A known length clamps at the source end; an offset beyond the
             // source renders nothing.
             let avail = wav.frames().saturating_sub(source_offset);
-            lines.push(Box::new(ClipLine {
+            // The clip carries the raw content; the channel mix (static or
+            // automated) is applied by the wrapping [`AutomationLine`] per
+            // frame, so a curve replaces the static value instead of stacking
+            // on top of it.
+            let inner = ClipLine {
                 source: wav,
                 start,
                 length: length.min(avail),
                 source_offset,
-                gain_l,
-                gain_r,
+                gain_l: 1.0,
+                gain_r: 1.0,
                 fade_in_frames,
                 sections: sections.unwrap_or(&[]).to_vec(),
-            }) as Box<dyn PlaybackSource + Send>);
+            };
+            lines.push(Box::new(AutomationLine::new(Box::new(inner), mix.clone()))
+                as Box<dyn PlaybackSource + Send>);
         }
     }
     Ok(BuiltLines { lines, output_port })
 }
 
-/// Stereo balance gain pair for a pan value in `[-1.0, 1.0]`: center (`0.0`)
-/// is exact unity `(1.0, 1.0)`, hard left (`-1.0`) is `(1.0, 0.0)`, hard right
-/// (`+1.0`) is `(0.0, 1.0)`.
-fn pan_gains(pan: f64) -> (f32, f32) {
-    let p = pan.clamp(-1.0, 1.0) as f32;
-    let l = if p > 0.0 { 1.0 - p } else { 1.0 };
-    let r = if p < 0.0 { 1.0 + p } else { 1.0 };
-    (l, r)
+/// The document grid automation curves bind to: the same tempo/meter map
+/// machinery that drives the click line, built for frame lookup only (the
+/// metronome stays disabled and its tones are irrelevant). A malformed
+/// tempo/meter map fails the plan like a click line would.
+fn automation_grid(config: &FileConfig) -> Result<ClickLine, String> {
+    let tempo = config.tempo_map();
+    let meter = config.meter_map();
+    ClickLine::from_maps(
+        ClickLineConfig {
+            enabled: false,
+            count_off_bars: 0,
+            bpm: tempo.first().map(|c| c.bpm).unwrap_or(120.0),
+            numerator: meter.first().map(|c| c.numerator).unwrap_or(4),
+            first_beat: ClickTone {
+                frequency_hz: 880.0,
+                gain: 0.8,
+            },
+            other_beats: ClickTone {
+                frequency_hz: 440.0,
+                gain: 0.6,
+            },
+        },
+        &tempo,
+        &meter,
+    )
 }
 
 #[cfg(test)]
