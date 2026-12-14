@@ -1,7 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-14T03:37Z",
-  "next": "Gate 3 changes requested: Code review: 4 nits all applied and pushed (grid built once, pub(crate) curve types, cursor-hinted lookup, progress.json out of PR); workspace tests, fmt and clippy green at 95ae93f",
+  "updated": "2026-12-14T16:16Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -16,36 +15,58 @@
   },
   "tickets": {
     "00": {
-      "status": "todo",
-      "next": "/dt-lane 00",
-      "todo": [
-        "pre-existing wall-clock flake: take_mixes_click_and_clip_into_the_sink can straddle a click under parallel test load"
+      "status": "done",
+      "prs": [
+        {
+          "number": 69,
+          "url": "https://github.com/standuprey/carma/pull/69",
+          "branch": "ticket/automation-00",
+          "base": "master",
+          "state": "merged",
+          "checked": "2026-12-14T16:16Z"
+        }
       ],
       "issues": [
         {
           "ref": "#64",
           "url": "https://github.com/standuprey/carma/issues/64",
-          "state": "open",
-          "checked": "2026-12-14T00:38Z"
+          "state": "closed",
+          "checked": "2026-12-14T16:16Z"
         }
       ],
-      "updated": "2026-12-14T03:37Z",
+      "updated": "2026-12-14T16:16Z",
       "acceptance": {
-        "state": "changes",
-        "at": "2026-12-14T03:37Z",
-        "note": "Code review: 4 nits all applied and pushed (grid built once, pub(crate) curve types, cursor-hinted lookup, progress.json out of PR); workspace tests, fmt and clippy green at 95ae93f"
+        "state": "approved",
+        "at": "2026-12-14T16:16Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
       }
     },
     "01": {
-      "status": "todo",
+      "status": "done",
+      "prs": [
+        {
+          "number": 70,
+          "url": "https://github.com/standuprey/carma/pull/70",
+          "branch": "ticket/automation-01",
+          "base": "master",
+          "state": "merged",
+          "checked": "2026-12-14T16:16Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#65",
           "url": "https://github.com/standuprey/carma/issues/65",
-          "state": "open",
-          "checked": "2026-12-14T00:38Z"
+          "state": "closed",
+          "checked": "2026-12-14T16:16Z"
         }
-      ]
+      ],
+      "updated": "2026-12-14T16:16Z",
+      "acceptance": {
+        "state": "approved",
+        "at": "2026-12-14T16:16Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
+      }
     },
     "02": {
       "status": "todo",
@@ -54,7 +75,7 @@
           "ref": "#66",
           "url": "https://github.com/standuprey/carma/issues/66",
           "state": "open",
-          "checked": "2026-12-14T00:38Z"
+          "checked": "2026-12-14T16:16Z"
         }
       ]
     },
@@ -65,7 +86,7 @@
           "ref": "#67",
           "url": "https://github.com/standuprey/carma/issues/67",
           "state": "open",
-          "checked": "2026-12-14T00:38Z"
+          "checked": "2026-12-14T16:16Z"
         }
       ]
     },
@@ -76,7 +97,7 @@
           "ref": "#68",
           "url": "https://github.com/standuprey/carma/issues/68",
           "state": "open",
-          "checked": "2026-12-14T00:38Z"
+          "checked": "2026-12-14T16:16Z"
         }
       ]
     }
