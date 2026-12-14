@@ -7,4 +7,5 @@ description = "disk-backed 48 kHz WAV playback lines and the document-to-lines b
 [dependencies]
 interfaces.workspace = true
 config.workspace = true
+metronome.workspace = true
 wav.workspace = true

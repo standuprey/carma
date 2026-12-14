@@ -2,6 +2,9 @@
 //!
 //! The crate is split into thin modules:
 //!
+//! - [`automation`](automation) — beat-keyed gain/pan curves bound to the
+//!   grid ([`Curve`]), the per-channel static-or-curve mix ([`ChannelMix`])
+//!   and the per-frame wrapper ([`AutomationLine`]).
 //! - [`wav`](wav) — [`WavSource`], the disk-backed 48 kHz WAV source.
 //! - [`loop_region`](loop_region) — looping sections: [`LoopSection`],
 //!   [`resolve_loops`], and the walk→section mapping used by both the
@@ -16,6 +19,7 @@
 
 #![forbid(unsafe_code)]
 
+mod automation;
 mod builder;
 mod clip;
 mod loop_region;
@@ -25,6 +29,7 @@ mod wav;
 #[cfg(test)]
 mod test_util;
 
+pub use automation::{AutomationLine, ChannelMix, Curve};
 pub use builder::{build_lines, BuiltLines};
 pub use clip::ClipLine;
 pub use loop_region::{active_section, fold_window, folded_position, resolve_loops, LoopSection};
