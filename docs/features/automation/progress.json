@@ -1,6 +1,7 @@
 {
   "version": 1,
-  "updated": "2026-12-15T01:41Z",
+  "updated": "2026-12-15T03:07Z",
+  "next": "Gate 3 changes requested: Review fixes applied (ac5c08a, 81b12ff); re-review optional",
   "gates": {
     "G0": {
       "state": "approved",
@@ -99,16 +100,10 @@
       }
     },
     "03": {
-      "claim": {
-        "owner": "01a27719-33a4-70cd-b288-435ed456c673",
-        "checkout": "/home/standup/Projects/carma",
-        "acquired": "2026-12-15T00:28Z"
-      },
       "status": "in_progress",
-      "next": "write failing scenarios for playback live apply (unarmed audible + discarded, armed merged at stop), staged config-set notify, --automation-only removal",
+      "next": "/dt-lane 03",
       "todo": [
-        "follow-up: metronome click during playback (retiring --automation-only removes the only click-rendered pass)",
-        "interface changes: protocol automation_only request field removed; plan_record signature loses automation_only"
+        "follow-up: metronome click during playback (retiring --automation-only removes the only click-rendered pass)"
       ],
       "branch": "ticket/automation-03",
       "issues": [
@@ -119,8 +114,13 @@
           "checked": "2026-12-15T00:27Z"
         }
       ],
-      "updated": "2026-12-15T01:41Z",
-      "worktree": "/home/standup/Projects/carma"
+      "updated": "2026-12-15T03:07Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "changes",
+        "at": "2026-12-15T03:07Z",
+        "note": "Review fixes applied (ac5c08a, 81b12ff); re-review optional"
+      }
     },
     "04": {
       "status": "todo",
