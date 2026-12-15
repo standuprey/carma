@@ -9,9 +9,9 @@
 //! requests and read responses.
 //!
 //! Requested commands (`cmd`): `status`, `subscribe`, `config`, `reload`,
-//! `record` (with the optional `automation_only` flag to capture automation
-//! without a WAV), `autom` (one live automation point, via `target` and
-//! `value`), `play`, `pause`, `move`, `stop`. Broadcast events: `state`,
+//! `record`, `autom` (one live automation point, via `target` and `value`),
+//! `play` (with the optional `arm` flag to record performed automation into
+//! the document at stop), `pause`, `move`, `stop`. Broadcast events: `state`,
 //! `position`, `config`, `reload`, `hotplug`, `error`.
 
 #![forbid(unsafe_code)]
@@ -70,9 +70,9 @@ pub enum Message {
     /// frame of a `move` command, the optional `target` an automation path
     /// (`tracks.<id>.gain|pan` / `buses.<id>.gain|pan`) for an `autom`
     /// command, the optional `value` the numeric value that `autom` sets,
-    /// and the optional `automation_only` flag a `record` command sets to
-    /// capture automation without recording a WAV. Most commands omit most
-    /// of these.
+    /// and the optional `arm` flag a `play` command sets to record performed
+    /// automation into the document when the session stops. Most commands
+    /// omit most of these.
     #[serde(rename = "request")]
     Request {
         id: String,
@@ -90,7 +90,7 @@ pub enum Message {
         #[serde(skip_serializing_if = "Option::is_none")]
         value: Option<f64>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        automation_only: Option<bool>,
+        arm: Option<bool>,
     },
     /// Live-document confirmation for a `config` notify: `key` is the written
     /// path and `effect` whether the daemon treats it as live-eligible
@@ -149,7 +149,7 @@ mod tests {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         });
         let text = serde_json::to_string(&env).unwrap();
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -206,7 +206,7 @@ mod tests {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         });
         let text = serde_json::to_string(&env).unwrap();
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -236,7 +236,7 @@ mod tests {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         });
         let value: serde_json::Value =
             serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
@@ -256,7 +256,7 @@ mod tests {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         }))
         .unwrap()
         .contains("\"port\""));
@@ -273,7 +273,7 @@ mod tests {
             pos: Some("3.2.1".into()),
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         });
         let value: serde_json::Value =
             serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
@@ -293,7 +293,7 @@ mod tests {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         }))
         .unwrap()
         .contains("\"pos\""));
@@ -310,7 +310,7 @@ mod tests {
             pos: None,
             target: Some("tracks.trk-1.gain".into()),
             value: Some(0.7),
-            automation_only: None,
+            arm: None,
         });
         let value: serde_json::Value =
             serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
@@ -330,30 +330,30 @@ mod tests {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         }))
         .unwrap()
         .contains("\"target\""));
     }
 
     #[test]
-    fn record_request_carries_an_automation_only_flag() {
+    fn play_request_carries_an_arm_flag() {
         let env = Envelope::new(Message::Request {
             id: "abc".into(),
-            cmd: "record".into(),
+            cmd: "play".into(),
             events: None,
             port: None,
             key: None,
             pos: None,
             target: None,
             value: None,
-            automation_only: Some(true),
+            arm: Some(true),
         });
         let value: serde_json::Value =
             serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
         assert_eq!(
             value,
-            json!({"v":1,"type":"request","id":"abc","cmd":"record","automation_only":true})
+            json!({"v":1,"type":"request","id":"abc","cmd":"play","arm":true})
         );
         let back: Envelope = serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
         assert_eq!(back, env);
@@ -370,7 +370,7 @@ mod tests {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         });
         let value: serde_json::Value =
             serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
@@ -390,7 +390,7 @@ mod tests {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         }))
         .unwrap()
         .contains("\"key\""));

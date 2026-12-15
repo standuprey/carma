@@ -55,7 +55,7 @@ pub fn respond(msg: Message, shared: &ServerState, sub: Option<u64>) -> Envelope
             pos,
             target,
             value,
-            automation_only,
+            arm,
         } => match cmd.as_str() {
             "status" => Envelope::new(Message::Ok {
                 id,
@@ -71,7 +71,7 @@ pub fn respond(msg: Message, shared: &ServerState, sub: Option<u64>) -> Envelope
             "config" => config_notify(shared, id, key),
             "reload" => reload_document(shared, id),
             "subscribe" => subscribe(shared, sub, id, events),
-            "record" => match session_record(shared, port, automation_only.unwrap_or(false)) {
+            "record" => match session_record(shared, port) {
                 Ok(result) => {
                     // A take with a count-off pre-roll starts in the `count-off`
                     // state (capture has not begun); one without a pre-roll is
@@ -107,7 +107,7 @@ pub fn respond(msg: Message, shared: &ServerState, sub: Option<u64>) -> Envelope
                     error,
                 }),
             },
-            "play" => match session_play(shared) {
+            "play" => match session_play(shared, arm) {
                 Ok(result) => {
                     broadcast(
                         shared,

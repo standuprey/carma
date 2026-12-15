@@ -83,13 +83,17 @@ pub struct ActiveSession {
     /// already announced `recording`, so the field starts true and the
     /// supervisor never re-announces. Playback sessions never flip it.
     pub(crate) capture_announced: bool,
+    /// Whether a playback session is armed as a capture pass: `send autom`
+    /// during it gathers the episode that its stop merges into the document.
+    /// An unarmed session discards the moves; takes are always recording and
+    /// ignore the flag.
+    pub(crate) arm: bool,
 }
 
 /// Which session occupies the daemon's single slot.
 pub enum TakeKind {
-    /// A take capturing input to `out` (an audio take) or capturing automation
-    /// only (`out` is `None` — no WAV is written).
-    Recording { out: Option<PathBuf> },
+    /// A take recording input to `out`.
+    Recording { out: PathBuf },
     /// A `send play` session rendering the project's clip lines.
     Playing,
 }

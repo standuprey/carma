@@ -89,7 +89,7 @@ fn status_request_answers_ok_with_the_idle_snapshot() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -116,7 +116,7 @@ fn unknown_command_answers_err_echoing_the_id() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -164,7 +164,7 @@ fn unsupported_protocol_version_answers_err_echoing_the_id() {
                 pos: None,
                 target: None,
                 value: None,
-                automation_only: None,
+                arm: None,
             },
         },
         &shared,
@@ -192,7 +192,7 @@ fn stop_with_no_session_answers_not_recording_or_playing() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -215,10 +215,9 @@ fn record_while_recording_answers_already_recording() {
         config_path: PathBuf::from("project.json"),
         take: Mutex::new(Some(ActiveSession {
             engine,
-            kind: TakeKind::Recording {
-                out: Some(out.clone()),
-            },
+            kind: TakeKind::Recording { out: out.clone() },
             capture_announced: true,
+            arm: false,
         })),
         playhead: Mutex::new(None),
         subscribers: Mutex::new(Vec::new()),
@@ -237,7 +236,7 @@ fn record_while_recording_answers_already_recording() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -336,7 +335,7 @@ fn subscribe_sets_the_connection_event_filter() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         Some(1),
@@ -379,7 +378,7 @@ fn subscribe_rejects_unknown_and_empty_event_lists() {
                 pos: None,
                 target: None,
                 value: None,
-                automation_only: None,
+                arm: None,
             },
             &shared,
             Some(1),
@@ -408,6 +407,8 @@ fn config_notify_marks_whitelisted_eligible_and_stages_others() {
         ("folder", "staged"),
         ("name", "staged"),
         ("ports.inputs", "staged"),
+        ("automation.tracks.trk-1.gain", "staged"),
+        ("automation.buses.master.pan", "staged"),
     ] {
         let env = respond(
             Message::Request {
@@ -419,7 +420,7 @@ fn config_notify_marks_whitelisted_eligible_and_stages_others() {
                 pos: None,
                 target: None,
                 value: None,
-                automation_only: None,
+                arm: None,
             },
             &shared,
             None,
@@ -447,7 +448,7 @@ fn config_notify_without_a_key_is_refused() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -474,7 +475,7 @@ fn config_ack_is_broadcast_to_config_subscribers() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         Some(1),
@@ -514,7 +515,7 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -533,7 +534,7 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -564,7 +565,7 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -599,7 +600,7 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -626,7 +627,7 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -655,7 +656,7 @@ fn reload_validates_the_document_and_broadcasts_its_ack() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         Some(1),
@@ -690,7 +691,7 @@ fn reload_of_an_invalid_document_is_refused() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -784,7 +785,7 @@ fn take_finalize_appends_a_source_and_broadcasts_a_staged_config_event() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         Some(1),
@@ -807,7 +808,7 @@ fn take_finalize_appends_a_source_and_broadcasts_a_staged_config_event() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         Some(1),
@@ -932,7 +933,7 @@ fn position_and_state_events_flow_to_subscribers_while_a_take_runs() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         Some(1),
@@ -966,7 +967,7 @@ fn position_and_state_events_flow_to_subscribers_while_a_take_runs() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         Some(1),
@@ -1064,7 +1065,7 @@ fn position_events_report_the_cycling_position_inside_a_loop() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         Some(1),
@@ -1102,7 +1103,7 @@ fn position_events_report_the_cycling_position_inside_a_loop() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         Some(1),
@@ -1167,7 +1168,7 @@ fn disk_full_take_broadcasts_error_then_idle_and_finalizes_the_wav() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         Some(1),
@@ -1271,7 +1272,7 @@ fn stop_of_a_take_that_died_on_disk_full_broadcasts_error_then_idle() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         Some(1),
@@ -1309,7 +1310,7 @@ fn stop_of_a_take_that_died_on_disk_full_broadcasts_error_then_idle() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         Some(1),
@@ -1467,7 +1468,7 @@ fn tracks_and_playback_loops_notify_replan_the_running_playback() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -1491,7 +1492,7 @@ fn tracks_and_playback_loops_notify_replan_the_running_playback() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -1537,7 +1538,7 @@ fn tracks_and_playback_loops_notify_replan_the_running_playback() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -1566,12 +1567,183 @@ fn tracks_and_playback_loops_notify_replan_the_running_playback() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
     );
     assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A playback project whose bed can hear live automation: one 0.25 constant
+/// clip on `trk-1` (the tone `write_clip_loop_project` lays down), a 120 bpm
+/// grid, and no `automation` member yet.
+fn write_play_arm_project(dir: &Path) {
+    write_clip_loop_project(dir, 48_000);
+    std::fs::write(
+        dir.join("project.json"),
+        r#"{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": { "outputs": [ { "id": "out-main", "name": "Fake Headphones" } ] },
+  "tempo": [ { "at": { "beats": 0 }, "bpm": 120 } ],
+  "meter": [ { "at": { "beats": 0 }, "numerator": 4 } ],
+  "sources": [ { "id": "src-1", "path": "media/tone.wav" } ],
+  "tracks": [ {
+    "id": "trk-1",
+    "channel": { "gain": { "value": 1.0 }, "output": { "bus": "bus-master" } },
+    "clips": [ { "id": "clip-a", "position": { "audio": 0 }, "length": { "audio": 564480000 }, "content": { "source": "src-1", "offset": 0 } } ]
+  } ],
+  "buses": [ { "id": "bus-master", "channel": { "output": { "port": "out-main" } } } ]
+}"#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn playback_send_autom_applies_live_unarmed_discards_armed_merges() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_playarm_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    write_play_arm_project(&dir);
+    let (mut shared, client) = subscriber_state(&["config"]);
+    shared.config_path = dir.join("project.json");
+    shared.fake_mode = true;
+    let mut reader = event_reader(&client);
+
+    let play = Message::Request {
+        id: "pl".into(),
+        cmd: "play".into(),
+        events: None,
+        port: None,
+        key: None,
+        pos: None,
+        target: None,
+        value: None,
+        arm: None,
+    };
+    let env = respond(play, &shared, Some(1));
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+
+    // Unarmed: the value is acked with its beat, and stopping writes nothing.
+    std::thread::sleep(Duration::from_millis(40));
+    let env = respond(
+        Message::Request {
+            id: "a1".into(),
+            cmd: "autom".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+            target: Some("tracks.trk-1.gain".into()),
+            value: Some(0.7),
+            arm: None,
+        },
+        &shared,
+        Some(1),
+    );
+    match env.message {
+        Message::Ok { result, .. } => {
+            assert_eq!(result["target"], "tracks.trk-1.gain");
+            assert_eq!(result["value"], 0.7);
+            assert!(result["beat"].as_f64().unwrap() >= 0.0, "got {result}");
+        }
+        other => panic!("expected ok, got {other:?}"),
+    }
+    let env = respond(
+        Message::Request {
+            id: "st1".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+            target: None,
+            value: None,
+            arm: None,
+        },
+        &shared,
+        Some(1),
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let doc = std::fs::read_to_string(dir.join("project.json")).unwrap();
+    assert!(
+        !doc.contains("automation"),
+        "an unarmed stop must not write automation"
+    );
+
+    // Armed: the moves gather in the session episode and stopping merges
+    // them into the document, with one staged `config` event per changed
+    // curve, exactly like a take finalize.
+    let env = respond(
+        Message::Request {
+            id: "pl2".into(),
+            cmd: "play".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+            target: None,
+            value: None,
+            arm: Some(true),
+        },
+        &shared,
+        Some(1),
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    std::thread::sleep(Duration::from_millis(40));
+    for (id, value) in [("a2", 0.7), ("a3", 0.8)] {
+        let env = respond(
+            Message::Request {
+                id: id.into(),
+                cmd: "autom".into(),
+                events: None,
+                port: None,
+                key: None,
+                pos: None,
+                target: Some("tracks.trk-1.gain".into()),
+                value: Some(value),
+                arm: None,
+            },
+            &shared,
+            Some(1),
+        );
+        assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    let env = respond(
+        Message::Request {
+            id: "st2".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+            target: None,
+            value: None,
+            arm: None,
+        },
+        &shared,
+        Some(1),
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let cfg = config::FileConfig::open(&dir.join("project.json")).unwrap();
+    let curve = cfg
+        .automation()
+        .tracks
+        .into_iter()
+        .find(|(id, _)| id == "trk-1")
+        .expect("armed stop must merge the episode into the document")
+        .1
+        .gain;
+    assert_eq!(curve.len(), 2, "both moves survive the merge: {curve:?}");
+    assert!((curve[0].value - 0.7).abs() < 1e-9, "{curve:?}");
+    assert!((curve[1].value - 0.8).abs() < 1e-9, "{curve:?}");
+    let event = read_event(&mut reader);
+    assert_eq!(event["type"], "config");
+    assert_eq!(event["key"], "automation.tracks.trk-1.gain");
+    assert_eq!(event["effect"], "staged");
+
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -1597,7 +1769,7 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -1627,7 +1799,7 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -1670,7 +1842,7 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -1690,7 +1862,7 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -1717,7 +1889,7 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -1749,7 +1921,7 @@ fn pause_while_idle_or_recording_is_refused() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -1795,7 +1967,7 @@ fn pause_while_idle_or_recording_is_refused() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -1811,7 +1983,7 @@ fn pause_while_idle_or_recording_is_refused() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -1833,7 +2005,7 @@ fn pause_while_idle_or_recording_is_refused() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -1862,7 +2034,7 @@ fn buses_route_notify_swaps_the_running_playback_sink() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -1900,7 +2072,7 @@ fn buses_route_notify_swaps_the_running_playback_sink() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -1939,7 +2111,7 @@ fn buses_route_notify_swaps_the_running_playback_sink() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -2043,7 +2215,7 @@ fn a_count_off_take_reports_count_off_then_recording_in_status_and_events() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         Some(1),
@@ -2091,7 +2263,7 @@ fn a_count_off_take_reports_count_off_then_recording_in_status_and_events() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         Some(1),
@@ -2130,7 +2302,7 @@ fn record_during_count_off_restarts_it_at_frame_0_without_leaving_a_wav() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -2152,7 +2324,7 @@ fn record_during_count_off_restarts_it_at_frame_0_without_leaving_a_wav() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -2187,7 +2359,7 @@ fn record_during_count_off_restarts_it_at_frame_0_without_leaving_a_wav() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -2227,7 +2399,7 @@ fn a_restarted_take_still_completes_to_a_finalized_wav() {
                 pos: None,
                 target: None,
                 value: None,
-                automation_only: None,
+                arm: None,
             },
             &shared,
             None,
@@ -2249,7 +2421,7 @@ fn a_restarted_take_still_completes_to_a_finalized_wav() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -2296,7 +2468,7 @@ fn stop_during_count_off_aborts_with_no_wav_and_a_distinct_result() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         Some(1),
@@ -2317,7 +2489,7 @@ fn stop_during_count_off_aborts_with_no_wav_and_a_distinct_result() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         Some(1),
@@ -2364,7 +2536,7 @@ fn playback_start_notify_does_not_replan_the_running_session() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -2392,7 +2564,7 @@ fn playback_start_notify_does_not_replan_the_running_session() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -2427,7 +2599,7 @@ fn playback_start_notify_does_not_replan_the_running_session() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -2479,7 +2651,7 @@ fn move_while_idle_stores_a_one_shot_playhead_the_next_play_consumes() {
             pos: Some("3.2".into()),
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -2509,7 +2681,7 @@ fn move_while_idle_stores_a_one_shot_playhead_the_next_play_consumes() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -2551,7 +2723,7 @@ fn move_while_idle_stores_a_one_shot_playhead_the_next_play_consumes() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -2567,7 +2739,7 @@ fn move_while_idle_stores_a_one_shot_playhead_the_next_play_consumes() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -2595,7 +2767,7 @@ fn move_while_idle_stores_a_one_shot_playhead_the_next_play_consumes() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -2625,7 +2797,7 @@ fn move_while_playing_jumps_the_live_session_and_it_continues() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -2660,7 +2832,7 @@ fn move_while_playing_jumps_the_live_session_and_it_continues() {
             pos: Some("100000".into()),
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -2726,7 +2898,7 @@ fn move_while_playing_jumps_the_live_session_and_it_continues() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -2745,10 +2917,9 @@ fn move_is_refused_while_a_take_is_recording() {
         config_path: PathBuf::from("project.json"),
         take: Mutex::new(Some(ActiveSession {
             engine,
-            kind: TakeKind::Recording {
-                out: Some(out.clone()),
-            },
+            kind: TakeKind::Recording { out: out.clone() },
             capture_announced: true,
+            arm: false,
         })),
         playhead: Mutex::new(None),
         subscribers: Mutex::new(Vec::new()),
@@ -2767,7 +2938,7 @@ fn move_is_refused_while_a_take_is_recording() {
             pos: Some("1.1".into()),
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -2818,7 +2989,7 @@ fn move_is_refused_during_the_count_off_pre_roll() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -2847,7 +3018,7 @@ fn move_is_refused_during_the_count_off_pre_roll() {
             pos: Some("2.1".into()),
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -2870,7 +3041,7 @@ fn move_is_refused_during_the_count_off_pre_roll() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -2906,7 +3077,7 @@ fn move_with_missing_or_unparsable_positions_answers_an_error() {
                 pos,
                 target: None,
                 value: None,
-                automation_only: None,
+                arm: None,
             },
             &shared,
             None,
@@ -2966,7 +3137,7 @@ fn autom_request(id: &str, target: Option<&str>, value: Option<f64>) -> Message 
         pos: None,
         target: target.map(|s| s.to_string()),
         value,
-        automation_only: Some(false),
+        arm: None,
     }
 }
 
@@ -2996,7 +3167,7 @@ fn autom_during_a_take_is_acked_and_the_episode_holds_ascending_beats() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         Some(1),
@@ -3040,13 +3211,20 @@ fn autom_during_a_take_is_acked_and_the_episode_holds_ascending_beats() {
         .unwrap()
         .engine
         .automation_episode();
+    // The episode holds the two moves at the echoed beats. The echoed beat
+    // travelled out and back through JSON, so compare within float tolerance
+    // (a 1-ulp wire jitter must not flake the ordering/values assertion).
     let gain = episode
         .iter()
         .find(|(t, _)| t == "tracks.trk-1.gain")
         .cloned()
         .unwrap()
         .1;
-    assert_eq!(gain, vec![(fbeat, 0.7), (sbeat, 0.6)]);
+    assert_eq!(gain.len(), 2);
+    assert!((gain[0].0 - fbeat).abs() < 1e-6, "{gain:?} vs {fbeat}");
+    assert!((gain[1].0 - sbeat).abs() < 1e-6, "{gain:?} vs {sbeat}");
+    assert_eq!(gain[0].1, 0.7);
+    assert_eq!(gain[1].1, 0.6);
 
     // Let the record worker capture real frames into media/, then stop: the
     // audio take finalizes its WAV *and* merges its captured curves, so the
@@ -3063,7 +3241,7 @@ fn autom_during_a_take_is_acked_and_the_episode_holds_ascending_beats() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         Some(1),
@@ -3108,7 +3286,9 @@ fn autom_during_a_take_is_acked_and_the_episode_holds_ascending_beats() {
         .iter()
         .map(|p| p["at"]["beats"].as_f64().unwrap())
         .collect();
-    assert_eq!(beats, vec![fbeat, sbeat]);
+    assert_eq!(beats.len(), 2);
+    assert!((beats[0] - fbeat).abs() < 1e-6, "{beats:?} vs {fbeat}");
+    assert!((beats[1] - sbeat).abs() < 1e-6, "{beats:?} vs {sbeat}");
     assert_eq!(merged[0]["value"], json!(0.7));
     assert_eq!(merged[1]["value"], json!(0.6));
     assert_eq!(merged[0]["intp"], "hold", "first capture steps in");
@@ -3118,7 +3298,7 @@ fn autom_during_a_take_is_acked_and_the_episode_holds_ascending_beats() {
 }
 
 #[test]
-fn autom_refuses_when_idle_during_count_off_during_playback_and_for_bad_targets() {
+fn autom_refuses_when_idle_during_count_off_and_for_bad_targets_but_applies_during_playback() {
     let dir = std::env::temp_dir().join(format!("carma_auto_ref_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     write_autom_capture_project(&dir, 0);
@@ -3135,7 +3315,9 @@ fn autom_refuses_when_idle_during_count_off_during_playback_and_for_bad_targets(
     );
     assert!(matches!(idle.message, Message::Err { .. }), "{idle:?}");
 
-    // Playback session: `autom` while playing is refused.
+    // Playback session: `autom` during playback is applied live and acked
+    // with its beat (an unarmed stop discards it; the armed merge is covered
+    // by `playback_send_autom_applies_live_unarmed_discards_armed_merges`).
     let play = respond(
         Message::Request {
             id: "pl".into(),
@@ -3146,7 +3328,7 @@ fn autom_refuses_when_idle_during_count_off_during_playback_and_for_bad_targets(
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -3157,10 +3339,14 @@ fn autom_refuses_when_idle_during_count_off_during_playback_and_for_bad_targets(
         &shared,
         None,
     );
-    assert!(
-        matches!(during_play.message, Message::Err { .. }),
-        "{during_play:?}"
-    );
+    match during_play.message {
+        Message::Ok { result, .. } => {
+            assert_eq!(result["target"], "tracks.trk-1.gain");
+            assert_eq!(result["value"], 0.5);
+            assert!(result["beat"].as_f64().unwrap() >= 0.0);
+        }
+        other => panic!("expected ok during playback, got {other:?}"),
+    }
     let stop = respond(
         Message::Request {
             id: "st".into(),
@@ -3171,7 +3357,7 @@ fn autom_refuses_when_idle_during_count_off_during_playback_and_for_bad_targets(
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         None,
@@ -3195,7 +3381,7 @@ fn autom_refuses_when_idle_during_count_off_during_playback_and_for_bad_targets(
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &cosh,
         None,
@@ -3242,71 +3428,6 @@ fn autom_refuses_when_idle_during_count_off_during_playback_and_for_bad_targets(
 }
 
 #[test]
-fn automation_only_take_accepts_autom_and_stop_writes_no_wav() {
-    let dir = std::env::temp_dir().join(format!("carma_auto_only_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    write_autom_capture_project(&dir, 0);
-
-    let mut shared = idle_state();
-    shared.config_path = dir.join("project.json");
-    shared.fake_mode = true;
-
-    let env = respond(
-        Message::Request {
-            id: "rec".into(),
-            cmd: "record".into(),
-            events: None,
-            port: None,
-            key: None,
-            pos: None,
-            target: None,
-            value: None,
-            automation_only: Some(true),
-        },
-        &shared,
-        None,
-    );
-    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
-    assert_eq!(
-        status_snapshot(&shared)["take"]["automation_only"],
-        serde_json::json!(true)
-    );
-
-    // Automation capture works while no audio is recorded.
-    let ack = respond(
-        autom_request("a", Some("tracks.trk-1.gain"), Some(0.7)),
-        &shared,
-        None,
-    );
-    assert!(matches!(ack.message, Message::Ok { .. }), "{ack:?}");
-    std::thread::sleep(Duration::from_millis(30));
-
-    let stop = respond(
-        Message::Request {
-            id: "st".into(),
-            cmd: "stop".into(),
-            events: None,
-            port: None,
-            key: None,
-            pos: None,
-            target: None,
-            value: None,
-            automation_only: None,
-        },
-        &shared,
-        None,
-    );
-    assert!(matches!(stop.message, Message::Ok { .. }), "{stop:?}");
-    assert_eq!(status_snapshot(&shared)["state"], "idle");
-    assert!(
-        !media_has_wav(&dir),
-        "an automation-only take must leave no WAV"
-    );
-
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[test]
 fn stop_merges_the_captured_episode_into_the_document_and_stages_a_config_event() {
     let dir = std::env::temp_dir().join(format!("carma_merge_daemon_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -3335,15 +3456,15 @@ fn stop_merges_the_captured_episode_into_the_document_and_stages_a_config_event(
 
     let rec = respond(
         Message::Request {
-            id: "rec".into(),
-            cmd: "record".into(),
+            id: "rc2".into(),
+            cmd: "play".into(),
             events: None,
             port: None,
             key: None,
             pos: None,
             target: None,
             value: None,
-            automation_only: Some(true),
+            arm: Some(true),
         },
         &shared,
         Some(1),
@@ -3351,7 +3472,7 @@ fn stop_merges_the_captured_episode_into_the_document_and_stages_a_config_event(
     assert!(matches!(rec.message, Message::Ok { .. }), "{rec:?}");
     let state = read_event(&mut reader);
     assert_eq!(state["type"], "state");
-    assert_eq!(state["state"], "recording");
+    assert_eq!(state["state"], "playing");
 
     // Capture two gain moves; both are acked with a live beat each.
     let a = respond(
@@ -3379,18 +3500,12 @@ fn stop_merges_the_captured_episode_into_the_document_and_stages_a_config_event(
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         Some(1),
     );
-    assert!(
-        matches!(
-            stop.message,
-            Message::Ok { ref result, .. } if result["automation_only"] == serde_json::json!(true)
-        ),
-        "{stop:?}"
-    );
+    assert!(matches!(stop.message, Message::Ok { .. }), "{stop:?}");
 
     let cfg_event = read_event(&mut reader);
     assert_eq!(cfg_event["type"], "config");
@@ -3461,15 +3576,15 @@ fn a_failed_merge_announces_an_error_but_the_stop_still_succeeds() {
 
     let rec = respond(
         Message::Request {
-            id: "rec".into(),
-            cmd: "record".into(),
+            id: "rc2".into(),
+            cmd: "play".into(),
             events: None,
             port: None,
             key: None,
             pos: None,
             target: None,
             value: None,
-            automation_only: Some(true),
+            arm: Some(true),
         },
         &shared,
         Some(1),
@@ -3477,7 +3592,7 @@ fn a_failed_merge_announces_an_error_but_the_stop_still_succeeds() {
     assert!(matches!(rec.message, Message::Ok { .. }), "{rec:?}");
     let state = read_event(&mut reader);
     assert_eq!(state["type"], "state");
-    assert_eq!(state["state"], "recording");
+    assert_eq!(state["state"], "playing");
 
     let a = respond(
         autom_request("a", Some("tracks.trk-1.gain"), Some(0.4)),
@@ -3503,7 +3618,7 @@ fn a_failed_merge_announces_an_error_but_the_stop_still_succeeds() {
             pos: None,
             target: None,
             value: None,
-            automation_only: None,
+            arm: None,
         },
         &shared,
         Some(1),

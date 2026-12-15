@@ -25,11 +25,7 @@ use crate::state::{ActiveSession, ServerState, StopResult, TakeKind};
 /// instead restarts the take: the pending take is stopped without finalizing
 /// (no WAV file), then a fresh take is planned and started below from frame
 /// 0, so the count-off begins again.
-pub fn session_record(
-    shared: &ServerState,
-    port: Option<String>,
-    automation_only: bool,
-) -> Result<Value, String> {
+pub fn session_record(shared: &ServerState, port: Option<String>) -> Result<Value, String> {
     let mut slot = shared.take.lock().unwrap();
     match &mut *slot {
         Some(ActiveSession {
@@ -56,23 +52,16 @@ pub fn session_record(
         }
         None => {}
     }
-    let plan = CarmaEngine::plan_record(
-        &shared.config_path,
-        port.as_deref(),
-        None,
-        shared.fake_mode,
-        automation_only,
-    )
-    .map_err(|e| e.to_string())?;
+    let plan =
+        CarmaEngine::plan_record(&shared.config_path, port.as_deref(), None, shared.fake_mode)
+            .map_err(|e| e.to_string())?;
     let out_path = plan.out_path.clone();
     let mut engine = plan.engine;
-    // The default WAV recorder is injected only for an audio take; an
-    // automation-only take parks no recorder (the engine skips it in `start`).
-    if !automation_only {
-        if let Some(factory) = &shared.recorder_factory {
-            let factory = Arc::clone(factory);
-            engine.set_recorder_factory(Box::new(move |p| factory(p)));
-        }
+    // Every take writes its WAV; the injectable recorder factory (tests, fake
+    // surfaces) is wired before the engine starts.
+    if let Some(factory) = &shared.recorder_factory {
+        let factory = Arc::clone(factory);
+        engine.set_recorder_factory(Box::new(move |p| factory(p)));
     }
     if let Err(e) = engine.start(&out_path) {
         return Err(e.to_string());
@@ -81,29 +70,24 @@ pub fn session_record(
     *slot = Some(ActiveSession {
         engine,
         kind: TakeKind::Recording {
-            out: if automation_only {
-                None
-            } else {
-                Some(out_path.clone())
-            },
+            out: out_path.clone(),
         },
         capture_announced,
+        arm: false,
     });
-    Ok(if automation_only {
-        json!({ "automation_only": true })
-    } else {
-        json!({ "out": out_path })
-    })
+    Ok(json!({ "out": out_path }))
 }
 
-/// Feeds one live automation point into the running take via `send autom`. The
-/// target must be a `tracks|<buses>.<id>.<gain|pan>` path whose id names a real
-/// track or bus in the document, a numeric value is required, and the daemon
-/// must be mid-take with capture started. The engine converts the current
-/// session frame to a fractional beat against the live grid, records `{ beat,
-/// value }` in the episode and applies it to the monitor mix. Idle, during
-/// count-off, during a playback session, and on a malformed or unknown target
-/// the request answers a sync `err`. Returns the point the engine landed on.
+/// Feeds one live automation point via `send autom`. The target must be a
+/// `tracks|<buses>.<id>.<gain|pan>` path whose id names a real track or bus in
+/// the document, and a numeric value is required. A mid-take request converts
+/// the current session frame to a fractional beat against the take's live
+/// grid, records `{ beat, value }` in the episode and applies it to the
+/// monitor mix (refused during count-off or idle). A request during a playback
+/// session applies the value live at the next quantum instead; the daemon
+/// decides at stop whether an armed session merges the episode. Idle and a
+/// malformed or unknown target answer a sync `err`. Returns the point the
+/// engine landed on, echoing `{ target, beat, value }`.
 pub(crate) fn session_autom(
     shared: &ServerState,
     target: Option<String>,
@@ -116,10 +100,6 @@ pub(crate) fn session_autom(
     match slot.as_ref() {
         None => Err("no recording take".into()),
         Some(ActiveSession {
-            kind: TakeKind::Playing,
-            ..
-        }) => Err("no recording take".into()),
-        Some(ActiveSession {
             engine,
             kind: TakeKind::Recording { .. },
             ..
@@ -129,6 +109,14 @@ pub(crate) fn session_autom(
             }
             let frame = engine.session_frames();
             let beat = engine.push_automation(&target, frame, value)?;
+            Ok(json!({ "target": target, "beat": beat, "value": value }))
+        }
+        Some(ActiveSession {
+            engine,
+            kind: TakeKind::Playing,
+            ..
+        }) => {
+            let beat = engine.push_playback_automation(&target, value)?;
             Ok(json!({ "target": target, "beat": beat, "value": value }))
         }
     }
@@ -181,12 +169,14 @@ fn ensure_known_autom_target(config_path: &std::path::Path, target: &str) -> Res
 /// Starts a playback session: plans the project's clip lines exactly like
 /// `carma send play` (output route resolved from the document, fake surface
 /// under `CARMA_CAPTURE=fake`) and runs them on the engine's playback
-/// worker, kept as the daemon's single active slot. `record` while playing
-/// and a second `play` are refused (`"already playing"` / `"already
-/// recording"`). Zero lines is a legal silent session. Sync planning
-/// failures (bad project, missing source, non-48k source, clip without
-/// length, unresolved route) surface before anything starts.
-pub fn session_play(shared: &ServerState) -> Result<Value, String> {
+/// worker, kept as the daemon's single active slot. `arm` marks the session
+/// as a capture pass: `send autom` during it gathers the episode that its
+/// stop merges into the document; an unarmed session discards the moves.
+/// `record` while playing and a second `play` are refused (`"already
+/// playing"` / `"already recording"`). Zero lines is a legal silent session.
+/// Sync planning failures (bad project, missing source, non-48k source, clip
+/// without length, unresolved route) surface before anything starts.
+pub fn session_play(shared: &ServerState, arm: Option<bool>) -> Result<Value, String> {
     let mut slot = shared.take.lock().unwrap();
     if slot.is_some() {
         let playing = matches!(
@@ -228,6 +218,7 @@ pub fn session_play(shared: &ServerState) -> Result<Value, String> {
         engine,
         kind: TakeKind::Playing,
         capture_announced: false,
+        arm: arm.unwrap_or(false),
     });
     Ok(json!({ "lines": line_count }))
 }
@@ -307,6 +298,7 @@ pub fn session_stop(shared: &ServerState) -> StopResult {
         return StopResult::NotActive;
     };
     let mut engine = active.engine;
+    let armed = active.arm;
     match active.kind {
         TakeKind::Recording { out } => {
             // A take still inside its count-off pre-roll: nothing was
@@ -322,21 +314,9 @@ pub fn session_stop(shared: &ServerState) -> StopResult {
                     },
                 };
             }
-            // An automation-only take has no WAV to finalize or register, but
-            // its captured episode still merges into the document: stop the
-            // session and report the automation-only outcome.
-            let Some(out_path) = out else {
-                return match engine.stop() {
-                    Ok(()) => {
-                        merge_take_automation(shared, &engine);
-                        StopResult::Ok(json!({ "automation_only": true }))
-                    }
-                    Err(e) => StopResult::Failed {
-                        error: e.to_string(),
-                        write_failure: engine.write_error().is_some(),
-                    },
-                };
-            };
+            // A take always writes its WAV; the recorder is finalized and the
+            // captured episode merges into the document below.
+            let out_path = out;
             // `write_error` is only ever set by the record worker when it died
             // on an async write failure, and only cleared by `stop`; check it
             // before finalizing so a failure surfaced here is told apart from a
@@ -348,7 +328,7 @@ pub fn session_stop(shared: &ServerState) -> StopResult {
                     if frames > 0 {
                         register_take_source(shared, &out_path, frames);
                     }
-                    merge_take_automation(shared, &engine);
+                    merge_session_automation(shared, &engine);
                     StopResult::Ok(json!({ "written_frames": frames }))
                 }
                 Err(e) => StopResult::Failed {
@@ -359,9 +339,14 @@ pub fn session_stop(shared: &ServerState) -> StopResult {
         }
         TakeKind::Playing => {
             // Playback ends without a recorder: stop the wall-clock worker and
-            // report the final session position.
+            // report the final session position. An armed pass then merges its
+            // gathered episode exactly like a take finalize does (a merge
+            // failure never fails the stop).
             engine.stop_playback();
             let position = engine.session_frames();
+            if armed {
+                merge_session_automation(shared, &engine);
+            }
             StopResult::Ok(json!({ "position": position }))
         }
     }
@@ -425,15 +410,16 @@ pub(crate) fn register_take_source(shared: &ServerState, out_path: &std::path::P
     }
 }
 
-/// Merges a finalized take's captured automation episode into the document,
-/// the write-back twin of [`register_take_source`] for curves: under the
-/// shared project lock the episode replaces each captured target's points
-/// inside its performed span (see [`config::merge_automation_episode`]), and a
-/// staged `config` event announces every changed curve. A merge failure never
-/// fails the stop that already finalized the take: the take file stays intact
-/// and an `error` event states the curves were not saved. A take with no
-/// captured points merges nothing.
-pub(crate) fn merge_take_automation(shared: &ServerState, engine: &CarmaEngine) {
+/// Merges a session's captured automation episode into the document, the
+/// write-back twin of [`register_take_source`] for curves, shared by take and
+/// armed-playback finalize: under the shared project lock the episode replaces
+/// each captured target's points inside its performed span (see
+/// [`config::merge_automation_episode`]), and a staged `config` event
+/// announces every changed curve. A merge failure never fails the stop that
+/// already finalized the session: the take file stays intact and an `error`
+/// event states the curves were not saved. A session with no captured points
+/// merges nothing.
+pub(crate) fn merge_session_automation(shared: &ServerState, engine: &CarmaEngine) {
     let episode: Vec<config::EpisodeCurve> = engine
         .automation_episode()
         .into_iter()
@@ -479,23 +465,12 @@ pub fn status_snapshot(shared: &ServerState) -> Value {
         None => json!({ "state": "idle", "position": 0, "take": null }),
         Some(ActiveSession {
             engine,
-            kind: TakeKind::Recording {
-                out: Some(out_path),
-            },
+            kind: TakeKind::Recording { out },
             ..
         }) => json!({
             "state": if engine.capture_started() { "recording" } else { "count-off" },
             "position": engine.session_frames(),
-            "take": { "out": out_path },
-        }),
-        Some(ActiveSession {
-            engine,
-            kind: TakeKind::Recording { out: None },
-            ..
-        }) => json!({
-            "state": if engine.capture_started() { "recording" } else { "count-off" },
-            "position": engine.session_frames(),
-            "take": { "automation_only": true },
+            "take": { "out": out },
         }),
         Some(ActiveSession {
             engine,
