@@ -219,7 +219,7 @@ fn status(args: impl Iterator<Item = String>) -> ExitCode {
         eprintln!("unexpected extra argument: {extra}\n\n{USAGE}");
         return ExitCode::from(2);
     }
-    match send_cmd(&file, "status", None, None, None, None, None) {
+    match send_cmd(&file, request("status")) {
         Ok(result) => {
             println!("{result}");
             ExitCode::SUCCESS
@@ -304,7 +304,9 @@ fn send_record(mut args: impl Iterator<Item = String>) -> ExitCode {
             }
         }
     }
-    match send_cmd(&file, "record", port.as_deref(), None, None, None, None) {
+    let mut r = request("record");
+    set_port(&mut r, port);
+    match send_cmd(&file, r) {
         Ok(result) => {
             println!("{result}");
             ExitCode::SUCCESS
@@ -348,7 +350,9 @@ fn send_play(mut args: impl Iterator<Item = String>) -> ExitCode {
             }
         }
     }
-    match send_cmd(&file, "play", None, None, None, None, arm.then_some(true)) {
+    let mut r = request("play");
+    set_arm(&mut r, arm);
+    match send_cmd(&file, r) {
         Ok(result) => {
             println!("{result}");
             ExitCode::SUCCESS
@@ -375,7 +379,9 @@ fn send_move(args: impl Iterator<Item = String>) -> ExitCode {
         return ExitCode::from(2);
     }
     let pos = positionals[0].clone();
-    match send_cmd(&file, "move", None, Some(&pos), None, None, None) {
+    let mut r = request("move");
+    set_pos(&mut r, pos);
+    match send_cmd(&file, r) {
         Ok(result) => {
             println!("{result}");
             ExitCode::SUCCESS
@@ -412,15 +418,10 @@ fn send_autom(args: impl Iterator<Item = String>) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match send_cmd(
-        &file,
-        "autom",
-        None,
-        None,
-        Some(&positionals[0]),
-        Some(value),
-        None,
-    ) {
+    let mut r = request("autom");
+    set_target(&mut r, positionals[0].clone());
+    set_value(&mut r, value);
+    match send_cmd(&file, r) {
         Ok(result) => {
             println!("{result}");
             ExitCode::SUCCESS
@@ -444,7 +445,7 @@ fn send_fixed(cmd: &str, args: impl Iterator<Item = String>) -> ExitCode {
         eprintln!("unexpected extra argument: {extra}\n\n{USAGE}");
         return ExitCode::from(2);
     }
-    match send_cmd(&file, cmd, None, None, None, None, None) {
+    match send_cmd(&file, request(cmd)) {
         Ok(result) => {
             println!("{result}");
             ExitCode::SUCCESS
@@ -456,21 +457,72 @@ fn send_fixed(cmd: &str, args: impl Iterator<Item = String>) -> ExitCode {
     }
 }
 
-/// Sends one `cmd` request to the daemon over the project's control socket
-/// and returns the `result` of its `ok` response. `port` is the input-port
-/// id a `record` request wants to capture from, `pos` the position a `move`
-/// wants, `target`/`value` the automation target and value an `autom` wants,
-/// and `arm` the optional `play` flag that marks the session as a capture
-/// pass; most commands pass `None`. Fails fast with a clear message when no
-/// daemon is reachable.
+/// A request message with every optional field defaulted, so each command
+/// wrapper sets only the fields its command carries via the `set_*` helpers
+/// below. `id` is fixed per process. A new protocol field is added here plus
+/// one `set_*` helper — never to [`send_cmd`]'s signature, whose wire shape
+/// lives in `protocol::Message`, not in its parameters.
+fn request(cmd: &str) -> protocol::Message {
+    protocol::Message::Request {
+        id: format!("{}", std::process::id()),
+        cmd: cmd.to_string(),
+        events: None,
+        port: None,
+        key: None,
+        pos: None,
+        target: None,
+        value: None,
+        arm: None,
+    }
+}
+
+/// Sets the optional [`protocol::Message::Request`] field named by each
+/// helper on a request built by [`request`]. A no-op on any other message;
+/// only [`request`] output reaches these, so the let-else guard in
+/// [`send_cmd`] is the backstop for misuse.
+fn set_port(r: &mut protocol::Message, port: Option<String>) {
+    if let protocol::Message::Request { port: p, .. } = r {
+        *p = port;
+    }
+}
+
+fn set_pos(r: &mut protocol::Message, pos: String) {
+    if let protocol::Message::Request { pos: p, .. } = r {
+        *p = Some(pos);
+    }
+}
+
+fn set_target(r: &mut protocol::Message, target: String) {
+    if let protocol::Message::Request { target: t, .. } = r {
+        *t = Some(target);
+    }
+}
+
+fn set_value(r: &mut protocol::Message, value: f64) {
+    if let protocol::Message::Request { value: v, .. } = r {
+        *v = Some(value);
+    }
+}
+
+fn set_arm(r: &mut protocol::Message, arm: bool) {
+    if let protocol::Message::Request { arm: a, .. } = r {
+        *a = arm.then_some(true);
+    }
+}
+
+fn set_key(r: &mut protocol::Message, key: String) {
+    if let protocol::Message::Request { key: k, .. } = r {
+        *k = Some(key);
+    }
+}
+
+/// Sends one prebuilt request message to the daemon over the project's
+/// control socket and returns the `result` of its `ok` response. Anything
+/// but a `Request` message is a caller bug and fails fast; a missing daemon
+/// is a clear error too, never a hang.
 fn send_cmd(
     config_path: &std::path::Path,
-    cmd: &str,
-    port: Option<&str>,
-    pos: Option<&str>,
-    target: Option<&str>,
-    value: Option<f64>,
-    arm: Option<bool>,
+    request: protocol::Message,
 ) -> Result<serde_json::Value, String> {
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixStream;
@@ -478,18 +530,11 @@ fn send_cmd(
     let socket = daemon::socket_path(config_path).map_err(|e| e.to_string())?;
     let mut stream = UnixStream::connect(&socket)
         .map_err(|_| format!("no carma daemon on {}", socket.display()))?;
-    let id = format!("{}", std::process::id());
-    let request = protocol::Envelope::new(protocol::Message::Request {
-        id: id.clone(),
-        cmd: cmd.to_string(),
-        events: None,
-        port: port.map(String::from),
-        key: None,
-        pos: pos.map(String::from),
-        target: target.map(String::from),
-        value,
-        arm,
-    });
+    let protocol::Message::Request { id, .. } = &request else {
+        return Err("internal: send_cmd expects a request message".into());
+    };
+    let id = id.clone();
+    let request = protocol::Envelope::new(request);
     let line = serde_json::to_string(&request).map_err(|e| format!("encode request: {e}"))?;
     writeln!(stream, "{line}").map_err(|e| format!("write request: {e}"))?;
     let mut out = String::new();
@@ -939,18 +984,9 @@ fn send_config_notify(config_path: &std::path::Path, key: &str) -> Result<(), St
     {
         return Err("set socket timeout".to_string());
     }
-    let id = format!("{}", std::process::id());
-    let request = protocol::Envelope::new(protocol::Message::Request {
-        id: id.clone(),
-        cmd: "config".to_string(),
-        events: None,
-        port: None,
-        key: Some(key.to_string()),
-        pos: None,
-        target: None,
-        value: None,
-        arm: None,
-    });
+    let mut r = request("config");
+    set_key(&mut r, key.to_string());
+    let request = protocol::Envelope::new(r);
     let line = match serde_json::to_string(&request) {
         Ok(l) => l,
         Err(e) => return Err(format!("encode request: {e}")),
