@@ -253,10 +253,13 @@ pub fn session_pause(shared: &ServerState) -> Result<Value, String> {
 /// `playback.start` is unchanged and applies again after that one play).
 /// While playing it resolves the frame and jumps the running playback session
 /// to that absolute timeline frame, which continues rendering there. Refused
-/// while a take records (including inside its count-off pre-roll); an absent
-/// or unparsable position answers an error naming the failure. On a looped
-/// session the target is the absolute timeline and the running loop folding
-/// applies from the new frame.
+/// while a take records (including inside its count-off pre-roll) and while
+/// an armed playback session captures automation — a backward jump would
+/// gather descending episode beats that the stop merge cannot order, so the
+/// pass finishes where it is instead; an absent or unparsable position
+/// answers an error naming the failure. On a looped session the target is
+/// the absolute timeline and the running loop folding applies from the new
+/// frame.
 pub fn session_move(shared: &ServerState, raw: Option<String>) -> Result<Value, String> {
     let raw = raw.ok_or_else(|| "move requires a position".to_string())?;
     let parsed = CarmaEngine::parse_move_position(&raw)?;
@@ -269,6 +272,16 @@ pub fn session_move(shared: &ServerState, raw: Option<String>) -> Result<Value, 
         })
     ) {
         return Err("cannot move while recording".into());
+    }
+    if matches!(
+        slot.as_ref(),
+        Some(ActiveSession {
+            kind: TakeKind::Playing,
+            arm: true,
+            ..
+        })
+    ) {
+        return Err("cannot move while an armed pass captures automation".into());
     }
     let frame = CarmaEngine::resolve_move(&parsed, &shared.config_path)?;
     match slot.as_ref() {

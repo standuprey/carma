@@ -158,10 +158,13 @@ project's socket. Prints the socket path on start.
 take/playback) as compact JSON. Fails fast if no daemon is running.
 
 **`send <cmd>`** — thin client forwarding one command to the daemon:
-`record` (start a take, optionally `-p <port>` and `--automation-only` to
-capture automation without writing a WAV), `autom <target> <value>` (one live
-automation point, e.g. `send autom tracks.trk-1.gain 0.7`, recorded into the
-take's episode), `play` (play the project's clips to their resolved output),
+`record` (start a take, optionally `-p <port>` to choose the capture port),
+`autom <target> <value>` (one live automation point, e.g.
+`send autom tracks.trk-1.gain 0.7`, applied to the running take or playback
+session at the next quantum boundary), `play` (play the project's clips to
+their resolved output; `--arm-automation` marks the pass as a capture that
+merges the performed automation into `project.json` when it stops — without
+it the moves are auditioned and discarded at stop), `pause`, `move <pos>`,
 `stop` (end the current take or playback), `status`, and `reload` (force a
 full re-read of `project.json` after manual edits). All fail fast without a
 daemon.

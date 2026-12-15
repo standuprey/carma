@@ -2969,6 +2969,57 @@ fn move_is_refused_while_a_take_is_recording() {
 }
 
 #[test]
+fn move_is_refused_while_an_armed_playback_session_captures() {
+    // A backward jump mid-pass would gather descending episode beats that the
+    // stop merge writes in arrival order and the next plan then rejects, so an
+    // armed session must refuse `move` exactly like a recording take does.
+    let engine = CarmaEngine::new();
+    let shared = ServerState {
+        config_path: PathBuf::from("project.json"),
+        take: Mutex::new(Some(ActiveSession {
+            engine,
+            kind: TakeKind::Playing,
+            capture_announced: false,
+            arm: true,
+        })),
+        playhead: Mutex::new(None),
+        subscribers: Mutex::new(Vec::new()),
+        next_sub: AtomicU64::new(0),
+        fake_mode: false,
+        recorder_factory: None,
+    };
+
+    let env = respond(
+        Message::Request {
+            id: "mv".into(),
+            cmd: "move".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: Some("1.1".into()),
+            target: None,
+            value: None,
+            arm: None,
+        },
+        &shared,
+        None,
+    );
+    assert_eq!(
+        env.message,
+        Message::Err {
+            id: Some("mv".into()),
+            error: "cannot move while an armed pass captures automation".into(),
+        },
+        "{env:?}"
+    );
+    assert_eq!(
+        *shared.playhead.lock().unwrap(),
+        None,
+        "a refused move must change nothing"
+    );
+}
+
+#[test]
 fn move_is_refused_during_the_count_off_pre_roll() {
     let dir = std::env::temp_dir().join(format!("carma_daemon_move_co_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

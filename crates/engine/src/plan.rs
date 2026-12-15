@@ -23,6 +23,72 @@ const DEFAULT_DOWNBEAT_GAIN: f64 = 0.8;
 const DEFAULT_OTHER_HZ: f64 = 440.0;
 const DEFAULT_OTHER_GAIN: f64 = 0.6;
 
+/// Wraps raw playback recipes in swappable live-mix lines (the take's monitor
+/// design) and builds the session's silent-grid live state: document curves
+/// bind at plan time, and `send autom` during the session swaps a handle at a
+/// quantum boundary. A silent grid binds any curves now and is built lazily on
+/// first capture for a project with none yet (a project without a usable
+/// tempo map then refuses automation, like a take's live grid). Shared by a
+/// fresh [`CarmaEngine::plan_playback`] and a mid-session replan so the two
+/// can never drift apart. `config_path` is the project file the grid is read
+/// from; the caller keeps `built.output_port` for its sink wiring.
+pub(crate) fn wrap_playback_live(
+    config: &config::FileConfig,
+    config_path: &Path,
+    built: playback::BuiltPlayback,
+) -> Result<(Vec<Box<dyn PlaybackSource + Send>>, LiveSession), EngineError> {
+    let automation = config.automation();
+    let docs_have_curves = automation
+        .tracks
+        .iter()
+        .any(|(_, a)| !a.gain.is_empty() || !a.pan.is_empty())
+        || automation
+            .buses
+            .iter()
+            .any(|(_, a)| !a.gain.is_empty() || !a.pan.is_empty());
+    let grid: Option<ClickLine> = if docs_have_curves {
+        Some(CarmaEngine::click_line_from_file(config_path)?)
+    } else {
+        None
+    };
+    let mut mixes: Vec<Arc<Mutex<playback::ChannelMix>>> = Vec::with_capacity(built.recipes.len());
+    let mut recipes: Vec<LiveRecipe> = Vec::with_capacity(built.recipes.len());
+    let mut lines: Vec<Box<dyn PlaybackSource + Send>> = Vec::with_capacity(built.recipes.len());
+    for recipe in built.recipes {
+        let mix = playback::ChannelMix::from_automation(
+            &recipe.track,
+            &recipe.bus,
+            recipe.track_auto.as_ref(),
+            recipe.bus_auto.as_ref(),
+            grid.as_ref(),
+        )
+        .map_err(EngineError::Start)?;
+        let handle = Arc::new(Mutex::new(mix));
+        lines.push(Box::new(playback::LiveMixLine::new(
+            recipe.inner,
+            Arc::clone(&handle),
+        )));
+        mixes.push(handle);
+        recipes.push(LiveRecipe {
+            track: recipe.track,
+            bus: recipe.bus,
+            track_auto: recipe.track_auto.unwrap_or_default(),
+            bus_auto: recipe.bus_auto.unwrap_or_default(),
+        });
+    }
+    Ok((
+        lines,
+        LiveSession {
+            grid: Arc::new(Mutex::new(grid)),
+            data: Arc::new(Mutex::new(LiveData {
+                episodes: std::collections::HashMap::new(),
+                mixes,
+                recipes,
+            })),
+        },
+    ))
+}
+
 /// A parsed `carma send move <pos>` target: either an absolute timeline frame
 /// or a musical `bar.beat[.subdiv]` position (bar/beat/subdiv all 1-based).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -440,61 +506,8 @@ impl CarmaEngine {
         engine.fake = fake;
         engine.plan_source = Some((config_path.to_path_buf(), SessionMode::Playback));
         engine.wired_output_port = built.output_port.clone();
-        // Every playback line holds a swappable live mix (the take's monitor
-        // design): document curves bind at plan time, and `send autom` during
-        // the session swaps the handle at a quantum boundary. A silent grid
-        // binds any curves now and is built lazily on first capture for a
-        // project with none yet (a project without a usable tempo map then
-        // refuses automation, like a take's live grid).
-        let automation = config.automation();
-        let docs_have_curves = automation
-            .tracks
-            .iter()
-            .any(|(_, a)| !a.gain.is_empty() || !a.pan.is_empty())
-            || automation
-                .buses
-                .iter()
-                .any(|(_, a)| !a.gain.is_empty() || !a.pan.is_empty());
-        let grid: Option<ClickLine> = if docs_have_curves {
-            Some(Self::click_line_from_file(config_path)?)
-        } else {
-            None
-        };
-        let mut mixes: Vec<Arc<Mutex<playback::ChannelMix>>> =
-            Vec::with_capacity(built.recipes.len());
-        let mut recipes: Vec<LiveRecipe> = Vec::with_capacity(built.recipes.len());
-        let mut lines: Vec<Box<dyn PlaybackSource + Send>> =
-            Vec::with_capacity(built.recipes.len());
-        for recipe in built.recipes {
-            let mix = playback::ChannelMix::from_automation(
-                &recipe.track,
-                &recipe.bus,
-                recipe.track_auto.as_ref(),
-                recipe.bus_auto.as_ref(),
-                grid.as_ref(),
-            )
-            .map_err(EngineError::Start)?;
-            let handle = Arc::new(Mutex::new(mix));
-            lines.push(Box::new(playback::LiveMixLine::new(
-                recipe.inner,
-                Arc::clone(&handle),
-            )));
-            mixes.push(handle);
-            recipes.push(LiveRecipe {
-                track: recipe.track,
-                bus: recipe.bus,
-                track_auto: recipe.track_auto.unwrap_or_default(),
-                bus_auto: recipe.bus_auto.unwrap_or_default(),
-            });
-        }
-        engine.playback_live = Some(LiveSession {
-            grid: Arc::new(Mutex::new(grid)),
-            data: Arc::new(Mutex::new(LiveData {
-                episodes: std::collections::HashMap::new(),
-                mixes,
-                recipes,
-            })),
-        });
+        let (lines, live) = wrap_playback_live(&config, config_path, built)?;
+        engine.playback_live = Some(live);
         Ok(PlaybackPlan { engine, lines })
     }
 

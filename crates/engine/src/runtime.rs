@@ -297,10 +297,12 @@ impl CarmaEngine {
     /// Rebuilds a playback session's timeline from the document: raw
     /// per-clip recipes wrapped in swappable live mixes (the take's monitor
     /// design), so the rebuilt plan still applies `send autom` live and an
-    /// armed pass stays capture-capable after a re-plan. Replaces
-    /// `playback_live`'s recipes and mix handles from the fresh document
-    /// (episodes reset; call `rebind_playback_episode` to re-apply a
-    /// gathered episode). Returns the lines and the output port they route to.
+    /// armed pass stays capture-capable after a re-plan. Shares the live-mix
+    /// binding with a fresh [`crate::plan::wrap_playback_live`] so the two
+    /// can never drift. Replaces `playback_live`'s recipes and mix handles
+    /// from the fresh document (episodes reset; call
+    /// `rebind_playback_episode` to re-apply a gathered episode). Returns
+    /// the lines and the output port they route to.
     fn rebuild_playback_lines(
         &mut self,
         config: &config::FileConfig,
@@ -310,59 +312,11 @@ impl CarmaEngine {
         let sections = playback::resolve_loops(config).map_err(|e| format!("replan: {e}"))?;
         let built = playback::build_playback_recipes(config, base, Some(&sections))
             .map_err(|e| e.to_string())?;
-        let automation = config.automation();
-        let docs_have_curves = automation
-            .tracks
-            .iter()
-            .any(|(_, a)| !a.gain.is_empty() || !a.pan.is_empty())
-            || automation
-                .buses
-                .iter()
-                .any(|(_, a)| !a.gain.is_empty() || !a.pan.is_empty());
-        let grid: Option<ClickLine> = if docs_have_curves {
-            Some(Self::click_line_from_file(path).map_err(|e| e.to_string())?)
-        } else {
-            None
-        };
-        let mut mixes: Vec<Arc<Mutex<playback::ChannelMix>>> =
-            Vec::with_capacity(built.recipes.len());
-        let mut recipes: Vec<crate::live::LiveRecipe> = Vec::with_capacity(built.recipes.len());
-        let mut lines: Vec<Box<dyn PlaybackSource + Send>> =
-            Vec::with_capacity(built.recipes.len());
-        for recipe in built.recipes {
-            let mix = playback::ChannelMix::from_automation(
-                &recipe.track,
-                &recipe.bus,
-                recipe.track_auto.as_ref(),
-                recipe.bus_auto.as_ref(),
-                grid.as_ref(),
-            )
-            .map_err(|e| e.to_string())?;
-            let handle = Arc::new(Mutex::new(mix));
-            lines.push(Box::new(playback::LiveMixLine::new(
-                recipe.inner,
-                Arc::clone(&handle),
-            )));
-            mixes.push(handle);
-            recipes.push(crate::live::LiveRecipe {
-                track: recipe.track,
-                bus: recipe.bus,
-                track_auto: recipe.track_auto.unwrap_or_default(),
-                bus_auto: recipe.bus_auto.unwrap_or_default(),
-            });
-        }
-        self.playback_live = Some(crate::live::LiveSession {
-            grid: Arc::new(Mutex::new(grid)),
-            data: Arc::new(Mutex::new(crate::live::LiveData {
-                episodes: std::collections::HashMap::new(),
-                mixes,
-                recipes,
-            })),
-        });
-        Ok(RebuiltPlayback {
-            lines,
-            output_port: built.output_port,
-        })
+        let output_port = built.output_port.clone();
+        let (lines, live) =
+            crate::plan::wrap_playback_live(config, path, built).map_err(|e| e.to_string())?;
+        self.playback_live = Some(live);
+        Ok(RebuiltPlayback { lines, output_port })
     }
 
     /// Re-merges a playback session's current episode into its rebuilt mix
