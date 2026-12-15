@@ -1,7 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-15T03:07Z",
-  "next": "Gate 3 changes requested: Review fixes applied (ac5c08a, 81b12ff); re-review optional",
+  "updated": "2026-12-15T03:16Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -100,12 +99,18 @@
       }
     },
     "03": {
-      "status": "in_progress",
-      "next": "/dt-lane 03",
-      "todo": [
-        "follow-up: metronome click during playback (retiring --automation-only removes the only click-rendered pass)"
-      ],
+      "status": "done",
       "branch": "ticket/automation-03",
+      "prs": [
+        {
+          "number": 72,
+          "url": "https://github.com/standuprey/carma/pull/72",
+          "branch": "ticket/automation-03",
+          "base": "master",
+          "state": "merged",
+          "checked": "2026-12-15T03:16Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#67",
@@ -114,12 +119,12 @@
           "checked": "2026-12-15T00:27Z"
         }
       ],
-      "updated": "2026-12-15T03:07Z",
+      "updated": "2026-12-15T03:16Z",
       "worktree": "/home/standup/Projects/carma",
       "acceptance": {
-        "state": "changes",
-        "at": "2026-12-15T03:07Z",
-        "note": "Review fixes applied (ac5c08a, 81b12ff); re-review optional"
+        "state": "approved",
+        "at": "2026-12-15T03:16Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
       }
     },
     "04": {
