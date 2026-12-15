@@ -122,11 +122,13 @@ pub struct CarmaEngine {
     /// per-clip channel mixes that adopt captured points. `None` for engines
     /// without a live capture take (a bare engine, a metronome run, a playback
     /// session).
-    pub(crate) live: Option<live::LiveTake>,
-    /// Whether the current take captures automation only (no WAV recorder and
-    /// no input device). The record worker still renders the monitor bed and
-    /// paces the session clock, and `autom` capture works normally.
-    pub(crate) automation_only: bool,
+    pub(crate) live: Option<live::LiveSession>,
+    /// The live automation state of a playback session: the same grid /
+    /// episode / per-clip mix shape a take keeps, so `send autom` during
+    /// `send play` applies live at a quantum boundary and an armed stop can
+    /// merge the gathered episode like a take finalize does. `None` for
+    /// engines without a planned playback session.
+    pub(crate) playback_live: Option<live::LiveSession>,
 }
 
 /// What kind of session a re-plan targets: its playback timeline is rebuilt
@@ -148,9 +150,6 @@ pub struct ProjectRecord {
     /// The metronome click line when the metronome is enabled, driving the
     /// live per-beat indicator (`None` when disabled, so no dots are printed).
     pub line: Option<metronome::ClickLine>,
-    /// Whether the take captures automation only (no WAV recorder, no input
-    /// device); the planned `out_path` is parked unused then.
-    pub automation_only: bool,
 }
 
 /// A standalone metronome run ready to play: the wired engine (its sink is
@@ -181,14 +180,12 @@ impl Engine for CarmaEngine {
         if self.recording.load(Ordering::Acquire) {
             return Err(EngineError::Start("already recording".into()));
         }
-        // An automation-only take parks no recorder: its session clock still
-        // paces and its monitor bed still plays, but nothing is written to a
-        // WAV. A default take always opens the recorder before the worker runs.
-        if !self.automation_only {
-            let recorder =
-                (self.recorder_factory)(out_path).map_err(|e| EngineError::Start(e.to_string()))?;
-            *self.recorder.lock().unwrap() = Some(recorder);
-        }
+        // Every take opens its WAV recorder before the worker runs; nothing
+        // skips it (the capture-only session shape lives in playback, not in
+        // the take).
+        let recorder =
+            (self.recorder_factory)(out_path).map_err(|e| EngineError::Start(e.to_string()))?;
+        *self.recorder.lock().unwrap() = Some(recorder);
         self.write_error.lock().unwrap().take();
         self.clock.lock().unwrap().reset();
         self.frames.store(0, Ordering::Relaxed);
@@ -263,8 +260,9 @@ impl Engine for CarmaEngine {
                                 *write_error.lock().unwrap() = Some(e);
                                 break;
                             }
-                            // No recorder (an automation-only take): nothing to
-                            // persist, but the session clock already advanced.
+                            // A parked recorder (`None`) means the take
+                            // finished without persisting audio; the session
+                            // clock already advanced.
                             None => {}
                         }
                     }

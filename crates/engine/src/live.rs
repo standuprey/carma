@@ -82,8 +82,15 @@ pub(crate) struct LiveRecipe {
 /// neither a metronome nor document curves imposes no `tempo` requirement, and
 /// a take that can't produce a grid (no `tempo` map) simply refuses automation
 /// capture.
+/// The live grid + episode + mix state a session keeps for automation: the
+/// frame→beat grid, the in-memory points of one capture session, and the
+/// per-clip channel mixes that swap in merged document + captured automation
+/// at a quantum boundary. Held by a recording take (`CarmaEngine::live`) and,
+/// with the same shape, by a playback session (`CarmaEngine::playback_live`)
+/// so `send autom` during `send play` applies live and an armed stop can
+/// merge the gathered episode like a take finalize does.
 #[derive(Clone)]
-pub(crate) struct LiveTake {
+pub(crate) struct LiveSession {
     pub(crate) grid: Arc<Mutex<Option<ClickLine>>>,
     pub(crate) data: Arc<Mutex<LiveData>>,
 }
@@ -160,7 +167,11 @@ impl LiveData {
     /// Rebuilds the mixes of every line `target` reaches (its track for a
     /// track target, its bus for a bus target), each from the full episode, so
     /// the captured value applies from the next render window.
-    fn apply_point(&mut self, target: &AutomTarget, grid: &ClickLine) -> Result<(), String> {
+    pub(crate) fn apply_point(
+        &mut self,
+        target: &AutomTarget,
+        grid: &ClickLine,
+    ) -> Result<(), String> {
         let targets: Vec<usize> = self
             .recipes
             .iter()
@@ -234,11 +245,11 @@ fn merge_param(doc: &[CurvePoint], live: &[(f64, f64)], static_value: f64) -> Ve
     out
 }
 
-impl LiveTake {
+impl LiveSession {
     /// Builds the grid on first use from the project's `tempo`/`meter` maps
     /// (fails when the project has no usable map, so an automation capture
     /// without a grid is refused rather than timestamped to nothing).
-    fn ensure_grid(&self, config_path: &std::path::Path) -> Result<(), String> {
+    pub(crate) fn ensure_grid(&self, config_path: &std::path::Path) -> Result<(), String> {
         let mut g = self.grid.lock().unwrap();
         if g.is_none() {
             *g = Some(
@@ -249,7 +260,10 @@ impl LiveTake {
     }
 
     /// A copy of the bound grid, building it first if needed.
-    fn grid_for_binding(&self, config_path: &std::path::Path) -> Result<ClickLine, String> {
+    pub(crate) fn grid_for_binding(
+        &self,
+        config_path: &std::path::Path,
+    ) -> Result<ClickLine, String> {
         self.ensure_grid(config_path)?;
         Ok(self
             .grid
@@ -333,11 +347,35 @@ impl crate::CarmaEngine {
         live.push(&parsed, config_path, grid_frame, value)
     }
 
-    /// A snapshot of the current take's automation episode (empty when no take
-    /// is capturing). Returns `(target, [(beat, value) ...])` in ascending
-    /// beat order.
+    /// Feeds one live automation point into a running playback session
+    /// (scratch, or a take of an armed pass): parses the target, converts the
+    /// current session-clock frame to a fractional beat against the playback's
+    /// silent grid, and re-binds the affected mixes so the value applies
+    /// within one quantum. The point gathers in the session's episode exactly
+    /// like a take's — the daemon decides at stop whether an armed session
+    /// merges it into the document. No playback session rejects the point.
+    pub fn push_playback_automation(&self, target: &str, value: f64) -> Result<f64, String> {
+        use interfaces::Clock;
+        let parsed = AutomTarget::parse(target)?;
+        let Some(live) = &self.playback_live else {
+            return Err("no playback session".into());
+        };
+        let Some(config_path) = self.plan_source.as_ref().map(|(p, _)| p.as_path()) else {
+            return Err("no project plan for this session".into());
+        };
+        let frame = self.clock.lock().unwrap().now();
+        live.push(&parsed, config_path, frame, value)
+    }
+
+    /// A snapshot of the active session's automation episode (the take's, or
+    /// the playback session's when no take is running; empty when neither is
+    /// capturing). Returns `(target, [(beat, value) ...])` in ascending beat
+    /// order.
     pub fn automation_episode(&self) -> Vec<(String, Vec<(f64, f64)>)> {
-        match &self.live {
+        if let Some(live) = &self.live {
+            return live.episode_snapshot();
+        }
+        match &self.playback_live {
             Some(live) => live.episode_snapshot(),
             None => Vec::new(),
         }

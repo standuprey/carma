@@ -69,6 +69,15 @@ pub(crate) fn render_lines_window(
     }
 }
 
+/// The rebuilt playback timeline and its route, returned by
+/// [`CarmaEngine::rebuild_playback_lines`]: the lines to swap in and the
+/// output port they route to (so a possible sink swap resolves), matching
+/// what a fresh `plan_playback` produces.
+struct RebuiltPlayback {
+    lines: Vec<Box<dyn PlaybackSource + Send>>,
+    output_port: Option<String>,
+}
+
 impl CarmaEngine {
     /// Registers a rendered line (e.g. the metronome click) on the playback
     /// timeline: during a take it is mixed into the output sink at its
@@ -223,9 +232,13 @@ impl CarmaEngine {
         let sections = playback::resolve_loops(&config).map_err(|e| format!("replan: {e}"))?;
         match mode {
             SessionMode::Playback => {
-                let built = playback::build_lines(&config, base, Some(&sections))
-                    .map_err(|e| e.to_string())?;
-                let swapped = self.resolve_swapped_sink(&config, built.output_port.as_deref())?;
+                let prev_episode = self
+                    .playback_live
+                    .as_ref()
+                    .map(|p| p.data.lock().unwrap().episodes.clone())
+                    .unwrap_or_default();
+                let rebuilt = self.rebuild_playback_lines(&config, &path)?;
+                let swapped = self.resolve_swapped_sink(&config, rebuilt.output_port.as_deref())?;
                 // The sections and the lines swap under both locks at once
                 // (`loop_sections` first, the render worker's order), and the
                 // fresh sink under the same lock pair: the worker renders and
@@ -236,10 +249,15 @@ impl CarmaEngine {
                 let mut playback_guard = self.playback.lock().unwrap();
                 if let Some(new_sink) = swapped {
                     *self.sink.lock().unwrap() = new_sink;
-                    self.wired_output_port = built.output_port.clone();
+                    self.wired_output_port = rebuilt.output_port;
                 }
                 *sections_guard = sections;
-                *playback_guard = built.lines;
+                *playback_guard = rebuilt.lines;
+                // An armed pass keeps its gathered episode audible across a
+                // re-plan: the fresh mixes re-merge the document curves with
+                // every point captured so far (a failed re-merge leaves the
+                // new doc-only mixes playing).
+                self.rebind_playback_episode(prev_episode)?;
             }
             SessionMode::Take => {
                 let built =
@@ -272,6 +290,58 @@ impl CarmaEngine {
                 }
                 *playback_guard = lines;
             }
+        }
+        Ok(())
+    }
+
+    /// Rebuilds a playback session's timeline from the document: raw
+    /// per-clip recipes wrapped in swappable live mixes (the take's monitor
+    /// design), so the rebuilt plan still applies `send autom` live and an
+    /// armed pass stays capture-capable after a re-plan. Shares the live-mix
+    /// binding with a fresh [`crate::plan::wrap_playback_live`] so the two
+    /// can never drift. Replaces `playback_live`'s recipes and mix handles
+    /// from the fresh document (episodes reset; call
+    /// `rebind_playback_episode` to re-apply a gathered episode). Returns
+    /// the lines and the output port they route to.
+    fn rebuild_playback_lines(
+        &mut self,
+        config: &config::FileConfig,
+        path: &Path,
+    ) -> Result<RebuiltPlayback, String> {
+        let base = path.parent().unwrap_or(std::path::Path::new("."));
+        let sections = playback::resolve_loops(config).map_err(|e| format!("replan: {e}"))?;
+        let built = playback::build_playback_recipes(config, base, Some(&sections))
+            .map_err(|e| e.to_string())?;
+        let output_port = built.output_port.clone();
+        let (lines, live) =
+            crate::plan::wrap_playback_live(config, path, built).map_err(|e| e.to_string())?;
+        self.playback_live = Some(live);
+        Ok(RebuiltPlayback { lines, output_port })
+    }
+
+    /// Re-merges a playback session's current episode into its rebuilt mix
+    /// handles, so an armed pass stays audible across a live re-plan. The grid
+    /// is built on demand; a project without a usable tempo map refuses the
+    /// re-merge, leaving the fresh doc-only mixes playing.
+    fn rebind_playback_episode(
+        &self,
+        prev: std::collections::HashMap<crate::live::AutomTarget, Vec<(f64, f64)>>,
+    ) -> Result<(), String> {
+        if prev.is_empty() {
+            return Ok(());
+        }
+        let Some(live) = &self.playback_live else {
+            return Ok(());
+        };
+        let Some(config_path) = self.plan_source.as_ref().map(|(p, _)| p.as_path()) else {
+            return Ok(());
+        };
+        let grid = live.grid_for_binding(config_path)?;
+        let mut data = live.data.lock().unwrap();
+        data.episodes = prev;
+        let targets: Vec<crate::live::AutomTarget> = data.episodes.keys().cloned().collect();
+        for target in targets {
+            data.apply_point(&target, &grid)?;
         }
         Ok(())
     }

@@ -1417,7 +1417,7 @@ fn plan_record_fails_fast_when_a_clip_source_is_missing() {
         )
         .unwrap();
 
-    let err = match CarmaEngine::plan_record(&dir.join("project.json"), None, None, true, false) {
+    let err = match CarmaEngine::plan_record(&dir.join("project.json"), None, None, true) {
         Ok(_) => panic!("planning must fail on a missing clip source"),
         Err(e) => e.to_string(),
     };
@@ -1486,7 +1486,7 @@ fn plan_record_take_sink_follows_the_clip_route_when_clips_exist() {
     // clipless take or the standalone carma metronome, so a click on out-main
     // does not conflict with clips that route to out-other — they share the
     // clip-route sink.
-    let plan = CarmaEngine::plan_record(&dir.join("project.json"), None, None, true, false)
+    let plan = CarmaEngine::plan_record(&dir.join("project.json"), None, None, true)
         .unwrap_or_else(|e| panic!("a take with clips must plan: {e}"));
     assert_eq!(
         plan.engine.wired_output_port().as_deref(),
@@ -2146,7 +2146,7 @@ fn plan_record_click_line_rebases_live_from_a_new_tempo_map() {
     )
     .unwrap();
 
-    let plan = CarmaEngine::plan_record(&file, None, None, true, false).unwrap();
+    let plan = CarmaEngine::plan_record(&file, None, None, true).unwrap();
     let mut engine = plan.engine;
 
     // A live tempo change mid-take: the session clock is at beat 2 (48000
@@ -2391,8 +2391,7 @@ fn take_replan_swaps_the_click_and_clip_bed_from_an_edited_loop() {
     )
     .unwrap();
 
-    let plan =
-        CarmaEngine::plan_record(&dir.join("project.json"), None, None, true, false).unwrap();
+    let plan = CarmaEngine::plan_record(&dir.join("project.json"), None, None, true).unwrap();
     let mut engine = plan.engine;
     assert_eq!(
         engine.playback.lock().unwrap().len(),
@@ -3096,7 +3095,7 @@ fn take_monitor_mix_applies_automation_curves() {
     )
     .unwrap();
 
-    let plan = CarmaEngine::plan_record(&dir.join("project.json"), None, None, true, false)
+    let plan = CarmaEngine::plan_record(&dir.join("project.json"), None, None, true)
         .unwrap_or_else(|e| panic!("a clipless-metronome take must plan: {e}"));
     let mut engine = plan.engine;
     assert_eq!(
@@ -3190,8 +3189,7 @@ fn playback_automation_follows_a_looped_section() {
 
 /// A one-clip, 120 bpm project with a `trk-1` track and `bus-master` bus, a
 /// constant DC bed and no document `automation` (so the live grid is built on
-/// first capture). Reused by the live-capture engine scenarios via an
-/// automation-only take (no input device is needed).
+/// first capture). Reused by the live-capture engine scenarios.
 fn write_live_capture_project(dir: &Path) {
     write_constant_wav(&dir.join("media/tone.wav"), 6 * 24_000, 1.0);
     std::fs::write(
@@ -3199,7 +3197,7 @@ fn write_live_capture_project(dir: &Path) {
         r#"{
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
-  "ports": { "outputs": [ { "id": "out-main", "name": "Fake Headphones" } ] },
+  "ports": { "inputs": [ { "id": "in-mono", "name": "Fake Input 1", "hardware_channels": [1] } ], "outputs": [ { "id": "out-main", "name": "Fake Headphones" } ] },
   "tempo": [ { "at": { "beats": 0 }, "bpm": 120.0 } ],
   "meter": [ { "at": { "beats": 0 }, "numerator": 4 } ],
   "sources": [ { "id": "src-1", "path": "media/tone.wav" } ],
@@ -3235,8 +3233,8 @@ fn live_automation_captures_fractional_beats_and_applies_to_the_monitor_mix() {
     std::fs::create_dir_all(&dir).unwrap();
     write_live_capture_project(&dir);
 
-    let plan = CarmaEngine::plan_record(&dir.join("project.json"), None, None, true, true)
-        .unwrap_or_else(|e| panic!("automation-only take must plan: {e}"));
+    let plan = CarmaEngine::plan_record(&dir.join("project.json"), None, None, true)
+        .unwrap_or_else(|e| panic!("live capture take must plan: {e}"));
     let mut engine = plan.engine;
     assert_eq!(
         engine.push_automation("tracks.trk-1.gain", 0, 0.5).unwrap(),
@@ -3281,6 +3279,59 @@ fn live_automation_captures_fractional_beats_and_applies_to_the_monitor_mix() {
 }
 
 #[test]
+fn playback_live_automation_applies_at_the_next_quantum_and_gathers_an_episode() {
+    // `send autom` during a playback session needs no take: the value is
+    // swapped into the line's mix at the next quantum, and the move is
+    // remembered for an armed stop's merge (the daemon decides whether to
+    // merge; the engine just gathers and applies). A 0.5 move at clock 0 is
+    // audible in the next rendered quantum; a move at beat 2.25 (frame 54000)
+    // glides from the first, and the episode holds both points.
+    let dir = std::env::temp_dir().join(format!("carma_playlive_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_live_capture_project(&dir);
+
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let mut engine = plan.engine;
+    assert_eq!(plan.lines.len(), 1, "one clip plans to one line");
+    engine.run_playback(plan.lines).unwrap();
+    engine.stop_playback();
+
+    // Session clock at 0: the move lands on beat 0 and the next rendered
+    // quantum already carries the swapped mix.
+    assert_eq!(
+        engine
+            .push_playback_automation("tracks.trk-1.gain", 0.5)
+            .unwrap(),
+        0.0
+    );
+    let frame = render_frame(&mut engine, 0).0;
+    assert!(
+        (frame - 0.5).abs() < 1e-6,
+        "the playback mix must follow the live value within one quantum, got {frame}"
+    );
+
+    // Advance the session clock to beat 2.25 and move again: the episode now
+    // gathers both points, exactly the data an armed stop merges.
+    engine.clock.lock().unwrap().advance(54_000);
+    assert_eq!(
+        engine
+            .push_playback_automation("tracks.trk-1.gain", 0.7)
+            .unwrap(),
+        2.25
+    );
+    let ep = engine.automation_episode();
+    let gain = ep
+        .iter()
+        .find(|(t, _)| t == "tracks.trk-1.gain")
+        .cloned()
+        .unwrap()
+        .1;
+    assert_eq!(gain, [(0.0, 0.5), (2.25, 0.7)]);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn live_automation_mid_take_tempo_change_converts_against_the_new_grid() {
     // A point captured before a mid-take rebase converts against the old 120 bpm
     // grid (frame 24000 is beat 1); after the rebase to 240 bpm, a point at the
@@ -3292,8 +3343,8 @@ fn live_automation_mid_take_tempo_change_converts_against_the_new_grid() {
     std::fs::create_dir_all(&dir).unwrap();
     write_live_capture_project(&dir);
 
-    let plan = CarmaEngine::plan_record(&dir.join("project.json"), None, None, true, true)
-        .unwrap_or_else(|e| panic!("automation-only take must plan: {e}"));
+    let plan = CarmaEngine::plan_record(&dir.join("project.json"), None, None, true)
+        .unwrap_or_else(|e| panic!("live capture take must plan: {e}"));
     let mut engine = plan.engine;
     assert_eq!(
         engine
@@ -3334,48 +3385,6 @@ fn live_automation_mid_take_tempo_change_converts_against_the_new_grid() {
         .unwrap()
         .1;
     assert_eq!(gain, [(1.0, 0.5), (2.5, 0.6)]);
-
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[test]
-fn automation_only_take_records_no_wav_and_stop_reports_it() {
-    // An `--automation-only` take plans without an input device or recorder:
-    // starting and stopping it writes no WAV and reports the automation-only
-    // outcome, while the captured episode survives in engine memory.
-    let dir = std::env::temp_dir().join(format!("carma_liveauto_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    write_live_capture_project(&dir);
-    let out_path = dir.join("media").join("never.wav");
-
-    let plan = CarmaEngine::plan_record(&dir.join("project.json"), None, None, true, true).unwrap();
-    let mut engine = plan.engine;
-    assert!(
-        engine.automation_only,
-        "the planned take must be automation-only"
-    );
-    engine.start(&out_path).unwrap();
-    engine.push_automation("tracks.trk-1.gain", 0, 0.5).unwrap();
-    engine.stop().unwrap();
-    assert_eq!(
-        engine
-            .automation_episode()
-            .iter()
-            .find(|(t, _)| t == "tracks.trk-1.gain")
-            .cloned()
-            .unwrap()
-            .1,
-        [(0.0, 0.5)]
-    );
-    assert_eq!(
-        engine.status().written_frames,
-        0,
-        "automation-only writes no audio"
-    );
-    assert!(
-        !out_path.exists(),
-        "automation-only must leave no WAV on disk"
-    );
 
     std::fs::remove_dir_all(&dir).ok();
 }

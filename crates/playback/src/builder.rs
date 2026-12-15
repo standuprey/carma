@@ -181,6 +181,41 @@ pub fn build_take_recipes(
     Ok((recipes, output_port))
 }
 
+/// The playback build result plus the per-clip mix recipes, so a running
+/// playback session can hold swappable live mix handles (document curves +
+/// captured points) exactly like a take's monitor bed.
+pub struct BuiltPlayback {
+    pub recipes: Vec<TakeClipRecipe>,
+    pub output_port: Option<String>,
+}
+
+/// Builds raw playback lines plus their mix recipes, folding the loop
+/// `sections` inside each line exactly like [`build_lines`]. The caller wraps
+/// each raw line in the live-mix wrapper of its choice: a static
+/// [`AutomationLine`] (offline rendering, take replans) or a swappable
+/// [`LiveMixLine`] (a running playback session).
+pub fn build_playback_recipes(
+    config: &FileConfig,
+    base: &Path,
+    sections: Option<&[LoopSection]>,
+) -> Result<BuiltPlayback, String> {
+    let (clips, output_port) = resolve_clips(config, base, sections)?;
+    let recipes = clips
+        .into_iter()
+        .map(|bc| TakeClipRecipe {
+            inner: Box::new(bc.line) as Box<dyn PlaybackSource + Send>,
+            track: bc.track,
+            bus: bc.bus,
+            track_auto: bc.track_auto,
+            bus_auto: bc.bus_auto,
+        })
+        .collect();
+    Ok(BuiltPlayback {
+        recipes,
+        output_port,
+    })
+}
+
 /// Computes a document-automation-only [`ChannelMix`] for one track→bus pair,
 /// sharing the grid-binding rules of [`build_lines`]. `grid` is the bound
 /// automation grid (`None` when no curve applies).
