@@ -2973,13 +2973,19 @@ fn autom_request(id: &str, target: Option<&str>, value: Option<f64>) -> Message 
 #[test]
 fn autom_during_a_take_is_acked_and_the_episode_holds_ascending_beats() {
     let dir = std::env::temp_dir().join(format!("carma_auto_ack_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     write_autom_capture_project(&dir, 0);
 
-    let mut shared = idle_state();
+    let (mut shared, client) = subscriber_state(&["config", "state", "error"]);
     shared.config_path = dir.join("project.json");
     shared.fake_mode = true;
+    let mut reader = event_reader(&client);
 
+    // Record an audio take (a WAV finalizes on stop) with no count-off, so
+    // capture starts immediately: the first `autom` is acked and echoes its
+    // fractional beat; a later one lands on a strictly later beat, and the
+    // episode holds them ascending with the echoed values.
     let env = respond(
         Message::Request {
             id: "rec".into(),
@@ -2993,13 +2999,13 @@ fn autom_during_a_take_is_acked_and_the_episode_holds_ascending_beats() {
             automation_only: None,
         },
         &shared,
-        None,
+        Some(1),
     );
     assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let rec = read_event(&mut reader);
+    assert_eq!(rec["type"], "state");
+    assert_eq!(rec["state"], "recording");
 
-    // Capture starts immediately (no count-off): the first `autom` is acked
-    // and echoes its fractional beat; a later one lands on a strictly later
-    // beat, and the episode holds them ascending with the echoed values.
     let first = respond(
         autom_request("a1", Some("tracks.trk-1.gain"), Some(0.7)),
         &shared,
@@ -3041,6 +3047,72 @@ fn autom_during_a_take_is_acked_and_the_episode_holds_ascending_beats() {
         .unwrap()
         .1;
     assert_eq!(gain, vec![(fbeat, 0.7), (sbeat, 0.6)]);
+
+    // Let the record worker capture real frames into media/, then stop: the
+    // audio take finalizes its WAV *and* merges its captured curves, so the
+    // subscriber hears the sources[0] append and the automation key staged in
+    // that order, then idle.
+    std::thread::sleep(Duration::from_millis(120));
+    let stop = respond(
+        Message::Request {
+            id: "st".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
+        },
+        &shared,
+        Some(1),
+    );
+    let frames = match stop.message {
+        Message::Ok { result, .. } => result["written_frames"].as_u64().unwrap(),
+        other => panic!("expected ok stop, got {other:?}"),
+    };
+    assert!(frames > 0, "take must have captured frames");
+
+    let src = read_event(&mut reader);
+    assert_eq!(src["type"], "config");
+    assert_eq!(src["key"], "sources[0]");
+    assert_eq!(src["effect"], "staged");
+    let cfg_ev = read_event(&mut reader);
+    assert_eq!(cfg_ev["type"], "config");
+    assert_eq!(cfg_ev["key"], "automation.tracks.trk-1.gain");
+    assert_eq!(cfg_ev["effect"], "staged");
+    let idle = read_event(&mut reader);
+    assert_eq!(idle["type"], "state");
+    assert_eq!(idle["state"], "idle");
+
+    // The document holds both the appended WAV source and the merged curve at
+    // the exact captured beats: first capture steps in (`hold`), later glide.
+    let cfg = config::FileConfig::open(&shared.config_path).unwrap();
+    let sources = cfg
+        .get("sources")
+        .and_then(serde_json::Value::as_array)
+        .unwrap();
+    assert_eq!(sources.len(), 1);
+    assert!(sources[0]["path"]
+        .as_str()
+        .unwrap()
+        .starts_with("media/take_"));
+    assert_eq!(sources[0]["frames"], json!(frames));
+    let merged = cfg
+        .get("automation.tracks.trk-1.gain")
+        .and_then(serde_json::Value::as_array)
+        .unwrap()
+        .clone();
+    let beats: Vec<f64> = merged
+        .iter()
+        .map(|p| p["at"]["beats"].as_f64().unwrap())
+        .collect();
+    assert_eq!(beats, vec![fbeat, sbeat]);
+    assert_eq!(merged[0]["value"], json!(0.7));
+    assert_eq!(merged[1]["value"], json!(0.6));
+    assert_eq!(merged[0]["intp"], "hold", "first capture steps in");
+    assert_eq!(merged[1]["intp"], "linear", "later captures glide");
 
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -3231,5 +3303,232 @@ fn automation_only_take_accepts_autom_and_stop_writes_no_wav() {
         "an automation-only take must leave no WAV"
     );
 
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn stop_merges_the_captured_episode_into_the_document_and_stages_a_config_event() {
+    let dir = std::env::temp_dir().join(format!("carma_merge_daemon_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("project.json"),
+        r#"{
+  "ports": {
+    "inputs": [ { "id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2] } ],
+    "outputs": [ { "id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2] } ]
+  },
+  "metronome": { "enabled": true, "count_off_bars": 0, "first_beat": {"frequency_hz": 880, "gain": 0.8}, "other_beats": {"frequency_hz": 440, "gain": 0.6}, "output": {"port": "out-main"} },
+  "tempo": [ { "at": { "beats": 0 }, "bpm": 120 } ],
+  "meter": [ { "at": { "beats": 0 }, "numerator": 4 } ],
+  "sources": [],
+  "tracks": [ { "id": "trk-1", "channel": { "output": { "bus": "bus-master" } }, "clips": [] } ],
+  "buses": [ { "id": "bus-master", "name": "Master", "channel": { "output": { "port": "out-main" } } } ],
+  "automation": { "tracks": { "trk-1": { "gain": [ { "at": { "beats": 16.0 }, "value": 1.0 } ] } } }
+}"#,
+    )
+    .unwrap();
+    let (mut shared, client) = subscriber_state(&["config", "state", "error"]);
+    shared.config_path = dir.join("project.json");
+    shared.fake_mode = true;
+    let mut reader = event_reader(&client);
+
+    let rec = respond(
+        Message::Request {
+            id: "rec".into(),
+            cmd: "record".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+            target: None,
+            value: None,
+            automation_only: Some(true),
+        },
+        &shared,
+        Some(1),
+    );
+    assert!(matches!(rec.message, Message::Ok { .. }), "{rec:?}");
+    let state = read_event(&mut reader);
+    assert_eq!(state["type"], "state");
+    assert_eq!(state["state"], "recording");
+
+    // Capture two gain moves; both are acked with a live beat each.
+    let a = respond(
+        autom_request("a", Some("tracks.trk-1.gain"), Some(0.4)),
+        &shared,
+        None,
+    );
+    assert!(matches!(a.message, Message::Ok { .. }), "{a:?}");
+    std::thread::sleep(Duration::from_millis(30));
+    let b = respond(
+        autom_request("b", Some("tracks.trk-1.gain"), Some(0.6)),
+        &shared,
+        None,
+    );
+    assert!(matches!(b.message, Message::Ok { .. }), "{b:?}");
+
+    // Stop stages one config event per changed curve, then idle.
+    let stop = respond(
+        Message::Request {
+            id: "st".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
+        },
+        &shared,
+        Some(1),
+    );
+    assert!(
+        matches!(
+            stop.message,
+            Message::Ok { ref result, .. } if result["automation_only"] == serde_json::json!(true)
+        ),
+        "{stop:?}"
+    );
+
+    let cfg_event = read_event(&mut reader);
+    assert_eq!(cfg_event["type"], "config");
+    assert_eq!(cfg_event["key"], "automation.tracks.trk-1.gain");
+    assert_eq!(cfg_event["effect"], "staged");
+    let idle = read_event(&mut reader);
+    assert_eq!(idle["type"], "state");
+    assert_eq!(idle["state"], "idle");
+
+    // The document now holds the two captured points at their recorded beats
+    // and the surrounding point at beat 16, in ascending order.
+    let cfg = config::FileConfig::open(&shared.config_path).unwrap();
+    let gain = cfg
+        .get("automation.tracks.trk-1.gain")
+        .and_then(serde_json::Value::as_array)
+        .unwrap()
+        .clone();
+    assert_eq!(gain.len(), 3);
+    assert!(gain[0]["at"]["beats"].as_f64().unwrap() < gain[1]["at"]["beats"].as_f64().unwrap());
+    assert!(gain[1]["at"]["beats"].as_f64().unwrap() < gain[2]["at"]["beats"].as_f64().unwrap());
+    assert_eq!(gain[0]["value"], serde_json::json!(0.4));
+    assert_eq!(gain[1]["value"], serde_json::json!(0.6));
+    assert_eq!(
+        gain[2]["value"],
+        serde_json::json!(1.0),
+        "beat-16 doc point survives"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_failed_merge_announces_an_error_but_the_stop_still_succeeds() {
+    let dir = std::env::temp_dir().join(format!("carma_merge_fail_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // A read-only `.project.json.lock` sidecar makes `with_project_lock` fail
+    // (it can't open the lock read-write) after the take already finalized,
+    // exercising the announced-but-kept stop path. `record` only reads
+    // project.json — it never touches the lock — so the take still starts;
+    // only the merge's locked write fails.
+    let project = dir.join("project.json");
+    let lock = dir.join(".project.json.lock");
+    std::fs::write(&lock, "").unwrap();
+    std::fs::write(
+        &project,
+        r#"{
+  "ports": {
+    "inputs": [ { "id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2] } ],
+    "outputs": [ { "id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2] } ]
+  },
+  "metronome": { "enabled": true, "count_off_bars": 0, "first_beat": {"frequency_hz": 880, "gain": 0.8}, "other_beats": {"frequency_hz": 440, "gain": 0.6}, "output": {"port": "out-main"} },
+  "tempo": [ { "at": { "beats": 0 }, "bpm": 120 } ],
+  "meter": [ { "at": { "beats": 0 }, "numerator": 4 } ],
+  "sources": [],
+  "tracks": [ { "id": "trk-1", "channel": { "output": { "bus": "bus-master" } }, "clips": [] } ],
+  "buses": [ { "id": "bus-master", "name": "Master", "channel": { "output": { "port": "out-main" } } } ]
+}"#,
+    )
+    .unwrap();
+    let mut perms = std::fs::metadata(&lock).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(lock, perms).unwrap();
+
+    let (mut shared, client) = subscriber_state(&["config", "state", "error"]);
+    shared.config_path = project.clone();
+    shared.fake_mode = true;
+    let mut reader = event_reader(&client);
+
+    let rec = respond(
+        Message::Request {
+            id: "rec".into(),
+            cmd: "record".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+            target: None,
+            value: None,
+            automation_only: Some(true),
+        },
+        &shared,
+        Some(1),
+    );
+    assert!(matches!(rec.message, Message::Ok { .. }), "{rec:?}");
+    let state = read_event(&mut reader);
+    assert_eq!(state["type"], "state");
+    assert_eq!(state["state"], "recording");
+
+    let a = respond(
+        autom_request("a", Some("tracks.trk-1.gain"), Some(0.4)),
+        &shared,
+        None,
+    );
+    assert!(matches!(a.message, Message::Ok { .. }), "{a:?}");
+    std::thread::sleep(Duration::from_millis(30));
+    let b = respond(
+        autom_request("b", Some("tracks.trk-1.gain"), Some(0.6)),
+        &shared,
+        None,
+    );
+    assert!(matches!(b.message, Message::Ok { .. }), "{b:?}");
+
+    let stop = respond(
+        Message::Request {
+            id: "st".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
+        },
+        &shared,
+        Some(1),
+    );
+    // The stop itself succeeds; the failed merge is a separate error event.
+    assert!(matches!(stop.message, Message::Ok { .. }), "{stop:?}");
+    let err = read_event(&mut reader);
+    assert_eq!(err["type"], "error");
+    assert!(
+        err["error"]
+            .as_str()
+            .unwrap()
+            .contains("automation curves were not saved"),
+        "{err:?}"
+    );
+    let idle = read_event(&mut reader);
+    assert_eq!(idle["type"], "state");
+    assert_eq!(idle["state"], "idle");
+    assert_eq!(status_snapshot(&shared)["state"], "idle");
+
+    // Restore the lock file's write permission so cleanup can remove the dir.
+    use std::os::unix::fs::PermissionsExt;
+    let lock = dir.join(".project.json.lock");
+    let mut perms = std::fs::metadata(&lock).unwrap().permissions();
+    perms.set_mode(0o644);
+    std::fs::set_permissions(lock, perms).unwrap();
     std::fs::remove_dir_all(&dir).ok();
 }

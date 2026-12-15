@@ -322,11 +322,15 @@ pub fn session_stop(shared: &ServerState) -> StopResult {
                     },
                 };
             }
-            // An automation-only take has no WAV to finalize or register: just
-            // stop the session and report the automation-only outcome.
+            // An automation-only take has no WAV to finalize or register, but
+            // its captured episode still merges into the document: stop the
+            // session and report the automation-only outcome.
             let Some(out_path) = out else {
                 return match engine.stop() {
-                    Ok(()) => StopResult::Ok(json!({ "automation_only": true })),
+                    Ok(()) => {
+                        merge_take_automation(shared, &engine);
+                        StopResult::Ok(json!({ "automation_only": true }))
+                    }
                     Err(e) => StopResult::Failed {
                         error: e.to_string(),
                         write_failure: engine.write_error().is_some(),
@@ -344,6 +348,7 @@ pub fn session_stop(shared: &ServerState) -> StopResult {
                     if frames > 0 {
                         register_take_source(shared, &out_path, frames);
                     }
+                    merge_take_automation(shared, &engine);
                     StopResult::Ok(json!({ "written_frames": frames }))
                 }
                 Err(e) => StopResult::Failed {
@@ -414,6 +419,47 @@ pub(crate) fn register_take_source(shared: &ServerState, out_path: &std::path::P
                         "take saved {} but not added to the project: {e}",
                         out_path.display()
                     ),
+                },
+            );
+        }
+    }
+}
+
+/// Merges a finalized take's captured automation episode into the document,
+/// the write-back twin of [`register_take_source`] for curves: under the
+/// shared project lock the episode replaces each captured target's points
+/// inside its performed span (see [`config::merge_automation_episode`]), and a
+/// staged `config` event announces every changed curve. A merge failure never
+/// fails the stop that already finalized the take: the take file stays intact
+/// and an `error` event states the curves were not saved. A take with no
+/// captured points merges nothing.
+pub(crate) fn merge_take_automation(shared: &ServerState, engine: &CarmaEngine) {
+    let episode: Vec<config::EpisodeCurve> = engine
+        .automation_episode()
+        .into_iter()
+        .map(|(target, points)| config::EpisodeCurve { target, points })
+        .collect();
+    if episode.is_empty() {
+        return;
+    }
+    match config::merge_automation_episode(&shared.config_path, &episode) {
+        Ok(keys) => {
+            for key in keys {
+                broadcast(
+                    shared,
+                    &Message::Config {
+                        key,
+                        effect: protocol::LiveEffect::Staged,
+                    },
+                );
+            }
+        }
+        Err(e) => {
+            // The take already finalized; report the missed write loudly.
+            broadcast(
+                shared,
+                &Message::Error {
+                    error: format!("automation curves were not saved: {e}"),
                 },
             );
         }

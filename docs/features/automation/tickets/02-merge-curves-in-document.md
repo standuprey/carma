@@ -34,6 +34,29 @@ failure announced without failing the stop).
 # spans outside beat 4..8 untouched; the take WAV is finalized exactly as before (input only)
 ```
 
+## Requirement confirmation
+
+Confirmed in the start interview (2026-12-14):
+
+- **Written `intp`:** captured points write the same interpolation the live
+  monitor used — the first captured point of a curve is `hold` (it steps in
+  from the preceding doc/static value) and later captured points are `linear`
+  (they glide between moves). Surviving doc points keep their stored `intp`
+  exactly as written.
+- **Event granularity:** `stop` stages one `config` event per changed curve,
+  keyed `automation.tracks.<id>.gain` / `automation.buses.<id>.<param>`, with
+  a `Staged` effect — the same shape as the `sources[]` append broadcast.
+- **Drop shape and failure scope:** a curve that collapses to one or zero
+  points is removed from the document entirely (no empty array left behind).
+  The merge fires only on a clean `send stop` finalize for both audio and
+  automation-only takes; the async disk-full finalize path keeps its current
+  `error` + `idle` behavior and does not merge (mirroring how `sources[]`
+  skips the invalid partial WAV).
+- **Implementation:** the merge lives in `config::merge_automation_episode`
+  under the shared project lock (reusing `with_project_lock`), and the daemon
+  calls it from `session_stop`, announcing each changed key and broadcasting
+  an `error` event if the write fails without failing the stop.
+
 ## Out of scope
 Per-point editing, undo/redo, merging MIDI data, live application of the merged result (any
 running session picks it up via ticket 03's notify or the next plan), the curve editor UI.

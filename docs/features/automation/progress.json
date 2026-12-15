@@ -1,6 +1,7 @@
 {
   "version": 1,
-  "updated": "2026-12-14T16:16Z",
+  "updated": "2026-12-15T00:26Z",
+  "next": "Gate 3: waiting for my decision (reviewed: merge at stop matches spec; two nits (empty-container cruft on curve drop, audio-take merge path untested); verdict merge)",
   "gates": {
     "G0": {
       "state": "approved",
@@ -69,15 +70,38 @@
       }
     },
     "02": {
-      "status": "todo",
+      "status": "review",
+      "next": "/dt-check-merged",
+      "todo": [
+        "fixes applied: prune emptied containers on curve drop, audio-take stop merge test; watch for review feedback on #71"
+      ],
+      "verification": "merge_automation_episode under the project lock: replace in-span, first hold/rest linear, collapse identicals, drop <=1-point curves, prune emptied containers; session_stop merges for audio and automation-only takes, staging config per changed key, error without failing stop. config 38 + daemon 46 tests green; fmt + clippy clean.",
+      "branch": "ticket/automation-02",
+      "prs": [
+        {
+          "number": 71,
+          "url": "https://github.com/standuprey/carma/pull/71",
+          "branch": "ticket/automation-02",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-14T22:22Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#66",
           "url": "https://github.com/standuprey/carma/issues/66",
           "state": "open",
-          "checked": "2026-12-14T16:16Z"
+          "checked": "2026-12-14T22:22Z"
         }
-      ]
+      ],
+      "updated": "2026-12-15T00:26Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "pending",
+        "at": "2026-12-14T22:24Z",
+        "note": "reviewed: merge at stop matches spec; two nits (empty-container cruft on curve drop, audio-take merge path untested); verdict merge"
+      }
     },
     "03": {
       "status": "todo",
@@ -86,7 +110,7 @@
           "ref": "#67",
           "url": "https://github.com/standuprey/carma/issues/67",
           "state": "open",
-          "checked": "2026-12-14T16:16Z"
+          "checked": "2026-12-14T22:22Z"
         }
       ]
     },
@@ -97,7 +121,7 @@
           "ref": "#68",
           "url": "https://github.com/standuprey/carma/issues/68",
           "state": "open",
-          "checked": "2026-12-14T16:16Z"
+          "checked": "2026-12-14T22:22Z"
         }
       ]
     }
