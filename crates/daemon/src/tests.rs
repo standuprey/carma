@@ -2973,13 +2973,19 @@ fn autom_request(id: &str, target: Option<&str>, value: Option<f64>) -> Message 
 #[test]
 fn autom_during_a_take_is_acked_and_the_episode_holds_ascending_beats() {
     let dir = std::env::temp_dir().join(format!("carma_auto_ack_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     write_autom_capture_project(&dir, 0);
 
-    let mut shared = idle_state();
+    let (mut shared, client) = subscriber_state(&["config", "state", "error"]);
     shared.config_path = dir.join("project.json");
     shared.fake_mode = true;
+    let mut reader = event_reader(&client);
 
+    // Record an audio take (a WAV finalizes on stop) with no count-off, so
+    // capture starts immediately: the first `autom` is acked and echoes its
+    // fractional beat; a later one lands on a strictly later beat, and the
+    // episode holds them ascending with the echoed values.
     let env = respond(
         Message::Request {
             id: "rec".into(),
@@ -2993,13 +2999,13 @@ fn autom_during_a_take_is_acked_and_the_episode_holds_ascending_beats() {
             automation_only: None,
         },
         &shared,
-        None,
+        Some(1),
     );
     assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let rec = read_event(&mut reader);
+    assert_eq!(rec["type"], "state");
+    assert_eq!(rec["state"], "recording");
 
-    // Capture starts immediately (no count-off): the first `autom` is acked
-    // and echoes its fractional beat; a later one lands on a strictly later
-    // beat, and the episode holds them ascending with the echoed values.
     let first = respond(
         autom_request("a1", Some("tracks.trk-1.gain"), Some(0.7)),
         &shared,
@@ -3041,6 +3047,72 @@ fn autom_during_a_take_is_acked_and_the_episode_holds_ascending_beats() {
         .unwrap()
         .1;
     assert_eq!(gain, vec![(fbeat, 0.7), (sbeat, 0.6)]);
+
+    // Let the record worker capture real frames into media/, then stop: the
+    // audio take finalizes its WAV *and* merges its captured curves, so the
+    // subscriber hears the sources[0] append and the automation key staged in
+    // that order, then idle.
+    std::thread::sleep(Duration::from_millis(120));
+    let stop = respond(
+        Message::Request {
+            id: "st".into(),
+            cmd: "stop".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+            target: None,
+            value: None,
+            automation_only: None,
+        },
+        &shared,
+        Some(1),
+    );
+    let frames = match stop.message {
+        Message::Ok { result, .. } => result["written_frames"].as_u64().unwrap(),
+        other => panic!("expected ok stop, got {other:?}"),
+    };
+    assert!(frames > 0, "take must have captured frames");
+
+    let src = read_event(&mut reader);
+    assert_eq!(src["type"], "config");
+    assert_eq!(src["key"], "sources[0]");
+    assert_eq!(src["effect"], "staged");
+    let cfg_ev = read_event(&mut reader);
+    assert_eq!(cfg_ev["type"], "config");
+    assert_eq!(cfg_ev["key"], "automation.tracks.trk-1.gain");
+    assert_eq!(cfg_ev["effect"], "staged");
+    let idle = read_event(&mut reader);
+    assert_eq!(idle["type"], "state");
+    assert_eq!(idle["state"], "idle");
+
+    // The document holds both the appended WAV source and the merged curve at
+    // the exact captured beats: first capture steps in (`hold`), later glide.
+    let cfg = config::FileConfig::open(&shared.config_path).unwrap();
+    let sources = cfg
+        .get("sources")
+        .and_then(serde_json::Value::as_array)
+        .unwrap();
+    assert_eq!(sources.len(), 1);
+    assert!(sources[0]["path"]
+        .as_str()
+        .unwrap()
+        .starts_with("media/take_"));
+    assert_eq!(sources[0]["frames"], json!(frames));
+    let merged = cfg
+        .get("automation.tracks.trk-1.gain")
+        .and_then(serde_json::Value::as_array)
+        .unwrap()
+        .clone();
+    let beats: Vec<f64> = merged
+        .iter()
+        .map(|p| p["at"]["beats"].as_f64().unwrap())
+        .collect();
+    assert_eq!(beats, vec![fbeat, sbeat]);
+    assert_eq!(merged[0]["value"], json!(0.7));
+    assert_eq!(merged[1]["value"], json!(0.6));
+    assert_eq!(merged[0]["intp"], "hold", "first capture steps in");
+    assert_eq!(merged[1]["intp"], "linear", "later captures glide");
 
     std::fs::remove_dir_all(&dir).ok();
 }

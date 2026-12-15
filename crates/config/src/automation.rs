@@ -105,7 +105,9 @@ fn read_automation_block(block: Option<&Value>) -> Vec<(String, ChannelAutomatio
 /// their first appearance; a missing curve member is created, and consecutive
 /// captured points with an identical value collapse into a single point. A
 /// curve that ends up with one or zero points after collapsing is dropped
-/// entirely (the member is removed). The first captured point writes `hold`
+/// entirely (the member is removed; a track or bus container left empty by
+/// the drop is pruned too, so repeated take-drops do not accumulate `{}`
+/// cruft). The first captured point writes `hold`
 /// (it steps in from the preceding doc/static value, like the live monitor),
 /// later captured points write `linear`. Returns the changed keys — one
 /// `automation.tracks.<id>.<param>` / `automation.buses.<id>.<param>` per
@@ -194,14 +196,36 @@ fn merge_curve(
                 .remove(param);
         }
     }
-    container
-        .as_object_mut()
+    // Re-insert the touched containers, pruning any a dropped curve emptied:
+    // an entry that lost its last param removes its id from the container, and
+    // a container that lost its last curve removes the category from the
+    // member, so repeated drops leave no `tracks.<id>: {}` cruft behind.
+    if entry.as_object().expect("entry is an object").is_empty() {
+        container
+            .as_object_mut()
+            .expect("container is an object")
+            .remove(id);
+    } else {
+        container
+            .as_object_mut()
+            .expect("container is an object")
+            .insert(id.to_string(), entry);
+    }
+    if container
+        .as_object()
         .expect("container is an object")
-        .insert(id.to_string(), entry);
-    automation
-        .as_object_mut()
-        .expect("automation is an object")
-        .insert(category.to_string(), container);
+        .is_empty()
+    {
+        automation
+            .as_object_mut()
+            .expect("automation is an object")
+            .remove(category);
+    } else {
+        automation
+            .as_object_mut()
+            .expect("automation is an object")
+            .insert(category.to_string(), container);
+    }
     Ok(Some(key))
 }
 
@@ -615,6 +639,78 @@ mod tests {
         assert!(
             value.get("automation").is_none(),
             "a single-point curve is dropped entirely, leaving an empty automation member"
+        );
+    }
+
+    #[test]
+    fn dropping_a_curve_prunes_empty_track_and_bus_containers() {
+        // A drop that leaves its entry and then its container empty removes
+        // them too, so repeated take-drops do not accumulate `tracks.<id>:
+        // {}` cruft; other entries under the same container survive.
+        let (keys, value) = merge_project(
+            "prune",
+            r#"{
+  "automation": {
+    "tracks": {
+      "trk-1": {
+        "gain": [ { "at": { "beats": 5.0 }, "value": 0.5 } ]
+      },
+      "trk-2": {
+        "pan": [ { "at": { "beats": 2.0 }, "value": 0.9 } ]
+      }
+    }
+  }
+}"#,
+            &[EpisodeCurve {
+                // The run collapses to one point, the doc point at beat 5 is
+                // inside the span [4, 8] and replaced, so the curve drops.
+                target: "tracks.trk-1.gain".into(),
+                points: vec![(4.0, 0.7), (8.0, 0.7)],
+            }],
+        );
+        assert_eq!(keys, vec!["automation.tracks.trk-1.gain".to_string()]);
+        assert!(
+            value["automation"]["tracks"].get("trk-1").is_none(),
+            "emptied trk-1 entry is pruned: {}",
+            value
+        );
+        assert!(
+            value["automation"]["tracks"]["trk-2"]["pan"].is_array(),
+            "sibling trk-2 entry survives: {}",
+            value
+        );
+        assert!(
+            value["automation"]["tracks"].is_object()
+                && value["automation"]["tracks"]["trk-2"].is_object(),
+            "non-empty tracks container is kept: {}",
+            value
+        );
+
+        // Dropping the last curve under a category prunes the category too.
+        let (keys, value) = merge_project(
+            "prune2",
+            r#"{
+  "automation": {
+    "tracks": {
+      "trk-1": {
+        "gain": [ { "at": { "beats": 5.0 }, "value": 0.5 } ]
+      }
+    }
+  }
+}"#,
+            &[EpisodeCurve {
+                target: "tracks.trk-1.gain".into(),
+                points: vec![(4.0, 0.7), (8.0, 0.7)],
+            }],
+        );
+        assert_eq!(keys.len(), 1);
+        assert!(
+            value
+                .get("automation")
+                .and_then(|a| a.get("tracks"))
+                .is_none(),
+            "emptied tracks category is pruned: {}",
+            value
         );
     }
 
