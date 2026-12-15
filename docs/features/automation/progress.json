@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-15T03:16Z",
+  "updated": "2026-12-15T03:26Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -128,15 +128,28 @@
       }
     },
     "04": {
-      "status": "todo",
+      "claim": {
+        "owner": "01a277b4-40e7-70cd-b288-4362e76b2c7f",
+        "checkout": "/home/standup/Projects/carma",
+        "acquired": "2026-12-15T03:17Z"
+      },
+      "status": "in_progress",
+      "next": "execute docs/tests/06-automation-capture.md on the Scarlett (Check A-E), fill the Result pass/fail block",
+      "todo": [
+        "hardware run pending: run Check A-E and record pass/fail in 06-automation-capture.md Result; any hardware bug found becomes a follow-up ticket"
+      ],
+      "verification": "cargo test (workspace) green; docs-only change; run sheet 06-automation-capture.md written (Check A-E, acceptance summary, Result PENDING with stored deferral reason); interview confirmed 2026-12-15 (current-behavior coverage, 120->90 mid-take tempo, 04/05 setup pattern)",
+      "branch": "ticket/automation-04",
       "issues": [
         {
           "ref": "#68",
           "url": "https://github.com/standuprey/carma/issues/68",
           "state": "open",
-          "checked": "2026-12-15T00:27Z"
+          "checked": "2026-12-15T03:17Z"
         }
-      ]
+      ],
+      "updated": "2026-12-15T03:26Z",
+      "worktree": "/home/standup/Projects/carma"
     }
   }
 }

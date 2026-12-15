@@ -32,6 +32,26 @@ merged curve on hardware.
 6. pause/resume during the pass: capture keeps its clock alignment
 ```
 
+## Requirement confirmation
+
+Confirmed in the start interview (2026-12-15, user answered yes to all three and approved the
+04/05 project setup pattern):
+
+- **Current-behavior coverage:** the sheet documents the feature as of the merged ticket 03 — a
+  recording take's `send autom` moves (monitor + input-only WAV + stop merge), unarmed playback
+  audition (moves discarded at stop), the armed pass (`send play --arm-automation` merge), and
+  `config set` on automation keys answering `staged` (authoring, never live). `--automation-only`
+  is retired and appears nowhere in the sheet.
+- **Check E tempo values:** mid-take `config set 'tempo[0].bpm'` 120 → 90 bpm, mirroring run
+  sheet 04's click-rebase test; the sheet adds the automation angle (pre-change points keep
+  old-grid beats, post-change points convert on the 90 bpm grid, episode stays ascending).
+- **Setup pattern:** reuse run sheets 04/05 — `carma create`, Master bus and metronome routed to
+  the Scarlett headphones, one `trk-1` track (empty clips for the take checks, then wired to the
+  recorded take WAV as `tracks[0].clips[0]` for the playback checks).
+- **Execution:** deferred — the human performer is not at the machine during this ticket; the
+  sheet's Result block is marked PENDING with the stored reason, the hardware run is the one open
+  item, and any hardware bug found during the run becomes its own ticket.
+
 ## Out of scope
 Fixing hardware issues found (they become their own tickets), MIDI capture, curve editing UI,
 any engine or protocol change not required to produce this sheet.
