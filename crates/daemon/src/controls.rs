@@ -28,7 +28,9 @@ pub fn subscribe(
         });
     };
     let events = events.unwrap_or_default();
-    const KNOWN: &[&str] = &["state", "position", "error", "hotplug", "config", "reload"];
+    const KNOWN: &[&str] = &[
+        "state", "position", "error", "hotplug", "config", "reload", "note",
+    ];
     if events.is_empty() {
         return Envelope::new(Message::Err {
             id: Some(id),

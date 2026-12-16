@@ -7,8 +7,8 @@ use protocol::{Envelope, Message, VERSION};
 use crate::controls::{config_notify, reload_document, subscribe};
 use crate::events::broadcast;
 use crate::session::{
-    session_autom, session_move, session_pause, session_play, session_record, session_stop,
-    status_snapshot,
+    session_autom, session_move, session_note, session_pause, session_play, session_record,
+    session_stop, status_snapshot,
 };
 use crate::state::{ActiveSession, ServerState, StopResult, TakeKind};
 
@@ -56,6 +56,10 @@ pub fn respond(msg: Message, shared: &ServerState, sub: Option<u64>) -> Envelope
             target,
             value,
             arm,
+            track,
+            on,
+            pitch,
+            velocity,
         } => match cmd.as_str() {
             "status" => Envelope::new(Message::Ok {
                 id,
@@ -68,10 +72,32 @@ pub fn respond(msg: Message, shared: &ServerState, sub: Option<u64>) -> Envelope
                     error,
                 }),
             },
+            "note" => match session_note(shared, on, pitch, velocity) {
+                Ok((result, gate)) => {
+                    // The paired note lands in the take's episode and is
+                    // announced to any note subscriber: the echo and the
+                    // event carry the same gate so a subscriber can pair
+                    // them by id/pitch.
+                    broadcast(
+                        shared,
+                        &Message::Note {
+                            on: on.unwrap_or(false),
+                            pitch: pitch.unwrap_or(0),
+                            velocity,
+                            gate,
+                        },
+                    );
+                    Envelope::new(Message::Ok { id, result })
+                }
+                Err(error) => Envelope::new(Message::Err {
+                    id: Some(id),
+                    error,
+                }),
+            },
             "config" => config_notify(shared, id, key),
             "reload" => reload_document(shared, id),
             "subscribe" => subscribe(shared, sub, id, events),
-            "record" => match session_record(shared, port) {
+            "record" => match session_record(shared, port, track) {
                 Ok(result) => {
                     // A take with a count-off pre-roll starts in the `count-off`
                     // state (capture has not begun); one without a pre-roll is

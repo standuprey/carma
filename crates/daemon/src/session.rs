@@ -17,15 +17,25 @@ use crate::state::{ActiveSession, ServerState, StopResult, TakeKind};
 /// default `media/take_<timestamp>.wav`, count-off pre-roll, metronome line
 /// and clip lines as configured), swaps in the injectable recorder factory
 /// when one was provided, then starts the engine and keeps it as the daemon's
-/// current take. Sync planning failures (bad project, unknown or absent input
-/// port, unresolved route) surface before anything starts. A second `record`
-/// while any session runs is refused: `"already playing"` while a playback
-/// session is active, `"already recording"` while a take is capturing. A
-/// `record` re-issued while a take still sits inside its count-off pre-roll
-/// instead restarts the take: the pending take is stopped without finalizing
-/// (no WAV file), then a fresh take is planned and started below from frame
-/// 0, so the count-off begins again.
-pub fn session_record(shared: &ServerState, port: Option<String>) -> Result<Value, String> {
+/// current take. A `track` instead names a midi track for a notes-only take:
+/// the id must name an existing `"type": "midi"` track — anything else, and
+/// a `port` given alongside the track, fails before start. Sync planning
+/// failures (bad project, unknown or absent input port, unresolved route)
+/// surface before anything starts. A second `record` while any session runs
+/// is refused: `"already playing"` while a playback session is active,
+/// `"already recording"` while a take is capturing. A `record` re-issued
+/// while a take still sits inside its count-off pre-roll instead restarts the
+/// take: the pending take is stopped without finalizing (no WAV file), then a
+/// fresh take is planned and started below from frame 0, so the count-off
+/// begins again.
+pub fn session_record(
+    shared: &ServerState,
+    port: Option<String>,
+    track: Option<String>,
+) -> Result<Value, String> {
+    if track.is_some() && port.is_some() {
+        return Err("record --port and --track are mutually exclusive; a notes-only take has no capture port".into());
+    }
     let mut slot = shared.take.lock().unwrap();
     match &mut *slot {
         Some(ActiveSession {
@@ -34,12 +44,12 @@ pub fn session_record(shared: &ServerState, port: Option<String>) -> Result<Valu
         }) => return Err("already playing".into()),
         Some(ActiveSession {
             engine,
-            kind: TakeKind::Recording { .. },
+            kind: TakeKind::Recording { .. } | TakeKind::NotesOnly { .. },
             ..
         }) if engine.capture_started() => return Err("already recording".into()),
         Some(ActiveSession {
             engine,
-            kind: TakeKind::Recording { .. },
+            kind: TakeKind::Recording { .. } | TakeKind::NotesOnly { .. },
             ..
         }) => {
             // Still inside the count-off pre-roll: stop the pending take
@@ -52,30 +62,58 @@ pub fn session_record(shared: &ServerState, port: Option<String>) -> Result<Valu
         }
         None => {}
     }
-    let plan =
-        CarmaEngine::plan_record(&shared.config_path, port.as_deref(), None, shared.fake_mode)
+    match track {
+        Some(track_id) => {
+            let plan =
+                CarmaEngine::plan_midi_take(&shared.config_path, &track_id, shared.fake_mode)
+                    .map_err(|e| e.to_string())?;
+            let echo = plan.track_id.clone();
+            let mut engine = plan.engine;
+            if let Err(e) = engine.start_midi_take() {
+                return Err(e.to_string());
+            }
+            let capture_announced = engine.recording_offset() == 0;
+            *slot = Some(ActiveSession {
+                engine,
+                kind: TakeKind::NotesOnly {
+                    track_id: plan.track_id,
+                },
+                capture_announced,
+                arm: false,
+            });
+            Ok(json!({ "track": echo }))
+        }
+        None => {
+            let plan = CarmaEngine::plan_record(
+                &shared.config_path,
+                port.as_deref(),
+                None,
+                shared.fake_mode,
+            )
             .map_err(|e| e.to_string())?;
-    let out_path = plan.out_path.clone();
-    let mut engine = plan.engine;
-    // Every take writes its WAV; the injectable recorder factory (tests, fake
-    // surfaces) is wired before the engine starts.
-    if let Some(factory) = &shared.recorder_factory {
-        let factory = Arc::clone(factory);
-        engine.set_recorder_factory(Box::new(move |p| factory(p)));
+            let out_path = plan.out_path.clone();
+            let mut engine = plan.engine;
+            // Every audio take writes its WAV; the injectable recorder factory
+            // (tests, fake surfaces) is wired before the engine starts.
+            if let Some(factory) = &shared.recorder_factory {
+                let factory = Arc::clone(factory);
+                engine.set_recorder_factory(Box::new(move |p| factory(p)));
+            }
+            if let Err(e) = engine.start(&out_path) {
+                return Err(e.to_string());
+            }
+            let capture_announced = engine.recording_offset() == 0;
+            *slot = Some(ActiveSession {
+                engine,
+                kind: TakeKind::Recording {
+                    out: out_path.clone(),
+                },
+                capture_announced,
+                arm: false,
+            });
+            Ok(json!({ "out": out_path }))
+        }
     }
-    if let Err(e) = engine.start(&out_path) {
-        return Err(e.to_string());
-    }
-    let capture_announced = engine.recording_offset() == 0;
-    *slot = Some(ActiveSession {
-        engine,
-        kind: TakeKind::Recording {
-            out: out_path.clone(),
-        },
-        capture_announced,
-        arm: false,
-    });
-    Ok(json!({ "out": out_path }))
 }
 
 /// Feeds one live automation point via `send autom`. The target must be a
@@ -103,7 +141,7 @@ pub(crate) fn session_autom(
         // "no track or bus" error. Idle likewise doesn't care what it targets.
         None => Err("no recording take".into()),
         Some(ActiveSession {
-            kind: TakeKind::Recording { .. },
+            kind: TakeKind::Recording { .. } | TakeKind::NotesOnly { .. },
             ..
         }) => Err(
             "take-time automation capture is not supported; use send play --arm-automation".into(),
@@ -165,6 +203,68 @@ fn ensure_known_autom_target(
         Ok(target.to_string())
     } else {
         Err(format!("no track or bus with id {}", parts[1]))
+    }
+}
+
+/// Feeds one live note via `send note`. A `note` request is accepted only
+/// while a notes-only take runs: its `on`/`pitch` (0–127) and optional
+/// `velocity` (0–127) are validated, the daemon stamps the session frame on
+/// arrival and hands it to the engine — a note-on is remembered as pending,
+/// its note-off closes it into the episode with gate = off − on in session
+/// frames (0 when no pending on exists, e.g. a stray off or an on dropped
+/// inside the count-off pre-roll). Refused with a sync `err` while idle,
+/// while `send play` runs, and while an audio take records (the `autom`
+/// refusal precedent: takes never capture, the notes-only take is the capture
+/// path). Returns the ok result plus the gate to broadcast on the `note`
+/// event (present on note-off, `None` on note-on).
+pub(crate) fn session_note(
+    shared: &ServerState,
+    on: Option<bool>,
+    pitch: Option<u64>,
+    velocity: Option<u64>,
+) -> Result<(Value, Option<u64>), String> {
+    let Some(on) = on else {
+        return Err("note requires on (true for note-on, false for note-off)".into());
+    };
+    let Some(pitch) = pitch else {
+        return Err("note requires a pitch".into());
+    };
+    if pitch > 127 {
+        return Err(format!("pitch must be 0-127, got {pitch}"));
+    }
+    if let Some(v) = velocity {
+        if v > 127 {
+            return Err(format!("velocity must be 0-127, got {v}"));
+        }
+    }
+    let slot = shared.take.lock().unwrap();
+    match slot.as_ref() {
+        None => Err("no midi take recording".into()),
+        Some(ActiveSession {
+            kind: TakeKind::Playing,
+            ..
+        }) => Err("no midi take recording".into()),
+        Some(ActiveSession {
+            kind: TakeKind::Recording { .. },
+            ..
+        }) => Err("an audio take is recording, not a notes take".into()),
+        Some(ActiveSession {
+            engine,
+            kind: TakeKind::NotesOnly { .. },
+            ..
+        }) => {
+            let frame = engine.session_frames();
+            if on {
+                engine.midi_take_note_on(frame, pitch as u8, velocity.unwrap_or(100) as u8);
+                Ok((json!({ "pitch": pitch }), None))
+            } else {
+                let gate = engine.midi_take_note_off(frame, pitch as u8);
+                Ok((
+                    json!({ "pitch": pitch, "gate": gate.unwrap_or(0) }),
+                    Some(gate.unwrap_or(0)),
+                ))
+            }
+        }
     }
 }
 
@@ -235,7 +335,7 @@ pub fn session_pause(shared: &ServerState) -> Result<Value, String> {
     match slot.as_mut() {
         None => Err("not playing".into()),
         Some(ActiveSession {
-            kind: TakeKind::Recording { .. },
+            kind: TakeKind::Recording { .. } | TakeKind::NotesOnly { .. },
             ..
         }) => Err("already recording".into()),
         Some(ActiveSession {
@@ -269,7 +369,7 @@ pub fn session_move(shared: &ServerState, raw: Option<String>) -> Result<Value, 
     if matches!(
         slot.as_ref(),
         Some(ActiveSession {
-            kind: TakeKind::Recording { .. },
+            kind: TakeKind::Recording { .. } | TakeKind::NotesOnly { .. },
             ..
         })
     ) {
@@ -348,6 +448,35 @@ pub fn session_stop(shared: &ServerState) -> StopResult {
                 Err(e) => StopResult::Failed {
                     error: e.to_string(),
                     write_failure,
+                },
+            }
+        }
+        TakeKind::NotesOnly { .. } => {
+            // A notes-only take writes no WAV: a stop inside its count-off
+            // pre-roll has captured nothing and merges nothing — abort and
+            // leave the document untouched, reporting the abort distinctly.
+            if !engine.capture_started() {
+                return match engine.abort_take() {
+                    Ok(()) => StopResult::Ok(json!({ "aborted": "count-off" })),
+                    Err(e) => StopResult::Failed {
+                        error: e.to_string(),
+                        write_failure: false,
+                    },
+                };
+            }
+            // Capture is over: join the worker (there is no recorder to
+            // finalize) and merge the episode into the target track — the
+            // notes twin of the armed automation merge; a merge failure never
+            // fails the stop.
+            match engine.stop() {
+                Ok(()) => {
+                    let notes = engine.midi_pushed_note_count();
+                    merge_session_notes(shared, &engine);
+                    StopResult::Ok(json!({ "notes": notes }))
+                }
+                Err(e) => StopResult::Failed {
+                    error: e.to_string(),
+                    write_failure: false,
                 },
             }
         }
@@ -467,6 +596,59 @@ pub(crate) fn merge_session_automation(shared: &ServerState, engine: &CarmaEngin
     }
 }
 
+/// Merges a notes-only take's captured episode into the document, the
+/// write-back twin of [`merge_session_automation`] for notes, fired only by
+/// a notes-only take's stop (audio takes never capture notes): the engine
+/// converts the episode to beats and hands it to
+/// [`config::merge_midi_take`], which under the shared project lock appends
+/// one clip at the take-start beat and removes the notes inside the take's
+/// span; each changed surface announces a staged `config` event. A merge
+/// failure never fails the stop: an `error` event states the notes were not
+/// saved. A take whose document lost the grid (no usable tempo map) reports
+/// the same failure.
+pub(crate) fn merge_session_notes(shared: &ServerState, engine: &CarmaEngine) {
+    match engine.midi_take_merge() {
+        Ok(Some(merge)) => {
+            match config::merge_midi_take(
+                &shared.config_path,
+                &merge.track_id,
+                merge.start_beats,
+                merge.stop_beats,
+                &merge.notes,
+            ) {
+                Ok(keys) => {
+                    for key in keys {
+                        broadcast(
+                            shared,
+                            &Message::Config {
+                                key,
+                                effect: protocol::LiveEffect::Staged,
+                            },
+                        );
+                    }
+                }
+                Err(e) => {
+                    broadcast(
+                        shared,
+                        &Message::Error {
+                            error: format!("midi notes were not saved: {e}"),
+                        },
+                    );
+                }
+            }
+        }
+        Ok(None) => {}
+        Err(e) => {
+            broadcast(
+                shared,
+                &Message::Error {
+                    error: format!("midi notes were not saved: {e}"),
+                },
+            );
+        }
+    }
+}
+
 /// The daemon-held state snapshot: `state` is `count-off` while a take still
 /// sits inside its count-off pre-roll, `recording` once the take reached its
 /// capture offset, `playing` while a playback session runs, and `idle`
@@ -486,6 +668,15 @@ pub fn status_snapshot(shared: &ServerState) -> Value {
             "state": if engine.capture_started() { "recording" } else { "count-off" },
             "position": engine.session_frames(),
             "take": { "out": out },
+        }),
+        Some(ActiveSession {
+            engine,
+            kind: TakeKind::NotesOnly { track_id },
+            ..
+        }) => json!({
+            "state": if engine.capture_started() { "recording" } else { "count-off" },
+            "position": engine.session_frames(),
+            "take": { "track": track_id, "notes": engine.midi_pushed_note_count() },
         }),
         Some(ActiveSession {
             engine,

@@ -127,7 +127,10 @@ impl Daemon {
         if let Some(active) = self.shared.take.lock().unwrap().take() {
             let mut engine = active.engine;
             match active.kind {
-                TakeKind::Recording { .. } => {
+                TakeKind::Recording { .. } | TakeKind::NotesOnly { .. } => {
+                    // A notes-only take has no WAV to finalize; stopping joins
+                    // its worker. The take's episode is not merged on a signal
+                    // shutdown — the document stays as it was.
                     let _ = engine.stop();
                 }
                 TakeKind::Playing => engine.stop_playback(),

@@ -90,6 +90,10 @@ fn status_request_answers_ok_with_the_idle_snapshot() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -117,6 +121,10 @@ fn unknown_command_answers_err_echoing_the_id() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -165,6 +173,10 @@ fn unsupported_protocol_version_answers_err_echoing_the_id() {
                 target: None,
                 value: None,
                 arm: None,
+                track: None,
+                on: None,
+                pitch: None,
+                velocity: None,
             },
         },
         &shared,
@@ -193,6 +205,10 @@ fn stop_with_no_session_answers_not_recording_or_playing() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -237,6 +253,10 @@ fn record_while_recording_answers_already_recording() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -336,6 +356,10 @@ fn subscribe_sets_the_connection_event_filter() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -379,6 +403,10 @@ fn subscribe_rejects_unknown_and_empty_event_lists() {
                 target: None,
                 value: None,
                 arm: None,
+                track: None,
+                on: None,
+                pitch: None,
+                velocity: None,
             },
             &shared,
             Some(1),
@@ -421,6 +449,10 @@ fn config_notify_marks_whitelisted_eligible_and_stages_others() {
                 target: None,
                 value: None,
                 arm: None,
+                track: None,
+                on: None,
+                pitch: None,
+                velocity: None,
             },
             &shared,
             None,
@@ -449,6 +481,10 @@ fn config_notify_without_a_key_is_refused() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -476,6 +512,10 @@ fn config_ack_is_broadcast_to_config_subscribers() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -516,6 +556,10 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -535,6 +579,10 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -566,6 +614,10 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -601,6 +653,10 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -628,6 +684,10 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -657,6 +717,10 @@ fn reload_validates_the_document_and_broadcasts_its_ack() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -692,6 +756,10 @@ fn reload_of_an_invalid_document_is_refused() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -786,6 +854,10 @@ fn take_finalize_appends_a_source_and_broadcasts_a_staged_config_event() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -809,6 +881,10 @@ fn take_finalize_appends_a_source_and_broadcasts_a_staged_config_event() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -934,6 +1010,10 @@ fn position_and_state_events_flow_to_subscribers_while_a_take_runs() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -968,6 +1048,10 @@ fn position_and_state_events_flow_to_subscribers_while_a_take_runs() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -1066,6 +1150,10 @@ fn position_events_report_the_cycling_position_inside_a_loop() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -1104,6 +1192,10 @@ fn position_events_report_the_cycling_position_inside_a_loop() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -1169,6 +1261,10 @@ fn disk_full_take_broadcasts_error_then_idle_and_finalizes_the_wav() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -1273,6 +1369,10 @@ fn stop_of_a_take_that_died_on_disk_full_broadcasts_error_then_idle() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -1311,6 +1411,10 @@ fn stop_of_a_take_that_died_on_disk_full_broadcasts_error_then_idle() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -1469,6 +1573,10 @@ fn tracks_and_playback_loops_notify_replan_the_running_playback() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -1493,6 +1601,10 @@ fn tracks_and_playback_loops_notify_replan_the_running_playback() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -1539,6 +1651,10 @@ fn tracks_and_playback_loops_notify_replan_the_running_playback() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -1568,6 +1684,10 @@ fn tracks_and_playback_loops_notify_replan_the_running_playback() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -1621,6 +1741,10 @@ fn playback_send_autom_applies_live_unarmed_discards_armed_merges() {
         target: None,
         value: None,
         arm: None,
+        track: None,
+        on: None,
+        pitch: None,
+        velocity: None,
     };
     let env = respond(play, &shared, Some(1));
     assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
@@ -1638,6 +1762,10 @@ fn playback_send_autom_applies_live_unarmed_discards_armed_merges() {
             target: Some("tracks.trk-1.gain".into()),
             value: Some(0.7),
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -1661,6 +1789,10 @@ fn playback_send_autom_applies_live_unarmed_discards_armed_merges() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -1686,6 +1818,10 @@ fn playback_send_autom_applies_live_unarmed_discards_armed_merges() {
             target: None,
             value: None,
             arm: Some(true),
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -1704,6 +1840,10 @@ fn playback_send_autom_applies_live_unarmed_discards_armed_merges() {
                 target: Some("tracks.trk-1.gain".into()),
                 value: Some(value),
                 arm: None,
+                track: None,
+                on: None,
+                pitch: None,
+                velocity: None,
             },
             &shared,
             Some(1),
@@ -1722,6 +1862,10 @@ fn playback_send_autom_applies_live_unarmed_discards_armed_merges() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -1778,6 +1922,10 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -1808,6 +1956,10 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -1851,6 +2003,10 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -1871,6 +2027,10 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -1898,6 +2058,10 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -1930,6 +2094,10 @@ fn pause_while_idle_or_recording_is_refused() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -1976,6 +2144,10 @@ fn pause_while_idle_or_recording_is_refused() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -1992,6 +2164,10 @@ fn pause_while_idle_or_recording_is_refused() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -2014,6 +2190,10 @@ fn pause_while_idle_or_recording_is_refused() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -2043,6 +2223,10 @@ fn buses_route_notify_swaps_the_running_playback_sink() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -2081,6 +2265,10 @@ fn buses_route_notify_swaps_the_running_playback_sink() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -2120,6 +2308,10 @@ fn buses_route_notify_swaps_the_running_playback_sink() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -2224,6 +2416,10 @@ fn a_count_off_take_reports_count_off_then_recording_in_status_and_events() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -2272,6 +2468,10 @@ fn a_count_off_take_reports_count_off_then_recording_in_status_and_events() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -2311,6 +2511,10 @@ fn record_during_count_off_restarts_it_at_frame_0_without_leaving_a_wav() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -2333,6 +2537,10 @@ fn record_during_count_off_restarts_it_at_frame_0_without_leaving_a_wav() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -2368,6 +2576,10 @@ fn record_during_count_off_restarts_it_at_frame_0_without_leaving_a_wav() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -2408,6 +2620,10 @@ fn a_restarted_take_still_completes_to_a_finalized_wav() {
                 target: None,
                 value: None,
                 arm: None,
+                track: None,
+                on: None,
+                pitch: None,
+                velocity: None,
             },
             &shared,
             None,
@@ -2430,6 +2646,10 @@ fn a_restarted_take_still_completes_to_a_finalized_wav() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -2477,6 +2697,10 @@ fn stop_during_count_off_aborts_with_no_wav_and_a_distinct_result() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -2498,6 +2722,10 @@ fn stop_during_count_off_aborts_with_no_wav_and_a_distinct_result() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -2545,6 +2773,10 @@ fn playback_start_notify_does_not_replan_the_running_session() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -2573,6 +2805,10 @@ fn playback_start_notify_does_not_replan_the_running_session() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -2608,6 +2844,10 @@ fn playback_start_notify_does_not_replan_the_running_session() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -2660,6 +2900,10 @@ fn move_while_idle_stores_a_one_shot_playhead_the_next_play_consumes() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -2690,6 +2934,10 @@ fn move_while_idle_stores_a_one_shot_playhead_the_next_play_consumes() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -2732,6 +2980,10 @@ fn move_while_idle_stores_a_one_shot_playhead_the_next_play_consumes() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -2748,6 +3000,10 @@ fn move_while_idle_stores_a_one_shot_playhead_the_next_play_consumes() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -2776,6 +3032,10 @@ fn move_while_idle_stores_a_one_shot_playhead_the_next_play_consumes() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -2806,6 +3066,10 @@ fn move_while_playing_jumps_the_live_session_and_it_continues() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -2841,6 +3105,10 @@ fn move_while_playing_jumps_the_live_session_and_it_continues() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -2907,6 +3175,10 @@ fn move_while_playing_jumps_the_live_session_and_it_continues() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -2947,6 +3219,10 @@ fn move_is_refused_while_a_take_is_recording() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -3008,6 +3284,10 @@ fn move_is_refused_while_an_armed_playback_session_captures() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -3049,6 +3329,10 @@ fn move_is_refused_during_the_count_off_pre_roll() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -3078,6 +3362,10 @@ fn move_is_refused_during_the_count_off_pre_roll() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -3101,6 +3389,10 @@ fn move_is_refused_during_the_count_off_pre_roll() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -3137,6 +3429,10 @@ fn move_with_missing_or_unparsable_positions_answers_an_error() {
                 target: None,
                 value: None,
                 arm: None,
+                track: None,
+                on: None,
+                pitch: None,
+                velocity: None,
             },
             &shared,
             None,
@@ -3197,6 +3493,10 @@ fn autom_request(id: &str, target: Option<&str>, value: Option<f64>) -> Message 
         target: target.map(|s| s.to_string()),
         value,
         arm: None,
+        track: None,
+        on: None,
+        pitch: None,
+        velocity: None,
     }
 }
 
@@ -3226,6 +3526,10 @@ fn autom_during_a_take_is_refused_and_nothing_merges() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -3279,6 +3583,10 @@ fn autom_during_a_take_is_refused_and_nothing_merges() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -3349,6 +3657,10 @@ fn autom_refuses_when_idle_during_count_off_and_for_bad_targets_but_applies_duri
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -3378,6 +3690,10 @@ fn autom_refuses_when_idle_during_count_off_and_for_bad_targets_but_applies_duri
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         None,
@@ -3402,6 +3718,10 @@ fn autom_refuses_when_idle_during_count_off_and_for_bad_targets_but_applies_duri
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &cosh,
         None,
@@ -3485,6 +3805,10 @@ fn stop_merges_the_captured_episode_into_the_document_and_stages_a_config_event(
             target: None,
             value: None,
             arm: Some(true),
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -3526,6 +3850,10 @@ fn stop_merges_the_captured_episode_into_the_document_and_stages_a_config_event(
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -3621,6 +3949,10 @@ fn a_failed_merge_announces_an_error_but_the_stop_still_succeeds() {
             target: None,
             value: None,
             arm: Some(true),
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -3655,6 +3987,10 @@ fn a_failed_merge_announces_an_error_but_the_stop_still_succeeds() {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         },
         &shared,
         Some(1),
@@ -3681,5 +4017,408 @@ fn a_failed_merge_announces_an_error_but_the_stop_still_succeeds() {
     let mut perms = std::fs::metadata(&lock).unwrap().permissions();
     perms.set_mode(0o644);
     std::fs::set_permissions(lock, perms).unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+// --- Ticket 01: note input and the notes-only take ---
+
+/// Writes a project with one audio track (`trk-a`, route-ready) and one midi
+/// track (`trk-m`) on a Master bus, plus the optional count-off metronome.
+fn write_midi_take_project(dir: &Path, count_off_bars: u64) {
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(
+        dir.join("project.json"),
+        format!(
+            r#"{{
+  "ports": {{
+    "inputs": [ {{"id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2]}} ],
+    "outputs": [ {{"id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2]}} ]
+  }},
+  "metronome": {{ "enabled": true, "count_off_bars": {count_off_bars}, "first_beat": {{"frequency_hz": 880, "gain": 0.8}}, "other_beats": {{"frequency_hz": 440, "gain": 0.6}}, "output": {{"port": "out-main"}} }},
+  "tempo": [ {{ "at": {{ "beats": 0 }}, "bpm": 120 }} ],
+  "meter": [ {{ "at": {{ "beats": 0 }}, "numerator": 4, "denominator": 4 }} ],
+  "sources": [],
+  "tracks": [
+    {{ "id": "trk-a", "type": "audio", "channel": {{ "output": {{ "bus": "bus-master" }} }}, "clips": [] }},
+    {{ "id": "trk-m", "type": "midi", "channel": {{ "gain": {{ "value": 1.0 }}, "pan": {{ "value": 0.0 }}, "mute": {{ "value": false }}, "output": {{ "bus": "bus-master" }} }}, "clips": [] }}
+  ],
+  "buses": [ {{ "id": "bus-master", "name": "Master", "channel": {{ "output": {{ "port": "out-main" }} }} }} ]
+}}"#
+        ),
+    )
+    .unwrap();
+}
+
+/// A `record`/`play` request with every optional field empty.
+fn take_request(id: &str, cmd: &str) -> Message {
+    Message::Request {
+        id: id.into(),
+        cmd: cmd.into(),
+        events: None,
+        port: None,
+        key: None,
+        pos: None,
+        target: None,
+        value: None,
+        arm: None,
+        track: None,
+        on: None,
+        pitch: None,
+        velocity: None,
+    }
+}
+
+/// A `record --track` request carrying the target track id.
+fn take_track_request(id: &str, track: &str) -> Message {
+    Message::Request {
+        id: id.into(),
+        cmd: "record".into(),
+        events: None,
+        port: None,
+        key: None,
+        pos: None,
+        target: None,
+        value: None,
+        arm: None,
+        track: Some(track.into()),
+        on: None,
+        pitch: None,
+        velocity: None,
+    }
+}
+
+/// A `note` request: `on` is the note-on/note-off discrimination, `pitch` the
+/// MIDI number and `velocity` the note-on velocity (absent on a note-off).
+fn note_request(id: &str, on: bool, pitch: u64, velocity: Option<u64>) -> Message {
+    Message::Request {
+        id: id.into(),
+        cmd: "note".into(),
+        events: None,
+        port: None,
+        key: None,
+        pos: None,
+        target: None,
+        value: None,
+        arm: None,
+        track: None,
+        on: Some(on),
+        pitch: Some(pitch),
+        velocity,
+    }
+}
+
+#[test]
+fn note_is_refused_when_idle_playing_or_recording_an_audio_take() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_noteref_{}", std::process::id()));
+    write_midi_take_project(&dir, 0);
+    let mut shared = idle_state();
+    shared.config_path = dir.join("project.json");
+    shared.fake_mode = true;
+
+    // Idle: sync err.
+    let env = respond(note_request("n1", true, 60, Some(100)), &shared, None);
+    assert!(
+        matches!(env.message, Message::Err { ref error, .. } if error.contains("no midi take recording")),
+        "{env:?}"
+    );
+
+    // During a playback session: sync err.
+    let env = respond(take_request("p1", "play"), &shared, None);
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let env = respond(note_request("n2", true, 60, Some(100)), &shared, None);
+    assert!(
+        matches!(env.message, Message::Err { ref error, .. } if error.contains("no midi take recording")),
+        "{env:?}"
+    );
+    let env = respond(take_request("s1", "stop"), &shared, None);
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+
+    // During an audio take: the distinct take-time refusal.
+    let env = respond(take_request("r2", "record"), &shared, None);
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let env = respond(note_request("n3", true, 60, Some(100)), &shared, None);
+    assert!(
+        matches!(env.message, Message::Err { ref error, .. } if error.contains("an audio take is recording")),
+        "{env:?}"
+    );
+    let env = respond(take_request("s2", "stop"), &shared, None);
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn notes_take_echoes_ok_broadcasts_and_merges_one_clip_at_stop() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_notetake_{}", std::process::id()));
+    write_midi_take_project(&dir, 0);
+    let (shared, client) = subscriber_state(&["note", "config", "state"]);
+    let shared = {
+        let mut s = shared;
+        s.config_path = dir.join("project.json");
+        s.fake_mode = true;
+        s
+    };
+    let mut reader = event_reader(&client);
+
+    let env = respond(take_track_request("r1", "trk-m"), &shared, Some(1));
+    let track = match env.message {
+        Message::Ok { result, .. } => result["track"].as_str().unwrap().to_string(),
+        other => panic!("expected ok record --track, got {other:?}"),
+    };
+    assert_eq!(track, "trk-m");
+    wait_for_capture(&shared, "notes take");
+    let rec = read_event(&mut reader);
+    assert_eq!(rec["type"], "state");
+    assert_eq!(rec["state"], "recording");
+
+    // Note on/off pair: ok echo carries the gate = off − on frame span, and
+    // the subscriber hears the paired events (the off event carries it too).
+    let env = respond(note_request("n1", true, 60, Some(100)), &shared, Some(1));
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let on_ev = read_event(&mut reader);
+    assert_eq!(on_ev["type"], "note");
+    assert_eq!(on_ev["on"], true);
+    assert_eq!(on_ev["pitch"], 60);
+    assert_eq!(on_ev["velocity"], 100);
+    assert!(on_ev.get("gate").is_none(), "a note-on event has no gate");
+
+    std::thread::sleep(Duration::from_millis(5));
+    let env = respond(note_request("n2", false, 60, None), &shared, Some(1));
+    let g1 = match env.message {
+        Message::Ok { result, .. } => result["gate"].as_u64().unwrap(),
+        other => panic!("expected ok note-off, got {other:?}"),
+    };
+    assert!(
+        g1 > 0,
+        "the gate must equal the off − on frame span, got {g1}"
+    );
+    let off_ev = read_event(&mut reader);
+    assert_eq!(off_ev["type"], "note");
+    assert_eq!(off_ev["on"], false);
+    assert_eq!(off_ev["pitch"], 60);
+    assert_eq!(
+        off_ev["gate"].as_u64().unwrap(),
+        g1,
+        "the event carries the echoed gate"
+    );
+
+    // A stray off (no pending on) is ok with gate 0 and broadcasts gate 0.
+    let env = respond(note_request("n3", false, 61, None), &shared, Some(1));
+    assert_eq!(
+        match env.message {
+            Message::Ok { result, .. } => result["gate"].as_u64().unwrap(),
+            other => panic!("expected ok stray off, got {other:?}"),
+        },
+        0,
+        "a stray off closes nothing"
+    );
+    let stray = read_event(&mut reader);
+    assert_eq!(stray["on"], false);
+    assert_eq!(stray["pitch"], 61);
+    assert_eq!(stray["gate"].as_u64().unwrap(), 0);
+
+    // A second note completes the episode (velocity from its on).
+    let env = respond(note_request("n4", true, 64, Some(90)), &shared, Some(1));
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let _ = read_event(&mut reader);
+    std::thread::sleep(Duration::from_millis(5));
+    let env = respond(note_request("n5", false, 64, None), &shared, Some(1));
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let _ = read_event(&mut reader);
+
+    // Status reports the notes-only take with its episode size.
+    let env = respond(take_request("st1", "status"), &shared, Some(1));
+    let take = match env.message {
+        Message::Ok { result, .. } => result["take"].clone(),
+        other => panic!("expected ok status, got {other:?}"),
+    };
+    assert_eq!(take["track"], "trk-m");
+    assert_eq!(take["notes"], 2);
+
+    // Stop merges the episode into one clip and announces the document write.
+    let env = respond(take_request("stp", "stop"), &shared, Some(1));
+    match env.message {
+        Message::Ok { result, .. } => {
+            assert_eq!(result["notes"], 2, "stop reports the merged notes")
+        }
+        other => panic!("expected ok stop, got {other:?}"),
+    }
+    let cfg_ev = read_event(&mut reader);
+    assert_eq!(cfg_ev["type"], "config");
+    assert_eq!(cfg_ev["effect"], "staged");
+    let key = cfg_ev["key"].as_str().unwrap();
+    assert!(
+        key.starts_with("tracks["),
+        "key must name the track surface: {key}"
+    );
+    assert!(
+        key.contains(".clips["),
+        "key must name the appended clip: {key}"
+    );
+    let idle = read_event(&mut reader);
+    assert_eq!(idle["type"], "state");
+    assert_eq!(idle["state"], "idle");
+
+    // The document gained exactly one midi clip at the take-start beat with
+    // the two captured notes (velocities from their ons, positive gates).
+    let cfg = config::FileConfig::open(&shared.config_path).unwrap();
+    let midi = cfg
+        .tracks()
+        .into_iter()
+        .find(|t| t.id.as_deref() == Some("trk-m"))
+        .unwrap();
+    assert_eq!(midi.midi_clips.len(), 1);
+    let clip = &midi.midi_clips[0];
+    assert_eq!(
+        clip.position_beats, 0.0,
+        "take starts at beat 0 (no pre-roll)"
+    );
+    assert_eq!(clip.notes.len(), 2);
+    let pitches: Vec<u8> = clip.notes.iter().map(|n| n.pitch).collect();
+    let velocities: Vec<u8> = clip.notes.iter().map(|n| n.velocity).collect();
+    assert_eq!(pitches, vec![60, 64], "notes stay sorted by onset");
+    assert_eq!(velocities, vec![100, 90], "velocities come from each on");
+    assert!(clip
+        .notes
+        .iter()
+        .all(|n| n.at_beats >= 0.0 && n.gate_beats > 0.0));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_notes_take_aborted_in_count_off_changes_nothing() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_noteabort_{}", std::process::id()));
+    // 2 bars of 4/4 at 120 bpm: an 8-beat (4-second real-time) pre-roll, so
+    // the stop below lands well inside it.
+    write_midi_take_project(&dir, 2);
+    let mut shared = idle_state();
+    shared.config_path = dir.join("project.json");
+    shared.fake_mode = true;
+
+    let env = respond(take_track_request("r1", "trk-m"), &shared, None);
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    // A note inside the pre-roll is dropped and never merges.
+    let env = respond(note_request("n1", true, 60, Some(100)), &shared, None);
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let env = respond(note_request("n2", false, 60, None), &shared, None);
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let env = respond(take_request("stp", "stop"), &shared, None);
+    let aborted = match env.message {
+        Message::Ok { result, .. } => result["aborted"].as_str().unwrap().to_string(),
+        other => panic!("expected the distinct abort result, got {other:?}"),
+    };
+    assert_eq!(aborted, "count-off");
+    // The document is untouched: no track clips, no source.
+    let cfg = config::FileConfig::open(&shared.config_path).unwrap();
+    let midi = cfg
+        .tracks()
+        .into_iter()
+        .find(|t| t.id.as_deref() == Some("trk-m"))
+        .unwrap();
+    assert!(midi.midi_clips.is_empty(), "an aborted take merges nothing");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_notes_take_merge_failure_announces_an_error_and_the_stop_still_succeeds() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_notefail_{}", std::process::id()));
+    write_midi_take_project(&dir, 0);
+    let (shared, client) = subscriber_state(&["error", "state"]);
+    let shared = {
+        let mut s = shared;
+        s.config_path = dir.join("project.json");
+        s.fake_mode = true;
+        s
+    };
+    let mut reader = event_reader(&client);
+
+    let env = respond(take_track_request("r1", "trk-m"), &shared, Some(1));
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    wait_for_capture(&shared, "notes take");
+    let _ = read_event(&mut reader); // the state: recording transition
+                                     // (the subscriber only opted into error/state, so the note events are
+                                     // not read here).
+    let env = respond(note_request("n1", true, 60, Some(100)), &shared, Some(1));
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    std::thread::sleep(Duration::from_millis(5));
+    let env = respond(note_request("n2", false, 60, None), &shared, Some(1));
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+
+    // The target track vanishes from the document before the stop: the merge
+    // is refused, the failure is announced, and the stop still reports ok.
+    let text = std::fs::read_to_string(shared.config_path.clone()).unwrap();
+    let mut doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let tracks = doc["tracks"].as_array_mut().unwrap();
+    tracks.retain(|t| t["id"] != "trk-m");
+    std::fs::write(
+        &shared.config_path,
+        serde_json::to_string_pretty(&doc).unwrap(),
+    )
+    .unwrap();
+
+    let env = respond(take_request("stp", "stop"), &shared, Some(1));
+    match env.message {
+        Message::Ok { result, .. } => assert_eq!(result["notes"], 1),
+        other => panic!("a merge failure must not fail the stop, got {other:?}"),
+    }
+    let err_ev = read_event(&mut reader);
+    assert_eq!(err_ev["type"], "error");
+    assert!(
+        err_ev["error"]
+            .as_str()
+            .unwrap()
+            .contains("midi notes were not saved"),
+        "{}",
+        err_ev
+    );
+    let idle = read_event(&mut reader);
+    assert_eq!(idle["type"], "state");
+    assert_eq!(idle["state"], "idle");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn record_track_refuses_a_port_an_unknown_id_and_an_audio_track() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_noterefc_{}", std::process::id()));
+    write_midi_take_project(&dir, 0);
+    let mut shared = idle_state();
+    shared.config_path = dir.join("project.json");
+    shared.fake_mode = true;
+
+    // `-p` given alongside `--track`: refused before start.
+    let env = respond(
+        Message::Request {
+            id: "r1".into(),
+            cmd: "record".into(),
+            events: None,
+            port: Some("in-1".into()),
+            key: None,
+            pos: None,
+            target: None,
+            value: None,
+            arm: None,
+            track: Some("trk-m".into()),
+            on: None,
+            pitch: None,
+            velocity: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(
+        matches!(env.message, Message::Err { ref error, .. } if error.contains("mutually exclusive")),
+        "{env:?}"
+    );
+
+    // Unknown id and an audio track: both fail before start.
+    let env = respond(take_track_request("r2", "trk-nope"), &shared, None);
+    assert!(
+        matches!(env.message, Message::Err { ref error, .. } if error.contains("no midi track with id trk-nope")),
+        "{env:?}"
+    );
+    let env = respond(take_track_request("r3", "trk-a"), &shared, None);
+    assert!(
+        matches!(env.message, Message::Err { ref error, .. } if error.contains("is not a midi track")),
+        "{env:?}"
+    );
     std::fs::remove_dir_all(&dir).ok();
 }

@@ -19,6 +19,7 @@ pub fn broadcast(shared: &ServerState, message: &Message) {
         Message::Hotplug => "hotplug",
         Message::Config { .. } => "config",
         Message::Reload { .. } => "reload",
+        Message::Note { .. } => "note",
         _ => return,
     };
     let Ok(text) = serde_json::to_string(&Envelope::new(message.clone())) else {
