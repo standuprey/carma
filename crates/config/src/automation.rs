@@ -130,7 +130,13 @@ pub fn merge_automation_episode(
             if curve.points.is_empty() {
                 continue;
             }
-            if let Some(key) = merge_curve(&mut automation, curve)? {
+            // The channel's static value for this target+parameter: the value
+            // actually in effect before the first captured move. The merge
+            // holds it from beat 0 so a fresh replay of the pre-capture region
+            // matches what sounded live (the engine's live merge does the
+            // same).
+            let static_value = curve_static_value(config, &curve.target);
+            if let Some(key) = merge_curve(&mut automation, curve, static_value)? {
                 changed.push(key);
             }
         }
@@ -147,6 +153,7 @@ pub fn merge_automation_episode(
 fn merge_curve(
     automation: &mut Value,
     curve: &EpisodeCurve,
+    static_value: f64,
 ) -> Result<Option<String>, ConfigError> {
     let (category, id, param) = parse_target(&curve.target).ok_or_else(|| {
         ConfigError::InvalidJson(format!(
@@ -169,7 +176,7 @@ fn merge_curve(
         entry = json!({});
     }
     let existing = entry.get(param).cloned();
-    let merged = merge_curve_value(existing.as_ref(), &curve.points);
+    let merged = merge_curve_value(existing.as_ref(), &curve.points, static_value);
 
     // Compare the merged result against the stored value so an identical
     // re-merge (same span, same values) never announces a spurious write.
@@ -256,7 +263,44 @@ fn parse_target(target: &str) -> Option<(&str, &str, &str)> {
 /// captured beat) and replaces the inside with the collapsed captured points,
 /// all kept in ascending beat order. Returns `None` when the merged curve ends
 /// up with one or zero points (the curve is dropped entirely).
-fn merge_curve_value(existing: Option<&Value>, live: &[(f64, f64)]) -> Option<Value> {
+/// The static channel value in effect before a captured move for a target: the
+/// track/bus `channel.<gain|pan>.value`, or the default (gain 1.0, pan 0.0)
+/// when unset or the id is missing from the document.
+fn curve_static_value(config: &FileConfig, target: &str) -> f64 {
+    // An unparseable target falls back to the default; merge_curve rejects it
+    // right after anyway, so the value never lands anywhere.
+    let Some((category, id, param)) = parse_target(target) else {
+        return 1.0;
+    };
+    let default = param_default(param);
+    config
+        .get(category)
+        .and_then(Value::as_array)
+        .and_then(|arr| {
+            arr.iter()
+                .find(|e| e.get("id").and_then(Value::as_str) == Some(id))
+        })
+        .and_then(|e| e.get("channel").and_then(|c| c.get(param)))
+        .and_then(|v| v.get("value"))
+        .and_then(Value::as_f64)
+        .unwrap_or(default)
+}
+
+/// The default static value for a parameter before any curve: 1.0 for a
+/// gain, 0.0 for a pan (mirroring `ChannelConfig::gain.unwrap_or(1.0)`).
+fn param_default(param: &str) -> f64 {
+    if param == "gain" {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+fn merge_curve_value(
+    existing: Option<&Value>,
+    live: &[(f64, f64)],
+    static_value: f64,
+) -> Option<Value> {
     if live.is_empty() {
         return None;
     }
@@ -274,6 +318,21 @@ fn merge_curve_value(existing: Option<&Value>, live: &[(f64, f64)]) -> Option<Va
     }
     let first = live[0].0;
     let last = live[live.len() - 1].0;
+    // Mirror the engine's live merge: when nothing in the document precedes the
+    // first captured beat, hold the channel's static value from beat 0 so the
+    // pre-capture region replays at what was actually sounding — otherwise a
+    // curve whose first move is late replays the stretch before it at the
+    // first captured value (e.g. muted) instead of the static value that was
+    // in effect, reversing the live sound.
+    if first > 0.0 && !doc.iter().any(|(beat, _)| *beat < first) {
+        doc.insert(
+            0,
+            (
+                0.0,
+                json!({ "at": { "beats": 0 }, "value": static_value, "intp": "hold" }),
+            ),
+        );
+    }
 
     // Drop doc points inside the performed span; collapse the captured run;
     // then merge the surviving doc points and the captured breakpoints in
@@ -511,9 +570,11 @@ mod tests {
     #[test]
     fn merge_creates_a_curve_and_replaces_only_the_performed_span() {
         // The doc has no automation yet; a take performs gain between beats 4
-        // and 8. A fresh curve is created with the captured points; the first
-        // capture steps in (hold) and later ones glide (linear), with a doc
-        // point at beat 16 surviving the merge.
+        // and 8. Because no doc point precedes beat 4, the merge holds the
+        // channel's static value (1.0) at beat 0 so the pre-capture region
+        // replays at what actually sounded; the first captured point steps in
+        // (hold) and later ones glide (linear), and the doc point at beat 16
+        // survives.
         let (keys, value) = merge_project(
             "create",
             r#"{
@@ -538,16 +599,56 @@ mod tests {
             .iter()
             .map(|p| p["at"]["beats"].as_f64().unwrap())
             .collect();
-        assert_eq!(beats, vec![4.0, 6.0, 8.0, 16.0]);
+        assert_eq!(beats, vec![0.0, 4.0, 6.0, 8.0, 16.0]);
         let values: Vec<f64> = gain.iter().map(|p| p["value"].as_f64().unwrap()).collect();
-        assert_eq!(values, vec![0.5, 0.7, 0.9, 1.0]);
-        assert_eq!(gain[0]["intp"], "hold", "first capture steps in");
-        assert_eq!(gain[1]["intp"], "linear", "later captures glide");
+        assert_eq!(values, vec![1.0, 0.5, 0.7, 0.9, 1.0]);
+        assert_eq!(gain[0]["intp"], "hold", "the static lead holds from beat 0");
+        assert_eq!(gain[1]["intp"], "hold", "first capture steps in");
+        assert_eq!(gain[2]["intp"], "linear", "later captures glide");
         assert_eq!(
-            gain[3]["intp"],
+            gain[4]["intp"],
             Value::Null,
             "surviving doc point keeps its stored intp (missing = hold)"
         );
+    }
+
+    #[test]
+    fn merge_prepends_the_static_value_when_the_first_capture_is_not_at_beat_zero() {
+        // A move that never actually lands on beat 0 (the user's case: the
+        // first move is at a late beat) must not let the pre-capture region
+        // replay at the *first captured* value. With no doc point before the
+        // first capture, the merge holds the channel static (track gain 0.8)
+        // from beat 0, then the capture; a fresh replay then starts where the
+        // live mix started instead of inverted.
+        let (keys, value) = merge_project(
+            "lead-static",
+            r#"{
+  "tracks": [ { "id": "trk-1", "channel": { "gain": { "value": 0.8 }, "output": { "bus": "bus-master" } }, "clips": [] } ],
+  "buses": [ { "id": "bus-master", "channel": { "output": { "port": "out-main" } } } ]
+}"#,
+            &[EpisodeCurve {
+                target: "tracks.trk-1.gain".into(),
+                points: vec![(39.95, 0.0), (43.75, 1.0)],
+            }],
+        );
+        let gain = value["automation"]["tracks"]["trk-1"]["gain"]
+            .as_array()
+            .unwrap();
+        let beats: Vec<f64> = gain
+            .iter()
+            .map(|p| p["at"]["beats"].as_f64().unwrap())
+            .collect();
+        assert_eq!(beats, vec![0.0, 39.95, 43.75]);
+        assert_eq!(
+            gain[0]["value"], 0.8,
+            "static (channel gain) holds from beat 0"
+        );
+        assert_eq!(gain[0]["intp"], "hold");
+        assert_eq!(gain[1]["value"], 0.0);
+        assert_eq!(gain[2]["value"], 1.0);
+        // A fresh playback now edge-sustains 0.8 -> 0 -> 1 instead of starting
+        // muted at the first captured value.
+        let _ = keys;
     }
 
     #[test]
@@ -613,22 +714,26 @@ mod tests {
             .collect();
         assert_eq!(
             beats,
-            vec![1.0, 5.0],
-            "the held 0.5 run collapses to its first beat"
+            vec![0.0, 1.0, 5.0],
+            "the held 0.5 run collapses to its first beat, after the static lead at beat 0"
         );
-        assert_eq!(gain.len(), 2);
+        assert_eq!(gain.len(), 3);
+        assert_eq!(gain[0]["value"], 1.0, "static lead => pre-capture value");
     }
 
     #[test]
     fn a_curve_reduced_to_one_point_is_dropped_entirely() {
-        // A fresh gain curve receiving a single identical run collapses to one
-        // point, which is too little to be a curve: the member is removed.
+        // A fresh gain curve receiving a single identical run *starting at beat
+        // 0* collapses to one point with no static lead to support it, which is
+        // too little to be a curve: the member is removed. (A single identical
+        // run at a later beat now stays, because the static lead at beat 0 makes
+        // it a real curve.)
         let (keys, value) = merge_project(
             "drop",
             r#"{"tracks": [], "buses": []}"#,
             &[EpisodeCurve {
                 target: "buses.master.gain".into(),
-                points: vec![(2.0, 0.7), (3.0, 0.7)],
+                points: vec![(0.0, 0.7), (0.2, 0.7)],
             }],
         );
         assert_eq!(
@@ -662,10 +767,11 @@ mod tests {
   }
 }"#,
             &[EpisodeCurve {
-                // The run collapses to one point, the doc point at beat 5 is
-                // inside the span [4, 8] and replaced, so the curve drops.
+                // The run starts at beat 0 (no static lead) and collapses to one
+                // point; the doc point at beat 5 is inside the span [0, 8] and
+                // replaced, so the curve drops to one point and is removed.
                 target: "tracks.trk-1.gain".into(),
-                points: vec![(4.0, 0.7), (8.0, 0.7)],
+                points: vec![(0.0, 0.7), (8.0, 0.7)],
             }],
         );
         assert_eq!(keys, vec!["automation.tracks.trk-1.gain".to_string()]);
@@ -699,8 +805,9 @@ mod tests {
   }
 }"#,
             &[EpisodeCurve {
+                // Capture from beat 0 so no static lead keeps the curve alive.
                 target: "tracks.trk-1.gain".into(),
-                points: vec![(4.0, 0.7), (8.0, 0.7)],
+                points: vec![(0.0, 0.7), (8.0, 0.7)],
             }],
         );
         assert_eq!(keys.len(), 1);

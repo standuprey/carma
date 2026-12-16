@@ -94,29 +94,26 @@ pub(crate) fn session_autom(
 ) -> Result<Value, String> {
     let target = target.ok_or_else(|| "autom requires a target".to_string())?;
     let value = value.ok_or_else(|| "autom requires a value".to_string())?;
-    ensure_known_autom_target(&shared.config_path, &target)?;
     let slot = shared.take.lock().unwrap();
     match slot.as_ref() {
+        // Refuse on session kind *before* validating the target: a recording
+        // take refuses every move no matter what it targets (the target check
+        // is a playback-path concern), so a hand-typed `send autom` mid-take
+        // always surfaces the take-time refusal instead of an unrelated
+        // "no track or bus" error. Idle likewise doesn't care what it targets.
         None => Err("no recording take".into()),
         Some(ActiveSession {
             kind: TakeKind::Recording { .. },
             ..
-        }) => {
-            // Take-time automation capture is removed from the feature: a take
-            // only records input audio (the WAV stays input-only), and the
-            // armed playback pass is where performed moves are captured. Refuse
-            // so a hand-typed `send autom` never records a curve to nowhere
-            // while a take is recording.
-            Err(
-                "take-time automation capture is not supported; use send play --arm-automation"
-                    .into(),
-            )
-        }
+        }) => Err(
+            "take-time automation capture is not supported; use send play --arm-automation".into(),
+        ),
         Some(ActiveSession {
             engine,
             kind: TakeKind::Playing,
             ..
         }) => {
+            let target = ensure_known_autom_target(&shared.config_path, &target)?;
             let beat = engine.push_playback_automation(&target, value)?;
             Ok(json!({ "target": target, "beat": beat, "value": value }))
         }
@@ -126,8 +123,12 @@ pub(crate) fn session_autom(
 /// Validates an `autom` target against the document: the shape must be
 /// `tracks|<buses>.<id>.<gain|pan>` with a non-empty id and a known parameter,
 /// and the id must name an actual track or bus. Anything else is an error, so a
-/// hand-typed `send autom` never records a curve to nowhere.
-fn ensure_known_autom_target(config_path: &std::path::Path, target: &str) -> Result<(), String> {
+/// hand-typed `send autom` never records a curve to nowhere. Returns the
+/// target unchanged on success.
+fn ensure_known_autom_target(
+    config_path: &std::path::Path,
+    target: &str,
+) -> Result<String, String> {
     let parts: Vec<&str> = target.split('.').collect();
     if parts.len() != 3 {
         return Err(format!(
@@ -161,7 +162,7 @@ fn ensure_known_autom_target(config_path: &std::path::Path, target: &str) -> Res
         }
     };
     if known {
-        Ok(())
+        Ok(target.to_string())
     } else {
         Err(format!("no track or bus with id {}", parts[1]))
     }

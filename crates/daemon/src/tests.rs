@@ -1736,9 +1736,17 @@ fn playback_send_autom_applies_live_unarmed_discards_armed_merges() {
         .expect("armed stop must merge the episode into the document")
         .1
         .gain;
-    assert_eq!(curve.len(), 2, "both moves survive the merge: {curve:?}");
-    assert!((curve[0].value - 0.7).abs() < 1e-9, "{curve:?}");
-    assert!((curve[1].value - 0.8).abs() < 1e-9, "{curve:?}");
+    assert_eq!(
+        curve.len(),
+        3,
+        "static lead + both moves survive the merge: {curve:?}"
+    );
+    assert!(
+        (curve[0].value - 1.0).abs() < 1e-9,
+        "static lead holds the pre-capture value at beat 0: {curve:?}"
+    );
+    assert!((curve[1].value - 0.7).abs() < 1e-9, "{curve:?}");
+    assert!((curve[2].value - 0.8).abs() < 1e-9, "{curve:?}");
     let event = read_event(&mut reader);
     assert_eq!(event["type"], "config");
     assert_eq!(event["key"], "automation.tracks.trk-1.gain");
@@ -3486,7 +3494,12 @@ fn stop_merges_the_captured_episode_into_the_document_and_stages_a_config_event(
     assert_eq!(state["type"], "state");
     assert_eq!(state["state"], "playing");
 
-    // Capture two gain moves; both are acked with a live beat each.
+    // Capture two gain moves; both are acked with a live beat each. The first
+    // move lands a beat comfortably later than 0 (a 120 ms sleep), so the
+    // merge deterministically holds the channel's static gain (1.0) at beat 0
+    // before it — a fresh replay then starts audible, not at the first
+    // captured value.
+    std::thread::sleep(Duration::from_millis(120));
     let a = respond(
         autom_request("a", Some("tracks.trk-1.gain"), Some(0.4)),
         &shared,
@@ -3527,21 +3540,32 @@ fn stop_merges_the_captured_episode_into_the_document_and_stages_a_config_event(
     assert_eq!(idle["type"], "state");
     assert_eq!(idle["state"], "idle");
 
-    // The document now holds the two captured points at their recorded beats
-    // and the surrounding point at beat 16, in ascending order.
+    // The document now holds the static lead at beat 0 (gain 1.0), the two
+    // captured points at their recorded beats, and the surviving doc point at
+    // beat 16, all ascending.
     let cfg = config::FileConfig::open(&shared.config_path).unwrap();
     let gain = cfg
         .get("automation.tracks.trk-1.gain")
         .and_then(serde_json::Value::as_array)
         .unwrap()
         .clone();
-    assert_eq!(gain.len(), 3);
-    assert!(gain[0]["at"]["beats"].as_f64().unwrap() < gain[1]["at"]["beats"].as_f64().unwrap());
-    assert!(gain[1]["at"]["beats"].as_f64().unwrap() < gain[2]["at"]["beats"].as_f64().unwrap());
-    assert_eq!(gain[0]["value"], serde_json::json!(0.4));
-    assert_eq!(gain[1]["value"], serde_json::json!(0.6));
+    assert_eq!(gain.len(), 4);
+    let beats: Vec<f64> = gain
+        .iter()
+        .map(|p| p["at"]["beats"].as_f64().unwrap())
+        .collect();
+    assert_eq!(beats[0], 0.0, "static lead holds from beat 0");
+    assert!(beats[0] < beats[1] && beats[1] < beats[2] && beats[2] < beats[3]);
     assert_eq!(
-        gain[2]["value"],
+        gain[0]["value"],
+        serde_json::json!(1.0),
+        "pre-capture static"
+    );
+    assert_eq!(gain[0]["intp"], "hold");
+    assert_eq!(gain[1]["value"], serde_json::json!(0.4));
+    assert_eq!(gain[2]["value"], serde_json::json!(0.6));
+    assert_eq!(
+        gain[3]["value"],
         serde_json::json!(1.0),
         "beat-16 doc point survives"
     );

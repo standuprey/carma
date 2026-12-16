@@ -64,8 +64,16 @@ impl Curve {
         })
     }
 
-    /// The curve's value at `frame`: the first value before the first point
-    /// and the last value after the last point (edge sustain); between
+    /// The grid frame of the curve's first point, if any: everything before it
+    /// is *not* automation. Lets a mix hold the channel's static value before
+    /// the curve starts (instead of the first point's value), so a curve that
+    /// begins late never mutes the stretch before it.
+    pub fn first_frame(&self) -> Option<u64> {
+        self.frames.first().copied()
+    }
+
+    /// The curve's value at `frame`: the last value after the last point
+    /// (edge sustain); between
     /// points, `hold` keeps the left value (jumping at the right point's
     /// frame) and `linear` interpolates across the segment.
     ///
@@ -119,7 +127,16 @@ struct MixParam {
 impl MixParam {
     fn at(&self, frame: u64) -> f64 {
         match &self.curve {
-            Some(curve) => curve.value_at(frame),
+            // Before the curve's first point the parameter is untouched: hold
+            // the channel's static value, not the first automation value. This
+            // keeps playback honest even for a saved curve that has no explicit
+            // beat-0 lead point (older data, or a hand-written curve starting
+            // late) — the pre-capture stretch sounds as it did live instead of
+            // muted, so the start is never inverted.
+            Some(curve) => match curve.first_frame() {
+                Some(first) if frame < first => self.static_value,
+                _ => curve.value_at(frame),
+            },
             None => self.static_value,
         }
     }
