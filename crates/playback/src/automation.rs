@@ -432,11 +432,13 @@ mod tests {
         TrackConfig {
             id: Some("trk-1".into()),
             name: None,
+            kind: config::TrackKind::Audio,
             gain,
             pan,
             mute,
             output_bus: Some("bus-master".into()),
             clips: vec![],
+            midi_clips: vec![],
         }
     }
 

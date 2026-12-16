@@ -31,12 +31,16 @@ wrinkle from automation capture, applied to notes.
   like today (notes arriving inside the pre-roll are dropped). The target track's own
   clips are muted in its take bed; the click and every other track's clips still play.
   Pushed notes render audibly through the instrument seam from ticket 00.
-- Stop merges: one new note clip appended to the target track, positioned at the
-  take-start beat, notes at clip-relative fractional-beat offsets. The merge works
-  under the shared project lock, broadcasts one `config` event per changed document
-  surface, and a merge failure announces an `error` without failing the stop (the
-  automation merge precedent). A take aborted inside count-off leaves the document
-  untouched. Recording into an audio track routes to ticket 03, not here.
+- Stop merges and replaces: notes captured by the take become one new note clip at the
+  take-start beat (clip-relative fractional-beat offsets), and every existing note of
+  the target track's clips whose position falls inside the take's transport span —
+  take start to the stop position, in beats — is removed, so recording over existing
+  midi replaces the information at the recorded position. Notes before the take start
+  and after the stop position stay untouched. The merge works under the shared project
+  lock, broadcasts one `config` event per changed document surface, and a merge
+  failure announces an `error` without failing the stop (the automation merge
+  precedent). A take aborted inside count-off leaves the document untouched. Recording
+  into an audio track routes to ticket 03, not here.
 
 ## Example
 ```text
@@ -61,6 +65,9 @@ notes.
 - Scenario: notes inside the count-off pre-roll are dropped; notes after capture
   start merge into one clip at the take-start beat with correct offsets, pitches,
   velocities and gates.
+- Scenario: recording over a track with existing notes removes every note whose
+  position falls inside the take's transport span and keeps the notes outside it;
+  a re-take of the same span replaces the previous take's notes.
 - Scenario: during the take the target track's existing clips are muted while the
   click and other tracks play; pushed notes are audible on the monitor.
 - Scenario: a take aborted in count-off changes nothing in the document; a merge

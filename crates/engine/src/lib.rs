@@ -24,6 +24,7 @@ use interfaces::{
 
 mod device;
 mod live;
+mod midi;
 mod plan;
 mod route;
 mod runtime;

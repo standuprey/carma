@@ -1,0 +1,8 @@
+[package]
+name = "synth"
+version.workspace = true
+edition.workspace = true
+description = "the instrument boundary: frame-stamped note data in, audio out, plus a minimal polyphonic tone instrument"
+
+[dependencies]
+interfaces.workspace = true

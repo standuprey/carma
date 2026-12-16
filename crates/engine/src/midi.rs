@@ -1,0 +1,259 @@
+//! Midi lines and their planning: one [`MidiLine`] per midi clip, rendering
+//! the clip's frame-bound notes through the instrument seam (`audio-io`'s
+//! midi half), folded against loop sections exactly like an audio
+//! [`playback::ClipLine`].
+
+use std::path::Path;
+
+use interfaces::{PlaybackSource, CHANNELS};
+use playback::{LoopSection, TakeClipRecipe};
+use synth::{Instrument, TimedNote};
+
+/// A midi line: the session-timeline slice of one note clip, rendered through
+/// the instrument boundary. Position-addressable like every `PlaybackSource`:
+/// a window is a pure function of (notes, position), so rendering is
+/// deterministic and a window may be split, folded or re-rendered at will. A
+/// midi note sounds when the walk reaches its frame and for exactly its gate;
+/// the note's own AR envelope sits inside the instrument, so the line carries
+/// no per-note state.
+pub struct MidiLine {
+    /// The clip's notes bound to frames, sorted by start (the instrument's
+    /// voice grant is deterministic over sorted input).
+    notes: Vec<TimedNote>,
+    /// Session-timeline frame where the clip starts.
+    clip_start: u64,
+    /// The clip's content span in frames (from `length.beats`, else to the
+    /// last note's end), used only for fold bounds.
+    clip_length: u64,
+    /// Looping sections folded like [`playback::ClipLine`]: while a section is
+    /// active the engine hands folded positions inside its range; a note
+    /// inside the section repeats each lap and a note past the section's end
+    /// wraps to the head. Empty outside a looping session.
+    sections: Vec<LoopSection>,
+    instrument: Box<dyn Instrument>,
+}
+
+impl MidiLine {
+    /// Builds a line for one midi clip. `notes` are the clip's notes bound to
+    /// session-timeline frames; `clip_length` bounds the fold zone.
+    pub fn new(
+        mut notes: Vec<TimedNote>,
+        clip_start: u64,
+        clip_length: u64,
+        sections: Vec<LoopSection>,
+        instrument: Box<dyn Instrument>,
+    ) -> Self {
+        notes.sort_by_key(|n| n.start);
+        Self {
+            notes,
+            clip_start,
+            clip_length,
+            sections,
+            instrument,
+        }
+    }
+
+    /// Renders the clip at its absolute position: every note whose
+    /// `[start, start + gate)` overlaps the window contributes.
+    fn render_span(&mut self, position: u64, out: &mut [f32]) {
+        self.instrument.render(&self.notes, position, out);
+    }
+}
+
+impl PlaybackSource for MidiLine {
+    fn render(&mut self, position: u64, out: &mut [f32]) {
+        out.fill(0.0);
+        let frames = out.len() / CHANNELS;
+        if frames == 0 || self.notes.is_empty() {
+            return;
+        }
+        if self.sections.is_empty() {
+            self.render_span(position, out);
+            return;
+        }
+        // Copy the section out so the renders below can borrow the line
+        // mutably (a `LoopSection` is tiny and Copy).
+        let Some(sec) = self
+            .sections
+            .iter()
+            .copied()
+            .find(|s| position >= s.start && position < s.end)
+        else {
+            self.render_span(position, out);
+            return;
+        };
+        // A clip starting at or after the section's end never sounds while
+        // the section loops; its content resumes with the later linear walk.
+        if self.clip_start >= sec.end {
+            return;
+        }
+        // Slice pass: notes at their absolute positions inside the window.
+        self.render_span(position, out);
+        // Fold pass: content past the section's end maps back to the section's
+        // head. Bounds mirror `ClipLine`: the zone is the window's overlap
+        // with `[clip_start - len, clip_start + clip_length - len)` and the
+        // note's *content* position (`start + len` in absolute terms) must
+        // land there. The fold **replaces** the slice in the zone — the two
+        // are alternatives for the same section positions, never summed — so
+        // the wrap is continuous regardless of where the clip starts.
+        let len = sec.end - sec.start;
+        let clip_end = self.clip_start.saturating_add(self.clip_length);
+        if clip_end >= sec.end.saturating_add(len) {
+            return;
+        }
+        let low = position
+            .max(sec.start)
+            .max(self.clip_start.saturating_sub(len));
+        let high = position
+            .saturating_add(frames as u64)
+            .min(sec.end)
+            .min(clip_end.saturating_sub(len));
+        if low >= high {
+            return;
+        }
+        let out_first = (low - position) as usize * CHANNELS;
+        let n = (high - low) as usize;
+        let zone = &mut out[out_first..out_first + n * CHANNELS];
+        zone.fill(0.0);
+        let folded: Vec<TimedNote> = self
+            .notes
+            .iter()
+            .filter(|n| n.start >= low.saturating_add(len) && n.start < high.saturating_add(len))
+            .map(|n| TimedNote {
+                start: n.start - len,
+                ..*n
+            })
+            .collect();
+        if folded.is_empty() {
+            return;
+        }
+        self.instrument.render(&folded, low, zone);
+    }
+}
+
+impl crate::CarmaEngine {
+    /// Adds the document's midi clips to a playback plan: one [`MidiLine`]
+    /// per midi clip bound to frames through the doc's beat grid, mixed
+    /// through the same track→bus recipes as audio clips. The routes of all
+    /// midi clips must resolve to one output port that agrees with the audio
+    /// plan's (one sink per session); any mismatch fails before anything
+    /// starts, like the audio builder. A document without midi tracks returns
+    /// `built` unchanged, so midi never touches existing plans.
+    pub(crate) fn merge_midi_recipes(
+        config: &config::FileConfig,
+        config_path: &Path,
+        sections: &[LoopSection],
+        fake: bool,
+        built: playback::BuiltPlayback,
+    ) -> Result<playback::BuiltPlayback, String> {
+        let tracks = config.tracks();
+        let has_midi = tracks
+            .iter()
+            .any(|t| t.kind == config::TrackKind::Midi && !t.midi_clips.is_empty());
+        if !has_midi {
+            return Ok(built);
+        }
+        // Midi notes bind to frames through the same beat grid as automation
+        // curves and the click; a malformed tempo/meter map fails the plan
+        // like a click line would.
+        let grid = Self::click_line_from_file(config_path).map_err(|e| e.to_string())?;
+        let buses = config.buses();
+        let automation = config.automation();
+        let mut midi_recipes: Vec<TakeClipRecipe> = Vec::new();
+        let mut midi_port: Option<String> = None;
+        for track in &tracks {
+            if track.kind != config::TrackKind::Midi || track.midi_clips.is_empty() {
+                continue;
+            }
+            let track_label = track
+                .id
+                .as_deref()
+                .unwrap_or_else(|| track.name.as_deref().unwrap_or("<unnamed>"));
+            let bus_id = track
+                .output_bus
+                .as_deref()
+                .ok_or_else(|| format!("midi track {track_label} has clips but no output bus"))?;
+            let bus = buses
+                .iter()
+                .find(|b| b.id.as_deref() == Some(bus_id))
+                .ok_or_else(|| {
+                    format!("midi track {track_label} routes to unknown bus {bus_id}")
+                })?;
+            let port = bus
+                .output_port
+                .as_deref()
+                .ok_or_else(|| format!("bus {bus_id} has no output port"))?;
+            match &midi_port {
+                Some(existing) if existing != port => {
+                    return Err(format!(
+                        "midi clips route to multiple output ports: {existing} and {port}"
+                    ));
+                }
+                _ => midi_port = Some(port.to_string()),
+            }
+            let track_auto = automation
+                .tracks
+                .iter()
+                .find(|(id, _)| track.id.as_deref() == Some(id.as_str()))
+                .map(|(_, a)| a);
+            let bus_auto = automation
+                .buses
+                .iter()
+                .find(|(id, _)| bus.id.as_deref() == Some(id.as_str()))
+                .map(|(_, a)| a);
+            for clip in &track.midi_clips {
+                let clip_start = grid.frame_of_fractional_beat(clip.position_beats);
+                let mut notes: Vec<TimedNote> = Vec::with_capacity(clip.notes.len());
+                for note in &clip.notes {
+                    let abs = clip.position_beats + note.at_beats;
+                    let start = grid.frame_of_fractional_beat(abs);
+                    let end = grid.frame_of_fractional_beat(abs + note.gate_beats);
+                    notes.push(TimedNote {
+                        pitch: note.pitch,
+                        velocity: note.velocity,
+                        start,
+                        gate: end.saturating_sub(start).max(1),
+                    });
+                }
+                let clip_length = match clip.length_beats {
+                    Some(len) => {
+                        let end = grid.frame_of_fractional_beat(clip.position_beats + len);
+                        end.saturating_sub(clip_start).max(1)
+                    }
+                    None => notes
+                        .iter()
+                        .map(|n| n.start.saturating_add(n.gate))
+                        .max()
+                        .unwrap_or(0)
+                        .saturating_sub(clip_start),
+                };
+                let line = MidiLine::new(
+                    notes,
+                    clip_start,
+                    clip_length,
+                    sections.to_vec(),
+                    audio_io::midi_instrument(fake),
+                );
+                midi_recipes.push(TakeClipRecipe {
+                    inner: Box::new(line) as Box<dyn PlaybackSource + Send>,
+                    track: track.clone(),
+                    bus: bus.clone(),
+                    track_auto: track_auto.cloned(),
+                    bus_auto: bus_auto.cloned(),
+                });
+            }
+        }
+        let output_port = match (&built.output_port, &midi_port) {
+            (Some(a), Some(b)) if a != b => {
+                return Err(format!("clips route to multiple output ports: {a} and {b}"));
+            }
+            (a, b) => a.clone().or_else(|| b.clone()),
+        };
+        let mut recipes = built.recipes;
+        recipes.extend(midi_recipes);
+        Ok(playback::BuiltPlayback {
+            recipes,
+            output_port,
+        })
+    }
+}

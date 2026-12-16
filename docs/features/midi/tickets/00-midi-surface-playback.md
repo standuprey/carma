@@ -71,3 +71,16 @@ all later slices. Automation curves on midi tracks. Anything except minimal tone
   byte-identical to today.
 - Reviewer checks: malformed midi clips (missing pitch, negative gate, bad type)
   are dropped without failing playback; workspace `cargo test`, fmt, clippy clean.
+
+## Requirement confirmation
+
+Confirmed by the owner on 2026-12-17: the minimal voice is a pure sine with a short
+linear attack/release envelope, velocity mapped to amplitude (squared); polyphonic,
+rendered by the in-process instrument double. The same voice core is what `carma synth`
+runs in ticket 02 — 02 adds the process and transport, not a new timbre. Midi clips in
+loop regions implement the slice + fold passes like audio `ClipLine`, including clips
+crossing a section end (folded repetition, no double-sound or gap). `carma create
+midi-track --output <bus-id>` validates the named bus (fail-fast, like the port check)
+and defaults to the first bus when omitted; the default track name is "Midi Track"; a
+real (non-fake) sink uses the same in-process tone until ticket 02 swaps in the real
+MIDI transport.

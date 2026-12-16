@@ -3304,3 +3304,279 @@ fn playback_live_automation_applies_at_the_next_quantum_and_gathers_an_episode()
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+// --- Midi track playback (midi surface) ---
+
+/// Writes a playback project with one midi track: a clip at `clip_beat` with
+/// `notes_json` (the raw `notes[]` array text), at `bpm`, with the given
+/// channel values, routed through a Master bus to the `out-main` port.
+fn write_midi_project(
+    dir: &Path,
+    bpm: f64,
+    clip_beat: f64,
+    notes_json: &str,
+    gain: f64,
+    pan: f64,
+    mute: bool,
+) {
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(
+        dir.join("project.json"),
+        format!(
+            r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ] }},
+  "tempo": [ {{ "at": {{ "beats": 0 }}, "bpm": {bpm} }} ],
+  "meter": [ {{ "at": {{ "beats": 0 }}, "numerator": 4, "denominator": 4 }} ],
+  "sources": [],
+  "tracks": [
+    {{
+      "id": "trk-1",
+      "name": "Keys",
+      "type": "midi",
+      "channel": {{
+        "gain": {{ "value": {gain} }},
+        "pan": {{ "value": {pan} }},
+        "mute": {{ "value": {mute} }},
+        "output": {{ "bus": "bus-master" }}
+      }},
+      "clips": [
+        {{
+          "id": "clip-1",
+          "position": {{ "beats": {clip_beat} }},
+          "content": {{ "type": "midi", "notes": {notes_json} }}
+        }}
+      ]
+    }}
+  ],
+  "buses": [
+    {{ "id": "bus-master", "name": "Master", "channel": {{ "output": {{ "port": "out-main" }} }} }}
+  ]
+}}"#
+        ),
+    )
+    .unwrap();
+}
+
+/// Installs a plan's lines on the engine so deterministic windows can be
+/// rendered without a wall-clock worker.
+fn engine_with_lines(plan: PlaybackPlan) -> CarmaEngine {
+    *plan.engine.playback.lock().unwrap() = plan.lines;
+    plan.engine
+}
+
+/// Peak amplitude per channel of one rendered window at `position`.
+fn render_peak(engine: &mut CarmaEngine, position: u64, frames: usize) -> (f32, f32) {
+    let mut out = vec![0.0f32; frames * CHANNELS];
+    engine.render_quantum(position, &mut out);
+    let (mut l, mut r) = (0.0f32, 0.0f32);
+    for [sl, sr] in out.as_chunks::<2>().0 {
+        l = l.max(sl.abs());
+        r = r.max(sr.abs());
+    }
+    (l, r)
+}
+
+#[test]
+fn midi_clip_renders_tone_for_exactly_its_gate() {
+    let dir = std::env::temp_dir().join(format!("carma_midi_gate_{}", std::process::id()));
+    // 120 bpm → 24000-frame beats; note at beat 0 with a 0.5-beat gate
+    // (12000 frames) → tone from frame 0 through 11999, silence from 12000.
+    write_midi_project(
+        &dir,
+        120.0,
+        0.0,
+        r#"[{"at":{"beats":0.0},"pitch":60,"velocity":100,"gate":{"beats":0.5}}]"#,
+        1.0,
+        0.0,
+        false,
+    );
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    assert_eq!(plan.lines.len(), 1, "one midi clip resolves to one line");
+    let mut engine = engine_with_lines(plan);
+    let tone = render_peak(&mut engine, 2048, 1024);
+    assert!(
+        tone.0 > 0.01 && tone.1 > 0.01,
+        "the note must sound inside its gate"
+    );
+    let after = render_peak(&mut engine, 12_000, 1024);
+    assert_eq!(after, (0.0, 0.0), "nothing may sound past the gate");
+    let long_after = render_peak(&mut engine, 96_000, 1024);
+    assert_eq!(long_after, (0.0, 0.0));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn midi_velocity_gain_mute_and_pan_scale_the_tone() {
+    let dir = std::env::temp_dir().join(format!("carma_midi_scales_{}", std::process::id()));
+    let vel100 = r#"[{"at":{"beats":0.0},"pitch":60,"velocity":100,"gate":{"beats":1.0}}]"#;
+    let vel50 = r#"[{"at":{"beats":0.0},"pitch":60,"velocity":50,"gate":{"beats":1.0}}]"#;
+
+    write_midi_project(&dir, 120.0, 0.0, vel100, 1.0, 0.0, false);
+    let loud = render_peak(
+        &mut engine_with_lines(
+            CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap(),
+        ),
+        2048,
+        1024,
+    );
+    write_midi_project(&dir, 120.0, 0.0, vel50, 1.0, 0.0, false);
+    let quiet = render_peak(
+        &mut engine_with_lines(
+            CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap(),
+        ),
+        2048,
+        1024,
+    );
+    write_midi_project(&dir, 120.0, 0.0, vel100, 0.5, 0.0, false);
+    let half = render_peak(
+        &mut engine_with_lines(
+            CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap(),
+        ),
+        2048,
+        1024,
+    );
+    write_midi_project(&dir, 120.0, 0.0, vel100, 1.0, 0.0, true);
+    let muted = render_peak(
+        &mut engine_with_lines(
+            CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap(),
+        ),
+        2048,
+        1024,
+    );
+    write_midi_project(&dir, 120.0, 0.0, vel100, 1.0, 1.0, false);
+    let hard_right = render_peak(
+        &mut engine_with_lines(
+            CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap(),
+        ),
+        2048,
+        1024,
+    );
+
+    assert!(
+        (loud.0 / quiet.0 - 4.0).abs() < 0.3,
+        "velocity is squared: {:.3}",
+        loud.0 / quiet.0
+    );
+    assert!(
+        (loud.0 / half.0 - 2.0).abs() < 0.3,
+        "track gain halves the tone: {:.3}",
+        loud.0 / half.0
+    );
+    assert_eq!(muted, (0.0, 0.0), "a muted track renders silence");
+    assert_eq!(hard_right.0, 0.0, "pan +1 must silence the left channel");
+    assert!(hard_right.1 > 0.01);
+    assert!(
+        (hard_right.1 / loud.1 - 1.0).abs() < 0.1,
+        "hard pan keeps the far channel at full level (a fade pan law): {:.3}",
+        hard_right.1 / loud.1
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn tempo_change_relocates_midi_notes_with_the_grid() {
+    let dir = std::env::temp_dir().join(format!("carma_midi_tempo_{}", std::process::id()));
+    // 480 bpm → 6000-frame beats; the note sits at beat 2 = frame 12000.
+    write_midi_project(
+        &dir,
+        480.0,
+        2.0,
+        r#"[{"at":{"beats":0.0},"pitch":60,"velocity":100,"gate":{"beats":0.5}}]"#,
+        1.0,
+        0.0,
+        false,
+    );
+    let path = dir.join("project.json");
+    let plan = CarmaEngine::plan_playback(&path, true).unwrap();
+    let mut engine = engine_with_lines(plan);
+    let old_frame = render_peak(&mut engine, 12_000, 512);
+    assert!(old_frame.0 > 0.01, "the note sounds at beat 2 of 480 bpm");
+    let early = render_peak(&mut engine, 6_000, 512);
+    assert_eq!(early, (0.0, 0.0), "nothing sounds at beat 1 yet");
+
+    // Live tempo change to 960 bpm (3000-frame beats): the note relocates to
+    // beat 2 = frame 6000 through the re-plan at the next quantum boundary.
+    config::set_value(&path, "tempo[0].bpm", "960").unwrap();
+    engine.replan_session().unwrap();
+    let new_frame = render_peak(&mut engine, 6_000, 512);
+    assert!(new_frame.0 > 0.01, "the note relocated to the new grid");
+    let old = render_peak(&mut engine, 12_000, 512);
+    assert_eq!(old, (0.0, 0.0), "the old frame is silent after the re-grid");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn malformed_midi_clips_are_dropped_not_plan_errors() {
+    let dir = std::env::temp_dir().join(format!("carma_midi_malformed_{}", std::process::id()));
+    // Every note is malformed (pitch > 127, zero gate, missing gate): the
+    // reader drops them all, the clip stays, playback renders silence.
+    write_midi_project(
+        &dir,
+        120.0,
+        0.0,
+        r#"[{"at":{"beats":0.0},"pitch":200,"velocity":100,"gate":{"beats":0.5}},
+            {"at":{"beats":1.0},"pitch":60,"velocity":100,"gate":{"beats":0.0}},
+            {"at":{"beats":2.0},"pitch":60,"velocity":100}]"#,
+        1.0,
+        0.0,
+        false,
+    );
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let mut engine = engine_with_lines(plan);
+    let window = render_peak(&mut engine, 0, 2048);
+    assert_eq!(
+        window,
+        (0.0, 0.0),
+        "dropped notes render silence, not noise"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn midi_and_audio_clips_must_share_one_output_port() {
+    let dir = std::env::temp_dir().join(format!("carma_midi_route_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_constant_wav(&dir.join("media/tone.wav"), 48_000, 0.25);
+    std::fs::write(
+        dir.join("project.json"),
+        r#"{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": { "outputs": [
+    { "id": "out-a", "name": "Fake Headphones" },
+    { "id": "out-b", "name": "Fake Speakers" }
+  ] },
+  "tempo": [ { "at": { "beats": 0 }, "bpm": 120 } ],
+  "meter": [ { "at": { "beats": 0 }, "numerator": 4, "denominator": 4 } ],
+  "sources": [ { "id": "src-1", "path": "media/tone.wav" } ],
+  "tracks": [
+    { "id": "trk-a", "channel": { "output": { "bus": "bus-a" } }, "clips": [
+      { "id": "c-a", "position": { "audio": 0 }, "length": { "audio": 564480000 },
+        "content": { "type": "audio", "source": "src-1", "offset": 0 } }
+    ] },
+    { "id": "trk-m", "type": "midi", "channel": { "output": { "bus": "bus-m" } }, "clips": [
+      { "id": "c-m", "position": { "beats": 0.0 },
+        "content": { "type": "midi", "notes": [
+          { "at": { "beats": 0.0 }, "pitch": 60, "velocity": 100, "gate": { "beats": 0.5 } }
+        ] } }
+    ] }
+  ],
+  "buses": [
+    { "id": "bus-a", "channel": { "output": { "port": "out-a" } } },
+    { "id": "bus-m", "channel": { "output": { "port": "out-b" } } }
+  ]
+}"#,
+    )
+    .unwrap();
+    let err = match CarmaEngine::plan_playback(&dir.join("project.json"), true) {
+        Err(e) => e.to_string(),
+        Ok(_) => panic!("a multi-port route must fail the plan"),
+    };
+    assert!(
+        err.contains("multiple output ports"),
+        "must name the route conflict: {err}"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}

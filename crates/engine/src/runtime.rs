@@ -306,6 +306,12 @@ impl CarmaEngine {
         let sections = playback::resolve_loops(config).map_err(|e| format!("replan: {e}"))?;
         let built = playback::build_playback_recipes(config, base, Some(&sections))
             .map_err(|e| e.to_string())?;
+        // Midi tracks join the rebuilt plan the same way as a fresh one, so a
+        // tempo change relocates note clips with the grid and a document
+        // midi edit is adopted at the next quantum boundary.
+        let built =
+            crate::CarmaEngine::merge_midi_recipes(config, path, &sections, self.fake, built)
+                .map_err(|e| format!("replan: {e}"))?;
         let output_port = built.output_port.clone();
         let (lines, live) =
             crate::plan::wrap_playback_live(config, path, built).map_err(|e| e.to_string())?;
