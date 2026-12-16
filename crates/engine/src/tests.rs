@@ -881,7 +881,7 @@ fn playback_plan_runs_the_clip_session_into_the_sink() {
     write_constant_wav(&dir.join("media/tone.wav"), 48_000, 0.25);
     write_clip_project(&dir, "media/tone.wav", 0, 48_000, 0.5);
 
-    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
     assert_eq!(plan.lines.len(), 1, "one clip resolves to one line");
     let mut engine = plan.engine;
     assert_eq!(
@@ -1624,7 +1624,7 @@ fn playback_forever_loop_cycles_the_region_exactly_with_no_drift_or_gap() {
         &loop_entry(0, 6000, "forever", true),
     );
 
-    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
     let mut engine = plan.engine;
     engine.run_playback(plan.lines).unwrap();
 
@@ -1865,7 +1865,7 @@ fn playback_integer_repeat_count_continues_linearly_after_the_section() {
         &loop_entry(0, 2400, "3", true),
     );
 
-    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
     let mut engine = plan.engine;
     engine.run_playback(plan.lines).unwrap();
 
@@ -1916,7 +1916,7 @@ fn playback_two_sections_in_document_order_continue_linearly_after() {
         ),
     );
 
-    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
     let mut engine = plan.engine;
     engine.run_playback(plan.lines).unwrap();
 
@@ -2085,7 +2085,7 @@ fn plan_playback_honors_playback_start_position() {
     )
     .unwrap();
 
-    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
     let mut engine = plan.engine;
     engine.run_playback(plan.lines).unwrap();
     let pos = engine.session_frames();
@@ -2308,7 +2308,7 @@ fn playback_replan_removed_clip_stops_at_the_boundary_and_others_continue() {
     write_constant_wav(&dir.join("media/tone.wav"), 96_000, 0.25);
     write_replan_project(&dir, 1.0, 96_000);
 
-    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
     assert_eq!(plan.lines.len(), 2, "two clips plan to two lines");
     let mut engine = plan.engine;
     engine.set_loop_sections(vec![]);
@@ -2434,7 +2434,7 @@ fn playback_replan_grows_the_loop_end_into_the_new_region() {
     write_constant_wav(&dir.join("media/tone.wav"), 96_000, 0.25);
     write_replan_project(&dir, 1.0, 48_000);
 
-    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
     let mut engine = plan.engine;
     engine.run_playback(plan.lines).unwrap();
     engine.stop_playback();
@@ -2475,7 +2475,7 @@ fn playback_replan_a_gain_change_is_audible_within_one_quantum() {
     write_constant_wav(&dir.join("media/tone.wav"), 96_000, 0.25);
     write_replan_project(&dir, 0.5, 96_000);
 
-    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
     let mut engine = plan.engine;
     engine.set_loop_sections(vec![]);
     engine.run_playback(plan.lines).unwrap();
@@ -2510,7 +2510,7 @@ fn playback_replan_drains_then_swaps_the_sink_on_a_route_change() {
     write_constant_wav(&dir.join("media/tone.wav"), 96_000, 0.25);
     write_replan_project(&dir, 1.0, 96_000);
 
-    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
     let mut engine = plan.engine;
     engine.run_playback(plan.lines).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(60));
@@ -2576,7 +2576,7 @@ fn playback_replan_fails_on_an_unresolvable_route_leaving_the_old_plan() {
     write_constant_wav(&dir.join("media/tone.wav"), 96_000, 0.25);
     write_replan_project(&dir, 1.0, 96_000);
 
-    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
     let mut engine = plan.engine;
     engine.run_playback(plan.lines).unwrap();
     engine.stop_playback();
@@ -2694,7 +2694,7 @@ fn playback_automation_linear_gain_curve_renders_at_beat_frames() {
   }"#,
     );
 
-    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
     assert_eq!(plan.lines.len(), 1, "one clip resolves to one line");
     let mut engine = plan.engine;
     engine.run_playback(plan.lines).unwrap();
@@ -2750,7 +2750,7 @@ fn playback_automation_hold_curve_jumps_at_the_second_point() {
   }"#,
     );
 
-    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
     let mut engine = plan.engine;
     engine.run_playback(plan.lines).unwrap();
     engine.stop_playback();
@@ -2836,7 +2836,7 @@ fn playback_automation_replaces_static_gain_and_leaves_uncovered_tracks_static()
     )
     .unwrap();
 
-    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
     assert_eq!(plan.lines.len(), 2);
     let mut engine = plan.engine;
     engine.run_playback(plan.lines).unwrap();
@@ -2899,7 +2899,7 @@ fn playback_automation_bus_gain_curve_scales_the_mixed_output() {
     )
     .unwrap();
 
-    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
     let mut engine = plan.engine;
     engine.run_playback(plan.lines).unwrap();
     engine.stop_playback();
@@ -2945,7 +2945,7 @@ fn playback_automation_pan_curve_moves_stereo_balance() {
   }"#,
     );
 
-    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
     let mut engine = plan.engine;
     engine.run_playback(plan.lines).unwrap();
     engine.stop_playback();
@@ -3007,7 +3007,7 @@ fn playback_automation_tempo_replan_relocates_the_curve_with_the_grid() {
   }"#,
     );
 
-    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
     let mut engine = plan.engine;
     engine.run_playback(plan.lines).unwrap();
     engine.stop_playback();
@@ -3169,7 +3169,7 @@ fn playback_automation_follows_a_looped_section() {
     )
     .unwrap();
 
-    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
     let mut engine = plan.engine;
     engine.run_playback(plan.lines).unwrap();
     engine.stop_playback();
@@ -3264,7 +3264,7 @@ fn playback_live_automation_applies_at_the_next_quantum_and_gathers_an_episode()
     std::fs::create_dir_all(&dir).unwrap();
     write_live_capture_project(&dir);
 
-    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
     let mut engine = plan.engine;
     assert_eq!(plan.lines.len(), 1, "one clip plans to one line");
     engine.run_playback(plan.lines).unwrap();
@@ -3392,7 +3392,7 @@ fn midi_clip_renders_tone_for_exactly_its_gate() {
         0.0,
         false,
     );
-    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
     assert_eq!(plan.lines.len(), 1, "one midi clip resolves to one line");
     let mut engine = engine_with_lines(plan);
     let tone = render_peak(&mut engine, 2048, 1024);
@@ -3416,7 +3416,7 @@ fn midi_velocity_gain_mute_and_pan_scale_the_tone() {
     write_midi_project(&dir, 120.0, 0.0, vel100, 1.0, 0.0, false);
     let loud = render_peak(
         &mut engine_with_lines(
-            CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap(),
+            CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap(),
         ),
         2048,
         1024,
@@ -3424,7 +3424,7 @@ fn midi_velocity_gain_mute_and_pan_scale_the_tone() {
     write_midi_project(&dir, 120.0, 0.0, vel50, 1.0, 0.0, false);
     let quiet = render_peak(
         &mut engine_with_lines(
-            CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap(),
+            CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap(),
         ),
         2048,
         1024,
@@ -3432,7 +3432,7 @@ fn midi_velocity_gain_mute_and_pan_scale_the_tone() {
     write_midi_project(&dir, 120.0, 0.0, vel100, 0.5, 0.0, false);
     let half = render_peak(
         &mut engine_with_lines(
-            CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap(),
+            CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap(),
         ),
         2048,
         1024,
@@ -3440,7 +3440,7 @@ fn midi_velocity_gain_mute_and_pan_scale_the_tone() {
     write_midi_project(&dir, 120.0, 0.0, vel100, 1.0, 0.0, true);
     let muted = render_peak(
         &mut engine_with_lines(
-            CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap(),
+            CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap(),
         ),
         2048,
         1024,
@@ -3448,7 +3448,7 @@ fn midi_velocity_gain_mute_and_pan_scale_the_tone() {
     write_midi_project(&dir, 120.0, 0.0, vel100, 1.0, 1.0, false);
     let hard_right = render_peak(
         &mut engine_with_lines(
-            CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap(),
+            CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap(),
         ),
         2048,
         1024,
@@ -3489,7 +3489,7 @@ fn tempo_change_relocates_midi_notes_with_the_grid() {
         false,
     );
     let path = dir.join("project.json");
-    let plan = CarmaEngine::plan_playback(&path, true).unwrap();
+    let plan = CarmaEngine::plan_playback(&path, true, None).unwrap();
     let mut engine = engine_with_lines(plan);
     let old_frame = render_peak(&mut engine, 12_000, 512);
     assert!(old_frame.0 > 0.01, "the note sounds at beat 2 of 480 bpm");
@@ -3523,7 +3523,7 @@ fn malformed_midi_clips_are_dropped_not_plan_errors() {
         0.0,
         false,
     );
-    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
     let mut engine = engine_with_lines(plan);
     let window = render_peak(&mut engine, 0, 2048);
     assert_eq!(
@@ -3570,7 +3570,7 @@ fn midi_and_audio_clips_must_share_one_output_port() {
 }"#,
     )
     .unwrap();
-    let err = match CarmaEngine::plan_playback(&dir.join("project.json"), true) {
+    let err = match CarmaEngine::plan_playback(&dir.join("project.json"), true, None) {
         Err(e) => e.to_string(),
         Ok(_) => panic!("a multi-port route must fail the plan"),
     };
@@ -3630,7 +3630,7 @@ fn midi_notes_wrap_inside_a_looping_section() {
 }"#,
     )
     .unwrap();
-    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
     let mut engine = engine_with_lines(plan);
     engine.set_loop_sections(vec![playback::LoopSection {
         start: 0,
@@ -3728,7 +3728,7 @@ fn plan_midi_take_fails_fast_when_the_target_is_unknown_or_not_midi() {
     write_midi_take_project(&dir, 0);
     let file = dir.join("project.json");
 
-    let err = match CarmaEngine::plan_midi_take(&file, "trk-nope", true) {
+    let err = match CarmaEngine::plan_midi_take(&file, "trk-nope", true, None) {
         Ok(_) => panic!("an unknown track must not plan"),
         Err(e) => e,
     };
@@ -3747,7 +3747,7 @@ fn plan_midi_take_fails_fast_when_the_target_is_unknown_or_not_midi() {
 }"#,
     )
     .unwrap();
-    let err = match CarmaEngine::plan_midi_take(&file, "trk-a", true) {
+    let err = match CarmaEngine::plan_midi_take(&file, "trk-a", true, None) {
         Ok(_) => panic!("an audio track must not plan a notes take"),
         Err(e) => e,
     };
@@ -3769,7 +3769,7 @@ fn notes_take_bed_mutes_the_target_keeps_others_and_sounds_pushed_notes() {
     )
     .unwrap();
 
-    let plan = CarmaEngine::plan_midi_take(&file, "trk-t", true).unwrap();
+    let plan = CarmaEngine::plan_midi_take(&file, "trk-t", true, None).unwrap();
     assert_eq!(plan.track_id, "trk-t");
     let mut engine = plan.engine;
     assert_eq!(engine.midi_take_target(), Some("trk-t".into()));
@@ -3813,7 +3813,7 @@ fn notes_inside_the_pre_roll_are_dropped_and_merge_resolves_session_beats() {
     // 0.0/0.5/2.0 (the ticket's example).
     write_midi_take_project(&dir, 2);
     let file = dir.join("project.json");
-    let plan = CarmaEngine::plan_midi_take(&file, "trk-t", true).unwrap();
+    let plan = CarmaEngine::plan_midi_take(&file, "trk-t", true, None).unwrap();
     let mut engine = plan.engine;
     assert_eq!(engine.recording_offset(), 8 * 24_000);
 
@@ -3887,7 +3887,7 @@ fn a_notes_take_writes_no_wav_and_drops_the_missing_pending_pair() {
         text.replace("\"enabled\": true", "\"enabled\": false"),
     )
     .unwrap();
-    let plan = CarmaEngine::plan_midi_take(&dir.join("project.json"), "trk-t", true).unwrap();
+    let plan = CarmaEngine::plan_midi_take(&dir.join("project.json"), "trk-t", true, None).unwrap();
     let mut engine = plan.engine;
     engine.start_midi_take().unwrap();
     // Let the worker advance the clock a little, then stop cleanly.
@@ -3900,7 +3900,7 @@ fn a_notes_take_writes_no_wav_and_drops_the_missing_pending_pair() {
     );
 
     // A stray off with no pending on is reported as gate zero, nothing closes.
-    let plan = CarmaEngine::plan_midi_take(&dir.join("project.json"), "trk-t", true).unwrap();
+    let plan = CarmaEngine::plan_midi_take(&dir.join("project.json"), "trk-t", true, None).unwrap();
     let engine = plan.engine;
     assert_eq!(engine.midi_take_note_off(24_000, 60), None);
     assert_eq!(engine.midi_pushed_note_count(), 0);

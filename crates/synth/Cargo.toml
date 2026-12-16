@@ -6,3 +6,5 @@ description = "the instrument boundary: frame-stamped note data in, audio out, p
 
 [dependencies]
 interfaces.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true

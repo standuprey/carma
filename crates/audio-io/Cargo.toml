@@ -9,4 +9,5 @@ interfaces.workspace = true
 synth.workspace = true
 crossbeam-channel = "0.5"
 pipewire = { version = "0.10", features = ["v0_3_49"] }
+serde_json.workspace = true
 thiserror = "1"

@@ -186,7 +186,7 @@ impl crate::CarmaEngine {
         config: &config::FileConfig,
         config_path: &Path,
         sections: &[LoopSection],
-        fake: bool,
+        midi_link: Option<Arc<audio_io::MidiLink>>,
         built: playback::BuiltPlayback,
         skip_track: Option<&str>,
     ) -> Result<playback::BuiltPlayback, String> {
@@ -281,7 +281,7 @@ impl crate::CarmaEngine {
                     clip_start,
                     clip_length,
                     sections.to_vec(),
-                    audio_io::midi_instrument(fake),
+                    audio_io::midi_instrument(midi_link.clone()),
                 );
                 midi_recipes.push(TakeClipRecipe {
                     inner: Box::new(line) as Box<dyn PlaybackSource + Send>,
