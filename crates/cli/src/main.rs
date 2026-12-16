@@ -27,8 +27,15 @@ USAGE:
                                                WAV and register them as sources
     carma daemon [-c <project.json>]           run the daemon until SIGINT/SIGTERM
     carma status [-c <project.json>]           print the daemon's status snapshot
-    carma send record [-p <input_port_id>] [-c <project.json>]
-                                               start a take on the daemon
+    carma send record [-p <input_port_id>] [--track <midi_track_id>] [-c <project.json>]
+                                               start a take on the daemon; --track starts a
+                                               notes-only take (no input port, no WAV) whose
+                                               pushed notes merge into that midi track at stop
+    carma send note <on|off> <pitch> [<velocity>] [-c <project.json>]
+                                               push one note into the running notes-only take
+                                               (on requires a velocity 0-127; off closes the
+                                               pending note, its gate is echoed; refused while
+                                               idle, playing or recording an audio take)
     carma send autom <target> <value> [-c <project.json>]
                                                feed a live automation value to a playback
                                                session (applied live at the next quantum;
@@ -249,6 +256,7 @@ fn send(mut args: impl Iterator<Item = String>) -> ExitCode {
     match cmd.as_str() {
         "status" => status(args),
         "record" => send_record(args),
+        "note" => send_note(args),
         "play" => send_play(args),
         "pause" => send_fixed("pause", args),
         "stop" => send_fixed("stop", args),
@@ -271,20 +279,25 @@ fn send_reload(args: impl Iterator<Item = String>) -> ExitCode {
     send_fixed("reload", args)
 }
 
-/// Sends `record` to the daemon, accepting the shared `-c/--config` override
-/// and an explicit `-p/--port <id>` input port to capture. It prints the
+/// Sends `record` to the daemon, accepting the shared `-c/--config` override,
+/// an explicit `-p/--port <id>` input port to capture, and `--track <id>` to
+/// start a notes-only take on a midi track instead. A port and a track are
+/// mutually exclusive (a notes-only take has no capture input). Prints the
 /// response's `result` on success. Options may appear in any order; other
 /// options and stray positionals are usage errors. The daemon itself refuses
-/// an unknown port before anything starts.
+/// an unknown port or track before anything starts.
 fn send_record(mut args: impl Iterator<Item = String>) -> ExitCode {
     let mut file = PathBuf::from("project.json");
     let mut port: Option<String> = None;
+    let mut track: Option<String> = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "-c" | "--config" | "-p" | "--port" => match args.next() {
+            "-c" | "--config" | "-p" | "--port" | "--track" => match args.next() {
                 Some(v) => {
                     if arg == "-c" || arg == "--config" {
                         file = PathBuf::from(v);
+                    } else if arg == "--track" {
+                        track = Some(v);
                     } else {
                         port = Some(v);
                     }
@@ -308,8 +321,79 @@ fn send_record(mut args: impl Iterator<Item = String>) -> ExitCode {
             }
         }
     }
+    if track.is_some() && port.is_some() {
+        eprintln!("-p/--port and --track are mutually exclusive\n\n{USAGE}");
+        return ExitCode::from(2);
+    }
     let mut r = request("record");
     set_port(&mut r, port);
+    set_track(&mut r, track);
+    match send_cmd(&file, r) {
+        Ok(result) => {
+            println!("{result}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `carma send note <on|off> <pitch> [<velocity>] [-c <project.json>]`:
+/// pushes one live note into the running notes-only take: `on` requires a
+/// velocity 0-127 (the note's velocity), `off` closes the pending note on the
+/// pitch. The daemon refuses when no notes-only take runs (idle, playing, or
+/// recording an audio take). Prints the response's `result` on success and
+/// fails fast without a daemon or on an `err` response.
+fn send_note(args: impl Iterator<Item = String>) -> ExitCode {
+    let (file, positionals) = match split_config_args(args) {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
+    let on = match positionals.first().map(String::as_str) {
+        Some("on") => true,
+        Some("off") => false,
+        _ => {
+            eprintln!("note requires on|off\n\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let pitch: u64 = match positionals.get(1) {
+        Some(p) => match p.parse() {
+            Ok(v) if v <= 127 => v,
+            _ => {
+                eprintln!("note pitch must be 0-127\n\n{USAGE}");
+                return ExitCode::from(2);
+            }
+        },
+        None => {
+            eprintln!("note requires a pitch\n\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let velocity: Option<u64> = match positionals.get(2) {
+        Some(v) => match v.parse() {
+            Ok(n) if n <= 127 => Some(n),
+            _ => {
+                eprintln!("note velocity must be 0-127\n\n{USAGE}");
+                return ExitCode::from(2);
+            }
+        },
+        None => None,
+    };
+    if on && velocity.is_none() {
+        eprintln!("note on requires a velocity\n\n{USAGE}");
+        return ExitCode::from(2);
+    }
+    if let Some(extra) = positionals.get(3) {
+        eprintln!("unexpected extra argument: {extra}\n\n{USAGE}");
+        return ExitCode::from(2);
+    }
+    let mut r = request("note");
+    set_on(&mut r, on);
+    set_pitch(&mut r, pitch);
+    set_velocity(&mut r, velocity);
     match send_cmd(&file, r) {
         Ok(result) => {
             println!("{result}");
@@ -478,6 +562,10 @@ fn request(cmd: &str) -> protocol::Message {
         target: None,
         value: None,
         arm: None,
+        track: None,
+        on: None,
+        pitch: None,
+        velocity: None,
     }
 }
 
@@ -488,6 +576,30 @@ fn request(cmd: &str) -> protocol::Message {
 fn set_port(r: &mut protocol::Message, port: Option<String>) {
     if let protocol::Message::Request { port: p, .. } = r {
         *p = port;
+    }
+}
+
+fn set_track(r: &mut protocol::Message, track: Option<String>) {
+    if let protocol::Message::Request { track: t, .. } = r {
+        *t = track;
+    }
+}
+
+fn set_on(r: &mut protocol::Message, on: bool) {
+    if let protocol::Message::Request { on: o, .. } = r {
+        *o = Some(on);
+    }
+}
+
+fn set_pitch(r: &mut protocol::Message, pitch: u64) {
+    if let protocol::Message::Request { pitch: p, .. } = r {
+        *p = Some(pitch);
+    }
+}
+
+fn set_velocity(r: &mut protocol::Message, velocity: Option<u64>) {
+    if let protocol::Message::Request { velocity: v, .. } = r {
+        *v = velocity;
     }
 }
 
