@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-16T22:15Z",
+  "updated": "2026-12-16T22:29Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -45,17 +45,23 @@
       }
     },
     "01": {
-      "claim": {
-        "owner": "01a280db-7098-725a-9796-d775356a2c39",
-        "checkout": "/home/standup/Projects/carma",
-        "acquired": "2026-12-16T21:57Z"
-      },
-      "status": "in_progress",
-      "next": "implement engine midi take (plan, pushed-note episode, live line, stop merge path)",
+      "status": "review",
+      "next": "ticket 01 in review (PR #80): after merge, start 02 (synth process + vkey client)",
       "todo": [
-        "requirement confirmation recorded: wire shapes, stray off gate 0, -p+--track refusal, empty-take removal, status take shape, merge config keys"
+        "interface change: protocol Request carries optional track/on/pitch/velocity + Note event; engine adds plan_midi_take + midi_take_note_on/off/merge + LiveMidiNoteLine; daemon TakeKind::NotesOnly; merge config keys per decision (clips[n] / clips)"
       ],
+      "verification": "workspace cargo test green (347 passed, 0 failed) at 65bbfb1: protocol note wire (15), config merge_midi_take (4 tests), engine notes-only take + live pushed-note rendering + merge beats (4 tests), daemon note dispatch/refusal/stop-merge/count-off-abort/merge-failure (5 tests), cli note_take e2e (2 tests); cargo fmt + clippy clean",
       "branch": "ticket/midi-01",
+      "prs": [
+        {
+          "number": 80,
+          "url": "https://github.com/standuprey/carma/pull/80",
+          "branch": "ticket/midi-01",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-16T22:28Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#76",
@@ -64,7 +70,7 @@
           "checked": "2026-12-16T21:57Z"
         }
       ],
-      "updated": "2026-12-16T22:15Z",
+      "updated": "2026-12-16T22:29Z",
       "worktree": "/home/standup/Projects/carma"
     },
     "02": {
