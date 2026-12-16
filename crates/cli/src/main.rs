@@ -27,9 +27,10 @@ USAGE:
     carma send record [-p <input_port_id>] [-c <project.json>]
                                                start a take on the daemon
     carma send autom <target> <value> [-c <project.json>]
-                                               feed a live automation value during a take or
-                                               a playback session (applied live at the next
-                                               quantum; discarded unless the play was armed)
+                                               feed a live automation value to a playback
+                                               session (applied live at the next quantum;
+                                               discarded unless the play was armed; refused
+                                               while a take is recording)
     carma send play [--arm-automation] [-c <project.json>]
                                                play the project's clips to their resolved output
                                                until stop (resumes a paused playback session);
@@ -395,10 +396,11 @@ fn send_move(args: impl Iterator<Item = String>) -> ExitCode {
 
 /// `carma send autom <target> <value> [-c <project.json>]`: tells the running
 /// daemon to feed one live automation value for `target` (`tracks|<buses>.<id>
-/// .<gain|pan>`) into the current take. `<value>` is a number; the daemon
-/// refuses when no take is recording (or during count-off / a playback
-/// session) or on an unknown target. Accepts only the shared `-c/--config`
-/// override; a missing or extra argument is a usage error.
+/// .<gain|pan>`) into the running playback session. `<value>` is a number; the
+/// daemon refuses when no session is playing — including while a recording
+/// take runs, since only an armed playback pass captures automation — or on
+/// an unknown target. Accepts only the shared `-c/--config` override; a
+/// missing or extra argument is a usage error.
 fn send_autom(args: impl Iterator<Item = String>) -> ExitCode {
     let (file, positionals) = match split_config_args(args) {
         Ok(p) => p,

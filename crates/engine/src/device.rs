@@ -193,7 +193,6 @@ impl CarmaEngine {
             plan_source: None,
             wired_output_port: None,
             fake: false,
-            live: None,
             playback_live: None,
         }
     }

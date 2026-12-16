@@ -201,6 +201,66 @@ fn unarmed_play_auditions_automation_and_discards_it() {
 }
 
 #[test]
+fn autom_is_refused_during_a_recording_take() {
+    // Takes never capture automation: `send autom` while a take records is a
+    // hard refusal pointing at the armed playback pass. Nothing is merged at
+    // stop, so the document stays automation-free.
+    let dir = scratch("refuse-take");
+    let runtime = scratch("runtime-refuse");
+    write_autom_project(&dir);
+
+    let mut daemon = spawn_daemon(&dir, &runtime);
+    wait_for_socket(&socket_path(&dir, &runtime));
+
+    let rec = Command::new(env!("CARGO_BIN_EXE_carma"))
+        .args(["send", "record"])
+        .current_dir(&dir)
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .output()
+        .expect("carma must run");
+    assert!(
+        rec.status.success(),
+        "record must start a take: {}",
+        String::from_utf8_lossy(&rec.stdout)
+    );
+
+    let out = Command::new(env!("CARGO_BIN_EXE_carma"))
+        .args(["send", "autom", "tracks.trk-1.gain", "0.5"])
+        .current_dir(&dir)
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .output()
+        .expect("carma must run");
+    assert!(
+        !out.status.success(),
+        "send autom during a take must be refused"
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("--arm-automation"),
+        "refusal must point at the armed pass, got {err}"
+    );
+
+    let stop = Command::new(env!("CARGO_BIN_EXE_carma"))
+        .args(["send", "stop"])
+        .current_dir(&dir)
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .output()
+        .expect("carma must run");
+    assert!(stop.status.success(), "stop must succeed");
+
+    let doc = std::fs::read_to_string(dir.join("project.json")).unwrap();
+    assert!(
+        !doc.contains("automation"),
+        "a take must not write automation"
+    );
+
+    kill_int(&mut daemon);
+    wait_exit(&mut daemon);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&runtime);
+}
+
+#[test]
 fn automation_only_record_flag_is_retired() {
     // The record flag the replaced capture path exposed must be refused: the
     // capture niche moved to armed playback.

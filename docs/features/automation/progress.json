@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-15T03:16Z",
+  "updated": "2026-12-16T01:55Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -128,15 +128,41 @@
       }
     },
     "04": {
-      "status": "todo",
+      "claim": {
+        "owner": "01a277ce-4745-7374-af07-370d43b06265",
+        "checkout": "/home/standup/Projects/carma",
+        "acquired": "2026-12-16T01:48Z",
+        "override": [
+          "ticket 04 is in review; continuing code work may invalidate that review"
+        ]
+      },
+      "status": "review",
+      "next": "/dt-review automation 04 after the removal commit; then run 06 on the Scarlett and fill the Result block",
+      "todo": [
+        "hardware run on the Scarlett: run Check A-E and record pass/fail in 06-automation-capture.md Result; any hardware bug found becomes a follow-up ticket"
+      ],
+      "verification": "cargo test (workspace) green, fmt+clippy clean; takes no longer capture: daemon refuses send autom during a take (use send play --arm-automation), engine take plans no live session (static bed), take-stop merges nothing, apply_tempo_meter keeps click rebase only; engine/daemon/CLI tests reworked to refusal; 06 sheet Check A/E + README + ticket 04 reworked",
+      "branch": "ticket/automation-04",
+      "prs": [
+        {
+          "number": 73,
+          "url": "https://github.com/standuprey/carma/pull/73",
+          "branch": "ticket/automation-04",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-16T01:47Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#68",
           "url": "https://github.com/standuprey/carma/issues/68",
           "state": "open",
-          "checked": "2026-12-15T00:27Z"
+          "checked": "2026-12-16T01:47Z"
         }
-      ]
+      ],
+      "updated": "2026-12-16T01:55Z",
+      "worktree": "/home/standup/Projects/carma"
     }
   }
 }

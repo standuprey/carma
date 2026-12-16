@@ -148,7 +148,7 @@ impl ChannelMix {
     /// the sample grid; it is `None` when no curve applies, so a document
     /// without automation never touches the metronome machinery. A caller
     /// re-invokes it to swap in merged document + live-captured points for a
-    /// running take's monitor mix.
+    /// freshly captured (armed) playback mix.
     pub fn from_automation(
         track: &TrackConfig,
         bus: &BusConfig,

@@ -85,10 +85,10 @@ pub(crate) struct LiveRecipe {
 /// The live grid + episode + mix state a session keeps for automation: the
 /// frame→beat grid, the in-memory points of one capture session, and the
 /// per-clip channel mixes that swap in merged document + captured automation
-/// at a quantum boundary. Held by a recording take (`CarmaEngine::live`) and,
-/// with the same shape, by a playback session (`CarmaEngine::playback_live`)
+/// at a quantum boundary. Held by a playback session (`CarmaEngine::playback_live`)
 /// so `send autom` during `send play` applies live and an armed stop can
-/// merge the gathered episode like a take finalize does.
+/// merge the gathered episode (takes never capture, so only playback holds
+/// one).
 #[derive(Clone)]
 pub(crate) struct LiveSession {
     pub(crate) grid: Arc<Mutex<Option<ClickLine>>>,
@@ -327,26 +327,6 @@ fn target_key(target: &AutomTarget) -> String {
 }
 
 impl crate::CarmaEngine {
-    /// Feeds one live automation point into the running take: parses the
-    /// target, converts the arrival session-clock frame to a fractional beat
-    /// against the live grid, appends `{ beat, value }` to the episode and
-    /// rebinds the affected monitor mixes so the value applies within one
-    /// quantum. The take is expected (by the daemon) to be recording before
-    /// this is called; a take that is not capturing automation rejects the
-    /// point. Returns the fractional beat the point landed on, so the caller
-    /// can echo it in the ack.
-    pub fn push_automation(&self, target: &str, frame: u64, value: f64) -> Result<f64, String> {
-        let parsed = AutomTarget::parse(target)?;
-        let Some(live) = &self.live else {
-            return Err("no recording take".into());
-        };
-        let Some(config_path) = self.plan_source.as_ref().map(|(p, _)| p.as_path()) else {
-            return Err("no project plan for this take".into());
-        };
-        let grid_frame = frame.saturating_sub(self.recording_offset);
-        live.push(&parsed, config_path, grid_frame, value)
-    }
-
     /// Feeds one live automation point into a running playback session
     /// (scratch, or a take of an armed pass): parses the target, converts the
     /// current session-clock frame to a fractional beat against the playback's
@@ -367,14 +347,11 @@ impl crate::CarmaEngine {
         live.push(&parsed, config_path, frame, value)
     }
 
-    /// A snapshot of the active session's automation episode (the take's, or
-    /// the playback session's when no take is running; empty when neither is
-    /// capturing). Returns `(target, [(beat, value) ...])` in ascending beat
-    /// order.
+    /// A snapshot of the running playback session's captured automation
+    /// episode (empty when no playback session is capturing — takes never
+    /// gather an episode). Returns `(target, [(beat, value) ...])` in
+    /// ascending beat order.
     pub fn automation_episode(&self) -> Vec<(String, Vec<(f64, f64)>)> {
-        if let Some(live) = &self.live {
-            return live.episode_snapshot();
-        }
         match &self.playback_live {
             Some(live) => live.episode_snapshot(),
             None => Vec::new(),

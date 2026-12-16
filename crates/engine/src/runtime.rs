@@ -197,15 +197,9 @@ impl CarmaEngine {
             let mut line = arc.lock().unwrap();
             *line = line.rebased_from(tempo, meter, at_frame)?;
         }
-        // The take's live automation grid follows an independent rebase (in
-        // `None` until first use), so points captured after a tempo change
-        // convert against the new grid.
-        if let Some(live) = &self.live {
-            let mut g = live.grid.lock().unwrap();
-            if let Some(line) = g.as_mut() {
-                *line = line.rebased_from(tempo, meter, at_frame)?;
-            }
-        }
+        // Takes never capture automation, so there is no live grid to rebase
+        // alongside the click; playback session conversion uses the linear
+        // session clock, never a re-grid.
         Ok(())
     }
 

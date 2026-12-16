@@ -23,12 +23,12 @@ const DEFAULT_DOWNBEAT_GAIN: f64 = 0.8;
 const DEFAULT_OTHER_HZ: f64 = 440.0;
 const DEFAULT_OTHER_GAIN: f64 = 0.6;
 
-/// Wraps raw playback recipes in swappable live-mix lines (the take's monitor
-/// design) and builds the session's silent-grid live state: document curves
-/// bind at plan time, and `send autom` during the session swaps a handle at a
-/// quantum boundary. A silent grid binds any curves now and is built lazily on
-/// first capture for a project with none yet (a project without a usable
-/// tempo map then refuses automation, like a take's live grid). Shared by a
+/// Wraps raw playback recipes in swappable live-mix lines and builds the
+/// session's silent-grid live state: document curves bind at plan time, and
+/// `send autom` during the session swaps a handle at a quantum boundary. A
+/// silent grid binds any curves now and is built lazily on first capture for a
+/// project with none yet (a project without a usable tempo map then refuses
+/// automation). Shared by a
 /// fresh [`CarmaEngine::plan_playback`] and a mid-session replan so the two
 /// can never drift apart. `config_path` is the project file the grid is read
 /// from; the caller keeps `built.output_port` for its sink wiring.
@@ -212,13 +212,16 @@ impl CarmaEngine {
         // fails the take before anything starts.
         let sections = playback::resolve_loops(&config).map_err(EngineError::Start)?;
 
-        // Clip recipes: the raw content lines plus the track/bus/automation
-        // recipe each live-mix handle is rebuilt from. Any miss (missing
-        // source, non-48k file, clip without length, broken or multi-port
-        // route) fails the take before anything starts; the route they resolve
-        // to is also the take's output route when the metronome is off.
-        let (recipes, clip_port) =
-            playback::build_take_recipes(&config, project_dir).map_err(EngineError::Start)?;
+        // Clip lines: the document clips, each mixed against its track/bus
+        // `automation` curves via a static [`playback::build_lines`] mix
+        // (like offline render — a take never captures automation). Any miss
+        // (missing source, non-48k file, clip without length, broken or
+        // multi-port route) fails the take before anything starts; the route
+        // they resolve to is also the take's output route when the metronome
+        // is off.
+        let built =
+            playback::build_lines(&config, project_dir, None).map_err(EngineError::Start)?;
+        let clip_port = built.output_port;
 
         // Resolve the input device and the take's output device up front so any
         // bad id / unresolved route fails fast before a sink is opened. A take
@@ -273,34 +276,12 @@ impl CarmaEngine {
             })
         });
 
-        // Whether the live automation grid is needed at plan time: the
-        // metronome (which implies a grid) or document `automation` curves that
-        // must bind now. A plain take without either needs no grid and imposes
-        // no `tempo` requirement; the grid is then built on first `send autom`
-        // (and refused if the project has no usable `tempo` map).
-        let automation = config.automation();
-        let docs_have_curves = automation
-            .tracks
-            .iter()
-            .any(|(_, a)| !a.gain.is_empty() || !a.pan.is_empty())
-            || automation
-                .buses
-                .iter()
-                .any(|(_, a)| !a.gain.is_empty() || !a.pan.is_empty());
-        let needs_grid = metronome_enabled || docs_have_curves;
-        let build_silent_grid =
-            || -> Result<ClickLine, EngineError> { Self::click_line_from_file(config_path) };
-        let live_grid: Arc<Mutex<Option<ClickLine>>>;
         let mut line = None;
         if metronome_enabled {
             let click = Self::click_line_from_file(config_path)?;
             engine.recording_offset = click.capture_offset();
             let shared = Arc::new(Mutex::new(click.clone()));
             engine.metronome_line = Some(Arc::clone(&shared));
-            // The live automation grid is its own silent line (a rebase then
-            // moves it independently of the click), built eagerly because the
-            // metronome already provides the tempo map.
-            live_grid = Arc::new(Mutex::new(Some(build_silent_grid()?)));
             // Keep the click linear across the count-off pre-roll, then fold
             // musical position (position - recording_offset) against the loop
             // sections so it stays phase-locked with TakeClipLine.
@@ -310,58 +291,22 @@ impl CarmaEngine {
                 engine.recording_offset,
             )));
             line = Some(click);
-        } else {
-            live_grid = Arc::new(Mutex::new(if needs_grid {
-                Some(build_silent_grid()?)
-            } else {
-                None
-            }));
         }
 
-        // Build the live take: bind each clip's initial channel mix (the
-        // document `automation` curves, static otherwise) behind a shared
-        // handle, wrap the raw content in a live-mix line so a captured point
-        // swaps the mix at a quantum boundary, and a TakeClipLine delays by the
-        // count-off and folds the musical position like the click, so the
-        // clip's first frame lands where the take starts.
+        // Build the take's clip bed: each line already carries its static
+        // track/bus `automation` mix from [`playback::build_lines`]. There is
+        // no take-time capture — `send autom` is refused during a take — so
+        // no live-mix handle or episode is wired here; a TakeClipLine delays
+        // each clip by the count-off and folds the musical position like the
+        // click, so the clip's first frame lands where the take starts.
         let clip_delay = engine.recording_offset;
-        let grid_binding: Option<ClickLine> = live_grid.lock().unwrap().clone();
-        let mut mixes = Vec::with_capacity(recipes.len());
-        let mut live_recipes = Vec::with_capacity(recipes.len());
-        for recipe in recipes {
-            let mix = playback::ChannelMix::from_automation(
-                &recipe.track,
-                &recipe.bus,
-                recipe.track_auto.as_ref(),
-                recipe.bus_auto.as_ref(),
-                grid_binding.as_ref(),
-            )
-            .map_err(EngineError::Start)?;
-            let handle = Arc::new(Mutex::new(mix));
+        for line in built.lines {
             engine.add_playback(Box::new(playback::TakeClipLine::new(
-                Box::new(playback::LiveMixLine::new(
-                    recipe.inner,
-                    Arc::clone(&handle),
-                )),
+                line,
                 sections.clone(),
                 clip_delay,
             )));
-            mixes.push(handle);
-            live_recipes.push(LiveRecipe {
-                track: recipe.track,
-                bus: recipe.bus,
-                track_auto: recipe.track_auto.unwrap_or_default(),
-                bus_auto: recipe.bus_auto.unwrap_or_default(),
-            });
         }
-        engine.live = Some(LiveSession {
-            grid: live_grid,
-            data: Arc::new(Mutex::new(LiveData {
-                episodes: std::collections::HashMap::new(),
-                mixes,
-                recipes: live_recipes,
-            })),
-        });
 
         Ok(ProjectRecord {
             engine,
