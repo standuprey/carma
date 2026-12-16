@@ -192,8 +192,11 @@ output bus`), repair it first with the full-object set from Step 1, then
 proceed.
 
 Read the auto-appended source (its `id` is the slugified take stem) and the
-clip length in audio ticks (1 second = 48000 ticks at the 48 kHz clock —
-use the `written_frames` `send stop` returned):
+clip length in audio ticks. Audio ticks are on the project's own clock
+(`ticks_per_second`, 282240000 in a fresh `carma create`), so for a 48 kHz
+take the length is `written_frames` (from `send stop`) × (282240000 ÷ 48000)
+= × 5880 ticks per frame — a 1979648-frame take is length 11640330240, not
+the frame count itself:
 
 ```sh
 ./carma config get sources
@@ -430,6 +433,15 @@ The two setup errors most likely to be hit, what they mean, and the fix:
   `send play`).
 - No sound from the headphones: re-check Step 0 (both interfaces visible)
   and that the Master bus and metronome both carry `<hp-id>` from Step 1.
+- Playback "reversed" from what you heard live: if a curve's first move lands
+  well after beat 0, the stretch before it should stay at the channel static
+  (the value that was sounding) — it is *not* flipped to the first captured
+  value. A fresh `send play` binds the saved curve as written, so a project
+  recorded before this behaviour only starts audible again after re-running
+  the armed capture (Check C) or the daemon re-plans from the corrected
+  merge. Genuine silence mid-clip (e.g. quiet at ~frame 1.5M) is the take
+  WAV's own audio, not automation — the curve sustains its last value past the
+  final move.
 
 ## Result
 
