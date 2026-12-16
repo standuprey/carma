@@ -1,7 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-16T21:53Z",
-  "next": "Gate 3: waiting for my decision (Reviewed: 3 findings fixed (loop-fold allocations precomputed + reused buffer, span-overlap wrap so wrapped notes sound their full gate, mismatched clip content dropped at read). Reviewer checks green: 329 tests, fmt + clippy clean.)",
+  "updated": "2026-12-16T22:29Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -16,11 +15,7 @@
   },
   "tickets": {
     "00": {
-      "status": "review",
-      "next": "Gate 3: waiting for the merge decision (Reviewed: 3 findings fixed (loop-fold allocations precomputed + reused buffer, span-overlap wrap so wrapped notes sound their full gate, mismatched clip content dropped at read). Reviewer checks green: 329 tests, fmt + clippy clean.)",
-      "todo": [
-        "interface change: TrackConfig gained kind+midi_clips; exports TrackKind/MidiClipConfig/MidiNote, append_midi_track; real PipeWire transport + standalone synth land in 02; loop fold semantics pinned by tests: overhang notes wrap and sound for their full gate, notes crossing the seam are truncated at it"
-      ],
+      "status": "done",
       "verification": "workspace cargo test green (326 passed, 0 failed) incl. config midi readers, synth voices, engine playback scenarios and the cli create midi-track tests, at commit e98b929; fmt + clippy clean",
       "branch": "ticket/midi-00",
       "prs": [
@@ -29,36 +24,54 @@
           "url": "https://github.com/standuprey/carma/pull/79",
           "branch": "ticket/midi-00",
           "base": "master",
-          "state": "open",
-          "checked": "2026-12-16T21:31Z"
+          "state": "merged",
+          "checked": "2026-12-16T21:56Z"
         }
       ],
       "issues": [
         {
           "ref": "#75",
           "url": "https://github.com/standuprey/carma/issues/75",
-          "state": "open",
-          "checked": "2026-12-16T21:31Z"
+          "state": "closed",
+          "checked": "2026-12-16T21:56Z"
         }
       ],
-      "updated": "2026-12-16T21:53Z",
+      "updated": "2026-12-16T21:56Z",
       "worktree": "/home/standup/Projects/carma",
       "acceptance": {
-        "state": "pending",
-        "at": "2026-12-16T21:53Z",
-        "note": "Reviewed: 3 findings fixed (loop-fold allocations precomputed + reused buffer, span-overlap wrap so wrapped notes sound their full gate, mismatched clip content dropped at read). Reviewer checks green: 329 tests, fmt + clippy clean."
+        "state": "approved",
+        "at": "2026-12-16T21:56Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
       }
     },
     "01": {
-      "status": "todo",
+      "status": "review",
+      "next": "ticket 01 in review (PR #80): after merge, start 02 (synth process + vkey client)",
+      "todo": [
+        "interface change: protocol Request carries optional track/on/pitch/velocity + Note event; engine adds plan_midi_take + midi_take_note_on/off/merge + LiveMidiNoteLine; daemon TakeKind::NotesOnly; merge config keys per decision (clips[n] / clips)"
+      ],
+      "verification": "workspace cargo test green (347 passed, 0 failed) at 65bbfb1: protocol note wire (15), config merge_midi_take (4 tests), engine notes-only take + live pushed-note rendering + merge beats (4 tests), daemon note dispatch/refusal/stop-merge/count-off-abort/merge-failure (5 tests), cli note_take e2e (2 tests); cargo fmt + clippy clean",
+      "branch": "ticket/midi-01",
+      "prs": [
+        {
+          "number": 80,
+          "url": "https://github.com/standuprey/carma/pull/80",
+          "branch": "ticket/midi-01",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-16T22:28Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#76",
           "url": "https://github.com/standuprey/carma/issues/76",
           "state": "open",
-          "checked": "2026-12-16T21:31Z"
+          "checked": "2026-12-16T21:57Z"
         }
-      ]
+      ],
+      "updated": "2026-12-16T22:29Z",
+      "worktree": "/home/standup/Projects/carma"
     },
     "02": {
       "status": "todo",
@@ -67,7 +80,7 @@
           "ref": "#77",
           "url": "https://github.com/standuprey/carma/issues/77",
           "state": "open",
-          "checked": "2026-12-16T21:31Z"
+          "checked": "2026-12-16T21:57Z"
         }
       ]
     },
@@ -78,7 +91,7 @@
           "ref": "#78",
           "url": "https://github.com/standuprey/carma/issues/78",
           "state": "open",
-          "checked": "2026-12-16T21:31Z"
+          "checked": "2026-12-16T21:57Z"
         }
       ]
     }

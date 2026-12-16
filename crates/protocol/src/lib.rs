@@ -71,8 +71,11 @@ pub enum Message {
     /// (`tracks.<id>.gain|pan` / `buses.<id>.gain|pan`) for an `autom`
     /// command, the optional `value` the numeric value that `autom` sets,
     /// and the optional `arm` flag a `play` command sets to record performed
-    /// automation into the document when the session stops. Most commands
-    /// omit most of these.
+    /// automation into the document when the session stops, the optional
+    /// `track` the target track id a `record` command starts a notes-only
+    /// take on, and the optional `on`/`pitch`/`velocity` fields a `note`
+    /// command carries (on/off discrimination, the MIDI note number 0–127
+    /// and the note-on velocity 0–127). Most commands omit most of these.
     #[serde(rename = "request")]
     Request {
         id: String,
@@ -91,6 +94,29 @@ pub enum Message {
         value: Option<f64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         arm: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        track: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        on: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pitch: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        velocity: Option<u64>,
+    },
+    /// A note event broadcast when a `note` command is accepted during a
+    /// notes-only take: `on` discriminates note-on from note-off, `pitch` is
+    /// the MIDI note number, `velocity` the note-on velocity (absent on a
+    /// note-off), and `gate` the paired note's length in session frames —
+    /// present on the note-off that closed it (a gate of 0 means no pending
+    /// note was closed).
+    #[serde(rename = "note")]
+    Note {
+        on: bool,
+        pitch: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        velocity: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        gate: Option<u64>,
     },
     /// Live-document confirmation for a `config` notify: `key` is the written
     /// path and `effect` whether the daemon treats it as live-eligible
@@ -150,6 +176,10 @@ mod tests {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         });
         let text = serde_json::to_string(&env).unwrap();
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -207,6 +237,10 @@ mod tests {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         });
         let text = serde_json::to_string(&env).unwrap();
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -237,6 +271,10 @@ mod tests {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         });
         let value: serde_json::Value =
             serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
@@ -257,6 +295,10 @@ mod tests {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         }))
         .unwrap()
         .contains("\"port\""));
@@ -274,6 +316,10 @@ mod tests {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         });
         let value: serde_json::Value =
             serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
@@ -294,6 +340,10 @@ mod tests {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         }))
         .unwrap()
         .contains("\"pos\""));
@@ -311,6 +361,10 @@ mod tests {
             target: Some("tracks.trk-1.gain".into()),
             value: Some(0.7),
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         });
         let value: serde_json::Value =
             serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
@@ -331,6 +385,10 @@ mod tests {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         }))
         .unwrap()
         .contains("\"target\""));
@@ -348,6 +406,10 @@ mod tests {
             target: None,
             value: None,
             arm: Some(true),
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         });
         let value: serde_json::Value =
             serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
@@ -357,6 +419,146 @@ mod tests {
         );
         let back: Envelope = serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
         assert_eq!(back, env);
+    }
+
+    #[test]
+    fn note_request_carries_on_pitch_and_velocity() {
+        let on = Envelope::new(Message::Request {
+            id: "abc".into(),
+            cmd: "note".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+            target: None,
+            value: None,
+            arm: None,
+            track: None,
+            on: Some(true),
+            pitch: Some(60),
+            velocity: Some(100),
+        });
+        let value: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&on).unwrap()).unwrap();
+        assert_eq!(
+            value,
+            json!({"v":1,"type":"request","id":"abc","cmd":"note","on":true,"pitch":60,"velocity":100})
+        );
+        let back: Envelope = serde_json::from_str(&serde_json::to_string(&on).unwrap()).unwrap();
+        assert_eq!(back, on);
+        // A note-off omits the velocity, staying wire-compatible.
+        let off = Envelope::new(Message::Request {
+            id: "abc".into(),
+            cmd: "note".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+            target: None,
+            value: None,
+            arm: None,
+            track: None,
+            on: Some(false),
+            pitch: Some(60),
+            velocity: None,
+        });
+        let text = serde_json::to_string(&off).unwrap();
+        assert!(
+            !text.contains("velocity"),
+            "off carries no velocity: {text}"
+        );
+        let text = serde_json::to_string(&Envelope::new(Message::Request {
+            id: "abc".into(),
+            cmd: "status".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+            target: None,
+            value: None,
+            arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
+        }))
+        .unwrap();
+        assert!(
+            !text.contains("\"on\"") && !text.contains("\"pitch\"") && !text.contains("\"track\""),
+            "a plain command must not carry note or track fields: {text}"
+        );
+    }
+
+    #[test]
+    fn record_request_carries_a_track_for_a_notes_take() {
+        let env = Envelope::new(Message::Request {
+            id: "abc".into(),
+            cmd: "record".into(),
+            events: None,
+            port: None,
+            key: None,
+            pos: None,
+            target: None,
+            value: None,
+            arm: None,
+            track: Some("trk-m".into()),
+            on: None,
+            pitch: None,
+            velocity: None,
+        });
+        let value: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
+        assert_eq!(
+            value,
+            json!({"v":1,"type":"request","id":"abc","cmd":"record","track":"trk-m"})
+        );
+        let back: Envelope = serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
+        assert_eq!(back, env);
+    }
+
+    #[test]
+    fn note_events_declared_and_parse() {
+        let on: Envelope =
+            serde_json::from_str(r#"{"v":1,"type":"note","on":true,"pitch":60,"velocity":100}"#)
+                .unwrap();
+        assert_eq!(
+            on.message,
+            Message::Note {
+                on: true,
+                pitch: 60,
+                velocity: Some(100),
+                gate: None,
+            }
+        );
+        let off: Envelope =
+            serde_json::from_str(r#"{"v":1,"type":"note","on":false,"pitch":60,"gate":4800}"#)
+                .unwrap();
+        assert_eq!(
+            off.message,
+            Message::Note {
+                on: false,
+                pitch: 60,
+                velocity: None,
+                gate: Some(4800),
+            }
+        );
+        // Round-trips keep the payload intact.
+        let text = serde_json::to_string(&on).unwrap();
+        let back: Envelope = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, on);
+        // A gate-0 note-off (a stray off that closed nothing) also parses.
+        let stray: Envelope =
+            serde_json::from_str(r#"{"v":1,"type":"note","on":false,"pitch":60,"gate":0}"#)
+                .unwrap();
+        assert_eq!(
+            stray.message,
+            Message::Note {
+                on: false,
+                pitch: 60,
+                velocity: None,
+                gate: Some(0),
+            }
+        );
     }
 
     #[test]
@@ -371,6 +573,10 @@ mod tests {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         });
         let value: serde_json::Value =
             serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
@@ -391,6 +597,10 @@ mod tests {
             target: None,
             value: None,
             arm: None,
+            track: None,
+            on: None,
+            pitch: None,
+            velocity: None,
         }))
         .unwrap()
         .contains("\"key\""));

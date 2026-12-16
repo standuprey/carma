@@ -124,6 +124,18 @@ pub struct CarmaEngine {
     /// Takes never capture automation, so only playback sessions hold one.
     /// `None` for engines without a planned playback session.
     pub(crate) playback_live: Option<live::LiveSession>,
+    /// Whether the planned take is a notes-only take: it has no capture port
+    /// and writes no WAV — the record worker advances the session clock and
+    /// renders the monitor bed only (the camera for the `note` episode).
+    pub(crate) notes_only: bool,
+    /// The target track id of a notes-only take, whose own clips are muted in
+    /// the take bed (they are the recorded-over content, replaced by the
+    /// pushed notes). `None` for audio takes and playback sessions.
+    pub(crate) midi_take_target: Option<String>,
+    /// The pushed-note episode of a notes-only take: completed notes plus
+    /// the pending on→off pairings, shared with the live monitor line. `None`
+    /// outside a notes-only take.
+    pub(crate) midi_take: Option<Arc<Mutex<midi::MidiTakeState>>>,
 }
 
 /// What kind of session a re-plan targets: its playback timeline is rebuilt
@@ -164,6 +176,22 @@ pub struct PlaybackPlan {
     pub lines: Vec<Box<dyn PlaybackSource + Send>>,
 }
 
+/// A fully-resolved notes-only take: the wired engine (its sink follows the
+/// bed's single output route — the monitor the pushed notes sound through)
+/// plus the target track id the take merges into at stop.
+pub struct ProjectMidiTake {
+    pub engine: CarmaEngine,
+    pub track_id: String,
+}
+
+/// One take bed build: the monitor lines plus the single output port they all
+/// route to, so the caller can wire the sink (and a live replan resolve a
+/// sink swap).
+pub(crate) struct TakeBed {
+    pub(crate) lines: Vec<Box<dyn PlaybackSource + Send>>,
+    pub(crate) output_port: Option<String>,
+}
+
 impl Default for CarmaEngine {
     fn default() -> Self {
         Self::new()
@@ -175,12 +203,20 @@ impl Engine for CarmaEngine {
         if self.recording.load(Ordering::Acquire) {
             return Err(EngineError::Start("already recording".into()));
         }
-        // Every take opens its WAV recorder before the worker runs; nothing
-        // skips it (the capture-only session shape lives in playback, not in
-        // the take).
-        let recorder =
-            (self.recorder_factory)(out_path).map_err(|e| EngineError::Start(e.to_string()))?;
-        *self.recorder.lock().unwrap() = Some(recorder);
+        // Every audio take opens its WAV recorder before the worker runs; a
+        // notes-only take skips it — the take writes no WAV, so the recorder
+        // stays parked and the worker only advances the session clock and
+        // renders the monitor bed.
+        match self.notes_only {
+            true => {
+                self.recorder.lock().unwrap().take();
+            }
+            false => {
+                let recorder = (self.recorder_factory)(out_path)
+                    .map_err(|e| EngineError::Start(e.to_string()))?;
+                *self.recorder.lock().unwrap() = Some(recorder);
+            }
+        }
         self.write_error.lock().unwrap().take();
         self.clock.lock().unwrap().reset();
         self.frames.store(0, Ordering::Relaxed);
@@ -189,7 +225,13 @@ impl Engine for CarmaEngine {
         // offset. The worker keeps the flag current from then on.
         self.capture_started
             .store(self.recording_offset == 0, Ordering::Release);
-        self.out_path = Some(out_path.to_path_buf());
+        // A notes-only take never creates an output file, so an abort has no
+        // partial file to remove.
+        self.out_path = if self.notes_only {
+            None
+        } else {
+            Some(out_path.to_path_buf())
+        };
 
         self.stop.store(false, Ordering::Release);
         self.recording.store(true, Ordering::Release);
@@ -346,6 +388,14 @@ impl Engine for CarmaEngine {
 }
 
 impl CarmaEngine {
+    /// Starts a planned notes-only take: like [`Engine::start`] but for the
+    /// no-WAV shape — the recorder stays parked, so the worker advances the
+    /// session clock and renders the monitor bed only. The take's pushed
+    /// notes are accepted from the moment the clock runs.
+    pub fn start_midi_take(&mut self) -> Result<(), EngineError> {
+        self.start(Path::new(""))
+    }
+
     /// Aborts the running take without finalizing its output: the record
     /// worker stops, the open recorder is dropped unpatched, and the
     /// partially-created output file is removed, so an aborted take leaves

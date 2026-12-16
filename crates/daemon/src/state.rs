@@ -94,14 +94,22 @@ pub struct ActiveSession {
 pub enum TakeKind {
     /// A take recording input to `out`.
     Recording { out: PathBuf },
+    /// A notes-only take (`send record --track <id>`): no capture port, no
+    /// WAV — pushed `note` commands gather an episode the stop merges into
+    /// the target track as one clip.
+    NotesOnly { track_id: String },
     /// A `send play` session rendering the project's clip lines.
     Playing,
 }
 
 impl TakeKind {
-    /// Whether the slot holds a recording take (vs a playback session).
+    /// Whether the slot holds a recording take (vs a playback session),
+    /// audio or notes-only.
     pub(crate) fn is_recording(&self) -> bool {
-        matches!(self, TakeKind::Recording { .. })
+        matches!(
+            self,
+            TakeKind::Recording { .. } | TakeKind::NotesOnly { .. }
+        )
     }
 }
 
