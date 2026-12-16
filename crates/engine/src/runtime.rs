@@ -220,7 +220,6 @@ impl CarmaEngine {
         let Some((path, mode)) = self.plan_source.clone() else {
             return Ok(());
         };
-        let base = path.parent().unwrap_or(std::path::Path::new("."));
         let config =
             config::FileConfig::open(&path).map_err(|e| format!("replan: re-read failed: {e}"))?;
         let sections = playback::resolve_loops(&config).map_err(|e| format!("replan: {e}"))?;
@@ -254,25 +253,14 @@ impl CarmaEngine {
                 self.rebind_playback_episode(prev_episode)?;
             }
             SessionMode::Take => {
-                let built =
-                    playback::build_lines(&config, base, None).map_err(|e| e.to_string())?;
-                let swapped = self.resolve_swapped_sink(&config, built.output_port.as_deref())?;
-                let delay = self.recording_offset;
-                let mut lines: Vec<Box<dyn PlaybackSource + Send>> = Vec::new();
-                if let Some(shared) = &self.metronome_line {
-                    lines.push(Box::new(playback::TakeClickLine::new(
-                        Box::new(SharedClickLine::new(Arc::clone(shared))),
-                        sections.clone(),
-                        delay,
-                    )));
-                }
-                for clip in built.lines {
-                    lines.push(Box::new(playback::TakeClipLine::new(
-                        clip,
-                        sections.clone(),
-                        delay,
-                    )));
-                }
+                // The shared bed builder keeps a notes-only take's shape on a
+                // replan: the click + every non-target clip line + the live
+                // pushed-notes line (its shared episode keeps the captured
+                // notes) from the updated document.
+                let bed = self
+                    .build_take_bed(&config, &path, &sections, self.recording_offset)
+                    .map_err(|e| format!("replan: {e}"))?;
+                let swapped = self.resolve_swapped_sink(&config, bed.output_port.as_deref())?;
                 // The take's click+clip bed replaces the timeline atomically
                 // (the shared metronome line handle is untouched so live
                 // tempo/meter rebase keeps working); a changed clip route
@@ -280,9 +268,9 @@ impl CarmaEngine {
                 let mut playback_guard = self.playback.lock().unwrap();
                 if let Some(new_sink) = swapped {
                     *self.sink.lock().unwrap() = new_sink;
-                    self.wired_output_port = built.output_port.clone();
+                    self.wired_output_port = bed.output_port.clone();
                 }
-                *playback_guard = lines;
+                *playback_guard = bed.lines;
             }
         }
         Ok(())
@@ -310,7 +298,7 @@ impl CarmaEngine {
         // tempo change relocates note clips with the grid and a document
         // midi edit is adopted at the next quantum boundary.
         let built =
-            crate::CarmaEngine::merge_midi_recipes(config, path, &sections, self.fake, built)
+            crate::CarmaEngine::merge_midi_recipes(config, path, &sections, self.fake, built, None)
                 .map_err(|e| format!("replan: {e}"))?;
         let output_port = built.output_port.clone();
         let (lines, live) =

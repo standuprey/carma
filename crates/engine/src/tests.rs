@@ -3660,3 +3660,249 @@ fn midi_notes_wrap_inside_a_looping_section() {
     assert_eq!(after, (0.0, 0.0), "the wrapped note has left its gate");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+// --- Notes-only take (midi input surface) ---
+
+/// Writes a project with two midi tracks — the take target `trk-t` (its clip
+/// at beat 4 must be muted in the take bed) and a second track `trk-o` (whose
+/// clip at beat 0 must still play) — plus the optional metronome block.
+fn write_midi_take_project(dir: &Path, count_off_bars: u64) {
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(
+        dir.join("project.json"),
+        format!(
+            r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ] }},
+  "tempo": [ {{ "at": {{ "beats": 0 }}, "bpm": 120 }} ],
+  "meter": [ {{ "at": {{ "beats": 0 }}, "numerator": 4, "denominator": 4 }} ],
+  "metronome": {{ "enabled": true, "count_off_bars": {count_off_bars},
+    "first_beat": {{ "frequency_hz": 880, "gain": 0.8 }},
+    "other_beats": {{ "frequency_hz": 440, "gain": 0.6 }} }},
+  "sources": [],
+  "tracks": [
+    {{
+      "id": "trk-t",
+      "type": "midi",
+      "channel": {{ "gain": {{ "value": 1.0 }}, "pan": {{ "value": 0.0 }},
+                    "mute": {{ "value": false }}, "output": {{ "bus": "bus-master" }} }},
+      "clips": [
+        {{
+          "id": "clip-t",
+          "position": {{ "beats": 4.0 }},
+          "content": {{ "type": "midi", "notes": [
+            {{ "at": {{ "beats": 0.0 }}, "pitch": 55, "velocity": 100, "gate": {{ "beats": 0.5 }} }}
+          ] }}
+        }}
+      ]
+    }},
+    {{
+      "id": "trk-o",
+      "type": "midi",
+      "channel": {{ "gain": {{ "value": 1.0 }}, "pan": {{ "value": 0.0 }},
+                    "mute": {{ "value": false }}, "output": {{ "bus": "bus-master" }} }},
+      "clips": [
+        {{
+          "id": "clip-o",
+          "position": {{ "beats": 0.0 }},
+          "content": {{ "type": "midi", "notes": [
+            {{ "at": {{ "beats": 0.0 }}, "pitch": 72, "velocity": 100, "gate": {{ "beats": 0.5 }} }}
+          ] }}
+        }}
+      ]
+    }}
+  ],
+  "buses": [
+    {{ "id": "bus-master", "name": "Master", "channel": {{ "output": {{ "port": "out-main" }} }} }}
+  ]
+}}"#
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn plan_midi_take_fails_fast_when_the_target_is_unknown_or_not_midi() {
+    let dir = std::env::temp_dir().join(format!("carma_mt_unknown_{}", std::process::id()));
+    write_midi_take_project(&dir, 0);
+    let file = dir.join("project.json");
+
+    let err = match CarmaEngine::plan_midi_take(&file, "trk-nope", true) {
+        Ok(_) => panic!("an unknown track must not plan"),
+        Err(e) => e,
+    };
+    assert!(
+        err.to_string().contains("no midi track with id trk-nope"),
+        "{err}"
+    );
+
+    // An audio track is refused before start, like any non-midi target.
+    std::fs::write(
+        dir.join("project.json"),
+        r#"{
+  "ports": { "outputs": [ { "id": "out-1", "name": "Fake" } ] },
+  "tracks": [ { "id": "trk-a", "clips": [] } ],
+  "buses": [ { "id": "bus-1", "channel": { "output": { "port": "out-1" } } } ]
+}"#,
+    )
+    .unwrap();
+    let err = match CarmaEngine::plan_midi_take(&file, "trk-a", true) {
+        Ok(_) => panic!("an audio track must not plan a notes take"),
+        Err(e) => e,
+    };
+    assert!(err.to_string().contains("is not a midi track"), "{err}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn notes_take_bed_mutes_the_target_keeps_others_and_sounds_pushed_notes() {
+    let dir = std::env::temp_dir().join(format!("carma_mt_bed_{}", std::process::id()));
+    // Metronome off (no pre-roll): clip musical positions are session frames.
+    write_midi_take_project(&dir, 0);
+    // The fixture enables the metronome; flip it off for the flat grid.
+    let file = dir.join("project.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &file,
+        text.replace("\"enabled\": true", "\"enabled\": false"),
+    )
+    .unwrap();
+
+    let plan = CarmaEngine::plan_midi_take(&file, "trk-t", true).unwrap();
+    assert_eq!(plan.track_id, "trk-t");
+    let mut engine = plan.engine;
+    assert_eq!(engine.midi_take_target(), Some("trk-t".into()));
+    assert!(
+        engine.playback_line_count() >= 2,
+        "the bed keeps the other midi track and the pushed-notes line"
+    );
+
+    // The other track's clip (beat 0) still plays its tone at the head.
+    let other = render_peak(&mut engine, 0, 1_024);
+    assert!(
+        other.0 > 0.01,
+        "the other track's clip must play: {other:?}"
+    );
+    // The target track's own clip (beat 4) is muted in the take bed.
+    let target = render_peak(&mut engine, 4 * 24_000, 1_024);
+    assert_eq!(target, (0.0, 0.0), "the target's own clips must be muted");
+
+    // A pushed note lands frame-stamped and sounds through the instrument
+    // line exactly within its gate: on at frame 100 000, off 130 000 later.
+    engine.midi_take_note_on(100_000, 60, 100);
+    let gate = engine.midi_take_note_off(130_000, 60).unwrap();
+    assert_eq!(gate, 30_000, "gate = off − on");
+    assert_eq!(engine.midi_pushed_note_count(), 1);
+    let before = render_peak(&mut engine, 90_000, 1_024);
+    assert_eq!(before, (0.0, 0.0), "nothing before the pushed onset");
+    let onset = render_peak(&mut engine, 100_000, 1_024);
+    assert!(onset.0 > 0.01, "the pushed note must sound at its onset");
+    let body = render_peak(&mut engine, 125_000, 1_024);
+    assert!(body.0 > 0.01, "the pushed note must sound through its gate");
+    let after = render_peak(&mut engine, 130_000, 1_024);
+    assert_eq!(after, (0.0, 0.0), "the pushed note stops at its gate");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn notes_inside_the_pre_roll_are_dropped_and_merge_resolves_session_beats() {
+    let dir = std::env::temp_dir().join(format!("carma_mt_pre_{}", std::process::id()));
+    // 2 bars of 4/4 at 120 bpm: an 8-beat (192 000-frame) pre-roll, so the
+    // take starts at session beat 8 and frames 8.0/8.5/10.0 merge at offsets
+    // 0.0/0.5/2.0 (the ticket's example).
+    write_midi_take_project(&dir, 2);
+    let file = dir.join("project.json");
+    let plan = CarmaEngine::plan_midi_take(&file, "trk-t", true).unwrap();
+    let mut engine = plan.engine;
+    assert_eq!(engine.recording_offset(), 8 * 24_000);
+
+    // The click still plays in the take bed across the pre-roll (and the
+    // rendered-notes line adds nothing yet).
+    let click = render_peak(&mut engine, 0, 1_024);
+    assert!(
+        click.0 > 0.01,
+        "the metronome click must sound in the notes take bed: {click:?}"
+    );
+
+    // A note inside the pre-roll is dropped: its off has no pending on to
+    // close, so it never enters the episode.
+    engine.midi_take_note_on(50_000, 60, 100);
+    assert_eq!(
+        engine.midi_take_note_off(60_000, 60),
+        None,
+        "a pre-roll on is dropped, so its off closes nothing"
+    );
+    assert_eq!(engine.midi_pushed_note_count(), 0);
+
+    // Notes after capture start: on/off pairs landing on 8.0, 8.5 and 10.0.
+    engine.midi_take_note_on(192_000, 60, 100);
+    let g1 = engine.midi_take_note_off(204_000, 60).unwrap();
+    engine.midi_take_note_on(204_000, 64, 90);
+    let g2 = engine.midi_take_note_off(210_000, 64).unwrap();
+    engine.midi_take_note_on(240_000, 67, 80);
+    let g3 = engine.midi_take_note_off(264_000, 67).unwrap();
+    assert_eq!((g1, g2, g3), (12_000, 6_000, 24_000));
+    assert_eq!(engine.midi_pushed_note_count(), 3);
+
+    // The session stops with the clock at frame 264 000 (session beat 11).
+    engine.clock.lock().unwrap().advance(264_000);
+    let merge = engine.midi_take_merge().unwrap().unwrap();
+    assert_eq!(merge.track_id, "trk-t");
+    assert_eq!(merge.start_beats, 8.0, "take start = the count-off end");
+    assert_eq!(merge.stop_beats, 11.0);
+    assert_eq!(
+        merge.notes,
+        vec![
+            config::MidiTakeNote {
+                at_beats: 0.0,
+                pitch: 60,
+                velocity: 100,
+                gate_beats: 0.5
+            },
+            config::MidiTakeNote {
+                at_beats: 0.5,
+                pitch: 64,
+                velocity: 90,
+                gate_beats: 0.25
+            },
+            config::MidiTakeNote {
+                at_beats: 2.0,
+                pitch: 67,
+                velocity: 80,
+                gate_beats: 1.0
+            },
+        ]
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_notes_take_writes_no_wav_and_drops_the_missing_pending_pair() {
+    let dir = std::env::temp_dir().join(format!("carma_mt_nowav_{}", std::process::id()));
+    write_midi_take_project(&dir, 0);
+    let text = std::fs::read_to_string(dir.join("project.json")).unwrap();
+    std::fs::write(
+        dir.join("project.json"),
+        text.replace("\"enabled\": true", "\"enabled\": false"),
+    )
+    .unwrap();
+    let plan = CarmaEngine::plan_midi_take(&dir.join("project.json"), "trk-t", true).unwrap();
+    let mut engine = plan.engine;
+    engine.start_midi_take().unwrap();
+    // Let the worker advance the clock a little, then stop cleanly.
+    std::thread::sleep(std::time::Duration::from_millis(40));
+    engine.stop().unwrap();
+    assert_eq!(engine.status().written_frames, 0, "no frames are written");
+    assert!(
+        !dir.join("media").exists() || std::fs::read_dir(dir.join("media")).unwrap().count() == 0,
+        "a notes-only take must leave no media/ take file"
+    );
+
+    // A stray off with no pending on is reported as gate zero, nothing closes.
+    let plan = CarmaEngine::plan_midi_take(&dir.join("project.json"), "trk-t", true).unwrap();
+    let engine = plan.engine;
+    assert_eq!(engine.midi_take_note_off(24_000, 60), None);
+    assert_eq!(engine.midi_pushed_note_count(), 0);
+    std::fs::remove_dir_all(&dir).ok();
+}

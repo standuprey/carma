@@ -13,7 +13,9 @@ use serde_json::Value;
 
 use crate::live::{LiveData, LiveRecipe, LiveSession};
 use crate::runtime::SharedClickLine;
-use crate::{CarmaEngine, MetronomePlan, PlaybackPlan, ProjectRecord, SessionMode};
+use crate::{
+    CarmaEngine, MetronomePlan, PlaybackPlan, ProjectMidiTake, ProjectRecord, SessionMode, TakeBed,
+};
 
 /// Built-in metronome tone defaults (the project's canonical click) used when
 /// a `metronome` block omits tones — e.g. a disabled block, which the
@@ -316,6 +318,231 @@ impl CarmaEngine {
         })
     }
 
+    /// Joins a second output port into the take bed's route, refusing a
+    /// document whose lines resolve to more than one port (one sink per
+    /// session, like every other plan path).
+    fn merge_take_port(a: Option<String>, b: Option<String>) -> Result<Option<String>, String> {
+        match (&a, &b) {
+            (Some(x), Some(y)) if x != y => Err(format!(
+                "take bed routes to multiple output ports: {x} and {y}"
+            )),
+            (a, b) => Ok(a.clone().or_else(|| b.clone())),
+        }
+    }
+
+    /// Builds a take's monitor bed from the document: the click line (when
+    /// the metronome is enabled), every non-target clip line — audio clips
+    /// first, then midi clips — and, for a notes-only take, the live
+    /// pushed-notes line routed through the target track's channel mix; the
+    /// target track's own clips are left out (they are the recorded-over
+    /// content). All lines must route to one output port, returned so the
+    /// take's sink can be wired (and a live replan's sink swap resolved).
+    pub(crate) fn build_take_bed(
+        &self,
+        config: &config::FileConfig,
+        path: &Path,
+        sections: &[playback::LoopSection],
+        delay: u64,
+    ) -> Result<TakeBed, String> {
+        let base = path.parent().unwrap_or(Path::new("."));
+        let mut lines: Vec<Box<dyn PlaybackSource + Send>> = Vec::new();
+        if let Some(shared) = &self.metronome_line {
+            lines.push(Box::new(playback::TakeClickLine::new(
+                Box::new(SharedClickLine::new(Arc::clone(shared))),
+                sections.to_vec(),
+                delay,
+            )));
+        }
+        let built = playback::build_lines(config, base, None).map_err(|e| e.to_string())?;
+        let mut port = built.output_port;
+        for line in built.lines {
+            lines.push(Box::new(playback::TakeClipLine::new(
+                line,
+                sections.to_vec(),
+                delay,
+            )));
+        }
+        if let Some(target_id) = self.midi_take_target.as_deref() {
+            let midi = Self::merge_midi_recipes(
+                config,
+                path,
+                sections,
+                self.fake,
+                playback::BuiltPlayback {
+                    recipes: Vec::new(),
+                    output_port: None,
+                },
+                Some(target_id),
+            )
+            .map_err(|e| e.to_string())?;
+            port = Self::merge_take_port(port, midi.output_port.clone())?;
+            let (midi_lines, _) =
+                wrap_playback_live(config, path, midi).map_err(|e| e.to_string())?;
+            for line in midi_lines {
+                lines.push(Box::new(playback::TakeClipLine::new(
+                    line,
+                    sections.to_vec(),
+                    delay,
+                )));
+            }
+            // The target track's own route carries the pushed-notes monitor
+            // line: re-resolve it from the document (a live replan reads the
+            // same doc), so gain/pan/mute apply like any clip and the port
+            // joins the bed's single sink.
+            let tracks = config.tracks();
+            let target = tracks
+                .iter()
+                .find(|t| t.id.as_deref() == Some(target_id))
+                .ok_or_else(|| format!("midi track {target_id} is gone"))?;
+            if target.kind != config::TrackKind::Midi {
+                return Err(format!("track {target_id} is not a midi track"));
+            }
+            let bus_id = target
+                .output_bus
+                .as_deref()
+                .ok_or_else(|| format!("midi track {target_id} has no output bus"))?;
+            let buses = config.buses();
+            let bus = buses
+                .iter()
+                .find(|b| b.id.as_deref() == Some(bus_id))
+                .ok_or_else(|| format!("midi track {target_id} routes to unknown bus {bus_id}"))?;
+            let target_port = bus
+                .output_port
+                .as_deref()
+                .ok_or_else(|| format!("bus {bus_id} has no output port"))?;
+            port = Self::merge_take_port(port, Some(target_port.to_string()))?;
+            let mix = playback::ChannelMix::from_automation(target, bus, None, None, None)
+                .map_err(|e| e.to_string())?;
+            let state = self
+                .midi_take
+                .clone()
+                .ok_or_else(|| "notes-only take has no episode".to_string())?;
+            lines.push(Box::new(playback::LiveMixLine::new(
+                Box::new(crate::midi::LiveMidiNoteLine::new(
+                    state,
+                    audio_io::midi_instrument(self.fake),
+                )),
+                Arc::new(Mutex::new(mix)),
+            )));
+        }
+        Ok(TakeBed {
+            lines,
+            output_port: port,
+        })
+    }
+
+    /// Plans a notes-only take from `send record --track <id>`: the id must
+    /// name an existing `"type": "midi"` track — anything else fails before
+    /// start. The take has no capture port and writes no WAV: its engine's
+    /// source is the wall-clock fake (nothing is captured from a device) and
+    /// the record worker only advances the session clock and renders the
+    /// monitor bed. The metronome and count-off pre-roll behave exactly like
+    /// a plain take (notes arriving inside the pre-roll are dropped at push
+    /// time). The target track's own clips stay out of the bed; the click and
+    /// every other track's clips play, and pushed notes render audibly
+    /// through the instrument seam on the target track's route.
+    pub fn plan_midi_take(
+        config_path: &Path,
+        track_id: &str,
+        fake: bool,
+    ) -> Result<ProjectMidiTake, EngineError> {
+        let config = config::FileConfig::open(config_path)
+            .map_err(|e| EngineError::Start(format!("not a project: {e}")))?;
+        let tracks = config.tracks();
+        let target = tracks
+            .iter()
+            .find(|t| t.id.as_deref() == Some(track_id))
+            .ok_or_else(|| EngineError::Start(format!("no midi track with id {track_id}")))?;
+        if target.kind != config::TrackKind::Midi {
+            return Err(EngineError::Start(format!(
+                "track {track_id} is not a midi track"
+            )));
+        }
+        let bus_id = target.output_bus.as_deref().ok_or_else(|| {
+            EngineError::Start(format!("midi track {track_id} has no output bus"))
+        })?;
+        let buses = config.buses();
+        let bus = buses
+            .iter()
+            .find(|b| b.id.as_deref() == Some(bus_id))
+            .ok_or_else(|| {
+                EngineError::Start(format!(
+                    "midi track {track_id} routes to unknown bus {bus_id}"
+                ))
+            })?;
+        let target_port = bus
+            .output_port
+            .as_deref()
+            .ok_or_else(|| EngineError::Start(format!("bus {bus_id} has no output port")))?;
+
+        let sections = playback::resolve_loops(&config).map_err(EngineError::Start)?;
+        let metronome_enabled = config
+            .get("metronome.enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        // Resolve the bed's port union up front (audio clips, other midi
+        // tracks, the target's own route) so a multi-port document fails
+        // before any sink opens; the target's route guarantees a monitor
+        // even in a midi-only project.
+        let base = config_path.parent().unwrap_or(Path::new("."));
+        let audio = playback::build_lines(&config, base, None).map_err(EngineError::Start)?;
+        let midi_built = Self::merge_midi_recipes(
+            &config,
+            config_path,
+            &sections,
+            fake,
+            playback::BuiltPlayback {
+                recipes: Vec::new(),
+                output_port: None,
+            },
+            Some(track_id),
+        )
+        .map_err(EngineError::Start)?;
+        let union = Self::merge_take_port(audio.output_port, midi_built.output_port)
+            .map_err(EngineError::Start)?;
+        let union = Self::merge_take_port(union, Some(target_port.to_string()))
+            .map_err(EngineError::Start)?;
+
+        let mut engine = match union.as_deref() {
+            Some(port_id) => {
+                let dev = Self::resolve_clip_output_route(&config, port_id, fake)?;
+                if fake {
+                    Self::with_sink(Box::new(FakeOutputSink::new()))
+                } else {
+                    let sink = PipeWireOutputSink::new(&dev)
+                        .map_err(|e| EngineError::Start(format!("pipewire: {e}")))?;
+                    Self::with_sink(Box::new(sink))
+                }
+            }
+            None => Self::with_sink(Box::new(FakeOutputSink::new())),
+        };
+        engine.fake = fake;
+        engine.plan_source = Some((config_path.to_path_buf(), SessionMode::Take));
+        engine.wired_output_port = union;
+        engine.notes_only = true;
+        engine.midi_take_target = Some(track_id.to_string());
+        engine.midi_take = Some(Arc::new(Mutex::new(crate::midi::MidiTakeState::new())));
+
+        if metronome_enabled {
+            let click = Self::click_line_from_file(config_path)?;
+            engine.recording_offset = click.capture_offset();
+            let shared = Arc::new(Mutex::new(click));
+            engine.metronome_line = Some(Arc::clone(&shared));
+        }
+        let bed = engine
+            .build_take_bed(&config, config_path, &sections, engine.recording_offset)
+            .map_err(EngineError::Start)?;
+        engine.wired_output_port = bed.output_port;
+        for line in bed.lines {
+            engine.add_playback(line);
+        }
+        Ok(ProjectMidiTake {
+            engine,
+            track_id: track_id.to_string(),
+        })
+    }
+
     /// Plans a standalone `carma metronome` run from a project file: loads the
     /// project, resolves the `metronome.output.port` against `ports.outputs`
     /// (fail-fast like `record` on a bad file or an unresolved route), builds a
@@ -434,7 +661,7 @@ impl CarmaEngine {
         // frames through the beat grid and render through the instrument seam
         // (in-process double, or the synth process' transport later). A
         // document without midi tracks is returned unchanged.
-        let built = Self::merge_midi_recipes(&config, config_path, &sections, fake, built)
+        let built = Self::merge_midi_recipes(&config, config_path, &sections, fake, built, None)
             .map_err(EngineError::Start)?;
         let mut engine = match built.output_port.as_deref() {
             Some(port_id) => {

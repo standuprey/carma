@@ -194,6 +194,9 @@ impl CarmaEngine {
             wired_output_port: None,
             fake: false,
             playback_live: None,
+            notes_only: false,
+            midi_take_target: None,
+            midi_take: None,
         }
     }
 }

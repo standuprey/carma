@@ -178,18 +178,24 @@ impl crate::CarmaEngine {
     /// midi clips must resolve to one output port that agrees with the audio
     /// plan's (one sink per session); any mismatch fails before anything
     /// starts, like the audio builder. A document without midi tracks returns
-    /// `built` unchanged, so midi never touches existing plans.
+    /// `built` unchanged, so midi never touches existing plans. A notes-only
+    /// take passes `skip_track` (the target track id): that track's clips are
+    /// left out of the bed — they are the recorded-over content, replaced by
+    /// the take's pushed notes — while every other midi track still plays.
     pub(crate) fn merge_midi_recipes(
         config: &config::FileConfig,
         config_path: &Path,
         sections: &[LoopSection],
         fake: bool,
         built: playback::BuiltPlayback,
+        skip_track: Option<&str>,
     ) -> Result<playback::BuiltPlayback, String> {
         let tracks = config.tracks();
-        let has_midi = tracks
-            .iter()
-            .any(|t| t.kind == config::TrackKind::Midi && !t.midi_clips.is_empty());
+        let has_midi = tracks.iter().any(|t| {
+            t.kind == config::TrackKind::Midi
+                && !t.midi_clips.is_empty()
+                && t.id.as_deref() != skip_track
+        });
         if !has_midi {
             return Ok(built);
         }
@@ -202,7 +208,10 @@ impl crate::CarmaEngine {
         let mut midi_recipes: Vec<TakeClipRecipe> = Vec::new();
         let mut midi_port: Option<String> = None;
         for track in &tracks {
-            if track.kind != config::TrackKind::Midi || track.midi_clips.is_empty() {
+            if track.kind != config::TrackKind::Midi
+                || track.midi_clips.is_empty()
+                || track.id.as_deref() == skip_track
+            {
                 continue;
             }
             let track_label = track
@@ -295,6 +304,211 @@ impl crate::CarmaEngine {
             recipes,
             output_port,
         })
+    }
+}
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+/// The pushed-note episode of a notes-only take: completed notes kept sorted
+/// by their session-timeline onset (so the monitor's voice grant over the
+/// instrument boundary sees deterministically ordered input) and the pending
+/// on→off pairings (onset frame + velocity) awaiting their off. Shared with
+/// the live monitor line; a note only enters the episode once its off
+/// arrives.
+#[derive(Default)]
+pub(crate) struct MidiTakeState {
+    pub(crate) notes: Vec<MidiTakeNote>,
+    pub(crate) pending: HashMap<u8, (u64, u8)>,
+}
+
+/// One completed pushed note: `frame` the session-timeline onset, `pitch`/
+/// `velocity` the MIDI values of the on, `gate` the length in frames
+/// (off − on).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MidiTakeNote {
+    pub(crate) frame: u64,
+    pub(crate) pitch: u8,
+    pub(crate) velocity: u8,
+    pub(crate) gate: u64,
+}
+
+impl MidiTakeState {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+}
+
+/// The live monitor line of a notes-only take: renders every completed
+/// pushed note at its session-timeline onset through the instrument seam,
+/// **adding** to the window like [`MidiLine`]. Stateless beyond the shared
+/// episode, so a window renders at any position, in any order, identically.
+/// Not folded or delayed: pushed-note frames are already session frames
+/// (count-off pre-roll included), unlike the document clips the take replans
+/// behind `TakeClipLine`.
+pub(crate) struct LiveMidiNoteLine {
+    state: Arc<Mutex<MidiTakeState>>,
+    instrument: Box<dyn Instrument>,
+}
+
+impl LiveMidiNoteLine {
+    pub(crate) fn new(state: Arc<Mutex<MidiTakeState>>, instrument: Box<dyn Instrument>) -> Self {
+        Self { state, instrument }
+    }
+}
+
+impl PlaybackSource for LiveMidiNoteLine {
+    fn render(&mut self, position: u64, out: &mut [f32]) {
+        out.fill(0.0);
+        let frames = out.len() / CHANNELS;
+        if frames == 0 {
+            return;
+        }
+        let window_end = position.saturating_add(frames as u64);
+        let state = self.state.lock().unwrap();
+        if state.notes.is_empty() {
+            return;
+        }
+        // Copy the window's overlapping notes (the episode is sorted by
+        // onset, so the voice grant stays deterministic); a note with its
+        // onset in the window, or merely spanning it from before, contributes.
+        let mut active: Vec<TimedNote> = Vec::new();
+        for n in &state.notes {
+            let end = n.frame.saturating_add(n.gate.max(1));
+            if n.frame < window_end && end > position {
+                active.push(TimedNote {
+                    pitch: n.pitch,
+                    velocity: n.velocity,
+                    start: n.frame,
+                    gate: n.gate,
+                });
+            }
+        }
+        self.instrument.render(&active, position, out);
+    }
+}
+
+/// The merge payload of a notes-only take's stop: the target track id, the
+/// take's transport span in beats and the episode as clip-relative notes,
+/// converted through the document grid by [`CarmaEngine::midi_take_merge`]
+/// and handed to `config::merge_midi_take` by the daemon's stop path.
+pub struct MidiTakeMerge {
+    pub track_id: String,
+    pub start_beats: f64,
+    pub stop_beats: f64,
+    pub notes: Vec<config::MidiTakeNote>,
+}
+
+impl crate::CarmaEngine {
+    /// The target track id the running notes-only take merges into, if one
+    /// is active. `None` for audio takes and playback sessions.
+    pub fn midi_take_target(&self) -> Option<String> {
+        self.midi_take_target.clone()
+    }
+
+    /// The number of completed pushed notes in the take's episode (a note
+    /// completes when its off arrives). Status reports it; 0 outside a
+    /// notes-only take.
+    pub fn midi_pushed_note_count(&self) -> usize {
+        self.midi_take
+            .as_ref()
+            .map_or(0, |s| s.lock().unwrap().notes.len())
+    }
+
+    /// Accepts a note-on stamped at session frame `frame`: the note is
+    /// remembered as pending with its velocity until the paired off arrives.
+    /// A note whose onset lands inside the count-off pre-roll
+    /// (`frame < recording_offset`) is dropped — nothing before capture start
+    /// ever sounds or merges. A no-op outside a notes-only take.
+    pub fn midi_take_note_on(&self, frame: u64, pitch: u8, velocity: u8) {
+        let Some(state) = &self.midi_take else {
+            return;
+        };
+        if pitch > 127 {
+            return;
+        }
+        if frame < self.recording_offset {
+            return;
+        }
+        state
+            .lock()
+            .unwrap()
+            .pending
+            .insert(pitch, (frame, velocity));
+    }
+
+    /// Accepts a note-off stamped at session frame `frame`: paired with a
+    /// pending on it completes a note — gate = off − on in session frames —
+    /// appended to the episode, and returns the gate. `None` when no pending
+    /// on exists for the pitch (a stray off, or an on dropped inside the
+    /// pre-roll), which the daemon echoes as a zero gate.
+    pub fn midi_take_note_off(&self, frame: u64, pitch: u8) -> Option<u64> {
+        let Some(state) = &self.midi_take else {
+            return None;
+        };
+        if pitch > 127 {
+            return None;
+        }
+        let mut s = state.lock().unwrap();
+        let (on, velocity) = s.pending.remove(&pitch)?;
+        let gate = frame.saturating_sub(on).max(1);
+        let note = MidiTakeNote {
+            frame: on,
+            pitch,
+            velocity,
+            gate,
+        };
+        let pos = s.notes.partition_point(|n| n.frame <= on);
+        s.notes.insert(pos, note);
+        Some(gate)
+    }
+
+    /// Converts the notes-only take's episode into the document merge
+    /// payload: frames → fractional beats through the document's tempo/meter
+    /// grid, the count-off end ([`CarmaEngine::recording_offset`]) as the
+    /// take-start beat, the final session clock as the stop position, and
+    /// each note at its clip-relative offset with its gate in beats sorted
+    /// ascending. `Ok(None)` when no notes-only take is planned; an [`Err`]
+    /// when the document has no usable grid (the stop then announces the
+    /// failure and still succeeds).
+    pub fn midi_take_merge(&self) -> Result<Option<MidiTakeMerge>, String> {
+        let Some(track_id) = self.midi_take_target.clone() else {
+            return Ok(None);
+        };
+        let (path, _) = self
+            .plan_source
+            .as_ref()
+            .ok_or_else(|| "no project plan for this take".to_string())?;
+        let grid = Self::click_line_from_file(path).map_err(|e| e.to_string())?;
+        let start = grid.fractional_beat_at_frame(self.recording_offset);
+        let stop = grid.fractional_beat_at_frame(self.session_frames());
+        let state = self
+            .midi_take
+            .as_ref()
+            .ok_or_else(|| "no midi take episode".to_string())?;
+        let notes = state.lock().unwrap();
+        let mut out: Vec<config::MidiTakeNote> = notes
+            .notes
+            .iter()
+            .map(|n| {
+                let on = grid.fractional_beat_at_frame(n.frame);
+                let off = grid.fractional_beat_at_frame(n.frame.saturating_add(n.gate));
+                config::MidiTakeNote {
+                    at_beats: on - start,
+                    pitch: n.pitch,
+                    velocity: n.velocity,
+                    gate_beats: (off - on).max(0.0),
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| a.at_beats.total_cmp(&b.at_beats));
+        drop(notes);
+        Ok(Some(MidiTakeMerge {
+            track_id,
+            start_beats: start,
+            stop_beats: stop,
+            notes: out,
+        }))
     }
 }
 
