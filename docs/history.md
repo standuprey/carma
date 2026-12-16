@@ -133,3 +133,60 @@ clock is still a passive frame counter.
   implemented and has no ticket — a `send stop` still lands wherever the session happens to be.
 
 Details: `docs/features/transport/`.
+
+## Automation: capture, store, apply (closed 2026-12-16)
+
+Beat-keyed gain/pan curves per track and bus live in project.json's `automation` member and apply
+to playback and take monitor mixes at quantum boundaries; `send autom` is the one live control
+channel and armed playback is the one sanctioned capture path. Note the deltas from the epic
+brief: take-time capture was built (tickets 01–02), then removed wholesale (ticket 04) — a take
+never writes automation anymore — and `--automation-only` was retired (ticket 03); MIDI capture
+stays deferred (the Scarlett Solo has no MIDI ports, so it was untestable on hardware anyway).
+
+- Document surface: `automation.tracks.<id>.gain|pan` / `automation.buses.<id>.gain|pan` as
+  ordered breakpoint arrays `{ at: { beats }, value, intp?: "hold"|"linear" }` (missing `intp` is
+  `hold`, malformed points dropped, unknown `intp` falls back to `hold`); reads via
+  `FileConfig::automation()`, writes stay on the generic `config set` path.
+- Engine application: a curve *replaces* the covered channel's static gain/pan over the whole
+  timeline, edge-sustained outside its first/last point (never curve × static, never static on
+  top); applied once per quantum at window start with a linear ramp across the window so a change
+  glides instead of clicking; parameters without a curve keep their static value. Beat-keyed
+  points bind to frames once per session plan through `frame_of_beat` (the same grid machinery
+  as the click line), so a tempo/meter change relocates curves with the grid. Takes' automated
+  bed clips keep rendering through document curves (only *capture* was removed).
+- `carma send autom <tracks|buses>.<id>.<gain|pan> <value>` is the only live control path.
+  During a recording take (count-off and recording alike) it is refused outright —
+  `take-time automation capture is not supported; use send play --arm-automation` — the WAV stays
+  input-only and a take stop merges nothing; a take plan holds no live capture session (static
+  bed, like offline render) and `apply_tempo_meter` keeps only its click rebase. On a running
+  playback session the value applies live at the next quantum: unarmed passes audition the move
+  and discard it at stop, an armed pass (`send play --arm-automation`) gathers the moves into its
+  episode.
+- Merge at stop: `config::merge_automation_episode` under the shared project lock — points inside
+  the performed span (first to last live beat of that curve) replace the old curve, points
+  outside stay; consecutive identical points collapse, ≤1-point curves drop, emptied containers
+  prune; the merge stages one `config` event per changed curve and announces an `error` without
+  failing the stop. A fractional frame→beats lookup (interpolating inside the containing tempo
+  segment) keeps sub-beat capture positions.
+- Authoring split: `automation` keys deliberately stay out of the live-apply whitelist — a
+  `config set automation...` notify answers `staged` and applies at the next plan or `reload`;
+  `send autom` is the only live channel. Deviation from the roadmap line "automation is just
+  another volatile document member", driven by DAW precedent (performed automation is written
+  only when armed, never on document edits). Curve editing/freehand stays a frontend concern.
+- Retirements: the `--automation-only` take (ticket 01's input-less capture mode, no WAV and no
+  input device) was retired in ticket 03 — the CLI flag, the protocol `automation_only` field and
+  the daemon/engine automation-only paths are gone, tests switched to armed playback or a
+  fake-input take. Ticket 04 removed the take-time capture machinery itself (`push_automation`,
+  the engine's live take session). The shared episode/grid/merge machinery survives through the
+  armed-playback path for a future MIDI take capture to reuse.
+- Scarlett run sheet `docs/tests/06-automation-capture.md` (numbered per-epic like 01–05):
+  Check A take refusals + input-only WAV + no stop merge, Check B curve playback / unarmed
+  discard / staged authoring, Check C armed-pass capture + merge, Check D pause/resume clock
+  alignment, Check E a mid-take `tempo[0].bpm` click re-grid with the take still refusing. The
+  sheet is written and validated against the headless tests; the hardware run is still PENDING
+  (human-in-the-loop, the performer was not at the machine when ticket 04 closed) — a hardware
+  bug found later becomes a follow-up ticket, never a silent fix.
+- Verification: five tickets 00–04; PRs #69–#74 merged, issues #64–#68 closed; `cargo test`
+  (workspace) green with fmt + clippy clean per ticket.
+
+Details: `docs/features/automation/`.
