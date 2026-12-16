@@ -120,17 +120,19 @@ Expected (both in `count-off` and in `recording`):
 
 - The click keeps clicking; the take keeps recording normally; the guitar is
   heard through the Scarlett's hardware direct monitor (the capture never
-  enters the carma mix, so `trk-1.gain` moves — even if accepted — could
+  enters the carma mix, so a `trk-1.gain` move — even if accepted — could
   affect nothing on an empty track mid-take). The refusal is the point of
   Check A: automation performs only on a playback pass.
-- A malformed or unknown target is refused without disturbing the take:
+- A misspelled or unknown target stays refused too — during a take the
+  take-time refusal wins over any target, so the very same message returns
+  (target validation is a playback-path concern):
 
   ```sh
   ./carma send autom tracks.no-such-track.gain 0.5
   ```
 
-  Expected: `err` naming the unknown `automation target`; the take keeps
-  running.
+  Expected: `err: take-time automation capture is not supported; use send
+  play --arm-automation`; the take keeps running.
 
 Stop the take:
 
