@@ -1,7 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-16T21:53Z",
-  "next": "Gate 3: waiting for my decision (Reviewed: 3 findings fixed (loop-fold allocations precomputed + reused buffer, span-overlap wrap so wrapped notes sound their full gate, mismatched clip content dropped at read). Reviewer checks green: 329 tests, fmt + clippy clean.)",
+  "updated": "2026-12-16T22:15Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -16,11 +15,7 @@
   },
   "tickets": {
     "00": {
-      "status": "review",
-      "next": "Gate 3: waiting for the merge decision (Reviewed: 3 findings fixed (loop-fold allocations precomputed + reused buffer, span-overlap wrap so wrapped notes sound their full gate, mismatched clip content dropped at read). Reviewer checks green: 329 tests, fmt + clippy clean.)",
-      "todo": [
-        "interface change: TrackConfig gained kind+midi_clips; exports TrackKind/MidiClipConfig/MidiNote, append_midi_track; real PipeWire transport + standalone synth land in 02; loop fold semantics pinned by tests: overhang notes wrap and sound for their full gate, notes crossing the seam are truncated at it"
-      ],
+      "status": "done",
       "verification": "workspace cargo test green (326 passed, 0 failed) incl. config midi readers, synth voices, engine playback scenarios and the cli create midi-track tests, at commit e98b929; fmt + clippy clean",
       "branch": "ticket/midi-00",
       "prs": [
@@ -29,36 +24,48 @@
           "url": "https://github.com/standuprey/carma/pull/79",
           "branch": "ticket/midi-00",
           "base": "master",
-          "state": "open",
-          "checked": "2026-12-16T21:31Z"
+          "state": "merged",
+          "checked": "2026-12-16T21:56Z"
         }
       ],
       "issues": [
         {
           "ref": "#75",
           "url": "https://github.com/standuprey/carma/issues/75",
-          "state": "open",
-          "checked": "2026-12-16T21:31Z"
+          "state": "closed",
+          "checked": "2026-12-16T21:56Z"
         }
       ],
-      "updated": "2026-12-16T21:53Z",
+      "updated": "2026-12-16T21:56Z",
       "worktree": "/home/standup/Projects/carma",
       "acceptance": {
-        "state": "pending",
-        "at": "2026-12-16T21:53Z",
-        "note": "Reviewed: 3 findings fixed (loop-fold allocations precomputed + reused buffer, span-overlap wrap so wrapped notes sound their full gate, mismatched clip content dropped at read). Reviewer checks green: 329 tests, fmt + clippy clean."
+        "state": "approved",
+        "at": "2026-12-16T21:56Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
       }
     },
     "01": {
-      "status": "todo",
+      "claim": {
+        "owner": "01a280db-7098-725a-9796-d775356a2c39",
+        "checkout": "/home/standup/Projects/carma",
+        "acquired": "2026-12-16T21:57Z"
+      },
+      "status": "in_progress",
+      "next": "implement engine midi take (plan, pushed-note episode, live line, stop merge path)",
+      "todo": [
+        "requirement confirmation recorded: wire shapes, stray off gate 0, -p+--track refusal, empty-take removal, status take shape, merge config keys"
+      ],
+      "branch": "ticket/midi-01",
       "issues": [
         {
           "ref": "#76",
           "url": "https://github.com/standuprey/carma/issues/76",
           "state": "open",
-          "checked": "2026-12-16T21:31Z"
+          "checked": "2026-12-16T21:57Z"
         }
-      ]
+      ],
+      "updated": "2026-12-16T22:15Z",
+      "worktree": "/home/standup/Projects/carma"
     },
     "02": {
       "status": "todo",
@@ -67,7 +74,7 @@
           "ref": "#77",
           "url": "https://github.com/standuprey/carma/issues/77",
           "state": "open",
-          "checked": "2026-12-16T21:31Z"
+          "checked": "2026-12-16T21:57Z"
         }
       ]
     },
@@ -78,7 +85,7 @@
           "ref": "#78",
           "url": "https://github.com/standuprey/carma/issues/78",
           "state": "open",
-          "checked": "2026-12-16T21:31Z"
+          "checked": "2026-12-16T21:57Z"
         }
       ]
     }

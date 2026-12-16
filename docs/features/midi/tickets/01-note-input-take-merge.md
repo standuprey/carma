@@ -74,3 +74,36 @@ notes.
   failure reports an `error` event and the stop still succeeds.
 - Reviewer checks: every refusal path answers a sync `err` with a reason; workspace
   `cargo test`, fmt, clippy clean.
+
+## Requirement confirmation
+
+Confirmed 2026-12-16 in the start interview (5 questions, all settled):
+
+1. A stray `note off` (no pending `on` for that pitch) answers `ok` with `gate: 0` —
+   the request is accepted, it closes nothing; only idle/playing/audio-take are refusals.
+2. `-p <port>` together with `--track` on `send record` is refused before start
+   (a notes-only take has no capture port).
+3. An empty take (no notes pushed) still removes the existing notes inside the take
+   transport span, so a re-take of a span replaces the previous take's notes.
+4. Status during a notes-only take reports `take: {"track": <id>, "notes": <count>}`;
+   audio takes keep `take: {"out": ...}`.
+5. Merge `config` events: `tracks[<idx>].clips[<n>]` when notes were captured (the
+   appended clip), `tracks[<idx>].clips` when only removals changed the track, no
+   event when nothing changed.
+
+Wire shapes (field names are the skeleton's call): the `note` request is
+`{cmd: "note", on: bool, pitch: 0-127, velocity?: 0-127}`, the broadcast is
+`{type: "note", on, pitch, velocity?, gate?}` with the gate in session frames on
+note-off; `record` gains an optional `track` field. The `ok` result echoes
+`{pitch}` on note-on and `{pitch, gate: <frames>}` on note-off. CLI forms:
+`carma send note on <pitch> <velocity>` / `carma send note off <pitch>` and
+`carma send record --track <id>`.
+
+Merge semantics: the stop position is the final session frame; the span in beats is
+`[fractional_beat_at_frame(recording_offset), fractional_beat_at_frame(stop_frame)]`,
+inclusive at both ends. Notes from the take become one clip at
+`position.beats = take_start` with clip-relative offsets and `length.beats` at the
+furthest note end; existing notes (clip position + at) strictly outside the span
+survive, all others are removed. Take-bed: click + all other tracks' clips (audio and
+midi) + pushed notes through the instrument seam; the target track's clips are muted
+and the pushed-notes line survives a live replan.
