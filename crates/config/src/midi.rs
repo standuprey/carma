@@ -42,12 +42,11 @@ pub struct MidiTakeNote {
 ///   offsets (sorted ascending) and `length.beats` at the furthest note end.
 ///
 /// Returns the changed keys, one per changed document surface — the appended
-/// clip's path `tracks[<idx>].clips[<n>]` when notes were captured (the
-/// ticket's announced surface), else the track's clips path
-/// `tracks[<idx>].clips` when only removals changed the track — so the
-/// daemon can announce each with a `config` event. Nothing changed returns
-/// no keys. The target id must name a `"type": "midi"` track in the
-/// document; an audio track or an unknown id is an error.
+/// clip's path `tracks[<idx>].clips[<n>]` when notes were captured, else the
+/// track's clips path `tracks[<idx>].clips` when only removals changed the
+/// track — so the daemon can announce each with a `config` event. Nothing
+/// changed returns no keys. The target id must name a `"type": "midi"`
+/// track in the document; an audio track or an unknown id is an error.
 pub fn merge_midi_take(
     config_path: &Path,
     track_id: &str,

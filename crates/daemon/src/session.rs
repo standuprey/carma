@@ -215,14 +215,16 @@ fn ensure_known_autom_target(
 /// inside the count-off pre-roll). Refused with a sync `err` while idle,
 /// while `send play` runs, and while an audio take records (the `autom`
 /// refusal precedent: takes never capture, the notes-only take is the capture
-/// path). Returns the ok result plus the gate to broadcast on the `note`
-/// event (present on note-off, `None` on note-on).
+/// path). Returns the ok result, the gate to broadcast on the `note` event
+/// (present on note-off, `None` on note-on), and the effective velocity to
+/// announce — the request's, or the 0-127 default a missing velocity on a
+/// note-on captures (so the event matches the episode; absent on a note-off).
 pub(crate) fn session_note(
     shared: &ServerState,
     on: Option<bool>,
     pitch: Option<u64>,
     velocity: Option<u64>,
-) -> Result<(Value, Option<u64>), String> {
+) -> Result<(Value, Option<u64>, Option<u64>), String> {
     let Some(on) = on else {
         return Err("note requires on (true for note-on, false for note-off)".into());
     };
@@ -255,13 +257,15 @@ pub(crate) fn session_note(
         }) => {
             let frame = engine.session_frames();
             if on {
-                engine.midi_take_note_on(frame, pitch as u8, velocity.unwrap_or(100) as u8);
-                Ok((json!({ "pitch": pitch }), None))
+                let vel = velocity.unwrap_or(100) as u8;
+                engine.midi_take_note_on(frame, pitch as u8, vel);
+                Ok((json!({ "pitch": pitch }), None, Some(vel as u64)))
             } else {
                 let gate = engine.midi_take_note_off(frame, pitch as u8);
                 Ok((
                     json!({ "pitch": pitch, "gate": gate.unwrap_or(0) }),
                     Some(gate.unwrap_or(0)),
+                    None,
                 ))
             }
         }

@@ -73,17 +73,19 @@ pub fn respond(msg: Message, shared: &ServerState, sub: Option<u64>) -> Envelope
                 }),
             },
             "note" => match session_note(shared, on, pitch, velocity) {
-                Ok((result, gate)) => {
+                Ok((result, gate, vel)) => {
                     // The paired note lands in the take's episode and is
                     // announced to any note subscriber: the echo and the
                     // event carry the same gate so a subscriber can pair
-                    // them by id/pitch.
+                    // them by id/pitch, and the effective velocity (the
+                    // request's, or the 0-127 default) so the event matches
+                    // what the episode captured.
                     broadcast(
                         shared,
                         &Message::Note {
                             on: on.unwrap_or(false),
                             pitch: pitch.unwrap_or(0),
-                            velocity,
+                            velocity: vel,
                             gate,
                         },
                     );
@@ -110,7 +112,7 @@ pub fn respond(msg: Message, shared: &ServerState, sub: Option<u64>) -> Envelope
                         match slot.as_ref() {
                             Some(ActiveSession {
                                 engine,
-                                kind: TakeKind::Recording { .. },
+                                kind: TakeKind::Recording { .. } | TakeKind::NotesOnly { .. },
                                 ..
                             }) => !engine.capture_started(),
                             _ => false,

@@ -4319,6 +4319,51 @@ fn a_notes_take_aborted_in_count_off_changes_nothing() {
 }
 
 #[test]
+fn a_pre_rolled_notes_take_announces_count_off_then_recording() {
+    let dir =
+        std::env::temp_dir().join(format!("carma_daemon_notecountoff_{}", std::process::id()));
+    // 1 bar of 4/4 at 120 bpm: a 4-beat (2-second real-time) pre-roll, so
+    // the record response must announce `count-off`, not `recording` — the
+    // transition is announced once when the pre-roll ends.
+    write_midi_take_project(&dir, 1);
+    let (shared, client) = subscriber_state(&["state", "note"]);
+    let shared = {
+        let mut s = shared;
+        s.config_path = dir.join("project.json");
+        s.fake_mode = true;
+        s
+    };
+    let mut reader = event_reader(&client);
+
+    let env = respond(take_track_request("r1", "trk-m"), &shared, Some(1));
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let state = read_event(&mut reader);
+    assert_eq!(state["type"], "state");
+    assert_eq!(
+        state["state"], "count-off",
+        "a pre-rolled notes take starts in count-off"
+    );
+
+    // A note-on without a velocity inside the pre-roll is accepted (dropped
+    // at push time, never sounds) and broadcasts the effective 0-127 default,
+    // matching what the episode would capture.
+    let env = respond(note_request("n1", true, 60, None), &shared, Some(1));
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let note = read_event(&mut reader);
+    assert_eq!(note["type"], "note");
+    assert_eq!(note["on"], true);
+    assert_eq!(note["pitch"], 60);
+    assert_eq!(note["velocity"], 100);
+
+    // Capture start flips the announced state exactly once.
+    wait_for_capture(&shared, "pre-rolled notes take");
+    let state = read_event(&mut reader);
+    assert_eq!(state["type"], "state");
+    assert_eq!(state["state"], "recording");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn a_notes_take_merge_failure_announces_an_error_and_the_stop_still_succeeds() {
     let dir = std::env::temp_dir().join(format!("carma_daemon_notefail_{}", std::process::id()));
     write_midi_take_project(&dir, 0);
