@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-16T22:56Z",
+  "updated": "2026-12-16T23:36Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -75,15 +75,28 @@
       }
     },
     "02": {
-      "status": "todo",
+      "claim": {
+        "owner": "01a28112-3fc4-725a-9796-d7781cd26c54",
+        "checkout": "/home/standup/Projects/carma",
+        "acquired": "2026-12-16T22:56Z"
+      },
+      "status": "in_progress",
+      "next": "commit the work in logical chunks, then open the PR",
+      "todo": [
+        "unsaved: ticket 02 requirement confirmation edits in the working tree"
+      ],
+      "verification": "workspace cargo test green (365 passed, 0 failed, 0 ignored) at the working tree before commits: synth wire (2), vkey unit (12), vkey pty scenario (echo/gate/merged-take sends), synth process scenario (window render + kill EOF), daemon dead-synth scenario (error event + daemon alive + re-attach), full suite incl. all existing; fmt + clippy clean",
+      "branch": "ticket/midi-02",
       "issues": [
         {
           "ref": "#77",
           "url": "https://github.com/standuprey/carma/issues/77",
           "state": "open",
-          "checked": "2026-12-16T22:32Z"
+          "checked": "2026-12-16T22:56Z"
         }
-      ]
+      ],
+      "updated": "2026-12-16T23:36Z",
+      "worktree": "/home/standup/Projects/carma"
     },
     "03": {
       "status": "todo",
@@ -92,7 +105,7 @@
           "ref": "#78",
           "url": "https://github.com/standuprey/carma/issues/78",
           "state": "open",
-          "checked": "2026-12-16T22:32Z"
+          "checked": "2026-12-16T22:56Z"
         }
       ]
     }

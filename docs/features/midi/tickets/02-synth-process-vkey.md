@@ -55,7 +55,44 @@ kill carma synth         -> midi lines silent, error event, daemon keeps running
 ## Out of scope
 Third-party synth drivers (FluidSynth-class) — a later exploration on the same
 channel. Timbre design beyond minimal polyphonic voices. Any engine or protocol
-change driven by the vkey's keymap.
+change driven by the vkey's keymap. Hardware MIDI in/out beyond the internal
+synth process (the seam's future input twin).
+
+## Requirement confirmation
+
+Confirmed by the owner on 2026-12-17: the transport is a Unix-domain socket
+channel (the seam's carrier; a PipeWire MIDI port stays the seam's future
+pluggable form and a later input twin for hardware MIDI — out of this epic).
+The daemon binds one midi socket server per run; `carma synth` connects; a
+synth restart re-attaches without touching the session. `carma synth` runs as
+foreground by default (Ctrl-C stops it, `&` backgrounds it). The socket is
+`<runtime>/carma/<slug>.midi.sock` (same slug/runtime derivation as the
+control socket; owns its own path fn in the seam). The seam switch: fake runs
+keep the in-process ToneInstrument (byte-identical behavior); real runs use
+the socket transport twin behind the same `Instrument` boundary; `CARMA_MIDI=
+transport` forces the transport even under fake audio for headless tests.
+Engine plans gain an optional midi link; engine tests pass None (unchanged);
+the dead/missing-synth state (silence + `error` broadcast, daemon stays alive,
+re-attach on synth restart) lives in a shared daemon-owned link the supervisor
+samples.
+
+The vkey keymap (human-acceptance table for the reviewer check): base octave 4;
+piano layout `a w s e d f t g y h u j k o l p ; '` = C C# D D# E F F# G G# A A# B
+C C# D D# E F from C4=60; `z`/`x` shift the whole board one octave (clamped to
+the MIDI range); velocity keys `1 2 3 4 5 6 7 8 9 0` set the note-on velocity
+(key `1`=0, key `0`=127, key `9`=114 = 127·9/10, the rest linear); `h`
+reprints the keymap. Echo (pitch name, octave, velocity) on mapped presses;
+unmapped keys are ignored. Gate = key hold: note-on on press, note-off on
+release; on a terminal that reports no releases, a re-press of a held key
+closes it, so gate still follows the elapsed hold. Sends only while a midi
+take is recording: on `state` events vkey asks `status` and keys off
+`take.track` presence (the `state` event itself does not carry the take
+kind). Scripted/pty scenarios drive vkey through `script`.
+
+Scenario coverage agreed: vkey keymap/gate/echo logic unit tests in `cli`,
+pty subprocess scenario against a fake daemon, daemon dead-synth scenario via
+the forced midi socket transport, synth process run-loop scenarios via the
+socket transport (no PipeWire in CI).
 
 ## Done when
 - Scenario: keys mapped in the keymap send `note` on/off during a midi take and echo
