@@ -76,15 +76,21 @@ inside the project directory (the `project.json` here), so no `-c` is needed.
 ./carma config set 'tracks[0]' '{"id":"trk-1","channel":{"output":{"bus":"<master-id>"}},"clips":[]}'
 ```
 
-Double-check the route (metronome clicks must come out of the headphones):
+Double-check the route and the track (metronome clicks must come out of the
+headphones, and the track must carry both its id and its output bus so a
+later `send play` can resolve a route):
 
 ```sh
 ./carma config get metronome
-./carma config get 'tracks[0].id'
+./carma config get 'tracks[0]'
 ```
 
 Expected: `metronome.enabled` is `true`, `output.port` is `<hp-id>`, and the
-track id is `trk-1`.
+track reads back `{"id":"trk-1","channel":{"output":{"bus":"<master-id>"}},"clips":[]}`.
+Set it with the **full object** above — a partial set (id but no
+`channel.output.bus`, or only `clips`) leaves a clip-bearing track with no
+output route, and `send play` then fails with
+`engine start failed: track <unnamed> has clips but no output bus`.
 
 ## Step 2 — start the daemon
 
@@ -172,6 +178,19 @@ file.
 only has a sound to move once the take is placed on the track.)
 
 Wire the take WAV as a clip on the track so playback has audible content.
+First confirm the track still has its id and output bus (the clip write below
+touches `tracks[0]`, so a partial write can drop them):
+
+```sh
+./carma config get 'tracks[0]'
+```
+
+Expected: the track is `{"id":"trk-1","channel":{"output":{"bus":"<master-id>"}},"clips":[]}`.
+If instead it shows no id and no bus (recognizable as `<unnamed>` when
+`send play` fails: `engine start failed: track <unnamed> has clips but no
+output bus`), repair it first with the full-object set from Step 1, then
+proceed.
+
 Read the auto-appended source (its `id` is the slugified take stem) and the
 clip length in audio ticks (1 second = 48000 ticks at the 48 kHz clock —
 use the `written_frames` `send stop` returned):
@@ -393,6 +412,24 @@ Mark all passed:
       `send autom` after the change is refused and nothing is written.
 
 All boxes checked = ticket 04 accepted.
+
+## Troubleshooting
+
+The two setup errors most likely to be hit, what they mean, and the fix:
+
+- `no track or bus with id trk-1` on `send autom`: the target names no
+  real track or bus, because Step 1's `trk-1` was never added (or was
+  overwritten). Only `send play` validates targets — re-add the track with
+  the full Step 1 object. During a *take* any `send autom` — valid target or
+  not — answers the take-time refusal instead.
+- `engine start failed: track <unnamed> has clips but no output bus` on
+  `send play`: the clip-bearing track lost its `channel.output.bus` (a
+  partial `config set 'tracks[0]'` that carried clips but no bus). Repair by
+  re-setting the full track object, then re-add the clip (`config get
+  'tracks[0]'` should show `id: trk-1`, `channel.output.bus` set, before
+  `send play`).
+- No sound from the headphones: re-check Step 0 (both interfaces visible)
+  and that the Master bus and metronome both carry `<hp-id>` from Step 1.
 
 ## Result
 
