@@ -1,6 +1,7 @@
 {
   "version": 1,
-  "updated": "2026-12-16T22:29Z",
+  "updated": "2026-12-16T22:44Z",
+  "next": "Gate 3: waiting for my decision (Code review passed after fixes (count-off state broadcast for pre-rolled notes takes; effective-velocity note event; doc reference removed) — regression test added and workspace tests green, fmt/clippy clean. Waiting on user merge of PR #80.)",
   "gates": {
     "G0": {
       "state": "approved",
@@ -46,9 +47,9 @@
     },
     "01": {
       "status": "review",
-      "next": "ticket 01 in review (PR #80): after merge, start 02 (synth process + vkey client)",
+      "next": "Gate 3: waiting for the merge decision (Code review passed after fixes (count-off state broadcast for pre-rolled notes takes; effective-velocity note event; doc reference removed) — regression test added and workspace tests green, fmt/clippy clean. Waiting on user merge of PR #80.)",
       "todo": [
-        "interface change: protocol Request carries optional track/on/pitch/velocity + Note event; engine adds plan_midi_take + midi_take_note_on/off/merge + LiveMidiNoteLine; daemon TakeKind::NotesOnly; merge config keys per decision (clips[n] / clips)"
+        "Review fixes applied: count-off state broadcast for pre-rolled notes takes (dispatch.rs), effective-velocity note event (session.rs), ticket-reference doc nit (config); regression test added; workspace tests green, fmt/clippy clean"
       ],
       "verification": "workspace cargo test green (347 passed, 0 failed) at 65bbfb1: protocol note wire (15), config merge_midi_take (4 tests), engine notes-only take + live pushed-note rendering + merge beats (4 tests), daemon note dispatch/refusal/stop-merge/count-off-abort/merge-failure (5 tests), cli note_take e2e (2 tests); cargo fmt + clippy clean",
       "branch": "ticket/midi-01",
@@ -59,7 +60,7 @@
           "branch": "ticket/midi-01",
           "base": "master",
           "state": "open",
-          "checked": "2026-12-16T22:28Z"
+          "checked": "2026-12-16T22:31Z"
         }
       ],
       "issues": [
@@ -67,11 +68,16 @@
           "ref": "#76",
           "url": "https://github.com/standuprey/carma/issues/76",
           "state": "open",
-          "checked": "2026-12-16T21:57Z"
+          "checked": "2026-12-16T22:32Z"
         }
       ],
-      "updated": "2026-12-16T22:29Z",
-      "worktree": "/home/standup/Projects/carma"
+      "updated": "2026-12-16T22:44Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "pending",
+        "at": "2026-12-16T22:44Z",
+        "note": "Code review passed after fixes (count-off state broadcast for pre-rolled notes takes; effective-velocity note event; doc reference removed) — regression test added and workspace tests green, fmt/clippy clean. Waiting on user merge of PR #80."
+      }
     },
     "02": {
       "status": "todo",
@@ -80,7 +86,7 @@
           "ref": "#77",
           "url": "https://github.com/standuprey/carma/issues/77",
           "state": "open",
-          "checked": "2026-12-16T21:57Z"
+          "checked": "2026-12-16T22:32Z"
         }
       ]
     },
@@ -91,7 +97,7 @@
           "ref": "#78",
           "url": "https://github.com/standuprey/carma/issues/78",
           "state": "open",
-          "checked": "2026-12-16T21:57Z"
+          "checked": "2026-12-16T22:32Z"
         }
       ]
     }
