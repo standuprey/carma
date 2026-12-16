@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "updated": "2026-12-16T17:49Z",
+  "gates": {
+    "G0": {
+      "state": "approved",
+      "at": "2026-12-16T17:49Z",
+      "note": "MIDI tracks and virtual keyboard: midi track surface + playback through a carma synth process seam, note on/off protocol + notes-only take merging at stop, vkey terminal client, create audio/midi-track authoring, run sheet 07."
+    },
+    "G2": {
+      "state": "approved",
+      "at": "2026-12-16T17:49Z",
+      "note": "MIDI tracks and virtual keyboard: midi track surface + playback through a carma synth process seam, note on/off protocol + notes-only take merging at stop, vkey terminal client, create audio/midi-track authoring, run sheet 07."
+    }
+  },
+  "tickets": {
+    "00": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#75",
+          "url": "https://github.com/standuprey/carma/issues/75",
+          "state": "open"
+        }
+      ]
+    },
+    "01": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#76",
+          "url": "https://github.com/standuprey/carma/issues/76",
+          "state": "open"
+        }
+      ]
+    },
+    "02": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#77",
+          "url": "https://github.com/standuprey/carma/issues/77",
+          "state": "open"
+        }
+      ]
+    },
+    "03": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#78",
+          "url": "https://github.com/standuprey/carma/issues/78",
+          "state": "open"
+        }
+      ]
+    }
+  }
+}

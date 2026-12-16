@@ -26,8 +26,16 @@ are in place as the hook.
 - Virtual keyboard: a client that maps computer keys to notes (octave shift, velocity, gate),
   speaking the same protocol — a frontend, not engine UI; the engine stays UI-free. Doubles as
   proof the protocol carries timed input.
-- Audible result: decide whether a minimal internal tone renderer ships for midi playback or
-  notes route to an external soft-synth sink; keep that behind the audio/midi I/O seam.
+- Audible result: the VST-instrument model, decided in conversation. A separate `carma synth`
+  process renders notes: the engine emits MIDI (note on/off with frame stamps) over a channel
+  on the audio/midi I/O seam, `carma synth` binds and renders voices, and its audio returns
+  through the engine's mix (track gain/pan/mute and automation stay engine-owned). Rejected:
+  an in-process tone renderer — the process boundary is what keeps the engine voice-free and
+  instruments swappable. External third-party synth drivers (FluidSynth-class) stay a later
+  exploration, plugging into the same channel. The seam stays narrow: MIDI transport behind
+  the same seam as audio, and headless tests get a fake MIDI transport.
+- Deferred (not this epic): time-quantization of captured notes (notes record as played,
+  beat-fractional); MIDI hardware in/out beyond the internal synth process.
 - Verification: with no Scarlett attached, record a take with the virtual keyboard against the
   metronome into a midi track, octave-shift it, play back — reproducible in tests like offline
   render.
