@@ -55,6 +55,14 @@ pub struct ServerState {
     /// (`CARMA_CAPTURE=fake`), so record/play run without a PipeWire daemon.
     /// Resolved once at daemon start; never re-read per request.
     pub(crate) fake_mode: bool,
+    /// The daemon's one midi instrument channel per run: the bound midi
+    /// socket server the `carma synth` process connects to, handed to every
+    /// planned session whose midi lines render through the transport twin.
+    /// `None` for fake runs (the in-process tone stays) and for fake runs
+    /// without `CARMA_MIDI=transport`. The supervisor samples its pending
+    /// announcements, so a dead synth is an `error` event and the daemon
+    /// keeps serving.
+    pub(crate) midi_link: Option<Arc<audio_io::MidiLink>>,
     pub(crate) recorder_factory: Option<ServerRecorderFactory>,
 }
 

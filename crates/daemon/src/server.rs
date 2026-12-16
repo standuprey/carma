@@ -63,6 +63,29 @@ impl Daemon {
                 )));
             }
         };
+        // The midi transport channel, one per daemon run: real runs bind it
+        // (midi lines render through the `carma synth` process); fake runs
+        // keep the in-process tone unless `CARMA_MIDI=transport` forces the
+        // transport, which is how the headless dead-synth scenario exercises
+        // the same path. A bad value fails fast at startup like `CARMA_CAPTURE`.
+        let midi_forced = match std::env::var("CARMA_MIDI") {
+            Ok(v) if v == "transport" => true,
+            Ok(v) if v.is_empty() => false,
+            Ok(other) => {
+                return Err(DaemonError::Configure(format!(
+                    "unknown CARMA_MIDI value: {other}"
+                )));
+            }
+            Err(_) => false,
+        };
+        let midi_link = if !fake_mode || midi_forced {
+            Some(
+                audio_io::MidiLink::bind(config)
+                    .map_err(|e| DaemonError::Configure(format!("midi socket: {e}")))?,
+            )
+        } else {
+            None
+        };
         let shared = Arc::new(ServerState {
             config_path: config.to_path_buf(),
             take: Mutex::new(None),
@@ -70,6 +93,7 @@ impl Daemon {
             subscribers: Mutex::new(Vec::new()),
             next_sub: AtomicU64::new(0),
             fake_mode,
+            midi_link,
             recorder_factory,
         });
         Ok(Self {
