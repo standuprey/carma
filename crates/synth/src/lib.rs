@@ -1,0 +1,232 @@
+//! The instrument boundary: frame-stamped note data in, stereo audio out.
+//!
+//! The engine's midi lines render against one [`Instrument`]; the in-process
+//! [`ToneInstrument`] is the seat-of-the-pants stand-in for whatever transport
+//! binds a real instrument process later — both sit behind the same trait, so
+//! the engine never changes when the process swap lands. Rendering is a pure
+//! function of (notes, window position): a note with `start` exactly at the
+//! window position sounds from its first frame, a note outside the window
+//! contributes nothing, and a window can be rendered at any position, in any
+//! order, any number of times with the identical result. That is what keeps
+//! midi playback deterministic in tests and across loop folds.
+
+#![forbid(unsafe_code)]
+
+use interfaces::{CHANNELS, SAMPLE_RATE};
+
+/// One frame-stamped note: MIDI `pitch`/`velocity` 0–127, `start` on the
+/// session timeline in frames, `gate` the note's length in frames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TimedNote {
+    pub pitch: u8,
+    pub velocity: u8,
+    pub start: u64,
+    pub gate: u64,
+}
+
+/// The note-data → audio boundary every midi line renders through.
+pub trait Instrument: Send {
+    /// Renders `notes` (whose frames are on the session timeline) into `out`
+    /// for the window starting at `position` on that timeline, **adding** to
+    /// whatever `out` already holds. A note contributes only to the frames of
+    /// `[position, position + out.len()/CHANNELS)` that overlap its
+    /// `[start, start + gate)` span.
+    fn render(&mut self, notes: &[TimedNote], position: u64, out: &mut [f32]);
+}
+
+/// The MIDI note number of A4; its frequency is 440 Hz by convention.
+const A4: u8 = 69;
+/// Concert pitch, Hz.
+const A4_HZ: f64 = 440.0;
+/// Headroom so two loud notes never clip before the channel mix scales them.
+const VELOCITY_GAIN: f64 = 0.5;
+/// Linear attack, seconds.
+const ATTACK_SECS: f64 = 0.005;
+/// Linear release, seconds.
+const RELEASE_SECS: f64 = 0.01;
+/// Concurrent-voice ceiling. Notes arrive sorted by start (the engine's midi
+/// line sorts them), so the voice grant is deterministic: the first notes of
+/// the window sound, the rest are silent.
+const MAX_VOICES: usize = 32;
+
+/// A minimal polyphonic tone instrument: a pure sine per note at the MIDI
+/// pitch's equal-tempered frequency, amplitude from the (squared) velocity,
+/// and a short linear attack/release so notes start and end without clicks.
+/// Stateless — every render is a pure function of its arguments, so it is the
+/// deterministic in-process double of the instrument boundary.
+pub struct ToneInstrument;
+
+impl ToneInstrument {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Default for ToneInstrument {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Instrument for ToneInstrument {
+    fn render(&mut self, notes: &[TimedNote], position: u64, out: &mut [f32]) {
+        let frames = out.len() / CHANNELS;
+        if frames == 0 || notes.is_empty() {
+            return;
+        }
+        let window_end = position.saturating_add(frames as u64);
+        // The notes are pre-sorted by start; voices are granted in that order,
+        // so the voice ceiling is deterministic.
+        let mut voices = 0usize;
+        for note in notes {
+            let start = note.start;
+            let end = start.saturating_add(note.gate.max(1));
+            let first = start.max(position);
+            let last = end.min(window_end);
+            if first >= last {
+                continue;
+            }
+            if voices >= MAX_VOICES {
+                break;
+            }
+            voices += 1;
+            self.render_note(note, first, last, position, out);
+        }
+    }
+}
+
+impl ToneInstrument {
+    /// Equal-tempered frequency of a MIDI note number: A4 (69) is 440 Hz.
+    fn frequency(pitch: u8) -> f64 {
+        A4_HZ * 2f64.powf((i32::from(pitch) - i32::from(A4)) as f64 / 12.0)
+    }
+
+    /// Adds one note's contribution over its overlap `[first, last)` with the
+    /// window `[position, position + frames)` into `out`. The envelope is a
+    /// linear attack and release over the note's own span, so a window that
+    /// splits a note still renders its slice of the same shape.
+    fn render_note(&self, note: &TimedNote, first: u64, last: u64, position: u64, out: &mut [f32]) {
+        let gate = note.gate.max(1) as f64;
+        let attack_len = (ATTACK_SECS * f64::from(SAMPLE_RATE)).min(gate);
+        let release_len = (RELEASE_SECS * f64::from(SAMPLE_RATE)).min(gate);
+        let freq = Self::frequency(note.pitch);
+        let amp = VELOCITY_GAIN * (f64::from(note.velocity) / 127.0).powi(2);
+        let two_pi_f = std::f64::consts::TAU * freq;
+        let sr = f64::from(SAMPLE_RATE);
+        for frame in first..last {
+            let n = (frame - note.start) as f64;
+            let env = ((n / attack_len).min(1.0) * ((gate - n) / release_len).min(1.0)).max(0.0);
+            let s = (amp * env * (two_pi_f * n / sr).sin()) as f32;
+            let i = ((frame - position) as usize) * CHANNELS;
+            out[i] += s;
+            out[i + 1] += s;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn window(notes: &[TimedNote], position: u64, frames: usize) -> Vec<f32> {
+        let mut out = vec![0.0f32; frames * CHANNELS];
+        let mut inst = ToneInstrument::new();
+        inst.render(notes, position, &mut out);
+        out
+    }
+
+    fn peak(samples: &[f32]) -> f32 {
+        samples.iter().fold(0.0f32, |a, s| a.max(s.abs()))
+    }
+
+    #[test]
+    fn a_note_sounds_only_inside_its_gate() {
+        let notes = [TimedNote {
+            pitch: 60,
+            velocity: 100,
+            start: 48_000,
+            gate: 24_000,
+        }];
+        // Silence long before the note and after its gate.
+        assert_eq!(peak(&window(&notes, 0, 1024)), 0.0);
+        assert_eq!(peak(&window(&notes, 96_000, 1024)), 0.0);
+        // A window starting exactly at the note's first frame carries tone.
+        let at = window(&notes, 48_000, 1024);
+        assert!(peak(&at) > 0.01, "the first window of the note must sound");
+    }
+
+    #[test]
+    fn velocity_and_pitch_scale_the_tone() {
+        let loud = [TimedNote {
+            pitch: 60,
+            velocity: 100,
+            start: 0,
+            gate: 48_000,
+        }];
+        let quiet = [TimedNote {
+            pitch: 60,
+            velocity: 50,
+            start: 0,
+            gate: 48_000,
+        }];
+        let high = [TimedNote {
+            pitch: 72,
+            velocity: 100,
+            start: 0,
+            gate: 48_000,
+        }];
+        let a = peak(&window(&loud, 1000, 4800));
+        let b = peak(&window(&quiet, 1000, 4800));
+        let c = peak(&window(&high, 1000, 4800));
+        // Velocity squared: 100^2 vs 50^2 = 4x the amplitude.
+        assert!((a / b - 4.0).abs() < 0.2, "loud/quiet ratio {:.3}", a / b);
+        // An octave up is a different pitch, so the samples differ.
+        let low = window(&loud, 1000, 4800);
+        let up = window(&high, 1000, 4800);
+        assert_ne!(low, up);
+        assert!(c > 0.01);
+    }
+
+    #[test]
+    fn polyphony_sums_and_the_envelope_returns_to_silence() {
+        let notes = [
+            TimedNote {
+                pitch: 60,
+                velocity: 100,
+                start: 0,
+                gate: 48_000,
+            },
+            TimedNote {
+                pitch: 64,
+                velocity: 80,
+                start: 12_000,
+                gate: 24_000,
+            },
+        ];
+        // Two notes overlap in one window: the peak is the sum of both tones.
+        let both = window(&notes, 10_000, 1024);
+        let only_first = window(&[notes[0]], 10_000, 1024);
+        let only_second = window(&[notes[1]], 10_000, 1024);
+        let summed = peak(&only_first) + peak(&only_second);
+        assert!(
+            (peak(&both) - summed).abs() < 0.05,
+            "window peak {:.4} vs sum {:.4}",
+            peak(&both),
+            summed
+        );
+        // The release ramps the tail of a note down (the window at the very
+        // end of the first note's gate is quieter than its attack), and once
+        // every gate elapses the windows are exactly silent.
+        let early = window(&notes, 1_000, 4_800);
+        let late = window(&notes, 47_700, 1_024);
+        let after = window(&notes, 90_000, 1_024);
+        assert!(peak(&after) == 0.0, "no note sounds past every gate");
+        assert!(peak(&late) > 0.0, "the note still sounds at its gate's end");
+        assert!(
+            peak(&late) < peak(&early) * 0.9,
+            "the release must ramp the tail down: {:.4} vs {:.4}",
+            peak(&late),
+            peak(&early)
+        );
+    }
+}

@@ -14,6 +14,9 @@ carma — modular audio recorder
 USAGE:
     carma devices                              list input/output devices as JSON
     carma create <path> <name>                 scaffold a new project
+    carma create midi-track [-c <project.json>] [--output <bus_id>]
+                                               append an empty midi track (wired to the
+                                               named bus, or the first one) to the project
     carma record [-p <input_port_id>] [-o <out.wav>] [-c <project.json>]
                                                record a take inside a project until Ctrl-C
     carma metronome [--bpm <bpm>] [--bars <bars>] [-c <project.json>]
@@ -574,9 +577,14 @@ fn devices() -> ExitCode {
 }
 
 /// `carma create <path> <name>`: scaffolds `<path>/<slug>/project.json` and
-/// prints the created file's path.
+/// prints the created file's path. `carma create midi-track` routes to the
+/// track authoring command instead (append an empty midi track to a project).
 fn create(mut args: impl Iterator<Item = String>) -> ExitCode {
-    let base = match args.next() {
+    let first = args.next();
+    if first.as_deref() == Some("midi-track") {
+        return create_midi_track(args);
+    }
+    let base = match first {
         Some(v) => PathBuf::from(v),
         None => {
             eprintln!("missing project path for create\n\n{USAGE}");
@@ -602,6 +610,60 @@ fn create(mut args: impl Iterator<Item = String>) -> ExitCode {
         }
         Err(e) => {
             eprintln!("create failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `carma create midi-track [-c <project.json>] [--output <bus_id>]`: appends
+/// an empty `"type":"midi"` track to the project (wired to the named bus,
+/// or the document's first one) and prints the new track's id. A direct
+/// document write like `create`/`import` — no daemon required; when one is up
+/// the append is announced with a `config tracks[<index>]` notify (a live-
+/// replan key), and no daemon is not an error.
+fn create_midi_track(mut args: impl Iterator<Item = String>) -> ExitCode {
+    let mut file = PathBuf::from("project.json");
+    let mut output: Option<String> = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-c" | "--config" => match args.next() {
+                Some(v) => file = PathBuf::from(v),
+                None => {
+                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--output" | "-o" => match args.next() {
+                Some(v) => output = Some(v),
+                None => {
+                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--help" | "-h" => {
+                println!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            other if other.starts_with('-') => {
+                eprintln!("unknown option: {other}\n\n{USAGE}");
+                return ExitCode::from(2);
+            }
+            other => {
+                eprintln!("unexpected extra argument: {other}\n\n{USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    match config::append_midi_track(&file, output.as_deref()) {
+        Ok((id, index)) => {
+            println!("{id}");
+            // Best-effort: a daemon picks the track up by re-planning; one
+            // not running simply ignores the notify.
+            let _ = send_config_notify(&file, &format!("tracks[{index}]"));
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("create midi-track failed: {e}");
             ExitCode::FAILURE
         }
     }

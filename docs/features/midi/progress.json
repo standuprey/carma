@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-16T17:49Z",
+  "updated": "2026-12-16T21:02Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -15,14 +15,30 @@
   },
   "tickets": {
     "00": {
-      "status": "todo",
+      "claim": {
+        "owner": "01a27f0b-327b-725a-9796-d77051373d8c",
+        "checkout": "/home/standup/Projects/carma",
+        "acquired": "2026-12-16T17:49Z"
+      },
+      "status": "in_progress",
+      "next": "build config midi track/clip readers with failing tests",
+      "todo": [
+        "scenario: engine renders midi clip tone for its gate, silence elsewhere",
+        "scenario: velocity/gain scaling, mute, pan",
+        "scenario: tempo change relocates notes with the grid",
+        "scenario: carma create midi-track writes a playable track",
+        "scenario: malformed midi clips dropped"
+      ],
+      "branch": "ticket/midi-00",
       "issues": [
         {
           "ref": "#75",
           "url": "https://github.com/standuprey/carma/issues/75",
           "state": "open"
         }
-      ]
+      ],
+      "updated": "2026-12-16T21:02Z",
+      "worktree": "/home/standup/Projects/carma"
     },
     "01": {
       "status": "todo",

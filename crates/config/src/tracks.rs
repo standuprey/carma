@@ -33,7 +33,38 @@ pub struct SourceConfig {
     pub frames: Option<u64>,
 }
 
-/// One `clips[]` entry inside a track: where on the timeline the content plays
+/// The track surface discriminates content by `type`: `"audio"` (the default,
+/// so a document without a type stays audio) or `"midi"` (note clips in
+/// beats).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrackKind {
+    Audio,
+    Midi,
+}
+
+/// One note inside a midi clip: MIDI pitch/velocity 0–127, `at` a
+/// clip-relative fractional-beat offset and `gate` the note's beat duration.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MidiNote {
+    pub at_beats: f64,
+    pub pitch: u8,
+    pub velocity: u8,
+    pub gate_beats: f64,
+}
+
+/// One `clips[]` entry of a midi track: positioned on the timeline in beats
+/// with clip-relative notes inside. `length_beats` is optional (an empty or
+/// open-ended clip is legal); the reader drops a clip without a non-negative
+/// `position.beats`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MidiClipConfig {
+    pub id: Option<String>,
+    pub position_beats: f64,
+    pub length_beats: Option<f64>,
+    pub notes: Vec<MidiNote>,
+}
+
+/// One `clips[]` entry inside an audio track: where on the timeline the content plays
 /// and how much of it. `position_ticks` is always present; the rest may be
 /// absent (an unusable clip is dropped by the reader, never an error).
 #[derive(Debug, Clone, PartialEq)]
@@ -49,16 +80,19 @@ pub struct ClipConfig {
 }
 
 /// One `tracks[]` entry: channel gain (the per-line gain) and the output
-/// route (a bus id) at track level, plus the track's clips.
+/// route (a bus id) at track level, plus the track's clips — audio clips on
+/// the tick grid and, for a `"type": "midi"` track, note clips in beats.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackConfig {
     pub id: Option<String>,
     pub name: Option<String>,
+    pub kind: TrackKind,
     pub gain: Option<f64>,
     pub pan: Option<f64>,
     pub mute: Option<bool>,
     pub output_bus: Option<String>,
     pub clips: Vec<ClipConfig>,
+    pub midi_clips: Vec<MidiClipConfig>,
 }
 
 /// One `buses[]` entry: the route from a track's `output.bus` to an output
@@ -135,18 +169,39 @@ impl FileConfig {
         self.at_array("sources", SourceConfig::from_value)
     }
 
-    /// Reads `tracks[]` (with their clips); clips without a `position` or a
-    /// `content.source` are dropped, tracks are kept even with no clips.
+    /// Reads `tracks[]` (with their clips), partitioning each clip by its own
+    /// `content.type`: `"midi"` clips land in `midi_clips`, everything else
+    /// goes through the audio reader. Audio clips without a `position` or a
+    /// `content.source` are dropped, midi clips without a non-negative
+    /// `position.beats` are dropped; tracks are kept even with no clips.
     pub fn tracks(&self) -> Vec<TrackConfig> {
         self.at_array("tracks", |e| {
-            let clips = e
-                .get("clips")
-                .and_then(Value::as_array)
-                .map(|arr| arr.iter().filter_map(ClipConfig::from_value).collect())
-                .unwrap_or_default();
+            let mut clips = Vec::new();
+            let mut midi_clips = Vec::new();
+            if let Some(arr) = e.get("clips").and_then(Value::as_array) {
+                for clip in arr {
+                    let is_midi = clip
+                        .get("content")
+                        .and_then(|c| c.get("type"))
+                        .and_then(Value::as_str)
+                        == Some("midi");
+                    if is_midi {
+                        if let Some(mc) = MidiClipConfig::from_value(clip) {
+                            midi_clips.push(mc);
+                        }
+                    } else if let Some(c) = ClipConfig::from_value(clip) {
+                        clips.push(c);
+                    }
+                }
+            }
             Some(TrackConfig {
                 id: id_of(e),
                 name: e.get("name").and_then(Value::as_str).map(str::to_string),
+                kind: if e.get("type").and_then(Value::as_str) == Some("midi") {
+                    TrackKind::Midi
+                } else {
+                    TrackKind::Audio
+                },
                 gain: e
                     .get("channel")
                     .and_then(|c| c.get("gain"))
@@ -169,6 +224,7 @@ impl FileConfig {
                     .and_then(Value::as_str)
                     .map(str::to_string),
                 clips,
+                midi_clips,
             })
         })
     }
@@ -270,6 +326,57 @@ impl ClipConfig {
                 .get("fade_in")
                 .and_then(|f| f.get("length"))
                 .and_then(Value::as_u64),
+        })
+    }
+}
+
+impl MidiNote {
+    fn from_value(entry: &Value) -> Option<MidiNote> {
+        let at_beats = entry.get("at")?.get("beats")?.as_f64()?;
+        let pitch = entry.get("pitch")?.as_u64()?;
+        let velocity = entry.get("velocity")?.as_u64()?;
+        let gate_beats = entry.get("gate")?.get("beats")?.as_f64()?;
+        // MIDI note numbers and velocities are 0-127; a note that starts
+        // before its clip or with no positive gate is not a note. A malformed
+        // note is dropped on its own (the clip's other notes stay).
+        if at_beats < 0.0 || pitch > 127 || velocity > 127 || gate_beats <= 0.0 {
+            return None;
+        }
+        Some(MidiNote {
+            at_beats,
+            pitch: pitch as u8,
+            velocity: velocity as u8,
+            gate_beats,
+        })
+    }
+}
+
+impl MidiClipConfig {
+    fn from_value(entry: &Value) -> Option<MidiClipConfig> {
+        let position_beats = entry.get("position")?.get("beats")?.as_f64()?;
+        if position_beats < 0.0 {
+            return None;
+        }
+        let length_beats = entry
+            .get("length")
+            .and_then(|l| l.get("beats"))
+            .and_then(Value::as_f64);
+        if let Some(len) = length_beats {
+            if len <= 0.0 {
+                return None;
+            }
+        }
+        let notes = entry
+            .get("content")
+            .and_then(|c| c.get("notes"))
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().filter_map(MidiNote::from_value).collect())
+            .unwrap_or_default();
+        Some(MidiClipConfig {
+            id: id_of(entry),
+            position_beats,
+            length_beats,
+            notes,
         })
     }
 }
@@ -392,6 +499,7 @@ mod tests {
             vec![TrackConfig {
                 id: Some("trk-1".into()),
                 name: Some("Drums".into()),
+                kind: TrackKind::Audio,
                 gain: Some(0.8),
                 pan: None,
                 mute: None,
@@ -404,6 +512,7 @@ mod tests {
                     offset_ticks: Some(0),
                     fade_in_ticks: Some(2_822_400),
                 }],
+                midi_clips: vec![],
             }]
         );
 
@@ -486,5 +595,117 @@ mod tests {
         let loops = cfg.playback_config().loops;
         assert_eq!(loops.len(), 1);
         assert_eq!(loops[0].repeat_count.as_deref(), Some("3"));
+    }
+
+    #[test]
+    fn reads_midi_tracks_with_clip_relative_notes() {
+        let cfg = open_text(
+            "midi",
+            r#"{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "tracks": [
+    {
+      "id": "trk-m",
+      "name": "Keys",
+      "type": "midi",
+      "channel": { "mute": { "value": false }, "output": { "bus": "bus-1" } },
+      "clips": [
+        {
+          "id": "clip-m",
+          "position": { "beats": 4.0 },
+          "length": { "beats": 2.0 },
+          "content": { "type": "midi", "notes": [
+            { "at": { "beats": 0.0 }, "pitch": 60, "velocity": 100, "gate": { "beats": 0.5 } },
+            { "at": { "beats": 1.5 }, "pitch": 64, "velocity": 90, "gate": { "beats": 0.25 } }
+          ] }
+        }
+      ]
+    }
+  ],
+  "buses": [ { "id": "bus-1", "channel": { "output": { "port": "out-1" } } } ]
+}"#,
+        );
+
+        let tracks = cfg.tracks();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].kind, TrackKind::Midi);
+        assert!(
+            tracks[0].clips.is_empty(),
+            "audio clips are not the midi ones"
+        );
+        assert_eq!(tracks[0].midi_clips.len(), 1);
+        let clip = &tracks[0].midi_clips[0];
+        assert_eq!(clip.id.as_deref(), Some("clip-m"));
+        assert_eq!(clip.position_beats, 4.0);
+        assert_eq!(clip.length_beats, Some(2.0));
+        assert_eq!(
+            clip.notes,
+            vec![
+                MidiNote {
+                    at_beats: 0.0,
+                    pitch: 60,
+                    velocity: 100,
+                    gate_beats: 0.5
+                },
+                MidiNote {
+                    at_beats: 1.5,
+                    pitch: 64,
+                    velocity: 90,
+                    gate_beats: 0.25
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn midi_clips_partition_by_content_type_and_malformed_notes_drop() {
+        let cfg = open_text(
+            "maldi",
+            r#"{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "tracks": [
+    { "id": "trk-a", "type": "audio", "clips": [
+      { "id": "bad-midi", "position": { "beats": 0.0 },
+        "content": { "type": "midi", "notes": [] } },
+      { "id": "clip-a", "position": { "audio": 0 },
+        "content": { "type": "audio", "source": "s" } }
+    ] },
+    { "id": "trk-m", "type": "midi", "clips": [
+      { "id": "ok", "position": { "beats": 0.0 }, "content": { "type": "midi", "notes": [
+        { "at": { "beats": 0.0 }, "pitch": 60, "velocity": 100, "gate": { "beats": 0.5 } },
+        { "at": { "beats": 1.0 }, "pitch": 200, "velocity": 100, "gate": { "beats": 0.5 } },
+        { "at": { "beats": 2.0 }, "pitch": 60, "velocity": 100, "gate": { "beats": 0.0 } },
+        { "at": { "beats": 3.0 }, "pitch": 60, "velocity": 100 }
+      ] } }
+    ] }
+  ],
+  "sources": [ { "id": "s", "path": "media/a.wav" } ],
+  "buses": [ { "id": "bus-1", "channel": { "output": { "port": "out-1" } } } ]
+}"#,
+        );
+
+        let tracks = cfg.tracks();
+        assert_eq!(tracks[0].kind, TrackKind::Audio);
+        // A midi clip on an audio track lands in midi_clips regardless of the
+        // track kind, and an audio clip on the same track stays an audio clip.
+        assert_eq!(tracks[0].clips.len(), 1, "audio content stays audio");
+        assert_eq!(tracks[0].midi_clips.len(), 1, "midi content is midi");
+
+        let notes = &tracks[1].midi_clips[0].notes;
+        // pitch > 127, zero gate and a missing gate are all dropped; the
+        // valid note stays.
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].at_beats, 0.0);
+
+        // A midi clip without a beats-position is dropped entirely.
+        let cfg2 = open_text(
+            "nopos",
+            r#"{"sample_rate": 48000, "ticks_per_second": 282240000,
+  "tracks": [ { "id": "t", "type": "midi", "clips": [
+    { "id": "c", "content": { "type": "midi", "notes": [] } } ] } ] }"#,
+        );
+        assert!(cfg2.tracks()[0].midi_clips.is_empty());
     }
 }

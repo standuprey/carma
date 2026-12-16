@@ -201,6 +201,51 @@ mod tests {
         assert_eq!(cfg.get("tempo[0].bpm"), Some(&Value::from(120)));
         std::fs::remove_dir_all(&_dir).ok();
     }
+
+    #[test]
+    fn append_midi_track_writes_a_playable_track_on_the_first_bus() {
+        let (_dir, path) = tmp_project(
+            "midtrack",
+            r#"{"buses": [
+              { "id": "bus-master", "name": "Master", "channel": { "output": { "port": "out-1" } } }
+            ], "tracks": []}"#,
+        );
+        let (id, index) = append_midi_track(&path, None).unwrap();
+        assert_eq!(index, 0);
+        let cfg = FileConfig::open(&path).unwrap();
+        let tracks = cfg.get("tracks").and_then(Value::as_array).unwrap();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0]["id"], id);
+        assert_eq!(tracks[0]["type"], "midi");
+        assert_eq!(tracks[0]["name"], "Midi Track");
+        assert_eq!(tracks[0]["channel"]["output"]["bus"], "bus-master");
+        assert_eq!(tracks[0]["channel"]["gain"]["value"], 1.0);
+        // The appended track reads back as a midi track with no clips.
+        let read = cfg.tracks();
+        assert_eq!(read[0].id.as_deref(), Some(id.as_str()));
+        assert_eq!(read[0].kind, crate::tracks::TrackKind::Midi);
+        assert!(read[0].midi_clips.is_empty());
+        std::fs::remove_dir_all(&_dir).ok();
+    }
+
+    #[test]
+    fn append_midi_track_validates_the_bus_id_like_ports_do() {
+        let (_dir, path) = tmp_project(
+            "badbus",
+            r#"{"buses": [
+              { "id": "bus-master", "channel": { "output": { "port": "out-1" } } }
+            ], "tracks": []}"#,
+        );
+        let err = append_midi_track(&path, Some("bus-nope")).unwrap_err();
+        assert!(err.to_string().contains("no bus with id bus-nope"), "{err}");
+
+        // No buses at all: a track has no route to sit on, so refuse.
+        let (_dir2, path2) = tmp_project("nobus", r#"{"tracks": []}"#);
+        let err2 = append_midi_track(&path2, None).unwrap_err();
+        assert!(err2.to_string().contains("no buses"), "{err2}");
+        std::fs::remove_dir_all(&_dir).ok();
+        std::fs::remove_dir_all(&_dir2).ok();
+    }
 }
 
 /// The sidecar lock file path for a document: `<dir>/.<name>.lock`.
@@ -262,6 +307,61 @@ pub fn append_take_source(
             "frames": source.frames,
         }));
         config.set("sources", sources)?;
+        Ok((id, index))
+    })
+}
+
+/// Appends an empty `"type": "midi"` track to a project: the track's
+/// `channel.output.bus` points at `output_bus` when named, else the document's
+/// first bus. An explicitly named bus must exist (fail-fast like the port and
+/// automation-target checks) and a project without any bus errors — a track
+/// always needs a route to sit on. Returns the generated track id and its
+/// index in `tracks[]` so the caller can announce a `config` notify for the
+/// live-replan key. Under the shared project lock like every document writer.
+pub fn append_midi_track(
+    config_path: &Path,
+    output_bus: Option<&str>,
+) -> Result<(String, usize), ConfigError> {
+    with_project_lock(config_path, |config| {
+        let buses = config
+            .get("buses")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let bus_id = match output_bus {
+            Some(id) => buses
+                .iter()
+                .find(|b| b.get("id").and_then(Value::as_str) == Some(id))
+                .map(|_| id.to_string())
+                .ok_or_else(|| ConfigError::InvalidJson(format!("no bus with id {id}")))?,
+            None => buses
+                .first()
+                .and_then(|b| b.get("id").and_then(Value::as_str).map(str::to_string))
+                .ok_or_else(|| {
+                    ConfigError::InvalidJson(
+                        "project has no buses; create one before adding a midi track".into(),
+                    )
+                })?,
+        };
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let mut tracks = config.get("tracks").cloned().unwrap_or_else(|| json!([]));
+        let arr = tracks
+            .as_array_mut()
+            .ok_or_else(|| ConfigError::InvalidJson("tracks is not an array".into()))?;
+        arr.push(json!({
+            "id": id,
+            "name": "Midi Track",
+            "type": "midi",
+            "channel": {
+                "gain": { "value": 1.0 },
+                "pan": { "value": 0.0 },
+                "mute": { "value": false },
+                "output": { "bus": bus_id }
+            },
+            "clips": []
+        }));
+        let index = arr.len() - 1;
+        config.set("tracks", tracks)?;
         Ok((id, index))
     })
 }

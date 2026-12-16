@@ -28,7 +28,8 @@ pub use automation::{
 pub use file::{get_value, set_value, FileConfig};
 pub use metronome::{MetronomeConfig, ToneConfig};
 pub use project::{create_project, slugify, CreateError, PortDirection, PortSpec};
-pub use source::{append_take_source, dedup_id, with_project_lock, TakeSource};
+pub use source::{append_midi_track, append_take_source, dedup_id, with_project_lock, TakeSource};
 pub use tracks::{
-    BusConfig, ClipConfig, DocTiming, LoopConfig, PlaybackConfig, SourceConfig, TrackConfig,
+    BusConfig, ClipConfig, DocTiming, LoopConfig, MidiClipConfig, MidiNote, PlaybackConfig,
+    SourceConfig, TrackConfig, TrackKind,
 };

@@ -430,6 +430,12 @@ impl CarmaEngine {
         let sections = playback::resolve_loops(&config).map_err(EngineError::Start)?;
         let built = playback::build_playback_recipes(&config, base, Some(&sections))
             .map_err(EngineError::Start)?;
+        // Midis add their own recipes to the same plan: note clips bind to
+        // frames through the beat grid and render through the instrument seam
+        // (in-process double, or the synth process' transport later). A
+        // document without midi tracks is returned unchanged.
+        let built = Self::merge_midi_recipes(&config, config_path, &sections, fake, built)
+            .map_err(EngineError::Start)?;
         let mut engine = match built.output_port.as_deref() {
             Some(port_id) => {
                 // Resolve the routed port id through `ports.outputs` to the

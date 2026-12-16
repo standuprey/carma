@@ -6,6 +6,13 @@ Working roadmap toward the headless-DAW vision, decided in conversation:
   only persistence path. Document vs episode: project.json holds user intent, the daemon holds the present.
 - Bi-directional JSONL socket (Unix socket, WebSocket later) for any client: py/js/TUI/web.
 - No AI-assisted music creation; the frontend is user-built and swappable — the engine stays UI-free.
+- Timeline positions carry explicit units, decided in conversation: musical objects (curves,
+  the click, midi notes) reposition in fractional beats resolved per plan and relocate with
+  tempo; sample-locked objects (audio clips, `playback.start`) stay on the tick grid and do
+  not. Not every position becomes fractional beats — audio needs wall-clock anchoring. The
+  debt is the boundary: `playback.loops`, `playback.start` and `move` are sample-unit only,
+  so a musical object inside a loop drifts on a tempo change while audio clips stay put;
+  musical alternatives for those keys are a follow-up, first flagged by midi loops.
 
 Neither approved features nor tickets — the trace for a future planning session, in build order.
 What already ships is noted per epic as "present", so a planning session plans only the delta.
