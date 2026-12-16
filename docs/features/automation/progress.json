@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-16T01:48Z",
+  "updated": "2026-12-16T01:55Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -137,11 +137,11 @@
         ]
       },
       "status": "review",
-      "next": "/dt-review automation 04; after merge, run 06-automation-capture.md on the Scarlett and fill the Result block",
+      "next": "/dt-review automation 04 after the removal commit; then run 06 on the Scarlett and fill the Result block",
       "todo": [
-        "hardware run pending: run Check A-E and record pass/fail in 06-automation-capture.md Result; any hardware bug found becomes a follow-up ticket"
+        "hardware run on the Scarlett: run Check A-E and record pass/fail in 06-automation-capture.md Result; any hardware bug found becomes a follow-up ticket"
       ],
-      "verification": "cargo test (workspace) green; docs-only change; run sheet 06-automation-capture.md written (Check A-E, acceptance summary, Result PENDING with stored deferral reason); interview confirmed 2026-12-15 (current-behavior coverage, 120->90 mid-take tempo, 04/05 setup pattern); PR #73 open",
+      "verification": "cargo test (workspace) green, fmt+clippy clean; takes no longer capture: daemon refuses send autom during a take (use send play --arm-automation), engine take plans no live session (static bed), take-stop merges nothing, apply_tempo_meter keeps click rebase only; engine/daemon/CLI tests reworked to refusal; 06 sheet Check A/E + README + ticket 04 reworked",
       "branch": "ticket/automation-04",
       "prs": [
         {
@@ -161,7 +161,7 @@
           "checked": "2026-12-16T01:47Z"
         }
       ],
-      "updated": "2026-12-16T01:48Z",
+      "updated": "2026-12-16T01:55Z",
       "worktree": "/home/standup/Projects/carma"
     }
   }
