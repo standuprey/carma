@@ -1,6 +1,7 @@
 {
   "version": 1,
-  "updated": "2026-12-16T21:02Z",
+  "updated": "2026-12-16T21:53Z",
+  "next": "Gate 3: waiting for my decision (Reviewed: 3 findings fixed (loop-fold allocations precomputed + reused buffer, span-overlap wrap so wrapped notes sound their full gate, mismatched clip content dropped at read). Reviewer checks green: 329 tests, fmt + clippy clean.)",
   "gates": {
     "G0": {
       "state": "approved",
@@ -15,30 +16,38 @@
   },
   "tickets": {
     "00": {
-      "claim": {
-        "owner": "01a27f0b-327b-725a-9796-d77051373d8c",
-        "checkout": "/home/standup/Projects/carma",
-        "acquired": "2026-12-16T17:49Z"
-      },
-      "status": "in_progress",
-      "next": "build config midi track/clip readers with failing tests",
+      "status": "review",
+      "next": "Gate 3: waiting for the merge decision (Reviewed: 3 findings fixed (loop-fold allocations precomputed + reused buffer, span-overlap wrap so wrapped notes sound their full gate, mismatched clip content dropped at read). Reviewer checks green: 329 tests, fmt + clippy clean.)",
       "todo": [
-        "scenario: engine renders midi clip tone for its gate, silence elsewhere",
-        "scenario: velocity/gain scaling, mute, pan",
-        "scenario: tempo change relocates notes with the grid",
-        "scenario: carma create midi-track writes a playable track",
-        "scenario: malformed midi clips dropped"
+        "interface change: TrackConfig gained kind+midi_clips; exports TrackKind/MidiClipConfig/MidiNote, append_midi_track; real PipeWire transport + standalone synth land in 02; loop fold semantics pinned by tests: overhang notes wrap and sound for their full gate, notes crossing the seam are truncated at it"
       ],
+      "verification": "workspace cargo test green (326 passed, 0 failed) incl. config midi readers, synth voices, engine playback scenarios and the cli create midi-track tests, at commit e98b929; fmt + clippy clean",
       "branch": "ticket/midi-00",
+      "prs": [
+        {
+          "number": 79,
+          "url": "https://github.com/standuprey/carma/pull/79",
+          "branch": "ticket/midi-00",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-16T21:31Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#75",
           "url": "https://github.com/standuprey/carma/issues/75",
-          "state": "open"
+          "state": "open",
+          "checked": "2026-12-16T21:31Z"
         }
       ],
-      "updated": "2026-12-16T21:02Z",
-      "worktree": "/home/standup/Projects/carma"
+      "updated": "2026-12-16T21:53Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "pending",
+        "at": "2026-12-16T21:53Z",
+        "note": "Reviewed: 3 findings fixed (loop-fold allocations precomputed + reused buffer, span-overlap wrap so wrapped notes sound their full gate, mismatched clip content dropped at read). Reviewer checks green: 329 tests, fmt + clippy clean."
+      }
     },
     "01": {
       "status": "todo",
@@ -46,7 +55,8 @@
         {
           "ref": "#76",
           "url": "https://github.com/standuprey/carma/issues/76",
-          "state": "open"
+          "state": "open",
+          "checked": "2026-12-16T21:31Z"
         }
       ]
     },
@@ -56,7 +66,8 @@
         {
           "ref": "#77",
           "url": "https://github.com/standuprey/carma/issues/77",
-          "state": "open"
+          "state": "open",
+          "checked": "2026-12-16T21:31Z"
         }
       ]
     },
@@ -66,7 +77,8 @@
         {
           "ref": "#78",
           "url": "https://github.com/standuprey/carma/issues/78",
-          "state": "open"
+          "state": "open",
+          "checked": "2026-12-16T21:31Z"
         }
       ]
     }

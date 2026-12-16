@@ -3580,3 +3580,83 @@ fn midi_and_audio_clips_must_share_one_output_port() {
     );
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn midi_notes_wrap_inside_a_looping_section() {
+    let dir = std::env::temp_dir().join(format!("carma_midi_loop_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // 120 bpm → 24 000-frame beats; a 4-beat forever loop section [0, 96 000).
+    // A clip of 4.75 beats crossing the seam holds one note at beat 4.25
+    // (frame 102 000, past the section's end): the note wraps to the section
+    // head and sounds for its whole half-beat gate there — at the wrapped
+    // onset and its body — and nowhere else in the section.
+    std::fs::write(
+        dir.join("project.json"),
+        r#"{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": { "outputs": [ { "id": "out-main", "name": "Fake Headphones" } ] },
+  "tempo": [ { "at": { "beats": 0 }, "bpm": 120 } ],
+  "meter": [ { "at": { "beats": 0 }, "numerator": 4, "denominator": 4 } ],
+  "tracks": [
+    {
+      "id": "trk-1",
+      "name": "Keys",
+      "type": "midi",
+      "channel": {
+        "gain": { "value": 1.0 },
+        "mute": { "value": false },
+        "output": { "bus": "bus-master" }
+      },
+      "clips": [
+        {
+          "id": "clip-1",
+          "position": { "beats": 0.0 },
+          "length": { "beats": 4.75 },
+          "content": { "type": "midi", "notes": [
+            { "at": { "beats": 4.25 }, "pitch": 60, "velocity": 100, "gate": { "beats": 0.5 } }
+          ] }
+        }
+      ]
+    }
+  ],
+  "playback": { "start": { "audio": 0 }, "loops": [
+    { "id": "loop-1", "start": { "audio": 0 }, "end": { "audio": 564480000 },
+      "repeat_count": "forever", "enabled": true }
+  ] },
+  "buses": [
+    { "id": "bus-master", "name": "Master", "channel": { "output": { "port": "out-main" } } }
+  ]
+}"#,
+    )
+    .unwrap();
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true).unwrap();
+    let mut engine = engine_with_lines(plan);
+    engine.set_loop_sections(vec![playback::LoopSection {
+        start: 0,
+        end: 96_000,
+        passes: None,
+    }]);
+
+    // At the section head the seam's overhang is the note's tail; its wrapped
+    // onset starts at frame 6 000, so positions before it are silent.
+    let before = render_peak(&mut engine, 1_000, 1_024);
+    assert_eq!(
+        before,
+        (0.0, 0.0),
+        "nothing at the head before the wrapped note"
+    );
+    // The note wraps to [6 000, 18 000): audible at its wrapped onset and
+    // body, exactly as a note that started in the section would be.
+    let onset = render_peak(&mut engine, 6_000, 1_024);
+    assert!(onset.0 > 0.01, "the wrapped onset must sound in the loop");
+    let body = render_peak(&mut engine, 12_000, 1_024);
+    assert!(
+        body.0 > 0.01,
+        "the wrapped note must keep sounding past its onset"
+    );
+    // Past its folded gate the loop is silent again until the next lap.
+    let after = render_peak(&mut engine, 19_000, 1_024);
+    assert_eq!(after, (0.0, 0.0), "the wrapped note has left its gate");
+    std::fs::remove_dir_all(&dir).ok();
+}

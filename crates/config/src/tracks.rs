@@ -169,13 +169,23 @@ impl FileConfig {
         self.at_array("sources", SourceConfig::from_value)
     }
 
-    /// Reads `tracks[]` (with their clips), partitioning each clip by its own
-    /// `content.type`: `"midi"` clips land in `midi_clips`, everything else
-    /// goes through the audio reader. Audio clips without a `position` or a
+    /// Reads `tracks[]` (with their clips). A clip's content must agree with
+    /// its track's kind: a `"type": "midi"` track takes the `"midi"`
+    /// content clips into `midi_clips`, an audio track takes everything else
+    /// through the audio reader — clip content that disagrees with the track
+    /// kind (midi content on an audio track, audio content on a midi track)
+    /// is dropped by the reader, never an error: the engine only plans a
+    /// midi track's `midi_clips`, so mismatched content would be preserved
+    /// data that never plays. Audio clips without a `position` or a
     /// `content.source` are dropped, midi clips without a non-negative
     /// `position.beats` are dropped; tracks are kept even with no clips.
     pub fn tracks(&self) -> Vec<TrackConfig> {
         self.at_array("tracks", |e| {
+            let kind = if e.get("type").and_then(Value::as_str) == Some("midi") {
+                TrackKind::Midi
+            } else {
+                TrackKind::Audio
+            };
             let mut clips = Vec::new();
             let mut midi_clips = Vec::new();
             if let Some(arr) = e.get("clips").and_then(Value::as_array) {
@@ -185,23 +195,25 @@ impl FileConfig {
                         .and_then(|c| c.get("type"))
                         .and_then(Value::as_str)
                         == Some("midi");
-                    if is_midi {
-                        if let Some(mc) = MidiClipConfig::from_value(clip) {
-                            midi_clips.push(mc);
+                    match (kind, is_midi) {
+                        (TrackKind::Midi, true) => {
+                            if let Some(mc) = MidiClipConfig::from_value(clip) {
+                                midi_clips.push(mc);
+                            }
                         }
-                    } else if let Some(c) = ClipConfig::from_value(clip) {
-                        clips.push(c);
+                        (TrackKind::Audio, false) => {
+                            if let Some(c) = ClipConfig::from_value(clip) {
+                                clips.push(c);
+                            }
+                        }
+                        (TrackKind::Midi, false) | (TrackKind::Audio, true) => {}
                     }
                 }
             }
             Some(TrackConfig {
                 id: id_of(e),
                 name: e.get("name").and_then(Value::as_str).map(str::to_string),
-                kind: if e.get("type").and_then(Value::as_str) == Some("midi") {
-                    TrackKind::Midi
-                } else {
-                    TrackKind::Audio
-                },
+                kind,
                 gain: e
                     .get("channel")
                     .and_then(|c| c.get("gain"))
@@ -659,7 +671,7 @@ mod tests {
     }
 
     #[test]
-    fn midi_clips_partition_by_content_type_and_malformed_notes_drop() {
+    fn clip_content_must_agree_with_the_track_kind_and_malformed_notes_drop() {
         let cfg = open_text(
             "maldi",
             r#"{
@@ -678,7 +690,8 @@ mod tests {
         { "at": { "beats": 1.0 }, "pitch": 200, "velocity": 100, "gate": { "beats": 0.5 } },
         { "at": { "beats": 2.0 }, "pitch": 60, "velocity": 100, "gate": { "beats": 0.0 } },
         { "at": { "beats": 3.0 }, "pitch": 60, "velocity": 100 }
-      ] } }
+      ] } },
+      { "id": "bad-audio", "position": { "audio": 0 }, "content": { "type": "audio", "source": "s" } }
     ] }
   ],
   "sources": [ { "id": "s", "path": "media/a.wav" } ],
@@ -688,10 +701,19 @@ mod tests {
 
         let tracks = cfg.tracks();
         assert_eq!(tracks[0].kind, TrackKind::Audio);
-        // A midi clip on an audio track lands in midi_clips regardless of the
-        // track kind, and an audio clip on the same track stays an audio clip.
+        // Clip content that disagrees with the track kind is dropped by the
+        // reader: midi content on an audio track never lands in `midi_clips`
+        // (the engine would never plan it), and the audio clip stays audio.
         assert_eq!(tracks[0].clips.len(), 1, "audio content stays audio");
-        assert_eq!(tracks[0].midi_clips.len(), 1, "midi content is midi");
+        assert!(
+            tracks[0].midi_clips.is_empty(),
+            "midi content on an audio track is dropped at read time"
+        );
+        assert_eq!(tracks[1].kind, TrackKind::Midi);
+        assert!(
+            tracks[1].clips.is_empty(),
+            "audio content on a midi track is dropped at read time"
+        );
 
         let notes = &tracks[1].midi_clips[0].notes;
         // pitch > 127, zero gate and a missing gate are all dropped; the
