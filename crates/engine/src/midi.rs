@@ -27,9 +27,22 @@ pub struct MidiLine {
     clip_length: u64,
     /// Looping sections folded like [`playback::ClipLine`]: while a section is
     /// active the engine hands folded positions inside its range; a note
-    /// inside the section repeats each lap and a note past the section's end
-    /// wraps to the head. Empty outside a looping session.
+    /// inside the section repeats each lap and a note that *starts* past the
+    /// section's end wraps to the head. A note whose gate merely crosses the
+    /// section's end is truncated at the seam (it is not re-folded) — notes
+    /// are atomic events re-based by start only, unlike the continuous audio
+    /// `ClipLine` folds. Empty outside a looping session.
     sections: Vec<LoopSection>,
+    /// Per-section fold candidates (parallel to `sections`): the notes that
+    /// start inside the section's one-lap overhang `[sec.end, sec.end+len)`,
+    /// the only notes a fold pass can re-base. Precomputed so the fold path
+    /// never scans the whole note list on the render worker.
+    overhangs: Vec<Vec<TimedNote>>,
+    /// Reused fold output: the window's re-based notes, written into (never
+    /// rebuilt) per render so the looping path stays allocation-free. Sized at
+    /// construction to the largest possible folded list for the active
+    /// section.
+    folded: Vec<TimedNote>,
     instrument: Box<dyn Instrument>,
 }
 
@@ -44,11 +57,25 @@ impl MidiLine {
         instrument: Box<dyn Instrument>,
     ) -> Self {
         notes.sort_by_key(|n| n.start);
+        let overhangs = sections
+            .iter()
+            .map(|sec| {
+                let len = sec.end - sec.start;
+                notes
+                    .iter()
+                    .filter(|n| n.start >= sec.end && n.start < sec.end.saturating_add(len))
+                    .copied()
+                    .collect()
+            })
+            .collect();
+        let folded = Vec::new();
         Self {
             notes,
             clip_start,
             clip_length,
             sections,
+            overhangs,
+            folded,
             instrument,
         }
     }
@@ -73,15 +100,14 @@ impl PlaybackSource for MidiLine {
         }
         // Copy the section out so the renders below can borrow the line
         // mutably (a `LoopSection` is tiny and Copy).
-        let Some(sec) = self
-            .sections
-            .iter()
-            .copied()
-            .find(|s| position >= s.start && position < s.end)
-        else {
+        let Some(sec_idx) = (0..self.sections.len()).find(|&i| {
+            let s = self.sections[i];
+            position >= s.start && position < s.end
+        }) else {
             self.render_span(position, out);
             return;
         };
+        let sec = self.sections[sec_idx];
         // A clip starting at or after the section's end never sounds while
         // the section loops; its content resumes with the later linear walk.
         if self.clip_start >= sec.end {
@@ -115,19 +141,33 @@ impl PlaybackSource for MidiLine {
         let n = (high - low) as usize;
         let zone = &mut out[out_first..out_first + n * CHANNELS];
         zone.fill(0.0);
-        let folded: Vec<TimedNote> = self
-            .notes
-            .iter()
-            .filter(|n| n.start >= low.saturating_add(len) && n.start < high.saturating_add(len))
-            .map(|n| TimedNote {
-                start: n.start - len,
-                ..*n
-            })
-            .collect();
-        if folded.is_empty() {
+        // Re-base only this section's precomputed overhang notes whose content
+        // positions fall in the window's fold zone, into the reused buffer:
+        // the fold path scans `overhangs[sec_idx]` (only the notes that start
+        // past the section's end) and never allocates on the render worker.
+        // The zone maps to content positions `[low+len, high+len)`, always
+        // inside the overhang bucket `[sec.end, sec.end+len)`, so the bucket
+        // is exactly the old whole-list filter for this section.
+        self.folded.clear();
+        let low_len = low.saturating_add(len);
+        let high_len = high.saturating_add(len);
+        for note in &self.overhangs[sec_idx] {
+            // The note stays audible for its whole wrapped *gate*, not just
+            // its onset: include it when its content span overlaps the zone's
+            // mapped range, exactly like the slice pass includes a note whose
+            // span merely overlaps the window.
+            let span_end = note.start.saturating_add(note.gate.max(1));
+            if note.start < high_len && span_end > low_len {
+                self.folded.push(TimedNote {
+                    start: note.start - len,
+                    ..*note
+                });
+            }
+        }
+        if self.folded.is_empty() {
             return;
         }
-        self.instrument.render(&folded, low, zone);
+        self.instrument.render(&self.folded, low, zone);
     }
 }
 
@@ -255,5 +295,104 @@ impl crate::CarmaEngine {
             recipes,
             output_port,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 4-beat loop section at 120 bpm (24 000-frame beats).
+    const SECTION: LoopSection = LoopSection {
+        start: 0,
+        end: 96_000,
+        passes: None,
+    };
+
+    fn window(line: &mut MidiLine, position: u64, frames: usize) -> Vec<f32> {
+        let mut out = vec![0.0f32; frames * CHANNELS];
+        line.render(position, &mut out);
+        out
+    }
+
+    fn peak(samples: &[f32]) -> f32 {
+        samples.iter().fold(0.0f32, |a, s| a.max(s.abs()))
+    }
+
+    #[test]
+    fn an_overhang_note_wraps_to_the_head_and_sounds_for_its_full_gate() {
+        // Clip [0, 114 000) over a 96 000-frame section. A note starting at
+        // 102 000 (past the section's end) wraps to 6 000 and must stay
+        // audible for its whole 12 000-frame gate — at the onset, the body
+        // and the tail of the wrapped span — and never before 6 000 or past
+        // the fold zone's `clip_end - len` bound (18 000).
+        let mut line = MidiLine::new(
+            vec![TimedNote {
+                pitch: 60,
+                velocity: 100,
+                start: 102_000,
+                gate: 12_000,
+            }],
+            0,
+            114_000,
+            vec![SECTION],
+            Box::new(synth::ToneInstrument::new()),
+        );
+        assert_eq!(
+            peak(&window(&mut line, 0, 1_024)),
+            0.0,
+            "nothing yet at the head"
+        );
+        assert_eq!(
+            peak(&window(&mut line, 4_000, 1_024)),
+            0.0,
+            "nothing before the wrap"
+        );
+        let onset = peak(&window(&mut line, 6_000, 1_024));
+        assert!(onset > 0.01, "the wrapped onset must sound");
+        let body = peak(&window(&mut line, 12_000, 1_024));
+        assert!(
+            body > 0.01,
+            "the wrapped body must sound, not only the onset"
+        );
+        let tail = peak(&window(&mut line, 17_900, 512));
+        assert!(tail > 0.01, "the wrapped tail must sound");
+        assert_eq!(
+            peak(&window(&mut line, 18_000, 1_024)),
+            0.0,
+            "the clip ends at 18 000"
+        );
+        assert_eq!(peak(&window(&mut line, 24_000, 1_024)), 0.0);
+        assert_eq!(peak(&window(&mut line, 90_000, 1_024)), 0.0);
+    }
+
+    #[test]
+    fn a_note_crossing_the_section_end_is_truncated_at_the_seam() {
+        // A note [90 000, 102 000) starts inside the section, so the wrap
+        // never re-bases it: while the section loops, its tail past 96 000 is
+        // cut — it is not re-folded to the head (a continuous-content fold
+        // like `ClipLine`'s would replay the tail there). Inside the section
+        // it sounds up to the seam.
+        let mut line = MidiLine::new(
+            vec![TimedNote {
+                pitch: 60,
+                velocity: 100,
+                start: 90_000,
+                gate: 12_000,
+            }],
+            0,
+            114_000,
+            vec![SECTION],
+            Box::new(synth::ToneInstrument::new()),
+        );
+        assert!(peak(&window(&mut line, 90_500, 512)) > 0.01);
+        assert!(
+            peak(&window(&mut line, 95_000, 512)) > 0.01,
+            "still sounding at the seam"
+        );
+        // At the section head the seam's overhang content (this note's tail)
+        // is silent: a crossing note is cut at the seam, never re-folded.
+        assert_eq!(peak(&window(&mut line, 0, 1_024)), 0.0);
+        assert_eq!(peak(&window(&mut line, 6_000, 1_024)), 0.0);
     }
 }
