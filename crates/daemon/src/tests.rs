@@ -3193,8 +3193,8 @@ fn autom_request(id: &str, target: Option<&str>, value: Option<f64>) -> Message 
 }
 
 #[test]
-fn autom_during_a_take_is_acked_and_the_episode_holds_ascending_beats() {
-    let dir = std::env::temp_dir().join(format!("carma_auto_ack_{}", std::process::id()));
+fn autom_during_a_take_is_refused_and_nothing_merges() {
+    let dir = std::env::temp_dir().join(format!("carma_auto_refuse_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     write_autom_capture_project(&dir, 0);
@@ -3204,10 +3204,9 @@ fn autom_during_a_take_is_acked_and_the_episode_holds_ascending_beats() {
     shared.fake_mode = true;
     let mut reader = event_reader(&client);
 
-    // Record an audio take (a WAV finalizes on stop) with no count-off, so
-    // capture starts immediately: the first `autom` is acked and echoes its
-    // fractional beat; a later one lands on a strictly later beat, and the
-    // episode holds them ascending with the echoed values.
+    // Record an audio take (no count-off, so recording starts immediately):
+    // takes never capture automation, so `send autom` during the take is
+    // refused with the armed-pass guidance and nothing is gathered.
     let env = respond(
         Message::Request {
             id: "rec".into(),
@@ -3228,59 +3227,38 @@ fn autom_during_a_take_is_acked_and_the_episode_holds_ascending_beats() {
     assert_eq!(rec["type"], "state");
     assert_eq!(rec["state"], "recording");
 
-    let first = respond(
+    let refused = respond(
         autom_request("a1", Some("tracks.trk-1.gain"), Some(0.7)),
         &shared,
         None,
     );
-    let (fbeat, fval) = match first.message {
-        Message::Ok { result, .. } => (
-            result["beat"].as_f64().unwrap(),
-            result["value"].as_f64().unwrap(),
-        ),
-        other => panic!("expected ok, got {other:?}"),
-    };
-    assert_eq!(fval, 0.7);
-    std::thread::sleep(Duration::from_millis(30));
-
-    let second = respond(
-        autom_request("a2", Some("tracks.trk-1.gain"), Some(0.6)),
-        &shared,
-        None,
+    match refused.message {
+        Message::Err { id, error } => {
+            assert_eq!(id.as_deref(), Some("a1"));
+            assert!(
+                error.contains("not supported") && error.contains("--arm-automation"),
+                "refusal must point at the armed pass, got {error:?}"
+            );
+        }
+        other => panic!("expected err, got {other:?}"),
+    }
+    // Nothing was captured; the take keeps recording.
+    assert!(
+        shared
+            .take
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .engine
+            .automation_episode()
+            .is_empty(),
+        "a take must never gather an automation episode"
     );
-    let sbeat = match second.message {
-        Message::Ok { result, .. } => result["beat"].as_f64().unwrap(),
-        other => panic!("expected ok, got {other:?}"),
-    };
-    assert!(sbeat > fbeat, "later capture must land on a later beat");
-
-    let episode = shared
-        .take
-        .lock()
-        .unwrap()
-        .as_ref()
-        .unwrap()
-        .engine
-        .automation_episode();
-    // The episode holds the two moves at the echoed beats. The echoed beat
-    // travelled out and back through JSON, so compare within float tolerance
-    // (a 1-ulp wire jitter must not flake the ordering/values assertion).
-    let gain = episode
-        .iter()
-        .find(|(t, _)| t == "tracks.trk-1.gain")
-        .cloned()
-        .unwrap()
-        .1;
-    assert_eq!(gain.len(), 2);
-    assert!((gain[0].0 - fbeat).abs() < 1e-6, "{gain:?} vs {fbeat}");
-    assert!((gain[1].0 - sbeat).abs() < 1e-6, "{gain:?} vs {sbeat}");
-    assert_eq!(gain[0].1, 0.7);
-    assert_eq!(gain[1].1, 0.6);
 
     // Let the record worker capture real frames into media/, then stop: the
-    // audio take finalizes its WAV *and* merges its captured curves, so the
-    // subscriber hears the sources[0] append and the automation key staged in
-    // that order, then idle.
+    // audio take finalizes its WAV and stages exactly one config event (the
+    // `sources[0]` append) — no automation key, because nothing was captured.
     std::thread::sleep(Duration::from_millis(120));
     let stop = respond(
         Message::Request {
@@ -3307,16 +3285,11 @@ fn autom_during_a_take_is_acked_and_the_episode_holds_ascending_beats() {
     assert_eq!(src["type"], "config");
     assert_eq!(src["key"], "sources[0]");
     assert_eq!(src["effect"], "staged");
-    let cfg_ev = read_event(&mut reader);
-    assert_eq!(cfg_ev["type"], "config");
-    assert_eq!(cfg_ev["key"], "automation.tracks.trk-1.gain");
-    assert_eq!(cfg_ev["effect"], "staged");
     let idle = read_event(&mut reader);
     assert_eq!(idle["type"], "state");
     assert_eq!(idle["state"], "idle");
 
-    // The document holds both the appended WAV source and the merged curve at
-    // the exact captured beats: first capture steps in (`hold`), later glide.
+    // The document holds the appended WAV source and no `automation` member.
     let cfg = config::FileConfig::open(&shared.config_path).unwrap();
     let sources = cfg
         .get("sources")
@@ -3328,22 +3301,10 @@ fn autom_during_a_take_is_acked_and_the_episode_holds_ascending_beats() {
         .unwrap()
         .starts_with("media/take_"));
     assert_eq!(sources[0]["frames"], json!(frames));
-    let merged = cfg
-        .get("automation.tracks.trk-1.gain")
-        .and_then(serde_json::Value::as_array)
-        .unwrap()
-        .clone();
-    let beats: Vec<f64> = merged
-        .iter()
-        .map(|p| p["at"]["beats"].as_f64().unwrap())
-        .collect();
-    assert_eq!(beats.len(), 2);
-    assert!((beats[0] - fbeat).abs() < 1e-6, "{beats:?} vs {fbeat}");
-    assert!((beats[1] - sbeat).abs() < 1e-6, "{beats:?} vs {sbeat}");
-    assert_eq!(merged[0]["value"], json!(0.7));
-    assert_eq!(merged[1]["value"], json!(0.6));
-    assert_eq!(merged[0]["intp"], "hold", "first capture steps in");
-    assert_eq!(merged[1]["intp"], "linear", "later captures glide");
+    assert!(
+        cfg.get("automation").is_none(),
+        "no automation must be written by a take"
+    );
 
     std::fs::remove_dir_all(&dir).ok();
 }

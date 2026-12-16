@@ -160,11 +160,13 @@ take/playback) as compact JSON. Fails fast if no daemon is running.
 **`send <cmd>`** — thin client forwarding one command to the daemon:
 `record` (start a take, optionally `-p <port>` to choose the capture port),
 `autom <target> <value>` (one live automation point, e.g.
-`send autom tracks.trk-1.gain 0.7`, applied to the running take or playback
-session at the next quantum boundary), `play` (play the project's clips to
-their resolved output; `--arm-automation` marks the pass as a capture that
-merges the performed automation into `project.json` when it stops — without
-it the moves are auditioned and discarded at stop), `pause`, `move <pos>`,
+`send autom tracks.trk-1.gain 0.7`, applied to the running playback session
+at the next quantum boundary — takes never capture automation, so it is
+refused while a take records), `play` (play the project's clips to
+their resolved output; `--arm-automation` marks the pass as the one capture
+path that merges the performed automation into `project.json` when it stops
+— without it the moves are auditioned and discarded at stop), `pause`,
+`move <pos>`, 
 `stop` (end the current take or playback), `status`, and `reload` (force a
 full re-read of `project.json` after manual edits). All fail fast without a
 daemon.
@@ -209,15 +211,15 @@ Events (each its own JSONL line):
 - `{"v":1,"type":"config","key":"tempo[0].bpm","effect":"eligible"}` —
   a live-document notify outcome: `eligible` means the daemon accepted the
   key for live application, `staged` means written-and-acknowledged only.
-  A `stop` that appended a take source or merged captured automation also
-  stages one `config` event per written key (`sources[i]`, or
+  A `stop` that appended a take source or merged an armed pass's captured
+  automation also stages one `config` event per written key (`sources[i]`, or
   `automation.tracks.<id>.gain|pan` / `automation.buses.<id>.<param>`).
 - `{"v":1,"type":"reload"}` — the daemon re-read `project.json`.
 - `{"v":1,"type":"hotplug"}` — declared, no emitter yet.
 - `{"v":1,"type":"error","error":"..."}` — async failures (e.g. disk
   full mid-take) and a take that finalized but could not write back to
-  `project.json` (a take source or its automation curves were not saved),
-  emitted before the subsequent `idle` transition.
+  `project.json` (its take source was not saved, or an armed pass's automation
+  curves were not), emitted before the subsequent `idle` transition.
 
 A minimal client, line-oriented like the daemon expects:
 
@@ -276,8 +278,9 @@ scaffolded file contains:
 
 Transport state (position, active take, trips) lives in daemon memory, never
 in the file. `config set` is the single persistence path; the one sanctioned
-session write-back is `stop`, which appends finalized takes to `sources[]` and
-merges a take's captured automation episode into `automation`. Frontends read
+session write-back is `stop`, which appends finalized takes to `sources[]`
+and merges an armed playback pass's captured automation episode into
+`automation` (takes themselves never capture automation). Frontends read
 the live state from the daemon's event stream (see "Listening to daemon
 events") and from `status` snapshots.
 

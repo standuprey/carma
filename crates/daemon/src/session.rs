@@ -80,14 +80,13 @@ pub fn session_record(shared: &ServerState, port: Option<String>) -> Result<Valu
 
 /// Feeds one live automation point via `send autom`. The target must be a
 /// `tracks|<buses>.<id>.<gain|pan>` path whose id names a real track or bus in
-/// the document, and a numeric value is required. A mid-take request converts
-/// the current session frame to a fractional beat against the take's live
-/// grid, records `{ beat, value }` in the episode and applies it to the
-/// monitor mix (refused during count-off or idle). A request during a playback
-/// session applies the value live at the next quantum instead; the daemon
-/// decides at stop whether an armed session merges the episode. Idle and a
-/// malformed or unknown target answer a sync `err`. Returns the point the
-/// engine landed on, echoing `{ target, beat, value }`.
+/// the document, and a numeric value is required. A request during a playback
+/// session applies the value live at the next quantum; the daemon decides at
+/// stop whether an armed session merges the episode. A `send autom` while a
+/// recording take runs is refused — takes never capture automation, the armed
+/// playback pass is the one capture path. Idle and a malformed or unknown
+/// target answer a sync `err`. Returns the point the engine landed on,
+/// echoing `{ target, beat, value }`.
 pub(crate) fn session_autom(
     shared: &ServerState,
     target: Option<String>,
@@ -100,16 +99,18 @@ pub(crate) fn session_autom(
     match slot.as_ref() {
         None => Err("no recording take".into()),
         Some(ActiveSession {
-            engine,
             kind: TakeKind::Recording { .. },
             ..
         }) => {
-            if !engine.capture_started() {
-                return Err("no recording take".into());
-            }
-            let frame = engine.session_frames();
-            let beat = engine.push_automation(&target, frame, value)?;
-            Ok(json!({ "target": target, "beat": beat, "value": value }))
+            // Take-time automation capture is removed from the feature: a take
+            // only records input audio (the WAV stays input-only), and the
+            // armed playback pass is where performed moves are captured. Refuse
+            // so a hand-typed `send autom` never records a curve to nowhere
+            // while a take is recording.
+            Err(
+                "take-time automation capture is not supported; use send play --arm-automation"
+                    .into(),
+            )
         }
         Some(ActiveSession {
             engine,
@@ -327,8 +328,8 @@ pub fn session_stop(shared: &ServerState) -> StopResult {
                     },
                 };
             }
-            // A take always writes its WAV; the recorder is finalized and the
-            // captured episode merges into the document below.
+            // A take always writes its WAV; the recorder is finalized. A take
+            // captures no automation, so there is nothing to merge on stop.
             let out_path = out;
             // `write_error` is only ever set by the record worker when it died
             // on an async write failure, and only cleared by `stop`; check it
@@ -341,7 +342,6 @@ pub fn session_stop(shared: &ServerState) -> StopResult {
                     if frames > 0 {
                         register_take_source(shared, &out_path, frames);
                     }
-                    merge_session_automation(shared, &engine);
                     StopResult::Ok(json!({ "written_frames": frames }))
                 }
                 Err(e) => StopResult::Failed {
@@ -353,8 +353,8 @@ pub fn session_stop(shared: &ServerState) -> StopResult {
         TakeKind::Playing => {
             // Playback ends without a recorder: stop the wall-clock worker and
             // report the final session position. An armed pass then merges its
-            // gathered episode exactly like a take finalize does (a merge
-            // failure never fails the stop).
+            // gathered episode (the one sanctioned merge; a failure never fails
+            // the stop).
             engine.stop_playback();
             let position = engine.session_frames();
             if armed {
@@ -423,9 +423,10 @@ pub(crate) fn register_take_source(shared: &ServerState, out_path: &std::path::P
     }
 }
 
-/// Merges a session's captured automation episode into the document, the
-/// write-back twin of [`register_take_source`] for curves, shared by take and
-/// armed-playback finalize: under the shared project lock the episode replaces
+/// Merges a playback session's captured automation episode into the document,
+/// the write-back twin of [`register_take_source`] for curves, fired only by
+/// an armed-playback stop (takes capture nothing): under the shared project
+/// lock the episode replaces
 /// each captured target's points inside its performed span (see
 /// [`config::merge_automation_episode`]), and a staged `config` event
 /// announces every changed curve. A merge failure never fails the stop that

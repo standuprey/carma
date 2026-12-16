@@ -183,7 +183,7 @@ pub fn build_take_recipes(
 
 /// The playback build result plus the per-clip mix recipes, so a running
 /// playback session can hold swappable live mix handles (document curves +
-/// captured points) exactly like a take's monitor bed.
+/// captured points) that apply live and gather an armed pass's episode.
 pub struct BuiltPlayback {
     pub recipes: Vec<TakeClipRecipe>,
     pub output_port: Option<String>,

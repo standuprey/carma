@@ -3224,55 +3224,29 @@ fn write_live_capture_project(dir: &Path) {
 }
 
 #[test]
-fn live_automation_captures_fractional_beats_and_applies_to_the_monitor_mix() {
-    // `send autom tracks.trk-1.gain 0.5` at frame 0, `0.7` at frame 54000 (beat
-    // 2.25): the episode holds the exact fractional beats ascending, and the
-    // monitor bed reflects the captured value — the mix the wrapper applies is
-    // the one the captured point swapped in.
-    let dir = std::env::temp_dir().join(format!("carma_liveg_{}", std::process::id()));
+fn take_plan_wires_no_automation_capture() {
+    // Takes never capture automation: a take plan wires no live capture
+    // session, so the episode is always empty regardless of the bed's document
+    // curves. (The daemon refuses `send autom` during a take; the engine has no
+    // take-capture path left to call into.)
+    let dir = std::env::temp_dir().join(format!("carma_takenoautom_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     write_live_capture_project(&dir);
 
     let plan = CarmaEngine::plan_record(&dir.join("project.json"), None, None, true)
-        .unwrap_or_else(|e| panic!("live capture take must plan: {e}"));
+        .unwrap_or_else(|e| panic!("take must plan: {e}"));
     let mut engine = plan.engine;
-    assert_eq!(
-        engine.push_automation("tracks.trk-1.gain", 0, 0.5).unwrap(),
-        0.0
+    assert!(
+        engine.automation_episode().is_empty(),
+        "a take must never gather an automation episode"
     );
-    assert_eq!(
-        engine
-            .push_automation("tracks.trk-1.gain", 54_000, 0.7)
-            .unwrap(),
-        2.25
-    );
-    assert_eq!(
-        engine
-            .push_automation("tracks.trk-1.pan", 108_000, 0.0)
-            .unwrap(),
-        4.5
-    );
-    let ep = engine.automation_episode();
-    let gain = ep
-        .iter()
-        .find(|(t, _)| t == "tracks.trk-1.gain")
-        .cloned()
-        .unwrap()
-        .1;
-    let pan = ep
-        .iter()
-        .find(|(t, _)| t == "tracks.trk-1.pan")
-        .cloned()
-        .unwrap()
-        .1;
-    assert_eq!(gain, [(0.0, 0.5), (2.25, 0.7)]);
-    assert_eq!(pan, [(4.5, 0.0)]);
-    // The monitor mix reflects the captured gain within one quantum: the DC bed
-    // at unity gain now renders at 0.5 (the first capture) from frame 0.
+
+    // The take still plays its (static) bed: the document curves bind without
+    // any live capture wiring — the constant-1.0 clip renders at unity gain.
     let frame = render_frame(&mut engine, 0).0;
     assert!(
-        (frame - 0.5).abs() < 1e-6,
-        "monitor gain must follow capture, got {frame}"
+        (frame - 1.0).abs() < 1e-6,
+        "take bed must still play, got {frame}"
     );
 
     std::fs::remove_dir_all(&dir).ok();
@@ -3327,64 +3301,6 @@ fn playback_live_automation_applies_at_the_next_quantum_and_gathers_an_episode()
         .unwrap()
         .1;
     assert_eq!(gain, [(0.0, 0.5), (2.25, 0.7)]);
-
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[test]
-fn live_automation_mid_take_tempo_change_converts_against_the_new_grid() {
-    // A point captured before a mid-take rebase converts against the old 120 bpm
-    // grid (frame 24000 is beat 1); after the rebase to 240 bpm, a point at the
-    // same-epoch grid frame sits on the new grid (frame 54000 is beat 2.5, not
-    // the old 120 bpm value 2.25). The episode stays ascending with the correct
-    // fractional beats.
-    use interfaces::Clock;
-    let dir = std::env::temp_dir().join(format!("carma_livetempo_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    write_live_capture_project(&dir);
-
-    let plan = CarmaEngine::plan_record(&dir.join("project.json"), None, None, true)
-        .unwrap_or_else(|e| panic!("live capture take must plan: {e}"));
-    let mut engine = plan.engine;
-    assert_eq!(
-        engine
-            .push_automation("tracks.trk-1.gain", 24_000, 0.5)
-            .unwrap(),
-        1.0
-    );
-    // Advance the session clock to "now" and re-grid to 240 bpm: the anchor is
-    // the current beat (beat 2 at frame 48000), so the grid continues at the
-    // new period from there.
-    engine.clock.lock().unwrap().advance(48_000);
-    engine
-        .apply_tempo_meter(
-            &[interfaces::TempoChange {
-                at_beat: 0,
-                bpm: 240.0,
-            }],
-            &[interfaces::MeterChange {
-                at_beat: 0,
-                numerator: 4,
-            }],
-        )
-        .unwrap();
-    // After the change, frame 54000 is beat 2.5 (240 bpm beats of 12000 frames),
-    // whereas the unchanged 120 bpm grid would have placed it at beat 2.25.
-    let beat = engine
-        .push_automation("tracks.trk-1.gain", 54_000, 0.6)
-        .unwrap();
-    assert!(
-        (beat - 2.5).abs() < 1e-9,
-        "post-change beat {beat}, want 2.5"
-    );
-    let ep = engine.automation_episode();
-    let gain = ep
-        .iter()
-        .find(|(t, _)| t == "tracks.trk-1.gain")
-        .cloned()
-        .unwrap()
-        .1;
-    assert_eq!(gain, [(1.0, 0.5), (2.5, 0.6)]);
 
     std::fs::remove_dir_all(&dir).ok();
 }

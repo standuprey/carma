@@ -117,17 +117,11 @@ pub struct CarmaEngine {
     /// ([`CarmaEngine::abort_take`]) can remove the partially-created file.
     /// `None` while no take is recording.
     pub(crate) out_path: Option<PathBuf>,
-    /// The live automation state of a take planned for capture: the grid
-    /// arrival frames convert against, the in-memory episode, and the
-    /// per-clip channel mixes that adopt captured points. `None` for engines
-    /// without a live capture take (a bare engine, a metronome run, a playback
-    /// session).
-    pub(crate) live: Option<live::LiveSession>,
-    /// The live automation state of a playback session: the same grid /
-    /// episode / per-clip mix shape a take keeps, so `send autom` during
-    /// `send play` applies live at a quantum boundary and an armed stop can
-    /// merge the gathered episode like a take finalize does. `None` for
-    /// engines without a planned playback session.
+    /// The live automation state of a playback session: the grid / episode /
+    /// per-clip mix shape so `send autom` during `send play` applies live at
+    /// a quantum boundary and an armed stop can merge the gathered episode.
+    /// Takes never capture automation, so only playback sessions hold one.
+    /// `None` for engines without a planned playback session.
     pub(crate) playback_live: Option<live::LiveSession>,
 }
 

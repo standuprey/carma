@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-15T03:26Z",
+  "updated": "2026-12-16T01:48Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -128,6 +128,14 @@
       }
     },
     "04": {
+      "claim": {
+        "owner": "01a277ce-4745-7374-af07-370d43b06265",
+        "checkout": "/home/standup/Projects/carma",
+        "acquired": "2026-12-16T01:48Z",
+        "override": [
+          "ticket 04 is in review; continuing code work may invalidate that review"
+        ]
+      },
       "status": "review",
       "next": "/dt-review automation 04; after merge, run 06-automation-capture.md on the Scarlett and fill the Result block",
       "todo": [
@@ -142,7 +150,7 @@
           "branch": "ticket/automation-04",
           "base": "master",
           "state": "open",
-          "checked": "2026-12-15T03:26Z"
+          "checked": "2026-12-16T01:47Z"
         }
       ],
       "issues": [
@@ -150,10 +158,10 @@
           "ref": "#68",
           "url": "https://github.com/standuprey/carma/issues/68",
           "state": "open",
-          "checked": "2026-12-15T03:17Z"
+          "checked": "2026-12-16T01:47Z"
         }
       ],
-      "updated": "2026-12-15T03:26Z",
+      "updated": "2026-12-16T01:48Z",
       "worktree": "/home/standup/Projects/carma"
     }
   }
