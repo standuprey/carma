@@ -208,7 +208,9 @@ Variant B needs a *real project*: the Step 0 scaffold names the fake surface
 (`Fake Input 1` / `Fake Headphones`), which does not resolve on the real
 PipeWire graph. Scaffold a second, real project with no env hooks (this
 machine's Scarlett has no MIDI ports, so the input side stays the vkey — the
-keyboard *is* the controller; only the audio output becomes hardware):
+keyboard *is* the controller; only the audio output becomes hardware). The
+laptop's onboard controller is enough — the `carma devices` list carries
+input/output entries with no Scarlett attached):
 
 ```sh
 carma create ~/carma-midi-real "Midi Real"
@@ -282,18 +284,24 @@ Check G (plain take places no clip):                        PASS
   - a plain take: sources grew (3 after three takes) while track clips stayed
     at 4 (midi ×2 + audio ×2) — no clip is ever auto-placed without
     `--track`.
-Variant B (audible flow through the real output + synth):   ENV-BLOCKED (deferred)
-  - attempted on this machine: PipeWire runs and `pw-cat --playback` (auto
-    and node-targeted, f32/48k/2ch) plays the speaker. But every real carma
-    stream — plain `carma record`, `carma send record --track`, notes-only
-    take — fails at sink creation with `pipewire: Creation failed`, a
-    pre-existing environment issue (the plain `carma record` path fails
-    identically and predates this ticket; nothing here changed the sink
-    path). The headless flow above is ticket 03's verification; re-run
-    Variant B on an audio-usable desktop session (the Scarlett was verified
-    in earlier epics) once stream creation works again.
+Variant B (audible flow through the real output + synth):   PASS
+  - run 2026-12-17 on this machine's onboard audio, no Scarlett:
+    `carma devices` lists the laptop's controller (inputs "Ryzen HD Audio
+    Controller Internal Stereo Microphone" / "Digital Microphone", output
+    "Ryzen HD Audio Controller Speaker") and a real `carma create` project
+    ("/tmp/carma-real") carries them. The count-off clicks came out of the
+    speaker, a notes-only take merged two notes at `position.beats` 4.0
+    (gates 26584 / 26475 frames), `send play` rendered `{"lines":2}`
+    through the `carma synth` process, and `send record --track <audio>`
+    captured 49408 frames from the real mic with its clip appended at
+    `position.audio` 564480000. An earlier attempt on 2026-12-17 (headless)
+    failed every real stream at sink creation with `pipewire: Creation
+    failed`; on the interactive desktop session the same flow ran clean
+    with no PipeWire errors — the earlier failure did not reproduce (the
+    headless/SSH context had no audible audio graph). Variant B uses the
+    laptop's onboard devices; the Scarlett is not needed.
 
-Status: PASS for the headless flow A–G (recorded 2026-12-17); Variant B
-        deferred to an audio-usable session. Results recorded in the feature
-        progress.
+Status: PASS for the headless flow A–G and for Variant B on the laptop's
+        onboard audio (both recorded 2026-12-17). Results recorded in the
+        feature progress.
 ```
