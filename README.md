@@ -2,12 +2,13 @@
 
 Modular audio recording software for Linux. A workspace of small, exchangeable
 Rust crates behind one CLI: project files, metronome, multi-input recording,
-track/clip playback, and a long-lived daemon controlled over a Unix socket.
+track/clip playback, MIDI tracks with an instrument process, authoring
+commands, and a long-lived daemon controlled over a Unix socket.
 
-The first deliverable is a recording CLI for a Focusrite Scarlett Solo. It is
-designed to grow toward a headless DAW: every module (clock, audio I/O,
-recorder, engine, transport) is a crate behind a trait, and the frontend is a
-thin client over a JSONL socket protocol.
+The first deliverable was a recording CLI for a Focusrite Scarlett Solo. It
+grows toward a headless DAW: every module (clock, audio I/O, recorder,
+engine, transport) is a crate behind a trait, and the frontend is a thin
+client over a JSONL socket protocol (see "Listening to daemon events").
 
 ## Prerequisites
 
@@ -72,33 +73,85 @@ carma config set tempo[0].bpm 100
 carma record
 ```
 
+MIDI notes render through a separate instrument process. Author tracks,
+run the synth, and play notes into a take with the raw-key client:
+
+```sh
+carma create midi-track                 # empty midi track, wired to the first bus
+carma create audio-track --source <id>  # audio track, one playable clip at 0
+carma synth &                           # the instrument process (binds the midi socket)
+carma vkey                              # raw-key client: octave shift, velocity, gate
+carma send record --track <midi-track-id>   # notes-only take; merges one clip at stop
+```
+
 ## The CLI
 
 Run `carma help` (or no arguments) for the full usage text.
 
 ```
-carma devices                               list input/output devices as JSON
-carma create <path> <name>                  scaffold a new project
+carma devices                              list input/output devices as JSON
+carma create <path> <name>                 scaffold a new project
+carma create midi-track [-c <project.json>] [--output <bus_id>]
+                                           append an empty midi track (wired to the
+                                           named bus, or the first one) to the project
+carma create audio-track [--source <source_id>] [--output <bus_id>] [-c <project.json>]
+                                           append an audio track (wired to the named
+                                           bus, or the first one); --source scaffolds
+                                           one playable clip at position 0 referencing
+                                           the source, so a just-recorded take plays
 carma record [-p <input_port_id>] [-o <out.wav>] [-c <project.json>]
-                                            record a take inside a project until Ctrl-C
+                                           record a take inside a project until Ctrl-C
 carma metronome [--bpm <bpm>] [--bars <bars>] [-c <project.json>]
-                                            play the click until Ctrl-C
-carma config get [--config <file>] [<path>]    read a project JSON value
-carma config set <path> <value> [--config <file>]  write a value
-carma import <file>... [-c <project.json>]  convert audio files into media/
-carma daemon [-c <project.json>]            run the daemon until SIGINT/SIGTERM
-carma status [-c <project.json>]            print the daemon's status snapshot
-carma send record [-p <input_port_id>] [-c <project.json>]
-carma send play [-c <project.json>]
-carma send stop [-c <project.json>]
-carma send status [-c <project.json>]
-carma send reload [-c <project.json>]
+                                           play the click to metronome.output.port until Ctrl-C
+carma config get [--config <file>] [<path>]  read a project JSON value
+carma config set <path> <value> [--config <file>]  write a value (JSON, or a bare string)
+carma import <file>... [-c <project.json>] convert audio files into media/ as 48 kHz 24-bit
+                                           WAV and register them as sources
+carma daemon [-c <project.json>]           run the daemon until SIGINT/SIGTERM
+carma synth [-c <project.json>]            run the instrument process (foreground; Ctrl-C
+                                           stops it, `&` backgrounds it); it binds the midi
+                                           socket transport and renders notes to audio
+carma vkey [-c <project.json>]             raw-key terminal client: map keys to notes
+                                           (octave shift, velocity, gate = key hold); sends
+                                           note on/off only while a midi take records
+carma status [-c <project.json>]           print the daemon's status snapshot
+carma send record [--input-port <input_port_id>] [--track <track_id>] [-c <project.json>]
+                                           start a take on the daemon; --track on a midi
+                                           track starts a notes-only take (no input port,
+                                           no WAV) whose pushed notes merge into that
+                                           track at stop; --track on an audio track records
+                                           the normal audio take and appends its WAV as a
+                                           clip on that track at the take-start position
+carma send note <on|off> <pitch> [<velocity>] [-c <project.json>]
+                                           push one note into the running notes-only take
+                                           (on requires a velocity 0-127; off closes the
+                                           pending note, its gate is echoed; refused while
+                                           idle, playing or recording an audio take)
+carma send autom <target> <value> [-c <project.json>]
+                                           feed a live automation value to a playback
+                                           session (applied live at the next quantum;
+                                           discarded unless the play was armed; refused
+                                           while a take is recording)
+carma send play [--arm-automation] [-c <project.json>]
+                                           play the project's clips to their resolved output
+                                           until stop (resumes a paused playback session);
+                                           --arm-automation merges performed automation into
+                                           the document when the session stops
+carma send pause [-c <project.json>]       pause the running playback session (play resumes it)
+carma send move <pos> [-c <project.json>]  set the transport position (idle: next play starts there;
+                                           playing: jump the live session there). <pos> is an absolute
+                                           frame or bar.beat[.subdiv]
+carma send stop [-c <project.json>]        end the current take or playback session
+carma send status [-c <project.json>]      print the daemon's status snapshot
+carma send reload [-c <project.json>]      force the daemon to re-read project.json
 ```
 
 Shared options:
 
 - `-c, --config <file>` — project file to read/write (default: `./project.json`)
-- `-p, --port <input_port_id>` — input port to capture from (default: first `ports.inputs`)
+- `-p, --port, --input-port <input_port_id>` — input port to capture from
+  (default: first `ports.inputs`; the explicit `--input-port` name is the
+  spelled-out form on `send record`)
 - `-o, --output <out.wav>` — recording destination (default: `<project>/media/take_<timestamp>.wav`)
 - `--bpm <bpm>` — metronome tempo override (default: `tempo[0].bpm`)
 - `--bars <bars>` — stop the metronome after this many whole bars
@@ -114,6 +167,17 @@ populated `ports`, an empty track surface (`sources`/`tracks`), a Master bus
 and the metronome routed to the first output, and a 120 bpm / 4-4 default. The
 project name is slugified: `"Good Carma"` → `good_carma`. Fails if the target
 directory already exists and is non-empty. Prints the created file's path.
+
+**`create midi-track`** — appends an empty `"type":"midi"` track to the
+project, wired to the named `--output` bus or the first one. A direct
+document write (no daemon); when a daemon is up the append is announced as a
+track notify so a running session re-plans.
+
+**`create audio-track`** — the audio twin of `create midi-track`, with an
+optional `--source <id>`: with it, the new track carries one playable clip at
+`position.audio` 0 whose `length.audio` is the source's full frames in ticks,
+so a just-recorded take plays back immediately. Unknown bus / unknown or
+frameless source fail fast.
 
 **`record`** — records until Ctrl-C. With the metronome enabled it plays the
 click (plus count-off) into the routed output and mixes the loop bed into the
@@ -157,19 +221,38 @@ project's socket. Prints the socket path on start.
 **`status`** — prints the daemon's status snapshot (transport position, active
 take/playback) as compact JSON. Fails fast if no daemon is running.
 
+**`synth`** — the VST-instrument process. Binds the midi socket transport
+(the daemon's listener) and answers render windows: frame-stamped note data
+in, rendered stereo audio out, using the same voice core as the in-process
+instrument. Runs foreground like `daemon`; Ctrl-C stops it, `&` backgrounds
+it. Notes on midi tracks only sound when this process is up.
+
+**`vkey`** — a raw-key terminal client for the note input path: maps computer
+keys to notes (octave shift keys, velocity, gate = key hold) and sends
+`note on/off` only while a midi take records, echoing every press on its own
+screen. A frontend speaking the protocol — the engine stays UI-free.
+
 **`send <cmd>`** — thin client forwarding one command to the daemon:
-`record` (start a take, optionally `-p <port>` to choose the capture port),
-`autom <target> <value>` (one live automation point, e.g.
-`send autom tracks.trk-1.gain 0.7`, applied to the running playback session
-at the next quantum boundary — takes never capture automation, so it is
-refused while a take records), `play` (play the project's clips to
-their resolved output; `--arm-automation` marks the pass as the one capture
-path that merges the performed automation into `project.json` when it stops
-— without it the moves are auditioned and discarded at stop), `pause`,
-`move <pos>`, 
-`stop` (end the current take or playback), `status`, and `reload` (force a
-full re-read of `project.json` after manual edits). All fail fast without a
-daemon.
+`record` (start a take; `--input-port <id>` chooses the capture port like
+`-p`/`--port`, and `--track <id>` records onto a track — a midi target
+starts the notes-only take (no input port, no WAV) whose pushed notes merge
+into that track at stop, an audio target records the normal audio take and
+appends its WAV as a clip on that track at the take-start position; an
+unknown track id, or a port alongside a midi target, is refused before
+anything starts), `note <on|off> <pitch> [<velocity>]` (push one note into
+the running notes-only take), `autom <target> <value>` (one live automation
+point, e.g. `send autom tracks.trk-1.gain 0.7`, applied to the running
+playback session at the next quantum boundary — takes never capture
+automation, so it is refused while a take records), `play` (play the
+project's clips to their resolved output; `--arm-automation` marks the pass
+as the one capture path that merges the performed automation into
+`project.json` when it stops — without it the moves are auditioned and
+discarded at stop), `pause` (freeze the running playback session; a later
+`play` resumes from the frozen position), `move <pos>` (set the transport
+position — idle: the next play starts there; playing: the live session
+jumps there), `stop` (end the current take or playback), `status`, and
+`reload` (force a full re-read of `project.json` after manual edits). All
+fail fast without a daemon.
 
 ### Listening to daemon events
 
@@ -211,9 +294,10 @@ Events (each its own JSONL line):
 - `{"v":1,"type":"config","key":"tempo[0].bpm","effect":"eligible"}` —
   a live-document notify outcome: `eligible` means the daemon accepted the
   key for live application, `staged` means written-and-acknowledged only.
-  A `stop` that appended a take source or merged an armed pass's captured
-  automation also stages one `config` event per written key (`sources[i]`, or
-  `automation.tracks.<id>.gain|pan` / `automation.buses.<id>.<param>`).
+  A `stop` that registered a take source, appended a record-into-track clip,
+  merged a notes take, or merged an armed pass's captured automation also
+  stages one `config` event per written key (`sources[i]`, `tracks[i].clips[n]`,
+  or `automation.tracks.<id>.gain|pan` / `automation.buses.<id>.<param>`).
 - `{"v":1,"type":"reload"}` — the daemon re-read `project.json`.
 - `{"v":1,"type":"hotplug"}` — declared, no emitter yet.
 - `{"v":1,"type":"error","error":"..."}` — async failures (e.g. disk
@@ -276,13 +360,21 @@ scaffolded file contains:
 - track surface: `sources`, `tracks`, `buses` (a Master bus routed to the
   first output), `playback` (start position and `loops[]`)
 
+Tracks come in two kinds: `"audio"` tracks hold sample-locked audio clips
+(`position`/`length` in audio ticks), `"midi"` tracks hold note clips
+(pitch, velocity, gate) positioned in fractional beats on the click-grid
+machinery, so a tempo/meter change relocates them with the grid.
+
 Transport state (position, active take, trips) lives in daemon memory, never
-in the file. `config set` is the single persistence path; the one sanctioned
-session write-back is `stop`, which appends finalized takes to `sources[]`
-and merges an armed playback pass's captured automation episode into
-`automation` (takes themselves never capture automation). Frontends read
-the live state from the daemon's event stream (see "Listening to daemon
-events") and from `status` snapshots.
+in the file. `config set` and the authoring commands are the persistence
+paths; the one sanctioned session write-back is `stop`, which registers
+finalized audio takes into `sources[]` (and, for a `--track` audio take,
+appends the take's clip on that track in the same critical section), merges
+a notes-only take's episode into its midi track as one clip, and merges an
+armed playback pass's captured automation episode into `automation` (takes
+themselves never capture automation). A take without `--track` never places
+a clip. Frontends read the live state from the daemon's event stream (see
+"Listening to daemon events") and from `status` snapshots.
 
 ## Architecture
 
@@ -297,6 +389,7 @@ crates/
   engine      facade: plan, route, run a take or playback session
   playback    clip rendering, seamless loop regions
   import      media decoding -> media/ WAVs -> sources[]
+  synth       VST-instrument process: midi socket transport, voice rendering
   wav         standalone WAV framing used by recorder/playback
   protocol    JSONL envelope, request/response types
   daemon      long-lived engine process + control socket
@@ -310,6 +403,5 @@ scripts) able to talk to a running daemon over the socket.
 ## Status
 
 Active development toward a headless DAW. See `docs/directions.md` for the
-roadmap, `docs/history.md` for closed epics, and `docs/features/<slug>/` for
-per-epic specs and verification (including the Scarlett run sheets in
-`docs/tests/`).
+roadmap, `docs/history.md` for closed epics, and the manual run sheets in
+`docs/tests/` for the hardware verification procedures.
