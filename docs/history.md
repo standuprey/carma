@@ -1,25 +1,22 @@
 # History
 
 Closed work, in build order. This is the decision trace for past epics, not a changelog.
-Per-epic detail (spec, ticket status, verification, PRs) lives in `docs/features/<slug>/`
-(`spec.md`, `progress.json`, `tickets/`).
 
 ## 1. Exploration (pre-epic)
 
 Before the epic roadmap existed, in one project file surface and one recorder:
 
 - v0-recorder (2026-11, T2): Rust workspace, PipeWire behind `audio-io`, passive clock,
-  ring-stream + control channel, engine facade, 24-bit WAV stereo. Details: `docs/features/v0-recorder/`.
+  ring-stream + control channel, engine facade, 24-bit WAV stereo.
 - v1-project-metronome (2026-11, T2): project file surface (`create`, `devices`, JSON
   `config get-set`), sample-accurate metronome routed to a project output port during record,
-  per-beat indicator; `record -d` dropped. Details: `docs/features/v1-project-metronome/`.
+  per-beat indicator; `record -d` dropped.
 - v1-metronome-tempo-meter (2026-12, T0): click follows the full `tempo[]` / `meter[]` maps —
   tempo steps at `at.beats` boundaries, meter at `at.beats` redefines the downbeat; maps sorted
   ascending or fail fast; `--bpm` forces constant tempo and ignores the maps.
-  Details: `docs/features/v1-metronome-tempo-meter/`.
 - pipewire-session (2026-12, T0): `audio-io` owns one long-lived PipeWire session on a worker
   thread, with an event-driven cached device snapshot and a stable `Device` key; the engine
-  routes through it. Details: `docs/features/pipewire-session/`.
+  routes through it.
 
 ## 2. Daemon the engine (closed 2026-12-10)
 
@@ -234,5 +231,3 @@ instrument and the authoring that records onto tracks — all with no Scarlett:
   the synth+vkey, 03 the authoring and run sheet); PRs #79–#82 merged, PR
   #83 (ticket 03) reviewed and awaiting merge with tracking issue #78; `cargo
   test` (workspace) green with fmt + clippy clean per ticket.
-
-Details: `docs/features/midi/`.

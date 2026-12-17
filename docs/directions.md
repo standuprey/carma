@@ -16,7 +16,7 @@ Working roadmap toward the headless-DAW vision, decided in conversation:
 
 Neither approved features nor tickets — the trace for a future planning session, in build order.
 What already ships is noted per epic as "present", so a planning session plans only the delta.
-Closed epics: `history.md`; per-epic detail (spec, tickets, verification) lives in `docs/features/<slug>/`.
+Closed epics: `history.md`.
 
 ## 1. Offline render and stems
 
