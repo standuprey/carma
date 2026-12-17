@@ -22,3 +22,4 @@ serde_json.workspace = true
 
 [dev-dependencies]
 recorder = { workspace = true }
+test-clap = { path = "../test-clap" }

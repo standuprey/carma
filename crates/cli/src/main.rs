@@ -31,7 +31,7 @@ COMMANDS:
     import <file>...            convert audio files into media/ and register them
                                 as sources
     daemon                      run the daemon until SIGINT/SIGTERM
-    synth                       run the instrument process (foreground)
+    synth                       run the plugin host (foreground)
     vkey                        raw-key terminal client: map keys to notes
     status                      print the daemon's status snapshot
     send <cmd>                  forward one command to the running daemon
@@ -168,13 +168,16 @@ OPTIONS:
 ";
 
 const SYNTH_HELP: &str = "\
-carma synth — run the instrument process (foreground)
+carma synth — run the plugin host (foreground)
 
 USAGE:
     carma synth [-c <project.json>]
 
-Binds the midi socket transport and renders notes to audio. Ctrl-C stops it;
-`&` backgrounds it. The daemon must be running.
+Binds the midi socket transport and renders notes to audio: the builtin tone
+voice over the stateless window protocol, and loaded CLAP instruments from
+the project's instruments[] registry over the session protocol. The daemon
+spawns it at start (override the command with CARMA_HOST); running it by hand
+re-attaches a dead host. Ctrl-C stops it; `&` backgrounds it.
 
 OPTIONS:
     -c, --config <file>   project file (default: project.json)
@@ -525,11 +528,13 @@ fn main() -> ExitCode {
     }
 }
 
-/// `carma synth [-c <project.json>]`: the VST-instrument process. Binds the
-/// midi socket transport (the daemon's listener) and answers render windows:
-/// frame-stamped note data in, rendered stereo audio out, using the same
-/// voice core as the in-process instrument. Runs foreground like `carma
-/// daemon`; Ctrl-C stops it.
+/// `carma synth [-c <project.json>]`: the plugin host. Binds the midi
+/// socket transport (the daemon's listener) and answers render windows:
+/// frame-stamped note data in, rendered stereo audio out — the builtin tone
+/// voice for stateless windows, loaded CLAP instruments from the project's
+/// `instruments[]` registry over the session protocol. Runs foreground like
+/// `carma daemon`; the daemon spawns it at start (override with
+/// `CARMA_HOST`), and a hand run re-attaches a dead host.
 fn synth(args: impl Iterator<Item = String>) -> ExitCode {
     let config_path =
         match parse_config_only(args, SYNTH_HELP, "\n\ntry 'carma synth --help' for usage") {
@@ -543,7 +548,7 @@ fn synth(args: impl Iterator<Item = String>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match synth::serve(&socket) {
+    match synth::serve(&socket, &config_path) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("synth: {e}");
