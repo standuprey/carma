@@ -33,6 +33,20 @@ pub struct SourceConfig {
     pub frames: Option<u64>,
 }
 
+/// One `instruments[]` entry: the plugin voice a midi track's
+/// `channel.instrument` may reference. `format` and `path` stay optional
+/// here on purpose — a malformed entry is validated at plan time when a
+/// track actually references it (an unknown id, a non-`clap` format or a
+/// missing format/path fails before anything starts), never silently picked;
+/// an entry without an id cannot be referenced and is dropped by the
+/// reader, like `sources[]`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InstrumentConfig {
+    pub id: Option<String>,
+    pub format: Option<String>,
+    pub path: Option<String>,
+}
+
 /// The track surface discriminates content by `type`: `"audio"` (the default,
 /// so a document without a type stays audio) or `"midi"` (note clips in
 /// beats).
@@ -91,6 +105,10 @@ pub struct TrackConfig {
     pub pan: Option<f64>,
     pub mute: Option<bool>,
     pub output_bus: Option<String>,
+    /// The track's `channel.instrument` reference (an `instruments[]` id).
+    /// Only midi tracks plan it; an audio track may carry one but it is
+    /// never read by the engine.
+    pub instrument: Option<String>,
     pub clips: Vec<ClipConfig>,
     pub midi_clips: Vec<MidiClipConfig>,
 }
@@ -188,6 +206,21 @@ impl FileConfig {
         self.at_array("sources", SourceConfig::from_value)
     }
 
+    /// Reads `instruments[]`; entries without an `id` are dropped (they
+    /// cannot be referenced). `format` and `path` are kept even when absent
+    /// or malformed — plan-time validation against a reference fails fast
+    /// instead of silently falling back.
+    pub fn instruments(&self) -> Vec<InstrumentConfig> {
+        self.at_array("instruments", |e| {
+            let id = id_of(e)?;
+            Some(InstrumentConfig {
+                id: Some(id),
+                format: e.get("format").and_then(Value::as_str).map(str::to_string),
+                path: e.get("path").and_then(Value::as_str).map(str::to_string),
+            })
+        })
+    }
+
     /// Reads `tracks[]` (with their clips). A clip's content must agree with
     /// its track's kind: a `"type": "midi"` track takes the `"midi"`
     /// content clips into `midi_clips`, an audio track takes everything else
@@ -252,6 +285,11 @@ impl FileConfig {
                     .get("channel")
                     .and_then(|c| c.get("output"))
                     .and_then(|o| o.get("bus"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                instrument: e
+                    .get("channel")
+                    .and_then(|c| c.get("instrument"))
                     .and_then(Value::as_str)
                     .map(str::to_string),
                 clips,
@@ -558,6 +596,7 @@ mod tests {
                 pan: None,
                 mute: None,
                 output_bus: Some("bus-master".into()),
+                instrument: None,
                 clips: vec![ClipConfig {
                     id: Some("clip-1".into()),
                     position_ticks: 282_240_000,
@@ -595,6 +634,72 @@ mod tests {
                 }],
             }
         );
+    }
+
+    #[test]
+    fn reads_instruments_and_track_instrument_links() {
+        let cfg = open_text(
+            "inst",
+            r#"{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "instruments": [
+    { "id": "ivory", "format": "clap", "path": "plugins/ivory.clap" },
+    { "id": "nofmt", "path": "plugins/nofmt.clap" },
+    { "id": "nopath", "format": "clap" },
+    { "path": "plugins/unreferenced.clap" }
+  ],
+  "tracks": [
+    { "id": "trk-m", "type": "midi", "channel": { "instrument": "ivory", "output": { "bus": "bus-1" } } },
+    { "id": "trk-a", "type": "audio", "channel": { "instrument": "ivory" } },
+    { "id": "trk-plain", "type": "midi", "channel": { "output": { "bus": "bus-1" } } }
+  ],
+  "buses": [ { "id": "bus-1", "channel": { "output": { "port": "out-1" } } } ]
+}"#,
+        );
+
+        // An entry without an id cannot be referenced and is dropped; an
+        // entry missing format or path stays (the plan validates it when a
+        // track actually references it).
+        assert_eq!(
+            cfg.instruments(),
+            vec![
+                InstrumentConfig {
+                    id: Some("ivory".into()),
+                    format: Some("clap".into()),
+                    path: Some("plugins/ivory.clap".into()),
+                },
+                InstrumentConfig {
+                    id: Some("nofmt".into()),
+                    format: None,
+                    path: Some("plugins/nofmt.clap".into()),
+                },
+                InstrumentConfig {
+                    id: Some("nopath".into()),
+                    format: Some("clap".into()),
+                    path: None,
+                },
+            ]
+        );
+
+        let tracks = cfg.tracks();
+        assert_eq!(tracks.len(), 3);
+        assert_eq!(tracks[0].instrument.as_deref(), Some("ivory"));
+        assert_eq!(
+            tracks[1].instrument.as_deref(),
+            Some("ivory"),
+            "an audio track may carry the reference; only midi tracks plan it"
+        );
+        assert!(
+            tracks[2].instrument.is_none(),
+            "a track without a reference keeps None"
+        );
+
+        let empty = open_text(
+            "noinst",
+            r#"{"sample_rate": 48000, "ticks_per_second": 282240000}"#,
+        );
+        assert!(empty.instruments().is_empty());
     }
 
     #[test]

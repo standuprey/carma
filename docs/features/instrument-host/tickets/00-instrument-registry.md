@@ -10,7 +10,7 @@ unsafe_with: []
 
 ## Outcome
 
-A midi track can reference an instrument from a new document-level `instruments[]` registry; an absent reference keeps the tone double. The daemon's live-apply whitelist stays untouched — instrument keys are `staged`, applied at the next plan or `reload`, like `automation`.
+A midi track can reference an instrument from a new document-level `instruments[]` registry; an absent reference keeps the tone double. The daemon's live-apply whitelist stays untouched — `instruments[]` registry keys are `staged`, applied at the next plan or `reload`, like `automation`.
 
 ## Scope
 
@@ -35,6 +35,10 @@ planPlayback(ref -> unknown id)     -> error "no instrument with id ivory", befo
 planPlayback(ref -> "format":"vst3")-> error "unsupported instrument format vst3"
 ```
 
+## Requirement confirmation
+
+Confirmed 2026-12-17: a referenced CLAP instrument **validates and carries its identity but still sounds through the tone double** in this ticket — the host (01) and session semantics (02) are not built yet, so the audible swap lands there. Ticket 00's observable outcomes are the fail-fast validation contract (unknown id, non-`clap` format, missing format/path all error before anything starts) and the per-line identity seam. No new audio. Unreferenced malformed registry entries are lenient (never error).
+
 ## Out of scope
 
 Authoring commands (`carma create` instrument flags); plugin parameter configuration; the host loading the plugin (ticket 02).
@@ -43,5 +47,5 @@ Authoring commands (`carma create` instrument flags); plugin parameter configura
 
 - Loading a project with `instruments[]` + a `channel.instrument` reference plans the midi line against that instrument; a project without references plans against the tone double.
 - An unknown id, an unsupported `format`, or a missing path fails the plan before anything starts, naming the id.
-- The `carma config set` path behaves like `automation`: instrument keys answer `staged`, apply at next plan/reload, never live.
+- The `carma config set` path behaves like `automation`: `instruments[]` registry keys answer `staged`, apply at next plan/reload, never live; a per-track `channel.instrument` edit goes through the ordinary `tracks` replan bucket (a replan is the next plan, and audible output stays the tone double until the host lands).
 - Scenario titles: registry+ref plans the named instrument; no ref keeps the tone double; unknown id fails fast; unsupported format fails fast; staged-not-live applies at the next plan.

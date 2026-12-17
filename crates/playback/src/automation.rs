@@ -441,6 +441,7 @@ mod tests {
             pan,
             mute,
             output_bus: Some("bus-master".into()),
+            instrument: None,
             clips: vec![],
             midi_clips: vec![],
         }

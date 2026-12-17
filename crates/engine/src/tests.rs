@@ -3427,6 +3427,171 @@ fn midi_clip_renders_tone_for_exactly_its_gate() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// Writes a playback project with one midi track whose `channel.instrument`
+/// references an instrument from an `instruments[]` registry built from
+/// `instruments_json` (`None` leaves the track without a reference).
+fn write_instrument_project(dir: &Path, instruments_json: &str, ref_id: Option<&str>) {
+    std::fs::create_dir_all(dir).unwrap();
+    let instrument = match ref_id {
+        Some(id) => format!("\"instrument\": \"{id}\", "),
+        None => String::new(),
+    };
+    std::fs::write(
+        dir.join("project.json"),
+        format!(
+            r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ] }},
+  "tempo": [ {{ "at": {{ "beats": 0 }}, "bpm": 120.0 }} ],
+  "meter": [ {{ "at": {{ "beats": 0 }}, "numerator": 4, "denominator": 4 }} ],
+  "instruments": {instruments_json},
+  "tracks": [
+    {{
+      "id": "trk-1",
+      "type": "midi",
+      "channel": {{ {instrument}"output": {{ "bus": "bus-master" }} }},
+      "clips": [
+        {{
+          "id": "clip-1",
+          "position": {{ "beats": 0.0 }},
+          "content": {{ "type": "midi", "notes": [
+            {{ "at": {{ "beats": 0.0 }}, "pitch": 60, "velocity": 100, "gate": {{ "beats": 0.5 }} }}
+          ] }}
+        }}
+      ]
+    }}
+  ],
+  "buses": [
+    {{ "id": "bus-master", "name": "Master", "channel": {{ "output": {{ "port": "out-main" }} }} }}
+  ]
+}}"#,
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_valid_reference_resolves_to_its_registry_entry_and_none_without_one() {
+    let dir = std::env::temp_dir().join(format!("carma_inst_res_{}", std::process::id()));
+    write_instrument_project(
+        &dir,
+        r#"[ { "id": "ivory", "format": "clap", "path": "plugins/ivory.clap" } ]"#,
+        Some("ivory"),
+    );
+    let cfg = config::FileConfig::open(&dir.join("project.json")).unwrap();
+    let tracks = cfg.tracks();
+    let track = tracks
+        .iter()
+        .find(|t| t.id.as_deref() == Some("trk-1"))
+        .unwrap();
+    let resolved = crate::midi::resolve_track_instrument(&cfg, track)
+        .unwrap()
+        .expect("a referenced instrument must resolve to its registry entry");
+    assert_eq!(resolved.id.as_deref(), Some("ivory"));
+    assert_eq!(resolved.format.as_deref(), Some("clap"));
+    assert_eq!(resolved.path.as_deref(), Some("plugins/ivory.clap"));
+    std::fs::remove_dir_all(&dir).ok();
+
+    // A track without a reference keeps the tone double default (None), even
+    // when the document carries a registry; the entry is only validated once
+    // a track actually references it.
+    let dir2 = std::env::temp_dir().join(format!("carma_inst_noref_{}", std::process::id()));
+    write_instrument_project(
+        &dir2,
+        r#"[ { "id": "ivory", "format": "clap", "path": "plugins/ivory.clap" } ]"#,
+        None,
+    );
+    let cfg2 = config::FileConfig::open(&dir2.join("project.json")).unwrap();
+    let tracks2 = cfg2.tracks();
+    let track2 = tracks2
+        .iter()
+        .find(|t| t.id.as_deref() == Some("trk-1"))
+        .unwrap();
+    assert!(
+        crate::midi::resolve_track_instrument(&cfg2, track2)
+            .unwrap()
+            .is_none(),
+        "no reference means the tone double"
+    );
+    std::fs::remove_dir_all(&dir2).ok();
+}
+
+#[test]
+fn a_referenced_instrument_plans_and_renders_like_the_tone_double() {
+    let dir = std::env::temp_dir().join(format!("carma_inst_ok_{}", std::process::id()));
+    write_instrument_project(
+        &dir,
+        r#"[ { "id": "ivory", "format": "clap", "path": "plugins/ivory.clap" } ]"#,
+        Some("ivory"),
+    );
+    // A valid reference resolves and the line carries it, but this change
+    // introduces no audio difference: the voice is still the tone double.
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
+    assert_eq!(plan.lines.len(), 1, "one midi clip resolves to one line");
+    let mut engine = engine_with_lines(plan);
+    let tone = render_peak(&mut engine, 2048, 1024);
+    assert!(
+        tone.0 > 0.01 && tone.1 > 0.01,
+        "a referenced instrument must still sound the tone double's gate"
+    );
+    let after = render_peak(&mut engine, 12_000, 1024);
+    assert_eq!(after, (0.0, 0.0), "nothing may sound past the gate");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn an_unknown_instrument_reference_fails_the_plan_before_start() {
+    let dir = std::env::temp_dir().join(format!("carma_inst_miss_{}", std::process::id()));
+    write_instrument_project(
+        &dir,
+        r#"[ { "id": "ivory", "format": "clap", "path": "plugins/ivory.clap" } ]"#,
+        Some("piano"),
+    );
+    let err = match CarmaEngine::plan_playback(&dir.join("project.json"), true, None) {
+        Ok(_) => panic!("a document referencing an unknown instrument must not plan"),
+        Err(e) => e,
+    };
+    assert!(
+        err.to_string().contains("unknown instrument piano"),
+        "got: {err:?}"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn an_instrument_with_unsupported_or_missing_format_path_fails_the_plan() {
+    for (label, entry, expect) in [
+        (
+            "badfmt",
+            r#"[ { "id": "ivory", "format": "vst3", "path": "ivory.vst3" } ]"#,
+            "unsupported format vst3",
+        ),
+        (
+            "nofmt",
+            r#"[ { "id": "ivory", "path": "ivory.clap" } ]"#,
+            "no format",
+        ),
+        (
+            "nopath",
+            r#"[ { "id": "ivory", "format": "clap" } ]"#,
+            "no path",
+        ),
+    ] {
+        let dir = std::env::temp_dir().join(format!("carma_inst_{}_{}", label, std::process::id()));
+        write_instrument_project(&dir, entry, Some("ivory"));
+        let err = match CarmaEngine::plan_playback(&dir.join("project.json"), true, None) {
+            Ok(_) => panic!("[{label}] a malformed instrument entry must not plan"),
+            Err(e) => e,
+        };
+        assert!(
+            err.to_string().contains(expect),
+            "[{label}] expected {expect:?}, got: {err:?}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
 #[test]
 fn the_newest_midi_clip_wins_on_top_and_the_older_stays_silent_underneath() {
     // Two overlapping takes on one midi track, apart from anything the take
@@ -3838,6 +4003,36 @@ fn plan_midi_take_fails_fast_when_the_target_is_unknown_or_not_midi() {
         Err(e) => e,
     };
     assert!(err.to_string().contains("is not a midi track"), "{err}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_midi_take_target_with_an_unknown_instrument_fails_before_start() {
+    let dir = std::env::temp_dir().join(format!("carma_mt_inst_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("project.json"),
+        r#"{
+  "ports": { "outputs": [ { "id": "out-1", "name": "Fake" } ] },
+  "tempo": [ { "at": { "beats": 0 }, "bpm": 120.0 } ],
+  "meter": [ { "at": { "beats": 0 }, "numerator": 4, "denominator": 4 } ],
+  "instruments": [ { "id": "ivory", "format": "clap", "path": "pivory.clap" } ],
+  "tracks": [
+    { "id": "trk-m", "type": "midi",
+      "channel": { "instrument": "piano", "output": { "bus": "bus-1" } }, "clips": [] }
+  ],
+  "buses": [ { "id": "bus-1", "channel": { "output": { "port": "out-1" } } } ]
+}"#,
+    )
+    .unwrap();
+    let err = match CarmaEngine::plan_midi_take(&dir.join("project.json"), "trk-m", true, None) {
+        Ok(_) => panic!("a take onto a track referencing an unknown instrument must not plan"),
+        Err(e) => e,
+    };
+    assert!(
+        err.to_string().contains("unknown instrument piano"),
+        "got: {err:?}"
+    );
     std::fs::remove_dir_all(&dir).ok();
 }
 

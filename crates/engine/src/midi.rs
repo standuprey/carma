@@ -44,17 +44,35 @@ pub struct MidiLine {
     /// section.
     folded: Vec<TimedNote>,
     instrument: Box<dyn Instrument>,
+    /// The document instrument this line is bound to: the resolved
+    /// `instruments[]` entry the track's `channel.instrument` referenced, or
+    /// `None` for the tone double. The plugin-host work binds the real
+    /// instrument from this; rendering today still uses the seam's current
+    /// binding, so a valid reference changes no audio yet.
+    instrument_config: Option<config::InstrumentConfig>,
 }
 
 impl MidiLine {
+    /// The resolved document instrument this line is bound to (`None` =
+    /// the tone double); read by the plugin-host work when it binds a real
+    /// voice. This change only validates and stores it, so the getter is
+    /// currently unreferenced.
+    #[allow(dead_code)]
+    pub(crate) fn instrument_config(&self) -> Option<&config::InstrumentConfig> {
+        self.instrument_config.as_ref()
+    }
+
     /// Builds a line for one midi clip. `notes` are the clip's notes bound to
-    /// session-timeline frames; `clip_length` bounds the fold zone.
+    /// session-timeline frames; `clip_length` bounds the fold zone;
+    /// `instrument_config` is the resolved document instrument the line is
+    /// bound to, `None` for the tone double.
     pub fn new(
         mut notes: Vec<TimedNote>,
         clip_start: u64,
         clip_length: u64,
         sections: Vec<LoopSection>,
         instrument: Box<dyn Instrument>,
+        instrument_config: Option<config::InstrumentConfig>,
     ) -> Self {
         notes.sort_by_key(|n| n.start);
         let overhangs = sections
@@ -77,6 +95,7 @@ impl MidiLine {
             overhangs,
             folded,
             instrument,
+            instrument_config,
         }
     }
 
@@ -171,6 +190,45 @@ impl PlaybackSource for MidiLine {
     }
 }
 
+/// Resolves a midi track's referenced instrument from the document registry:
+/// `None` when the track has no `channel.instrument` (the tone double
+/// default), the referenced entry otherwise. A reference to an unknown id, a
+/// non-`clap` format, or an entry missing its format or path fails the plan
+/// before anything starts — never a silent fallback to the tone double.
+/// The engine never reads the reference on an audio track; only midi tracks
+/// (playback clips and notes-only take targets) are validated.
+pub(crate) fn resolve_track_instrument(
+    config: &config::FileConfig,
+    track: &config::TrackConfig,
+) -> Result<Option<config::InstrumentConfig>, String> {
+    let Some(ref_id) = track.instrument.as_deref() else {
+        return Ok(None);
+    };
+    let label = track
+        .id
+        .as_deref()
+        .unwrap_or_else(|| track.name.as_deref().unwrap_or("<unnamed>"));
+    let entry = config
+        .instruments()
+        .into_iter()
+        .find(|i| i.id.as_deref() == Some(ref_id))
+        .ok_or_else(|| format!("midi track {label} references unknown instrument {ref_id}"))?;
+    let format = entry
+        .format
+        .as_deref()
+        .ok_or_else(|| format!("instrument {ref_id} has no format"))?;
+    if format != "clap" {
+        return Err(format!(
+            "instrument {ref_id} uses unsupported format {format}"
+        ));
+    }
+    let path = entry.path.as_deref().unwrap_or("");
+    if path.is_empty() {
+        return Err(format!("instrument {ref_id} has no path"));
+    }
+    Ok(Some(entry))
+}
+
 impl crate::CarmaEngine {
     /// Adds the document's midi clips to a playback plan: one [`MidiLine`]
     /// per midi clip bound to frames through the doc's beat grid, mixed
@@ -256,6 +314,7 @@ impl crate::CarmaEngine {
                 .iter()
                 .find(|(id, _)| bus.id.as_deref() == Some(id.as_str()))
                 .map(|(_, a)| a);
+            let instrument_config = resolve_track_instrument(config, track)?;
             let clips = &track.midi_clips;
             for (ci, clip) in clips.iter().enumerate() {
                 let newer = &clips[ci + 1..];
@@ -304,6 +363,7 @@ impl crate::CarmaEngine {
                     clip_length,
                     sections.to_vec(),
                     audio_io::midi_instrument(midi_link.clone()),
+                    instrument_config.clone(),
                 );
                 midi_recipes.push(TakeClipRecipe {
                     inner: Box::new(line) as Box<dyn PlaybackSource + Send>,
@@ -632,6 +692,7 @@ mod tests {
             114_000,
             vec![SECTION],
             Box::new(synth::ToneInstrument::new()),
+            None,
         );
         assert_eq!(
             peak(&window(&mut line, 0, 1_024)),
@@ -679,6 +740,7 @@ mod tests {
             114_000,
             vec![SECTION],
             Box::new(synth::ToneInstrument::new()),
+            None,
         );
         assert!(peak(&window(&mut line, 90_500, 512)) > 0.01);
         assert!(
@@ -689,5 +751,35 @@ mod tests {
         // is silent: a crossing note is cut at the seam, never re-folded.
         assert_eq!(peak(&window(&mut line, 0, 1_024)), 0.0);
         assert_eq!(peak(&window(&mut line, 6_000, 1_024)), 0.0);
+    }
+
+    #[test]
+    fn a_line_carries_the_resolved_instrument_config_through_the_getter() {
+        let resolved = config::InstrumentConfig {
+            id: Some("ivory".into()),
+            format: Some("clap".into()),
+            path: Some("plugins/ivory.clap".into()),
+        };
+        let mut line = MidiLine::new(
+            vec![TimedNote {
+                pitch: 60,
+                velocity: 100,
+                start: 0,
+                gate: 1_024,
+            }],
+            0,
+            114_000,
+            // No loop section: the section head is a fold zone where body
+            // content is replaced by wrapped overhangs, which would silence
+            // the note at 0 — this test only checks identity carriage.
+            vec![],
+            Box::new(synth::ToneInstrument::new()),
+            Some(resolved.clone()),
+        );
+        assert_eq!(line.instrument_config(), Some(&resolved));
+        assert!(
+            peak(&window(&mut line, 0, 1_024)) > 0.01,
+            "the line must still render the voice"
+        );
     }
 }

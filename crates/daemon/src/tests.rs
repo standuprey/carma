@@ -443,6 +443,7 @@ fn config_notify_marks_whitelisted_eligible_and_stages_others() {
         ("ports.inputs", "staged"),
         ("automation.tracks.trk-1.gain", "staged"),
         ("automation.buses.master.pan", "staged"),
+        ("instruments[0].format", "staged"),
     ] {
         let env = respond(
             Message::Request {
