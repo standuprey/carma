@@ -38,6 +38,8 @@ Everything runs through one long-lived process and a socket; the CLI becomes a t
   as strings; `send record -p <port>` selects the captured input port. Scarlett verification
   procedure: `docs/tests/02-daemon.md`.
 
+Details: `docs/features/daemon/`.
+
 ## 3. Tracks and loops playback (closed 2026-12-12)
 
 Track/clip playback from project.json, with seamless loop regions, run through the daemon session
@@ -58,6 +60,8 @@ slot (the metronome's click line coexists as the shared clock/aligned lines).
   timeline testable headless.
 - Scarlett run sheet verifies: seamless loop wrap with no seam click, instant repeat play, take
   mixing with an input-only WAV, clean idle stop.
+
+Details: `docs/features/tracks-playback/`.
 
 ## 4. Live document application (closed 2026-12-13)
 
@@ -94,6 +98,8 @@ input stays per `send record -p`.
   controls/session/events/server; Unix socket code confined under `transport` per the transport-seam
   rule added to AGENTS.md. The tracks-playback epic folded into history as ticket 00.
 
+Details: `docs/features/live-document/`.
+
 ## 5. Transport state machine (closed 2026-12-13)
 
 Pause/resume for playback, count-off as a real transport state, and a moveable one-shot playhead —
@@ -125,6 +131,8 @@ clock is still a passive frame counter.
 - Delta from the epic brief: "bar-boundary stop semantics" (generalizing the metronome's
   `end_frame_of_bars` stop to the transport, so a `send stop` lands on a bar boundary) was **not**
   implemented and has no ticket — a `send stop` still lands wherever the session happens to be.
+
+Details: `docs/features/transport/`.
 
 ## 6. Automation: capture, store, apply (closed 2026-12-16)
 
@@ -181,6 +189,8 @@ stays deferred (the Scarlett Solo has no MIDI ports, so it was untestable on har
 - Verification: five tickets 00–04; PRs #69–#74 merged, issues #64–#68 closed; `cargo test`
   (workspace) green with fmt + clippy clean per ticket.
 
+Details: `docs/features/automation/`.
+
 ## 7. MIDI tracks and virtual keyboard (closed 2026-12-17)
 
 The MIDI surface and its input path, from document content to a sounding
@@ -205,15 +215,19 @@ instrument and the authoring that records onto tracks — all with no Scarlett:
   (octave shift, velocity, gate = key hold) — a frontend speaking the protocol;
   sends only while a midi take records, echoes every press on its own screen.
 - Authoring surface (this epic's close): `carma create midi-track` and `carma
-  create audio-track [--source <id>]` (a direct document write — with
-  `--source`, one playable clip at position 0 referencing the source) wire
-  tracks onto a bus without a daemon, and `carma send record --track` records
-  onto them: a midi target is the notes-only take (above); an audio target is
-  today's audio take whose stop additionally appends the recorded WAV as a
-  clip on the track at the take-start position — a take without `--track`
-  stays exactly as before. The input port is selected explicitly as
-  `--input-port` (with `-p`/`--port` kept as aliases); an audio `--track`
-  take accepts it, a midi (notes-only) take refuses it.
+  create audio-track [--source <id>] [--output <bus>]` (a direct document
+  write, no daemon — with `--source`, one playable clip at position 0 whose
+  length is the source's full frames in ticks; the track routes to the named
+  bus or the first one) wire tracks onto a bus, and `carma send record
+  --track` records onto them: a midi target starts the notes-only take
+  (above); an audio target is today's audio take whose stop — the only
+  change to the take path — registers the WAV as a source and appends the
+  take's clip in one project-lock critical section, at the take-start
+  position (the count-off end in ticks; 0 without a pre-roll) with length the
+  recorded frame span; a take without `--track` places no clip and stays
+  exactly as before. The input port is selected explicitly as `--input-port`
+  (`-p`/`--port` keep working as aliases); an audio `--track` take accepts it,
+  a midi (notes-only) take refuses it.
 - Take beds mute their target track's own clips (midi and audio alike) while
   every other track and the click play — the recorded-over content stays out
   of the monitor.
@@ -226,7 +240,9 @@ instrument and the authoring that records onto tracks — all with no Scarlett:
   at sink creation with `pipewire: Creation failed` (pre-existing: the plain
   `carma record` path fails identically; `pw-cat` plays fine — an
   environment/session quirk to revisit on a desktop audio session).
-- Verification: five tickets 00–03 (00 describes the surface, 01 the note
-  input, 02 the synth+vkey, 03 the authoring and run sheet); PRs #79–#82
-  merged, issues #75–#78 closed; `cargo test` (workspace) green with fmt +
-  clippy clean per ticket.
+- Verification: four tickets 00–03 (00 the surface, 01 the note input, 02
+  the synth+vkey, 03 the authoring and run sheet); PRs #79–#82 merged, PR
+  #83 (ticket 03) reviewed and awaiting merge with tracking issue #78; `cargo
+  test` (workspace) green with fmt + clippy clean per ticket.
+
+Details: `docs/features/midi/`.
