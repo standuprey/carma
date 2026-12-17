@@ -233,7 +233,10 @@ fn record_while_recording_answers_already_recording() {
         config_path: PathBuf::from("project.json"),
         take: Mutex::new(Some(ActiveSession {
             engine,
-            kind: TakeKind::Recording { out: out.clone() },
+            kind: TakeKind::Recording {
+                out: out.clone(),
+                audio_track: None,
+            },
             capture_announced: true,
             arm: false,
         })),
@@ -3200,7 +3203,10 @@ fn move_is_refused_while_a_take_is_recording() {
         config_path: PathBuf::from("project.json"),
         take: Mutex::new(Some(ActiveSession {
             engine,
-            kind: TakeKind::Recording { out: out.clone() },
+            kind: TakeKind::Recording {
+                out: out.clone(),
+                audio_track: None,
+            },
             capture_announced: true,
             arm: false,
         })),
@@ -4427,14 +4433,15 @@ fn a_notes_take_merge_failure_announces_an_error_and_the_stop_still_succeeds() {
 }
 
 #[test]
-fn record_track_refuses_a_port_an_unknown_id_and_an_audio_track() {
+fn record_track_refuses_usage_errors_before_start() {
     let dir = std::env::temp_dir().join(format!("carma_daemon_noterefc_{}", std::process::id()));
     write_midi_take_project(&dir, 0);
     let mut shared = idle_state();
     shared.config_path = dir.join("project.json");
     shared.fake_mode = true;
 
-    // `-p` given alongside `--track`: refused before start.
+    // An `--input-port` given alongside a midi `--track` target is refused
+    // before start: a notes-only take has no capture port.
     let env = respond(
         Message::Request {
             id: "r1".into(),
@@ -4459,15 +4466,271 @@ fn record_track_refuses_a_port_an_unknown_id_and_an_audio_track() {
         "{env:?}"
     );
 
-    // Unknown id and an audio track: both fail before start.
+    // An unknown track id fails before start (the daemon dispatches on the
+    // track kind, so the id itself is the first thing validated).
     let env = respond(take_track_request("r2", "trk-nope"), &shared, None);
     assert!(
-        matches!(env.message, Message::Err { ref error, .. } if error.contains("no midi track with id trk-nope")),
+        matches!(env.message, Message::Err { ref error, .. } if error.contains("no track with id trk-nope")),
         "{env:?}"
     );
-    let env = respond(take_track_request("r3", "trk-a"), &shared, None);
+
+    // `--track` with an audio id on the *notes-only* path shape is refused
+    // too when a port is involved; without a port an audio target records a
+    // normal take (covered by record_into_audio_track_* below).
+    let env = respond(
+        Message::Request {
+            id: "r4".into(),
+            cmd: "record".into(),
+            events: None,
+            port: Some("in-1".into()),
+            key: None,
+            pos: None,
+            target: None,
+            value: None,
+            arm: None,
+            track: Some("trk-a".into()),
+            on: None,
+            pitch: None,
+            velocity: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let env = respond(take_request("s1", "stop"), &shared, None);
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A record-into-audio-track project: one audio track (`trk-a`) on the
+/// Master bus, the shared fake surface, count_off_bars pre-roll.
+fn write_audio_track_project(dir: &Path, count_off_bars: u64) {
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(
+        dir.join("project.json"),
+        format!(
+            r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {{
+    "inputs": [ {{"id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2]}} ],
+    "outputs": [ {{"id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2]}} ]
+  }},
+  "metronome": {{ "enabled": true, "count_off_bars": {count_off_bars}, "first_beat": {{"frequency_hz": 880, "gain": 0.8}}, "other_beats": {{"frequency_hz": 440, "gain": 0.6}}, "output": {{"port": "out-main"}} }},
+  "tempo": [ {{ "at": {{ "beats": 0 }}, "bpm": 120 }} ],
+  "meter": [ {{ "at": {{ "beats": 0 }}, "numerator": 4, "denominator": 4 }} ],
+  "sources": [],
+  "tracks": [
+    {{ "id": "trk-a", "type": "audio", "channel": {{ "gain": {{ "value": 1.0 }}, "mute": {{ "value": false }}, "output": {{ "bus": "bus-master" }} }}, "clips": [] }}
+  ],
+  "buses": [ {{ "id": "bus-master", "name": "Master", "channel": {{ "output": {{ "port": "out-main" }} }} }} ]
+}}"#
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn record_into_audio_track_finalizes_the_source_and_appends_a_clip_at_stop() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_audtake_{}", std::process::id()));
+    write_audio_track_project(&dir, 0);
+    let (shared, client) = subscriber_state(&["config", "state"]);
+    let shared = {
+        let mut s = shared;
+        s.config_path = dir.join("project.json");
+        s.fake_mode = true;
+        s
+    };
+    let mut reader = event_reader(&client);
+
+    // `--track trk-a` records today's audio take onto the track.
+    let env = respond(take_track_request("r1", "trk-a"), &shared, Some(1));
+    match env.message {
+        Message::Ok { result, .. } => {
+            assert!(
+                result["out"].as_str().unwrap().contains("media/"),
+                "{result}"
+            )
+        }
+        other => panic!("expected ok record --track audio, got {other:?}"),
+    }
+    let rec = read_event(&mut reader);
+    assert_eq!(rec["type"], "state");
+    assert_eq!(rec["state"], "recording");
+    wait_for_capture(&shared, "audio-track take");
+    std::thread::sleep(Duration::from_millis(120));
+
+    let env = respond(take_request("stp", "stop"), &shared, Some(1));
+    let frames = match env.message {
+        Message::Ok { result, .. } => result["written_frames"].as_u64().unwrap(),
+        other => panic!("expected ok stop, got {other:?}"),
+    };
+    assert!(frames > 0);
+
+    // The stop announces the source append, the clip append, then idle.
+    let src_ev = read_event(&mut reader);
+    assert_eq!(src_ev["type"], "config");
+    assert_eq!(src_ev["effect"], "staged");
     assert!(
-        matches!(env.message, Message::Err { ref error, .. } if error.contains("is not a midi track")),
+        src_ev["key"].as_str().unwrap().starts_with("sources["),
+        "{src_ev}"
+    );
+    let clip_ev = read_event(&mut reader);
+    assert_eq!(clip_ev["type"], "config");
+    assert_eq!(clip_ev["effect"], "staged");
+    assert_eq!(clip_ev["key"].as_str().unwrap(), "tracks[0].clips[0]");
+    let idle = read_event(&mut reader);
+    assert_eq!(idle["type"], "state");
+    assert_eq!(idle["state"], "idle");
+
+    // The WAV registered as one source; the track gained one clip at the
+    // take-start position 0 with the recorded frame length and referencing
+    // that source — ready to play back immediately.
+    let cfg = config::FileConfig::open(&shared.config_path).unwrap();
+    let sources = cfg
+        .get("sources")
+        .and_then(serde_json::Value::as_array)
+        .unwrap();
+    assert_eq!(sources.len(), 1);
+    let track = &cfg.tracks()[0];
+    assert_eq!(track.clips.len(), 1);
+    assert_eq!(
+        track.clips[0].position_ticks, 0,
+        "no pre-roll: the take starts at 0"
+    );
+    assert_eq!(
+        track.clips[0].length_ticks,
+        Some(cfg.frame_to_tick(frames).unwrap()),
+        "the clip length is the recorded frame span in ticks"
+    );
+    assert_eq!(track.clips[0].source, sources[0]["id"].as_str().unwrap());
+    assert_eq!(track.midi_clips.len(), 0);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn record_into_audio_track_positions_the_clip_at_the_count_off_end() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_audco_{}", std::process::id()));
+    // 1 bar of 4/4 at 120 bpm: a 96 000-frame pre-roll, so the take starts
+    // 96 000 frames in and the appended clip must sit there.
+    write_audio_track_project(&dir, 1);
+    let mut shared = idle_state();
+    shared.config_path = dir.join("project.json");
+    shared.fake_mode = true;
+
+    let env = respond(take_track_request("r1", "trk-a"), &shared, None);
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    wait_for_capture(&shared, "pre-rolled audio-track take");
+    // Read the count-off end off the running engine before the stop.
+    let offset = shared
+        .take
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .engine
+        .recording_offset();
+    assert_eq!(offset, 96_000);
+    std::thread::sleep(Duration::from_millis(80));
+    let env = respond(take_request("stp", "stop"), &shared, None);
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+
+    let cfg = config::FileConfig::open(&shared.config_path).unwrap();
+    let track = &cfg.tracks()[0];
+    assert_eq!(track.clips.len(), 1);
+    assert_eq!(
+        track.clips[0].position_ticks,
+        cfg.frame_to_tick(offset).unwrap(),
+        "the clip sits at the take-start position (the count-off end)"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn record_without_track_still_places_no_clip() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_audplain_{}", std::process::id()));
+    write_audio_track_project(&dir, 0);
+    let mut shared = idle_state();
+    shared.config_path = dir.join("project.json");
+    shared.fake_mode = true;
+
+    // A plain take (no `--track`) records and registers its source exactly
+    // as before — and never touches the track surface.
+    let env = respond(take_request("r1", "record"), &shared, None);
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    std::thread::sleep(Duration::from_millis(120));
+    let env = respond(take_request("stp", "stop"), &shared, None);
+    let frames = match env.message {
+        Message::Ok { result, .. } => result["written_frames"].as_u64().unwrap(),
+        other => panic!("expected ok stop, got {other:?}"),
+    };
+    assert!(frames > 0);
+
+    let cfg = config::FileConfig::open(&shared.config_path).unwrap();
+    assert_eq!(
+        cfg.tracks()[0].clips.len(),
+        0,
+        "no --track: no clip is placed"
+    );
+    assert!(cfg.sources().len() == 1, "the source registers as today");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn record_into_audio_track_accepts_and_validates_the_input_port() {
+    let dir = std::env::temp_dir().join(format!("carma_daemon_audport_{}", std::process::id()));
+    write_audio_track_project(&dir, 0);
+    let mut shared = idle_state();
+    shared.config_path = dir.join("project.json");
+    shared.fake_mode = true;
+
+    // An explicit `--input-port` with an audio target records (the take is a
+    // real audio take, so the capture port applies).
+    let env = respond(
+        Message::Request {
+            id: "r1".into(),
+            cmd: "record".into(),
+            events: None,
+            port: Some("in-1".into()),
+            key: None,
+            pos: None,
+            target: None,
+            value: None,
+            arm: None,
+            track: Some("trk-a".into()),
+            on: None,
+            pitch: None,
+            velocity: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+    let env = respond(take_request("s1", "stop"), &shared, None);
+    assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
+
+    // An unknown port with an audio target fails before start.
+    let env = respond(
+        Message::Request {
+            id: "r2".into(),
+            cmd: "record".into(),
+            events: None,
+            port: Some("in-nope".into()),
+            key: None,
+            pos: None,
+            target: None,
+            value: None,
+            arm: None,
+            track: Some("trk-a".into()),
+            on: None,
+            pitch: None,
+            velocity: None,
+        },
+        &shared,
+        None,
+    );
+    assert!(
+        matches!(env.message, Message::Err { ref error, .. } if error.contains("no input port with id in-nope")),
         "{env:?}"
     );
     std::fs::remove_dir_all(&dir).ok();

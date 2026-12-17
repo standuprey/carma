@@ -100,11 +100,17 @@ pub struct ActiveSession {
 
 /// Which session occupies the daemon's single slot.
 pub enum TakeKind {
-    /// A take recording input to `out`.
-    Recording { out: PathBuf },
-    /// A notes-only take (`send record --track <id>`): no capture port, no
-    /// WAV — pushed `note` commands gather an episode the stop merges into
-    /// the target track as one clip.
+    /// A take recording input to `out`. `audio_track` is the target track of
+    /// a `send record --track <audio-id>` take — the stop appends the take's
+    /// clip to that track in addition to registering the WAV as a source;
+    /// `None` is today's plain take, which places no clip.
+    Recording {
+        out: PathBuf,
+        audio_track: Option<String>,
+    },
+    /// A notes-only take (`send record --track <id>` of a midi track): no
+    /// capture port, no WAV — pushed `note` commands gather an episode the
+    /// stop merges into the target track as one clip.
     NotesOnly { track_id: String },
     /// A `send play` session rendering the project's clip lines.
     Playing,
