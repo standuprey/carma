@@ -211,9 +211,6 @@ impl Vkey {
         };
         match action {
             KeyAction::Note { pitch } => {
-                let echo_off = || {
-                    VkeyEvent::Echo(format!("{} pitch {} off", Keymap::pitch_name(pitch), pitch))
-                };
                 match kind {
                     KeyKind::Press if !self.held.contains_key(&key) => {
                         self.held.insert(key, pitch);
@@ -231,16 +228,27 @@ impl Vkey {
                     }
                     // A press of an already-held note key closes it (dumb
                     // terminals report no releases); a release closes it
-                    // otherwise. A stray release of an unheld key changes
-                    // nothing.
-                    KeyKind::Press | KeyKind::Release if self.held.remove(&key).is_some() => {
-                        let mut events = vec![echo_off()];
-                        if self.recording {
-                            events.push(VkeyEvent::NoteOff { pitch });
+                    // otherwise. The close always uses the pitch stored at
+                    // note-on, so an octave shift while a key is held cannot
+                    // send a note-off for a different pitch (the daemon
+                    // counts that as a stray off and never closes the held
+                    // note, which would drop it from the take). A stray
+                    // release of an unheld key changes nothing.
+                    KeyKind::Press | KeyKind::Release => {
+                        if let Some(held_pitch) = self.held.remove(&key) {
+                            let mut events = vec![VkeyEvent::Echo(format!(
+                                "{} pitch {} off",
+                                Keymap::pitch_name(held_pitch),
+                                held_pitch
+                            ))];
+                            if self.recording {
+                                events.push(VkeyEvent::NoteOff { pitch: held_pitch });
+                            }
+                            events
+                        } else {
+                            Vec::new()
                         }
-                        events
                     }
-                    _ => Vec::new(),
                 }
             }
             KeyAction::SetVelocity(velocity) => {
@@ -414,6 +422,33 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, VkeyEvent::NoteOn { pitch: 60, .. })),
             "a third press starts a fresh note: {again:?}"
+        );
+    }
+
+    #[test]
+    fn closing_a_held_key_after_an_octave_shift_uses_the_note_on_pitch() {
+        let mut v = vkey();
+        v.set_recording(true);
+        let _ = v.on_key('a', KeyKind::Press); // opens C4 (60)
+        let _ = v.on_key('x', KeyKind::Press); // shift up to octave 5
+        let events = v.on_key('a', KeyKind::Release);
+        assert_eq!(
+            events,
+            vec![
+                VkeyEvent::Echo("C4 pitch 60 off".into()),
+                VkeyEvent::NoteOff { pitch: 60 },
+            ],
+            "the close must use the note-on pitch, not the shifted board"
+        );
+        // The same holds for the dumb-terminal re-press close.
+        let _ = v.on_key('a', KeyKind::Press);
+        let _ = v.on_key('z', KeyKind::Press); // shift down to octave 4
+        let events = v.on_key('a', KeyKind::Press); // closes the held C5
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, VkeyEvent::NoteOff { pitch: 72 })),
+            "a re-press close must use the held pitch too: {events:?}"
         );
     }
 

@@ -216,7 +216,7 @@ fn vkey(mut args: impl Iterator<Item = String>) -> ExitCode {
     let reader_vkey = std::sync::Arc::clone(&vkey);
     let reader_writer = std::sync::Arc::clone(&writer);
     let reader_quit = std::sync::Arc::clone(&quit);
-    let reader = std::thread::spawn(move || {
+    std::thread::spawn(move || {
         use std::io::BufRead;
         let mut reader = std::io::BufReader::new(stream);
         // Opt into the event stream: `state` marks take boundaries and
@@ -311,7 +311,10 @@ fn vkey(mut args: impl Iterator<Item = String>) -> ExitCode {
         }
     }
     let _ = crossterm::terminal::disable_raw_mode();
-    reader.join().ok();
+    // The reader thread is not joined: it blocks on the daemon socket with
+    // no read timeout, so joining would hang the quit until the daemon dies
+    // (or never). Main returning exits the process, which terminates the
+    // thread and closes the socket, telling the daemon this client left.
     ExitCode::SUCCESS
 }
 

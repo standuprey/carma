@@ -17,6 +17,7 @@
 //! event, and re-attaches the next time the synth process connects — a
 //! restart mid-playback lands back on the running session untouched.
 
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -117,20 +118,34 @@ impl MidiLink {
         }
         let listener = match UnixListener::bind(&path) {
             Ok(l) => l,
-            Err(_) if !path.is_file() => {
-                return Err(format!(
-                    "cannot bind midi socket {}: already in use",
-                    path.display()
-                ));
-            }
             Err(_) => {
-                // Stale socket file from a dead daemon: remove and rebind.
-                std::fs::remove_file(&path)
-                    .map_err(|e| format!("rebind midi socket {}: {e}", path.display()))?;
-                UnixListener::bind(&path)
-                    .map_err(|e| format!("cannot bind midi socket {}: {e}", path.display()))?
+                // Probe the path like the control socket: a connection that
+                // succeeds means a live daemon holds the socket (refuse it);
+                // a failed connection means the socket file is stale (a dead
+                // daemon, or anything else left at the path) — remove and
+                // rebind. `is_file` would treat a leftover socket as "in
+                // use", since a socket is not a regular file.
+                match UnixStream::connect(&path) {
+                    Ok(_) => {
+                        return Err(format!(
+                            "cannot bind midi socket {}: already in use",
+                            path.display()
+                        ));
+                    }
+                    Err(_) => {
+                        std::fs::remove_file(&path)
+                            .map_err(|e| format!("rebind midi socket {}: {e}", path.display()))?;
+                        UnixListener::bind(&path).map_err(|e| {
+                            format!("cannot bind midi socket {}: {e}", path.display())
+                        })?
+                    }
+                }
             }
         };
+        // Owner-only, like the control socket: the pipe carries unfiltered
+        // note data for the project's instruments.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("chmod midi socket {}: {e}", path.display()))?;
         listener
             .set_nonblocking(true)
             .map_err(|e| format!("midi listener {}: {e}", path.display()))?;
