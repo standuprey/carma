@@ -143,8 +143,57 @@ impl CarmaEngine {
         out_override: Option<&Path>,
         fake: bool,
     ) -> Result<ProjectRecord, EngineError> {
+        Self::plan_record_impl(config_path, input_port_id, out_override, fake, None)
+    }
+
+    /// Plans a take that records **into** an audio track (`send record
+    /// --track <audio-id>`): the normal audio take (input port, WAV,
+    /// count-off, metronome and clip bed) plus two additions — the target must
+    /// name an existing audio track (fail before start like the input-port
+    /// check) and the target track's own clips are left out of the take's
+    /// monitor bed (they are the recorded-over content; at stop the daemon
+    /// appends the take's clip to this track). The engine carries the target
+    /// in [`CarmaEngine::audio_take_target`] so a live re-plan mutes the same
+    /// track. An output override is not part of this shape: the daemon always
+    /// records to `media/`.
+    pub fn plan_record_into_track(
+        config_path: &Path,
+        input_port_id: Option<&str>,
+        track_id: &str,
+        fake: bool,
+    ) -> Result<ProjectRecord, EngineError> {
+        Self::plan_record_impl(config_path, input_port_id, None, fake, Some(track_id))
+    }
+
+    /// The shared record planner behind [`CarmaEngine::plan_record`] and
+    /// [`CarmaEngine::plan_record_into_track`]: `track_target` names the audio
+    /// track the take appends its clip to (its own clips muted in the bed);
+    /// `None` plans the plain take.
+    fn plan_record_impl(
+        config_path: &Path,
+        input_port_id: Option<&str>,
+        out_override: Option<&Path>,
+        fake: bool,
+        track_target: Option<&str>,
+    ) -> Result<ProjectRecord, EngineError> {
         let config = config::FileConfig::open(config_path)
             .map_err(|e| EngineError::Start(format!("not a project: {e}")))?;
+
+        // A record-into-track take validates its target before anything
+        // starts, exactly like the input-port check: the id must name an
+        // existing audio track (a midi track is a notes-only take's job).
+        if let Some(target) = track_target {
+            let tracks = config.tracks();
+            let t = tracks
+                .iter()
+                .find(|t| t.id.as_deref() == Some(target))
+                .ok_or_else(|| EngineError::Start(format!("no audio track with id {target}")))?;
+            if t.kind == config::TrackKind::Midi {
+                return Err(EngineError::Start(format!(
+                    "track {target} is not an audio track"
+                )));
+            }
+        }
 
         // Resolve the capture port from `ports.inputs`: the `-p` id, or the
         // first input port when none is given. Every take captures an input;
@@ -220,9 +269,17 @@ impl CarmaEngine {
         // (missing source, non-48k file, clip without length, broken or
         // multi-port route) fails the take before anything starts; the route
         // they resolve to is also the take's output route when the metronome
-        // is off.
-        let built =
-            playback::build_lines(&config, project_dir, None).map_err(EngineError::Start)?;
+        // is off. A record-into-track take leaves its target track's own clips
+        // out of the bed (the recorded-over content), like a notes-only take.
+        let built = match track_target {
+            Some(target) => {
+                playback::build_lines_skipping(&config, project_dir, None, Some(target))
+                    .map_err(EngineError::Start)?
+            }
+            None => {
+                playback::build_lines(&config, project_dir, None).map_err(EngineError::Start)?
+            }
+        };
         let clip_port = built.output_port;
 
         // Resolve the input device and the take's output device up front so any
@@ -264,6 +321,10 @@ impl CarmaEngine {
         };
         engine.fake = fake;
         engine.plan_source = Some((config_path.to_path_buf(), SessionMode::Take));
+        // A record-into-track take remembers its target so the stop path
+        // (daemon) can append the take's clip and a live re-plan can mute the
+        // same track's clips in the rebuilt bed.
+        engine.audio_take_target = track_target.map(str::to_string);
         // The port id the take's single output sink resolves to: the clip route
         // when clips exist (the metronome rides that sink), else the metronome
         // port for a clipless take. A live re-plan swaps the sink when the
@@ -353,7 +414,14 @@ impl CarmaEngine {
                 delay,
             )));
         }
-        let built = playback::build_lines(config, base, None).map_err(|e| e.to_string())?;
+        // A record-into-track take mutes its target track's own audio clips
+        // in the rebuilt bed too (the same rule a fresh plan applies); the
+        // notes-only path below additionally mutes the midi target's clips.
+        let built = match self.audio_take_target.as_deref() {
+            Some(target) => playback::build_lines_skipping(config, base, None, Some(target)),
+            None => playback::build_lines(config, base, None),
+        }
+        .map_err(|e| e.to_string())?;
         let mut port = built.output_port;
         for line in built.lines {
             lines.push(Box::new(playback::TakeClipLine::new(

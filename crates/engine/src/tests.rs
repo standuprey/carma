@@ -3906,3 +3906,181 @@ fn a_notes_take_writes_no_wav_and_drops_the_missing_pending_pair() {
     assert_eq!(engine.midi_pushed_note_count(), 0);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+// --- Record into an audio track (ticket 03 authoring) ---
+
+/// Writes a project with two audio tracks — the take target `trk-t` (its clip
+/// at frame 96 000 must be muted in its take bed) and a second track `trk-o`
+/// (whose clip at frame 0 must still play) — both on one shared tone source,
+/// plus the input port surface a take needs. The metronome block is optional
+/// and off by default (`enabled` false), so the bed renders at document
+/// positions (no count-off delay).
+fn write_audio_take_project(dir: &Path, count_off_bars: u64) {
+    std::fs::create_dir_all(dir).unwrap();
+    write_constant_wav(&dir.join("media/tone.wav"), 6 * 24_000, 0.5);
+    // The metronome is off for a zero-bar pre-roll (the bed renders at
+    // document positions); a pre-rolled take enables it.
+    let metronome_enabled = if count_off_bars == 0 { "false" } else { "true" };
+    let bed_frames = 6 * 24_000;
+    let src_frames = serde_json::json!(bed_frames).to_string();
+    std::fs::write(
+        dir.join("project.json"),
+        format!(
+            r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {{
+    "inputs": [ {{"id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2]}} ],
+    "outputs": [ {{"id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2]}} ]
+  }},
+  "metronome": {{ "enabled": {metronome_enabled}, "count_off_bars": {count_off_bars},
+    "first_beat": {{"frequency_hz": 880, "gain": 0.8}},
+    "other_beats": {{"frequency_hz": 440, "gain": 0.6}},
+    "output": {{"port": "out-main"}} }},
+  "tempo": [ {{ "at": {{ "beats": 0 }}, "bpm": 120 }} ],
+  "meter": [ {{ "at": {{ "beats": 0 }}, "numerator": 4, "denominator": 4 }} ],
+  "sources": [ {{ "id": "src-1", "path": "media/tone.wav", "frames": {src_frames} }} ],
+  "tracks": [
+    {{
+      "id": "trk-t",
+      "channel": {{ "gain": {{ "value": 1.0 }}, "pan": {{ "value": 0.0 }},
+                    "mute": {{ "value": false }}, "output": {{ "bus": "bus-master" }} }},
+      "clips": [
+        {{
+          "id": "clip-t",
+          "position": {{ "audio": {} }},
+          "length": {{ "audio": {} }},
+          "content": {{ "type": "audio", "source": "src-1", "offset": 0 }}
+        }}
+      ]
+    }},
+    {{
+      "id": "trk-o",
+      "channel": {{ "gain": {{ "value": 1.0 }}, "pan": {{ "value": 0.0 }},
+                    "mute": {{ "value": false }}, "output": {{ "bus": "bus-master" }} }},
+      "clips": [
+        {{
+          "id": "clip-o",
+          "position": {{ "audio": 0 }},
+          "length": {{ "audio": {} }},
+          "content": {{ "type": "audio", "source": "src-1", "offset": 0 }}
+        }}
+      ]
+    }}
+  ],
+  "buses": [
+    {{ "id": "bus-master", "name": "Master", "channel": {{ "output": {{ "port": "out-main" }} }} }}
+  ]
+}}"#,
+            ticks(96_000),
+            ticks(6 * 24_000),
+            ticks(48_000),
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn plan_record_into_track_fails_fast_when_the_target_is_unknown_or_midi() {
+    let dir = std::env::temp_dir().join(format!("carma_at_unknown_{}", std::process::id()));
+    write_audio_take_project(&dir, 0);
+    let file = dir.join("project.json");
+
+    let err = match CarmaEngine::plan_record_into_track(&file, None, "trk-nope", true) {
+        Ok(_) => panic!("an unknown target must not plan"),
+        Err(e) => e,
+    };
+    assert!(
+        err.to_string().contains("no audio track with id trk-nope"),
+        "{err}"
+    );
+
+    // A midi track is refused before start: the notes-only take owns midi
+    // targets. The plain take (no target) still plans on the same document.
+    std::fs::write(
+        &file,
+        r#"{
+  "ports": { "inputs": [ { "id": "in-1", "name": "Fake Input 1" } ],
+             "outputs": [ { "id": "out-1", "name": "Fake" } ] },
+  "tracks": [ { "id": "trk-m", "type": "midi", "clips": [] } ],
+  "buses": [ { "id": "bus-1", "channel": { "output": { "port": "out-1" } } } ]
+}"#,
+    )
+    .unwrap();
+    let err = match CarmaEngine::plan_record_into_track(&file, None, "trk-m", true) {
+        Ok(_) => panic!("a midi target must not plan an audio take"),
+        Err(e) => e,
+    };
+    assert!(err.to_string().contains("is not an audio track"), "{err}");
+    assert!(
+        CarmaEngine::plan_record(&file, None, None, true).is_ok(),
+        "the plain take must still plan on the same document"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn record_into_audio_track_mutes_the_target_track_keeps_others_and_replans() {
+    let dir = std::env::temp_dir().join(format!("carma_at_bed_{}", std::process::id()));
+    write_audio_take_project(&dir, 0); // metronome off: no count-off delay
+
+    let plan = CarmaEngine::plan_record_into_track(&dir.join("project.json"), None, "trk-t", true)
+        .unwrap();
+    assert_eq!(plan.engine.audio_take_target(), Some("trk-t".into()));
+    let mut engine = plan.engine;
+    assert_eq!(
+        engine.playback_line_count(),
+        1,
+        "the take bed keeps only the other track's clip"
+    );
+
+    // The other track's clip (frame 0) still plays its tone; the target
+    // track's own clip (frame 96 000) is muted in the take bed.
+    let other = render_peak(&mut engine, 0, 1_024);
+    assert!(
+        other.0 > 0.01,
+        "the other track's clip must play: {other:?}"
+    );
+    let target = render_peak(&mut engine, 96_000, 1_024);
+    assert_eq!(target, (0.0, 0.0), "the target's own clips must be muted");
+
+    // A live re-plan (document `config` notify) rebuilds the same muted bed:
+    // drop the other track's clip from the doc, re-plan, and the bed is empty.
+    let text = std::fs::read_to_string(dir.join("project.json")).unwrap();
+    let mut doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    doc["tracks"][1]["clips"] = serde_json::json!([]);
+    std::fs::write(
+        dir.join("project.json"),
+        serde_json::to_string_pretty(&doc).unwrap(),
+    )
+    .unwrap();
+    engine.replan_session().unwrap();
+    assert_eq!(
+        engine.playback_line_count(),
+        0,
+        "the re-plan still mutes the target and drops the removed track"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn record_into_audio_track_uses_the_count_off_end_as_the_take_pole() {
+    let dir = std::env::temp_dir().join(format!("carma_at_start_{}", std::process::id()));
+    // 1 bar of 4/4 at 120 bpm: a 96 000-frame pre-roll. The engine reports
+    // the count-off end as the take's recording offset.
+    write_audio_take_project(&dir, 1);
+    let file = dir.join("project.json");
+    let plan = CarmaEngine::plan_record_into_track(&file, None, "trk-t", true).unwrap();
+    assert_eq!(
+        plan.engine.recording_offset(),
+        96_000,
+        "a 1-bar pre-roll at 120 bpm is 96 000 frames"
+    );
+    assert_eq!(plan.engine.audio_take_target(), Some("trk-t".into()));
+    assert_eq!(
+        plan.engine.playback_line_count(),
+        2,
+        "the bed is the click + the other track's clip"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
