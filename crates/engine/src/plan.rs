@@ -532,6 +532,11 @@ impl CarmaEngine {
                 "track {track_id} is not a midi track"
             )));
         }
+        // The take's target is itself a midi line: its referenced instrument
+        // must resolve before anything starts, exactly like the playback
+        // plan (an unknown id or a malformed entry fails the take, never a
+        // silent fallback to the tone double).
+        crate::midi::resolve_track_instrument(&config, target).map_err(EngineError::Start)?;
         let bus_id = target.output_bus.as_deref().ok_or_else(|| {
             EngineError::Start(format!("midi track {track_id} has no output bus"))
         })?;

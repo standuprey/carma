@@ -35,6 +35,10 @@ planPlayback(ref -> unknown id)     -> error "no instrument with id ivory", befo
 planPlayback(ref -> "format":"vst3")-> error "unsupported instrument format vst3"
 ```
 
+## Requirement confirmation
+
+Confirmed 2026-12-17: a referenced CLAP instrument **validates and carries its identity but still sounds through the tone double** in this ticket — the host (01) and session semantics (02) are not built yet, so the audible swap lands there. Ticket 00's observable outcomes are the fail-fast validation contract (unknown id, non-`clap` format, missing format/path all error before anything starts) and the per-line identity seam. No new audio. Unreferenced malformed registry entries are lenient (never error).
+
 ## Out of scope
 
 Authoring commands (`carma create` instrument flags); plugin parameter configuration; the host loading the plugin (ticket 02).

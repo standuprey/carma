@@ -35,6 +35,6 @@ pub use source::{
     append_take_source_and_audio_clip, dedup_id, with_project_lock, TakeSource,
 };
 pub use tracks::{
-    BusConfig, ClipConfig, DocTiming, LoopConfig, MidiClipConfig, MidiNote, PlaybackConfig,
-    SourceConfig, TrackConfig, TrackKind,
+    BusConfig, ClipConfig, DocTiming, InstrumentConfig, LoopConfig, MidiClipConfig, MidiNote,
+    PlaybackConfig, SourceConfig, TrackConfig, TrackKind,
 };
