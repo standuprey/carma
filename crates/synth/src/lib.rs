@@ -166,11 +166,13 @@ pub fn serve_stream(
                         }
                     }
                 }
-                // A window with no active session falls back to the tone
-                // double, so a stateless client keeps working unchanged.
+                // A session window with no active session renders silence:
+                // the session protocol never falls back to the tone double
+                // (the stateless shape above is the only tone path). The
+                // twin always starts the session first, so this only guards
+                // a client that skipped the handshake.
                 None => {
-                    let mut out = vec![0.0f32; window.window.frames.saturating_mul(CHANNELS)];
-                    instrument.render(&window.window.notes, window.window.position, &mut out);
+                    let out = vec![0.0f32; window.window.frames.saturating_mul(CHANNELS)];
                     wire::HostReply::Audio(wire::RenderReply { audio: out })
                 }
             },

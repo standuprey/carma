@@ -1,13 +1,15 @@
 //! The in-repo test CLAP instrument: the tone voice as a tiny CLAP plugin, so
 //! the plugin host has a real `.clap` entry to load in CI. It is a plain
 //! polyphonic sine voice — one sine per held note, velocity as gain — with no
-//! envelope, no parameters and no state beyond the held-voice list, so a host
-//! renders known audio headless and a fresh plugin instance reproduces an
-//! identical window for the same note events.
+//! envelope and no parameters, so a host renders known audio headless and a
+//! fresh plugin instance reproduces an identical window for the same note
+//! events. A voice's phase advances continuously across process calls, like a
+//! real oscillator, so a host that re-fires note-ons for carried notes is
+//! audible as a phase reset/retrigger.
 //!
-//! This crate exists only for tests and the tone-equivalence ticket that
-//! upgrades it to byte-match the in-process double; nothing in the shipped
-//! audio path depends on it.
+//! This crate exists only for tests and the future tone-equivalence work
+//! that upgrades it to byte-match the in-process double; nothing in the
+//! shipped audio path depends on it.
 
 use clack_extensions::audio_ports::{
     AudioPortFlags, AudioPortInfo, AudioPortInfoWriter, AudioPortType, PluginAudioPortsImpl,
@@ -22,12 +24,14 @@ fn frequency(pitch: u8) -> f64 {
     440.0 * 2f64.powf((i32::from(pitch) - 69) as f64 / 12.0)
 }
 
-/// One held voice: the note's key, its velocity as gain, and the sample
-/// (window-relative) its note-off arrives, after which it stays silent.
+/// One held voice: the note's key, its velocity as gain, the sample
+/// (window-relative) its note-off arrives (after which it stays silent), and
+/// its sine phase at the next block's start.
 struct Voice {
     pitch: u8,
     gain: f64,
     off: Option<u32>,
+    phase: f64,
 }
 
 /// The audio-thread DSP: the held voices rendered into this block.
@@ -68,6 +72,7 @@ impl<'a> PluginAudioProcessor<'a, (), ToneMainThread> for ToneProcessor {
                             pitch: key as u8,
                             gain: note_on.velocity(),
                             off: None,
+                            phase: 0.0,
                         });
                     }
                 }
@@ -97,6 +102,7 @@ impl<'a> PluginAudioProcessor<'a, (), ToneMainThread> for ToneProcessor {
             return Ok(ProcessStatus::Continue);
         }
         let mut mixed = vec![0.0f32; frames];
+        let block_frames = frames as f64;
         for (i, sample) in mixed.iter_mut().enumerate() {
             let frame = i as u32;
             for voice in &self.voices {
@@ -104,7 +110,8 @@ impl<'a> PluginAudioProcessor<'a, (), ToneMainThread> for ToneProcessor {
                 if released {
                     continue;
                 }
-                let phase = std::f64::consts::TAU * frequency(voice.pitch) * i as f64 / 48_000.0;
+                let phase = voice.phase
+                    + std::f64::consts::TAU * frequency(voice.pitch) * i as f64 / 48_000.0;
                 *sample += (voice.gain * phase.sin()) as f32;
             }
         }
@@ -114,7 +121,13 @@ impl<'a> PluginAudioProcessor<'a, (), ToneMainThread> for ToneProcessor {
             }
         }
         // Voices released inside this block are done; held voices (no off, or
-        // an off past the block) persist into the next block.
+        // an off past the block) persist into the next block with their phase
+        // advanced, so a held note keeps a continuous sine across windows.
+        for v in &mut self.voices {
+            if v.off.is_none_or(|off| off >= frames as u32) {
+                v.phase += std::f64::consts::TAU * frequency(v.pitch) * block_frames / 48_000.0;
+            }
+        }
         self.voices
             .retain(|v| v.off.is_none_or(|off| off >= frames as u32));
         Ok(ProcessStatus::Continue)

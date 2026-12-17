@@ -12,4 +12,5 @@ pipewire = { version = "0.10", features = ["v0_3_49"] }
 serde_json.workspace = true
 thiserror = "1"
 
+[dev-dependencies]
 test-clap = { path = "../test-clap" }
