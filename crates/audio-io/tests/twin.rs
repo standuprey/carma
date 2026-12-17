@@ -1,0 +1,277 @@
+//! The midi seam's transport-twin scenarios: midi lines render through a host
+//! process (here an in-process serve loop / a controllable fake host over the
+//! bound socket), a dead host leaves lines silent with one `error`
+//! announcement and a reconnect serves again, instrument-bound lines open a
+//! plugin session and a refused instrument is silent — never a fallback to
+//! the tone double — while fake runs stay on the in-process double without
+//! touching a socket.
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use audio_io::{midi_instrument, midi_socket_path, MidiLink};
+use synth::{Instrument, TimedNote};
+
+/// Scratch project directory for one scenario; its folder name becomes the
+/// socket slug so parallel tests never collide.
+fn project(label: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("carma_twin_{}_{}", label, std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Writes a project whose registry points `id` at `plugin_path`.
+fn write_instrument_project(dir: &Path, id: &str, plugin_path: &Path) -> PathBuf {
+    let project = dir.join("project.json");
+    std::fs::write(
+        &project,
+        format!(
+            r#"{{
+  "format": "carma.project",
+  "version": {{ "major": 1, "minor": 0 }},
+  "name": "twin test",
+  "ports": {{ "inputs": [], "outputs": [] }},
+  "instruments": [ {{ "id": "{id}", "format": "clap", "path": "{}" }} ]
+}}"#,
+            plugin_path.display()
+        ),
+    )
+    .unwrap();
+    project
+}
+
+/// The compiled test-clap library (workspace member); walks up from the test
+/// binary until the profile's `libtest_clap.so` shows up.
+fn test_clap_library() -> PathBuf {
+    let exe = std::env::current_exe().expect("test binary path");
+    let mut dir = exe.parent().expect("exe directory").to_path_buf();
+    loop {
+        let candidate = dir.join("libtest_clap.so");
+        if candidate.exists() {
+            return candidate;
+        }
+        if !dir.pop() {
+            panic!("libtest_clap.so not found above {}", exe.display());
+        }
+    }
+}
+
+/// A controllable host over the bound midi socket: answers every window with
+/// a loud tone and every session start with `ok` (or the given refusal).
+/// `stop` ends it within one read timeout, dropping its connection.
+fn fake_host(
+    socket: &Path,
+    stop: Arc<AtomicBool>,
+    session_error: Option<String>,
+) -> std::thread::JoinHandle<()> {
+    let socket = socket.to_path_buf();
+    std::thread::spawn(move || {
+        let mut conn = UnixStream::connect(&socket).expect("host connects");
+        let _ = conn.set_read_timeout(Some(Duration::from_millis(50)));
+        let mut reader = BufReader::new(conn.try_clone().expect("clone the host stream"));
+        loop {
+            if stop.load(Ordering::Acquire) {
+                return;
+            }
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) => return,
+                Err(_) => {
+                    std::thread::sleep(Duration::from_millis(10));
+                    continue;
+                }
+                Ok(_) => {}
+            }
+            let trimmed = line.trim().to_string();
+            if trimmed.contains("\"session\":\"start\"") {
+                let reply = match &session_error {
+                    Some(error) => serde_json::json!({ "session": "err", "error": error }),
+                    None => serde_json::json!({ "session": "ok" }),
+                };
+                writeln!(conn, "{}", serde_json::to_string(&reply).unwrap()).ok();
+            } else {
+                let value: serde_json::Value =
+                    serde_json::from_str(&trimmed).unwrap_or(serde_json::Value::Null);
+                let frames = value["window"]["frames"]
+                    .as_u64()
+                    .or_else(|| value["frames"].as_u64())
+                    .unwrap_or(0);
+                let audio = vec![0.5f64; frames as usize * 2];
+                let reply = serde_json::json!({ "audio": audio });
+                writeln!(conn, "{}", serde_json::to_string(&reply).unwrap()).ok();
+            }
+        }
+    })
+}
+
+/// The host side of a real session: connects to the bound midi socket and
+/// serves it with `synth::serve_stream`.
+fn real_host(config: &Path) -> std::thread::JoinHandle<()> {
+    let config = config.to_path_buf();
+    std::thread::spawn(move || {
+        let socket = midi_socket_path(&config).expect("midi socket path");
+        let conn = UnixStream::connect(&socket).expect("host connects");
+        let _ = synth::serve_stream(conn, &config);
+    })
+}
+
+fn render(instrument: &mut Box<dyn Instrument>, start: u64, frames: usize) -> Vec<f32> {
+    let mut out = vec![0.0f32; frames * 2];
+    let notes = [TimedNote {
+        pitch: 60,
+        velocity: 100,
+        start,
+        gate: 2400,
+    }];
+    instrument.render(&notes, 0, &mut out);
+    out
+}
+
+fn peak(samples: &[f32]) -> f32 {
+    samples.iter().fold(0.0f32, |a, s| a.max(s.abs()))
+}
+
+/// Renders windows until the host answers loudly, then returns the samples.
+/// The spawned host may take a moment to connect to the bound socket.
+fn render_until_audible(instrument: &mut Box<dyn Instrument>, timeout: Duration) -> Vec<f32> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        let samples = render(instrument, 0, 4800);
+        if peak(&samples) > 0.01 {
+            return samples;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the host must answer a window in time"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_fake_run_stays_on_the_tone_double_even_with_an_instrument_id() {
+    let mut tone = midi_instrument(None, Some("ivory"));
+    let samples = render(&mut tone, 0, 4800);
+    assert!(
+        peak(&samples) > 0.01,
+        "a fake run must sound the tone double, id or not"
+    );
+}
+
+#[test]
+fn the_session_twin_renders_through_a_real_host_and_a_refused_instrument_is_silent() {
+    let dir = project("session");
+    let plugin = dir.join("tone.clap");
+    std::fs::copy(test_clap_library(), &plugin).unwrap();
+    let config = write_instrument_project(&dir, "ivory", &plugin);
+    let link = MidiLink::bind(&config).expect("bind the midi socket");
+    let host = real_host(&config);
+
+    // The bound line opens a session and renders through the plugin.
+    let mut instrument = midi_instrument(Some(link.clone()), Some("ivory"));
+    let samples = render_until_audible(&mut instrument, Duration::from_secs(5));
+    let _ = samples;
+
+    // A line whose instrument the host refuses is silent, never the tone.
+    // The twin must drop before the host can see its connection close.
+    drop(instrument);
+    drop(link);
+    host.join().unwrap();
+
+    let dir2 = project("refused");
+    let config2 = write_instrument_project(&dir2, "gone", Path::new("plugins/nope.clap"));
+    let link2 = MidiLink::bind(&config2).expect("bind the midi socket");
+    let host2 = real_host(&config2);
+    let mut refused = midi_instrument(Some(link2.clone()), Some("gone"));
+    // Keep rendering until the host is up and has refused the session; the
+    // refusal is the announcement naming the instrument, and every window
+    // stays silent (never the tone double).
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let announce = loop {
+        let samples = render(&mut refused, 0, 4800);
+        assert_eq!(
+            peak(&samples),
+            0.0,
+            "a refused instrument must render silence, not the tone double"
+        );
+        if let Some(announce) = link2.consume_announce() {
+            if announce.contains("nope.clap") {
+                break announce;
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the host must refuse the session in time"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(
+        announce.contains("nope.clap"),
+        "the announcement must name the unloadable plugin: {announce}"
+    );
+    // The refusal is announced once per episode.
+    render(&mut refused, 0, 4800);
+    assert_eq!(
+        link2.consume_announce(),
+        None,
+        "no second announcement for the same refusal episode"
+    );
+    drop(refused);
+    drop(link2);
+    host2.join().unwrap();
+}
+
+#[test]
+fn a_dead_host_silences_lines_once_and_a_reconnect_serves_again() {
+    let dir = project("dead");
+    let config = write_instrument_project(&dir, "leave-unused", Path::new("ignored.clap"));
+    let link = MidiLink::bind(&config).expect("bind the midi socket");
+    let socket = midi_socket_path(&config).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let host = fake_host(&socket, Arc::clone(&stop), None);
+
+    // Stateless twin: render through the host (loud), then the host dies.
+    let mut instrument = midi_instrument(Some(link.clone()), None);
+    let _ = render_until_audible(&mut instrument, Duration::from_secs(5));
+    assert_eq!(
+        link.consume_announce(),
+        None,
+        "no error while the host lives"
+    );
+
+    stop.store(true, Ordering::Release);
+    host.join().unwrap();
+    std::thread::sleep(Duration::from_millis(50)); // let the socket close
+
+    let samples = render(&mut instrument, 0, 4800);
+    assert_eq!(peak(&samples), 0.0, "a dead host leaves the line silent");
+    let announce = link.consume_announce().expect("a dead host announces once");
+    assert!(
+        announce.contains("synth"),
+        "the announcement must name the dead synth: {announce}"
+    );
+    assert_eq!(
+        link.consume_announce(),
+        None,
+        "the silence episode announces exactly once"
+    );
+
+    // A reconnected host serves again without a second error.
+    let stop2 = Arc::new(AtomicBool::new(false));
+    let host2 = fake_host(&socket, Arc::clone(&stop2), None);
+    let _ = render_until_audible(&mut instrument, Duration::from_secs(5));
+    assert_eq!(
+        link.consume_announce(),
+        None,
+        "a live reconnection must not error"
+    );
+    stop2.store(true, Ordering::Release);
+    host2.join().unwrap();
+    drop(link);
+    drop(instrument);
+}

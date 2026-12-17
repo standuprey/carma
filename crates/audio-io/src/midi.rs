@@ -61,11 +61,14 @@ pub fn midi_socket_path(config: &Path) -> Result<PathBuf, String> {
 
 /// The connection state behind the link: the current synth connection (its
 /// stream plus one long-lived line reader, so buffered replies are never
-/// re-ordered across render calls), whether the synth is dead/absent, and
-/// one pending `error` announcement for the supervisor.
+/// re-ordered across render calls), whether the synth is dead/absent, the
+/// instrument id of the plugin session the host is currently serving (so a
+/// line with a different instrument re-selects it before its next window),
+/// and one pending `error` announcement for the supervisor.
 struct Shared {
     conn: Option<(UnixStream, std::io::BufReader<UnixStream>)>,
     dead: bool,
+    current_session: Option<String>,
     announce: Option<String>,
 }
 
@@ -95,14 +98,22 @@ impl Drop for MidiLink {
 
 /// The transport-twin instrument: renders every window through the link, so a
 /// real session's midi lines sound from the synth process and a dead synth
-/// renders silence. The in-process double stays the fake twin.
+/// renders silence. A line bound to a registry instrument opens a plugin
+/// session (`render_session`) before its windows; an unbound line keeps the
+/// stateless window protocol. The in-process double stays the fake twin.
 pub struct SynthTwin {
     link: Arc<MidiLink>,
+    /// The `instruments[]` id whose plugin session the windows ride on;
+    /// `None` for the tone double over the stateless window protocol.
+    instrument: Option<Box<str>>,
 }
 
 impl Instrument for SynthTwin {
     fn render(&mut self, notes: &[TimedNote], position: u64, out: &mut [f32]) {
-        let _ = self.link.render(notes, position, out);
+        let _ = match &self.instrument {
+            Some(id) => self.link.render_session(id, notes, position, out),
+            None => self.link.render(notes, position, out),
+        };
     }
 }
 
@@ -152,6 +163,7 @@ impl MidiLink {
         let shared = Arc::new(Mutex::new(Shared {
             conn: None,
             dead: false,
+            current_session: None,
             announce: None,
         }));
         let stop = Arc::new(AtomicBool::new(false));
@@ -173,6 +185,10 @@ impl MidiLink {
                             Ok(writer) => {
                                 inner.conn = Some((writer, std::io::BufReader::new(conn)));
                                 inner.dead = false;
+                                // A fresh host starts with no session; the
+                                // next line re-selects its instrument.
+                                inner.current_session = None;
+                                inner.announce = None;
                             }
                             Err(_) => {
                                 inner.conn = None;
@@ -225,16 +241,18 @@ impl MidiLink {
         let mut inner = self.shared.lock().unwrap();
         if inner.conn.is_none() {
             // No synth: silent window, one announcement per episode.
-            return self.silent(&mut inner);
+            return self.silent(&mut inner, "synth process is absent; midi lines are silent");
         }
         let (writer, reader) = inner.conn.as_mut().expect("conn present");
         match writer.write_all(line.as_bytes()) {
             Ok(()) => {}
-            Err(_) => return self.silent(&mut inner), // died between windows
+            Err(_) => return self.silent(&mut inner, "synth process died; midi lines are silent"), // died between windows
         }
         let mut reply = String::new();
         match reader.read_line(&mut reply) {
-            Ok(0) | Err(_) => return self.silent(&mut inner), // died or stalled
+            Ok(0) | Err(_) => {
+                return self.silent(&mut inner, "synth process died; midi lines are silent")
+            } // died or stalled
             Ok(_) => {}
         }
         drop(inner);
@@ -251,26 +269,148 @@ impl MidiLink {
         Ok(())
     }
 
+    /// Renders one window through a plugin session: if the host's current
+    /// session is not this line's instrument, a session `start` first sets it
+    /// (a host answers `ok`, or the episode dies like a dead host with the
+    /// host's error as the one announcement); then the session window request
+    /// goes out and the rendered audio comes back. Selecting the same
+    /// instrument again is a no-op on the host, so several lines sharing one
+    /// instrument ride one session.
+    pub(crate) fn render_session(
+        &self,
+        instrument_id: &str,
+        notes: &[TimedNote],
+        position: u64,
+        out: &mut [f32],
+    ) -> Result<(), String> {
+        use std::io::{BufRead, Write};
+        let frames = out.len() / CHANNELS;
+        let mut line = serde_json::to_string(&synth::wire::SessionCommand::Start {
+            instrument: instrument_id.to_string(),
+            sample_rate: interfaces::SAMPLE_RATE,
+        })
+        .map_err(|e| format!("encode: {e}"))?;
+        line.push('\n');
+        let mut inner = self.shared.lock().unwrap();
+        if inner.conn.is_none() {
+            return self.silent(&mut inner, "synth process is absent; midi lines are silent");
+        }
+        if inner.current_session.as_deref() != Some(instrument_id) {
+            let (writer, reader) = inner.conn.as_mut().expect("conn present");
+            match writer.write_all(line.as_bytes()) {
+                Ok(()) => {}
+                Err(_) => {
+                    return self.silent(&mut inner, "synth process died; midi lines are silent")
+                }
+            }
+            let mut reply = String::new();
+            match reader.read_line(&mut reply) {
+                Ok(0) | Err(_) => {
+                    return self.silent(&mut inner, "synth process died; midi lines are silent")
+                }
+                Ok(_) => {}
+            }
+            let answer: synth::wire::HostReply = serde_json::from_str(reply.trim())
+                .map_err(|e| format!("the synth sent a malformed session reply: {e}"))?;
+            match answer {
+                synth::wire::HostReply::Session(synth::wire::SessionAnswer::Ok) => {
+                    inner.current_session = Some(instrument_id.to_string());
+                }
+                synth::wire::HostReply::Session(synth::wire::SessionAnswer::Err { error }) => {
+                    // The host refused the instrument: the episode dies like
+                    // a dead host, the refusal is the one announcement, and
+                    // the next host connection (or a corrected project)
+                    // starts again.
+                    return self.silent(&mut inner, &error);
+                }
+                synth::wire::HostReply::Audio(_) => {
+                    return self.silent(
+                        &mut inner,
+                        &format!("the synth answered audio to a session start for {instrument_id}"),
+                    );
+                }
+            }
+        }
+        let mut request = serde_json::to_string(&synth::wire::SessionWindowEnvelope {
+            window: synth::wire::SessionWindow {
+                position,
+                frames,
+                notes: notes.to_vec(),
+            },
+        })
+        .map_err(|e| format!("encode: {e}"))?;
+        request.push('\n');
+        let (writer, reader) = inner.conn.as_mut().expect("conn present");
+        match writer.write_all(request.as_bytes()) {
+            Ok(()) => {}
+            Err(_) => return self.silent(&mut inner, "synth process died; midi lines are silent"),
+        }
+        let mut reply = String::new();
+        match reader.read_line(&mut reply) {
+            Ok(0) | Err(_) => {
+                return self.silent(&mut inner, "synth process died; midi lines are silent")
+            }
+            Ok(_) => {}
+        }
+        let value: synth::wire::HostReply = serde_json::from_str(reply.trim())
+            .map_err(|e| format!("the synth sent a malformed render reply: {e}"))?;
+        let audio = match value {
+            synth::wire::HostReply::Audio(render) => render.audio,
+            synth::wire::HostReply::Session(synth::wire::SessionAnswer::Err { error }) => {
+                // The plugin died mid-window: the episode ends like a dead
+                // host, with the host's own error announced once.
+                return self.silent(&mut inner, &error);
+            }
+            synth::wire::HostReply::Session(synth::wire::SessionAnswer::Ok) => {
+                return self.silent(
+                    &mut inner,
+                    "the synth answered a session start to a render window",
+                );
+            }
+        };
+        drop(inner);
+        let expected = frames.saturating_mul(CHANNELS);
+        if audio.len() != expected {
+            return Err(format!(
+                "the synth returned {} samples for a {frames}-frame window (expected {expected})",
+                audio.len()
+            ));
+        }
+        out.copy_from_slice(&audio);
+        Ok(())
+    }
+
     /// The window stays silent; the current connection (if any) is dropped
-    /// and one failure announcement is flagged for the supervisor.
-    fn silent(&self, inner: &mut Shared) -> Result<(), String> {
+    /// and the given failure announcement is flagged for the supervisor at
+    /// most once per failure episode.
+    fn silent(&self, inner: &mut Shared, message: &str) -> Result<(), String> {
         inner.conn = None;
+        inner.current_session = None;
         if !inner.dead {
             inner.dead = true;
-            inner.announce = Some("synth process died; midi lines are silent".to_string());
+            inner.announce = Some(message.to_string());
         }
         Ok(())
     }
 }
 
 /// The instrument for a session's midi lines: the in-process tone double
-/// when no transport link is wired (every fake run and every test), the
-/// transport twin when the daemon handed its midi link to the plan (real
-/// runs, and tests that force the transport under fake audio). The engine
-/// never knows which it got.
-pub fn midi_instrument(link: Option<Arc<MidiLink>>) -> Box<dyn Instrument> {
+/// when no transport link is wired (every fake run and every test — the id
+/// is ignored there, a fake run never touches a host process), the transport
+/// twin when the daemon handed its midi link to the plan (real runs, and
+/// tests that force the transport under fake audio). A bound line passes its
+/// resolved `instruments[]` id so the twin opens the matching plugin session;
+/// an unbound line uses the stateless window protocol. The engine never
+/// knows which it got.
+pub fn midi_instrument(
+    link: Option<Arc<MidiLink>>,
+    instrument: Option<&str>,
+) -> Box<dyn Instrument> {
     match link {
-        Some(link) => Box::new(SynthTwin { link }),
+        Some(link) => Box::new(SynthTwin {
+            link,
+            instrument: instrument.map(Into::into),
+        }),
         None => Box::new(ToneInstrument::new()),
     }
 }
