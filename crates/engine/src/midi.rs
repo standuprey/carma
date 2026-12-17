@@ -406,6 +406,14 @@ impl crate::CarmaEngine {
         self.midi_take_target.clone()
     }
 
+    /// The audio track id a recording take (`send record --track
+    /// <audio-id>`) appends its clip to at stop, if it is recording into a
+    /// track. `None` for plain audio takes, notes-only takes and playback
+    /// sessions.
+    pub fn audio_take_target(&self) -> Option<String> {
+        self.audio_take_target.clone()
+    }
+
     /// The number of completed pushed notes in the take's episode (a note
     /// completes when its off arrives). Status reports it; 0 outside a
     /// notes-only take.

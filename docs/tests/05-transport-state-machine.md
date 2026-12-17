@@ -61,19 +61,19 @@ Point the Master bus at the Scarlett headphone output (use the id from
 
 Then the imported clip's source id — the slugified input base name (e.g.
 `drums.wav` → `drums`, confirm with `./carma config get 'sources[0].id'`) — is
-`<source-id>`; add a track with one clip so `send play` has audible content:
+`<source-id>`; add a track holding one clip over the whole imported file (no
+tick math — `carma create audio-track --source` scaffolds a clip at
+`position.audio` 0 whose `length.audio` is the source's full frame count on
+the project's tick grid) so `send play` has audible content:
 
 ```sh
-./carma config set 'tracks[0].channel.output.bus' <master-bus-id> -c ~/carma-transport/transport/project.json
-./carma config set 'tracks[0].clips[0]' '{"id":"clip-1","position":{"audio":0},"length":{"audio":<clip-ticks>},"content":{"type":"audio","source":"<source-id>","offset":0}}' -c ~/carma-transport/transport/project.json
+./carma create audio-track --source <source-id> -c ~/carma-transport/transport/project.json
 ```
 
-Where `<master-bus-id>` is the Master bus id (printed by `./carma config get
-'buses[0].id'`) and `<clip-ticks>` is the clip length in audio ticks
-(48 kHz sample clock: 1 second = 48000 ticks, so 2 seconds = 96000). Optional
-but handy: enable a `playback.loops`
-section so an idle `move 1.1` on a long clip is obvious, or just make the clip
-a few seconds long and repeat `send play` as needed.
+The track wires to the first bus (the Master, routed to the headphones in the
+first command above). Optional but handy: enable a `playback.loops` section so
+an idle `move 1.1` on a long clip is obvious, or just keep the clip a few
+seconds long and repeat `send play` as needed.
 
 ## Step 2 — start the daemon
 

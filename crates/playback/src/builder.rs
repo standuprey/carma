@@ -65,6 +65,7 @@ fn resolve_clips(
     config: &FileConfig,
     base: &Path,
     sections: Option<&[LoopSection]>,
+    skip_track: Option<&str>,
 ) -> Result<(Vec<BuiltClip>, Option<String>), String> {
     let sources = config.sources();
     let buses = config.buses();
@@ -73,6 +74,12 @@ fn resolve_clips(
     let mut output_port: Option<String> = None;
     for track in config.tracks() {
         if track.clips.is_empty() {
+            continue;
+        }
+        // A recording take's target track is muted in its own take bed: its
+        // clips are the recorded-over content, so they never join the bed's
+        // single output port or its lines.
+        if track.id.as_deref() == skip_track {
             continue;
         }
         let track_label = track
@@ -167,7 +174,7 @@ pub fn build_take_recipes(
     config: &FileConfig,
     base: &Path,
 ) -> Result<(Vec<TakeClipRecipe>, Option<String>), String> {
-    let (clips, output_port) = resolve_clips(config, base, None)?;
+    let (clips, output_port) = resolve_clips(config, base, None, None)?;
     let recipes = clips
         .into_iter()
         .map(|bc| TakeClipRecipe {
@@ -199,7 +206,7 @@ pub fn build_playback_recipes(
     base: &Path,
     sections: Option<&[LoopSection]>,
 ) -> Result<BuiltPlayback, String> {
-    let (clips, output_port) = resolve_clips(config, base, sections)?;
+    let (clips, output_port) = resolve_clips(config, base, sections, None)?;
     let recipes = clips
         .into_iter()
         .map(|bc| TakeClipRecipe {
@@ -246,7 +253,22 @@ pub fn build_lines(
     base: &Path,
     sections: Option<&[LoopSection]>,
 ) -> Result<BuiltLines, String> {
-    let (clips, output_port) = resolve_clips(config, base, sections)?;
+    build_lines_skipping(config, base, sections, None)
+}
+
+/// [`build_lines`] with one track's clips excluded from the result — the take
+/// bed of a `send record --track <audio-id>` take, whose target track's own
+/// clips are muted (they are the recorded-over content). The skipped track's
+/// route is likewise left out of the port union; everything else (validation,
+/// mixes, the single-output-port rule over the remaining lines) resolves
+/// exactly like [`build_lines`].
+pub fn build_lines_skipping(
+    config: &FileConfig,
+    base: &Path,
+    sections: Option<&[LoopSection]>,
+    skip_track: Option<&str>,
+) -> Result<BuiltLines, String> {
+    let (clips, output_port) = resolve_clips(config, base, sections, skip_track)?;
     let mut grid: Option<ClickLine> = None;
     let mut lines: Vec<Box<dyn PlaybackSource + Send>> = Vec::new();
     for bc in clips {
@@ -422,6 +444,50 @@ mod tests {
             "got: {err}"
         );
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn build_lines_skipping_drops_the_target_track_and_keeps_the_rest() {
+        let dir = temp_dir("skip");
+        constant24(&dir, "media/tone.wav", 48000, 1.0);
+        let path = dir.join("project.json");
+        std::fs::write(
+            &path,
+            r#"{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "sources": [ { "id": "src-1", "path": "media/tone.wav" } ],
+  "tracks": [
+    { "id": "trk-t", "channel": { "output": { "bus": "bus-master" } }, "clips": [
+      { "id": "clip-t", "position": { "audio": 282240000 }, "length": { "audio": 282240000 },
+        "content": { "type": "audio", "source": "src-1", "offset": 0 } }
+    ] },
+    { "id": "trk-o", "channel": { "output": { "bus": "bus-master" } }, "clips": [
+      { "id": "clip-o", "position": { "audio": 0 }, "length": { "audio": 282240000 },
+        "content": { "type": "audio", "source": "src-1", "offset": 0 } }
+    ] }
+  ],
+  "buses": [ { "id": "bus-master", "channel": { "output": { "port": "out-1" } } } ]
+}"#,
+        )
+        .unwrap();
+        let config = FileConfig::open(&path).unwrap();
+
+        // Everything resolves when no track is skipped.
+        let all = build_lines(&config, &dir, None).unwrap();
+        assert_eq!(all.lines.len(), 2);
+        assert_eq!(all.output_port.as_deref(), Some("out-1"));
+
+        // Skipping the target track leaves only the other track's clip and
+        // drops the target's route from the union (both route to out-1 here).
+        let skipped = build_lines_skipping(&config, &dir, None, Some("trk-t")).unwrap();
+        assert_eq!(skipped.lines.len(), 1, "the target track's clip is muted");
+        assert_eq!(skipped.output_port.as_deref(), Some("out-1"));
+
+        // Skipping an unknown track is a no-op: no match, nothing dropped.
+        let nobody = build_lines_skipping(&config, &dir, None, Some("trk-nope")).unwrap();
+        assert_eq!(nobody.lines.len(), 2);
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -137,6 +137,12 @@ pub struct CarmaEngine {
     /// the take bed (they are the recorded-over content, replaced by the
     /// pushed notes). `None` for audio takes and playback sessions.
     pub(crate) midi_take_target: Option<String>,
+    /// The target track id of a recording take that appends its captured clip
+    /// to an audio track at stop (`send record --track <audio-id>`), whose
+    /// own clips are muted in the take bed (they are the recorded-over
+    /// content; the stop appends the take's clip to this track). `None` for
+    /// plain audio takes, notes-only takes and playback sessions.
+    pub(crate) audio_take_target: Option<String>,
     /// The pushed-note episode of a notes-only take: completed notes plus
     /// the pending on→off pairings, shared with the live monitor line. `None`
     /// outside a notes-only take.

@@ -53,6 +53,41 @@ send record --track <audio-id> with an unknown id
 Audio clip take-start placement variants (loop folding, punch-in/out). Any new
 authoring beyond the two create commands.
 
+## Requirement confirmation
+
+Confirmed 2026-12-17 with the ticket owner after the ticket-start interview.
+
+- `carma create audio-track [--source <id>] [--output <bus>]` is a direct document write
+  like `create midi-track` (config notify `tracks[<index>]` when a daemon is up; unknown
+  bus / no buses fail fast). With `--source`, the track carries one clip at
+  `position.audio = 0` whose `length.audio` is the source's full length from its
+  `frames`; a `sources[]` entry without `frames` is refused (a playable clip needs a
+  length). Track shape: `name "Audio Track"`, `type "audio"`, channel gain 1.0 / pan
+  0.0 / mute false, clips as above or empty.
+- The input-port selector on `send record` is spelled explicitly `--input-port`
+  (`-p`/`--port` stay as accepted aliases). `--track <audio-id>` records today's audio
+  take (input port, WAV, count-off, click bed) with the first input port when no
+  `--input-port` is given; the target must name an existing audio track, validated
+  before start like the input-port check. `--input-port` together with `--track` is
+  refused only when the target is a midi track (a notes-only take has no capture
+  port); the CLI no longer refuses the pair up front — the daemon dispatches on the
+  track kind.
+- At stop, the audio take's WAV registers as a `sources[]` entry as today and one clip
+  is appended to the target track at the take-start position (the count-off end, in
+  audio ticks; position 0 with no pre-roll — the midi take-start precedent) with
+  `length` = the recorded frame count in ticks, referencing the registered source. A
+  plain append: no removal/displacement of overlapping clips (out of scope). A take
+  without `--track` places no clip. Status/stop results for audio takes stay as today
+  (no `take.track` echo).
+- The target track's own clips are muted in its own take bed (plan and replan); other
+  tracks and the click play as before.
+- `docs/tests/07-midi.md` runs the whole midi epic headless on this machine (fake
+  surface by default; a real PipeWire output variant documented for when a device is
+  present) and its results are recorded; `docs/history.md` and `docs/directions.md`
+  close the epic. Engine and `playback`-crate edits are in scope per the ticket's
+  Scope text ("daemon/engine"); the touches list is [cli, config, daemon, docs/tests].
+  Acceptance: the ticket's Done-when scenarios verbatim.
+
 ## Done when
 - Scenario: `carma create audio-track --source <id>` writes a track whose first clip at
   position 0 plays the source; `--output` routes to the named bus; without `--source`

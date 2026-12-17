@@ -93,11 +93,11 @@ gains one entry for the converted file:
 Expected: one object with `id: "drums44"` (the committed fixture's file
 stem, slugified), `path: "media/drums44.wav"`, `sample_rate: 48000`,
 `frames: 192000` (4 s × 48000 Hz). The imported id is deterministic for
-this fixture — use `drums44` verbatim in Step 2's `config set` (a typo
-here fails later with `clip references unknown source …`). Also read the
-Master bus id and the output port ids from the same `config get` output
-(the `buses[]` entry carries the bus id; `ports.outputs` carries the
-device ids).
+this fixture — use `drums44` verbatim in Step 2's `create audio-track
+--source` (a typo here fails before anything is written with `no source
+with id …`). Also read the output port ids from the same `config get`
+output (`ports.outputs` carries the device ids; the audio track wires to
+the first bus, the Master, so no bus id needs copying).
 
 ## Step 2 — wire the loop project: bus route, track and loop region
 
@@ -110,13 +110,16 @@ onboard speaker), so route it to the headphones:
 ```
 
 The loop is one clip on one track, spanning the whole imported file, and the
-`playback.loops` region wraps that span `"forever"`. `config set` parses JSON
-values, so each block is set as one value; the tick value for a 4 s file at
-the project's timebase is `frames × 5880` (`ticks_per_second / sample_rate` =
-`282240000 / 48000`), i.e. `192000 × 5880 = 1_128_960_000`:
+`playback.loops` region wraps that span `"forever"`. `carma create
+audio-track --source drums44` appends the audio track in one authoring
+command: its single clip sits at `position.audio` 0 and spans the whole
+source — `length.audio` is the imported loop's full frame count in ticks on
+the project's timebase (`frames × 5880`, since `ticks_per_second /
+sample_rate = 282240000 / 48000`), i.e. `192000 × 5880 = 1_128_960_000` —
+wired to the first bus (the Master). The loop region is one JSON value:
 
 ```sh
-./carma config set 'tracks[0]' '{"id":"trk-loop","name":"Loop","channel":{"gain":{"id":"g-loop","value":0.8},"output":{"bus":"<master_bus_id>"}},"clips":[{"id":"clip-loop","position":{"audio":0},"length":{"audio":1128960000},"content":{"type":"audio","source":"<source_id>","offset":0}}]}' -c ~/carma-playback-verify/loop_playback/project.json
+./carma create audio-track --source drums44 -c ~/carma-playback-verify/loop_playback/project.json
 ./carma config set 'playback.loops[0]' '{"id":"loop-1","start":{"audio":0},"end":{"audio":1128960000},"repeat_count":"forever","enabled":true}' -c ~/carma-playback-verify/loop_playback/project.json
 ```
 
@@ -129,8 +132,8 @@ Double-check the wiring:
 
 Expected:
 
-- `tracks[0].clips[0]` has `content.source` = the imported loop's source id,
-  `position: {audio: 0}` and `length: {audio: 1128960000}`; the clip's
+- `tracks[0].clips[0]` has `content.source` = `drums44`, `position: {audio:
+  0}` and `length: {audio: 1128960000}` (the whole 4 s loop); the track's
   `channel.output.bus` names the Master bus.
 - `playback.loops[0]` runs `{audio: 0}` to `{audio: 1128960000}` with
   `repeat_count: "forever"`, `enabled: true`.

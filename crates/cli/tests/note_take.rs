@@ -207,7 +207,8 @@ fn note_and_record_track_refuse_usage_errors_and_an_idle_daemon() {
     wait_for_socket(&socket);
     std::thread::sleep(Duration::from_millis(100));
 
-    // `-p` and `--track` together are a CLI usage error.
+    // `-p` alongside a midi `--track` target: the CLI forwards both and the
+    // daemon refuses — a notes-only take has no capture port.
     let err = expect_fail(
         &dir,
         &runtime,

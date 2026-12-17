@@ -197,6 +197,7 @@ impl CarmaEngine {
             playback_live: None,
             notes_only: false,
             midi_take_target: None,
+            audio_take_target: None,
             midi_take: None,
         }
     }

@@ -67,7 +67,7 @@ double quotes. From inside the project directory:
 ```sh
 ./carma config set metronome.enabled true
 ./carma config set metronome.output.port "<headphone_output_id>"
-./carma config set tempo.0.bpm 120.0
+./carma config set 'tempo[0].bpm' 120.0
 ```
 
 Double-check the route:

@@ -164,6 +164,25 @@ impl FileConfig {
         Ok((num / den) as u64)
     }
 
+    /// Resolves a frame count to an exact audio-tick count under the
+    /// document's own timing: `frames × ticks_per_second / sample_rate`, the
+    /// inverse of [`FileConfig::tick_to_frame`]. A count that is not an exact
+    /// tick count errors with the offending value; nothing is floored or
+    /// rounded. Take-stop writers use it to place an appended clip's position
+    /// and length in the document's own tick units.
+    pub fn frame_to_tick(&self, frames: u64) -> Result<u64, String> {
+        let t = self.timing()?;
+        let num = u128::from(frames) * u128::from(t.ticks_per_second);
+        let den = u128::from(t.sample_rate);
+        if num % den != 0 {
+            return Err(format!(
+                "audio position {frames} frames is not an exact tick count (ticks_per_second {})",
+                t.ticks_per_second
+            ));
+        }
+        Ok((num / den) as u64)
+    }
+
     /// Reads `sources[]`; entries without a `path` are dropped.
     pub fn sources(&self) -> Vec<SourceConfig> {
         self.at_array("sources", SourceConfig::from_value)
@@ -476,6 +495,29 @@ mod tests {
             r#"{"sample_rate": 48000, "ticks_per_second": 48000, "tempo": [{"bpm": 120}]}"#,
         );
         assert_eq!(old.tick_to_frame(123).unwrap(), 123);
+    }
+
+    #[test]
+    fn frame_to_tick_is_the_exact_inverse_of_tick_to_frame() {
+        let cfg = open_text("ftt", fixture());
+        // 48000 frames @ 282240000 tps 48000 sr = exactly 282240000 ticks.
+        assert_eq!(cfg.frame_to_tick(48_000).unwrap(), 282_240_000);
+        assert_eq!(cfg.frame_to_tick(1).unwrap(), 5880);
+        // The tick surface is exact at the 48k timebase; a timebase where a
+        // frame count does not land on a whole tick is refused, never rounded.
+        let odd = open_text(
+            "ftodd",
+            r#"{"sample_rate": 48000, "ticks_per_second": 1000}"#,
+        );
+        assert_eq!(odd.frame_to_tick(48).unwrap(), 1);
+        let err = odd.frame_to_tick(1).unwrap_err();
+        assert!(
+            err.contains("not an exact tick count"),
+            "must name the failure: {err}"
+        );
+        // Round-trip: whatever tick_to_frame accepts, frame_to_tick returns.
+        let frames = cfg.tick_to_frame(282_240_000).unwrap();
+        assert_eq!(cfg.frame_to_tick(frames).unwrap(), 282_240_000);
     }
 
     #[test]

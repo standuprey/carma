@@ -17,12 +17,17 @@ use crate::state::{ActiveSession, ServerState, StopResult, TakeKind};
 /// default `media/take_<timestamp>.wav`, count-off pre-roll, metronome line
 /// and clip lines as configured), swaps in the injectable recorder factory
 /// when one was provided, then starts the engine and keeps it as the daemon's
-/// current take. A `track` instead names a midi track for a notes-only take:
-/// the id must name an existing `"type": "midi"` track — anything else, and
-/// a `port` given alongside the track, fails before start. Sync planning
-/// failures (bad project, unknown or absent input port, unresolved route)
-/// surface before anything starts. A second `record` while any session runs
-/// is refused: `"already playing"` while a playback session is active,
+/// current take. A `track` instead selects a target track the take records
+/// into: the daemon dispatches on the document's track kind — a midi track
+/// starts the notes-only take (no capture port, no WAV; the pushed `note`
+/// episode merges into it at stop), an audio track starts today's audio take
+/// whose stop additionally appends the take's clip to that track (`--track`
+/// on an audio take accepts an `--input-port` like any audio take; a port
+/// alongside a midi target is refused — a notes-only take has no capture
+/// port). An unknown track id fails before start. Sync planning failures
+/// (bad project, unknown or absent input port, unresolved route) surface
+/// before anything starts. A second `record` while any session runs is
+/// refused: `"already playing"` while a playback session is active,
 /// `"already recording"` while a take is capturing. A `record` re-issued
 /// while a take still sits inside its count-off pre-roll instead restarts the
 /// take: the pending take is stopped without finalizing (no WAV file), then a
@@ -33,8 +38,25 @@ pub fn session_record(
     port: Option<String>,
     track: Option<String>,
 ) -> Result<Value, String> {
-    if track.is_some() && port.is_some() {
-        return Err("record --port and --track are mutually exclusive; a notes-only take has no capture port".into());
+    // The target track's kind decides the take shape; it must name a real
+    // track before anything starts. Classified from the document so an audio
+    // target can carry an `--input-port` like any audio take while a midi
+    // target keeps the notes-only portlessness.
+    let track_kind = match track.as_deref() {
+        Some(track_id) => {
+            let config = config::FileConfig::open(&shared.config_path)
+                .map_err(|e| format!("read project: {e}"))?;
+            let found = config
+                .tracks()
+                .into_iter()
+                .find(|t| t.id.as_deref() == Some(track_id))
+                .ok_or_else(|| format!("no track with id {track_id}"))?;
+            Some(found.kind)
+        }
+        None => None,
+    };
+    if track_kind == Some(config::TrackKind::Midi) && port.is_some() {
+        return Err("record --input-port and --track are mutually exclusive; a notes-only take has no capture port".into());
     }
     let mut slot = shared.take.lock().unwrap();
     match &mut *slot {
@@ -62,8 +84,11 @@ pub fn session_record(
         }
         None => {}
     }
-    match track {
-        Some(track_id) => {
+    match track_kind {
+        Some(config::TrackKind::Midi) => {
+            // Notes-only take: no capture port, no WAV — the target's own
+            // clips are muted in its bed and pushed notes merge at stop.
+            let track_id = track.expect("kind only exists with a track");
             let plan = CarmaEngine::plan_midi_take(
                 &shared.config_path,
                 &track_id,
@@ -86,6 +111,42 @@ pub fn session_record(
                 arm: false,
             });
             Ok(json!({ "track": echo }))
+        }
+        Some(config::TrackKind::Audio) => {
+            // Record into an audio track: today's audio take; the stop
+            // appends the take's clip to the named track, whose own clips are
+            // muted in the take bed. An `--input-port` applies like any audio
+            // take (default: the first input port).
+            let track_id = track.expect("kind only exists with a track");
+            let plan = CarmaEngine::plan_record_into_track(
+                &shared.config_path,
+                port.as_deref(),
+                &track_id,
+                shared.fake_mode,
+            )
+            .map_err(|e| e.to_string())?;
+            let out_path = plan.out_path.clone();
+            let mut engine = plan.engine;
+            // Every audio take writes its WAV; the injectable recorder factory
+            // (tests, fake surfaces) is wired before the engine starts.
+            if let Some(factory) = &shared.recorder_factory {
+                let factory = Arc::clone(factory);
+                engine.set_recorder_factory(Box::new(move |p| factory(p)));
+            }
+            if let Err(e) = engine.start(&out_path) {
+                return Err(e.to_string());
+            }
+            let capture_announced = engine.recording_offset() == 0;
+            *slot = Some(ActiveSession {
+                engine,
+                kind: TakeKind::Recording {
+                    out: out_path.clone(),
+                    audio_track: Some(track_id),
+                },
+                capture_announced,
+                arm: false,
+            });
+            Ok(json!({ "out": out_path }))
         }
         None => {
             let plan = CarmaEngine::plan_record(
@@ -111,6 +172,7 @@ pub fn session_record(
                 engine,
                 kind: TakeKind::Recording {
                     out: out_path.clone(),
+                    audio_track: None,
                 },
                 capture_announced,
                 arm: false,
@@ -427,7 +489,7 @@ pub fn session_stop(shared: &ServerState) -> StopResult {
     let mut engine = active.engine;
     let armed = active.arm;
     match active.kind {
-        TakeKind::Recording { out } => {
+        TakeKind::Recording { out, audio_track } => {
             // A take still inside its count-off pre-roll: nothing was
             // captured, and finalizing would leave an empty placeholder WAV.
             // Abort instead (drop the recorder, remove the partial file) and
@@ -453,7 +515,19 @@ pub fn session_stop(shared: &ServerState) -> StopResult {
                 Ok(()) => {
                     let frames = engine.status().written_frames;
                     if frames > 0 {
-                        register_take_source(shared, &out_path, frames);
+                        // The WAV registers as a source as today; a take that
+                        // records into a track also places its clip on that
+                        // track at the take-start position. A record-into-
+                        // track take's source and clip land together in one
+                        // project-lock critical section (a clip only exists
+                        // when its source was registered); a plain take only
+                        // registers the source.
+                        match audio_track {
+                            Some(track_id) => register_take_into_track(
+                                shared, &engine, &out_path, &track_id, frames,
+                            ),
+                            None => register_take_source(shared, &out_path, frames),
+                        }
                     }
                     StopResult::Ok(json!({ "written_frames": frames }))
                 }
@@ -557,6 +631,106 @@ pub(crate) fn register_take_source(shared: &ServerState, out_path: &std::path::P
                 &Message::Error {
                     error: format!(
                         "take saved {} but not added to the project: {e}",
+                        out_path.display()
+                    ),
+                },
+            );
+        }
+    }
+}
+
+/// Registers a record-into-track take's finalized WAV as a `sources[]` entry
+/// AND places its clip on the target audio track in one project-lock critical
+/// section — the stop half of `send record --track <audio-id>`, the audio twin
+/// of [`merge_session_notes`]. The clip sits at the take-start position (the
+/// count-off end — `recording_offset` — in the document's audio ticks, 0 with
+/// no pre-roll) with `length` the recorded frame span in ticks, referencing
+/// the source registered in the same critical section. A failure is announced
+/// as an `error` event and never fails the stop that already finalized the
+/// take; outside `media/` the take is skipped like any plain take.
+pub(crate) fn register_take_into_track(
+    shared: &ServerState,
+    engine: &CarmaEngine,
+    out_path: &std::path::Path,
+    track_id: &str,
+    frames: u64,
+) {
+    use interfaces::{CHANNELS, SAMPLE_RATE};
+
+    let Some(project_dir) = shared.config_path.parent() else {
+        return;
+    };
+    // Only outward to `media/`: a take written outside it (via `-o`) is skipped.
+    let media_dir = project_dir.join("media");
+    let Ok(rel) = out_path.strip_prefix(&media_dir) else {
+        return;
+    };
+    let Some(stem) = out_path.file_stem().and_then(|s| s.to_str()) else {
+        return;
+    };
+    let position_length = (|| -> Result<(u64, u64), String> {
+        let config = config::FileConfig::open(&shared.config_path)
+            .map_err(|e| format!("read project: {e}"))?;
+        let position = config
+            .frame_to_tick(engine.recording_offset())
+            .map_err(|e| e.to_string())?;
+        let length = config.frame_to_tick(frames).map_err(|e| e.to_string())?;
+        Ok((position, length))
+    })();
+    let (position, length) = match position_length {
+        Ok(v) => v,
+        Err(e) => {
+            broadcast(
+                shared,
+                &Message::Error {
+                    error: format!("audio take clip was not saved: {e}"),
+                },
+            );
+            return;
+        }
+    };
+    let source = config::TakeSource {
+        path: format!("media/{}", rel.display()),
+        sample_rate: SAMPLE_RATE.into(),
+        channels: CHANNELS as u64,
+        frames,
+    };
+    match config::append_take_source_and_audio_clip(
+        &shared.config_path,
+        &config::slugify(stem),
+        &source,
+        track_id,
+        position,
+        length,
+    ) {
+        Ok((_source_id, source_index, clip_key)) => {
+            // Both appends landed in the same critical section; announce each
+            // like any document write the daemon could not apply live
+            // (`sources` and a take's clip are not live keys): `Staged`,
+            // never an engine replan.
+            broadcast(
+                shared,
+                &Message::Config {
+                    key: format!("sources[{source_index}]"),
+                    effect: protocol::LiveEffect::Staged,
+                },
+            );
+            broadcast(
+                shared,
+                &Message::Config {
+                    key: clip_key,
+                    effect: protocol::LiveEffect::Staged,
+                },
+            );
+        }
+        Err(e) => {
+            // Append failure: neither side made it into the project. Report
+            // loudly; the stop already succeeded.
+            broadcast(
+                shared,
+                &Message::Error {
+                    error: format!(
+                        "take saved {} but its source and clip were not added to the project: {e}",
                         out_path.display()
                     ),
                 },
@@ -674,7 +848,7 @@ pub fn status_snapshot(shared: &ServerState) -> Value {
         None => json!({ "state": "idle", "position": 0, "take": null }),
         Some(ActiveSession {
             engine,
-            kind: TakeKind::Recording { out },
+            kind: TakeKind::Recording { out, .. },
             ..
         }) => json!({
             "state": if engine.capture_started() { "recording" } else { "count-off" },

@@ -53,17 +53,23 @@ devices).
 Expected: two `ports.outputs` entries with distinct ids. Record the first id
 (`out-main`) and the second id (`out-alt`).
 
-## Step 2 — wire one track/clip and the metronome to the first route
+## Step 2 — route the Master/metronome and create the target audio track
 
-Point the Master bus and the metronome at the first (headphone) route and add
-one long clip on a track so both the take and the playback session produce
-audio:
+Point the Master bus and the metronome at the first (headphone) route and
+create the empty audio track the take records into — the record-into-track
+authoring (`send record --track <audio-id>`), whose stop turns the take's WAV
+into one clip on this track, so both the take and the playback session produce
+audio with no manual wiring:
 
 ```sh
 ./carma config set 'buses[0].channel.output.port' <out-main> -c ~/carma-live-apply/live_apply/project.json
 ./carma config set metronome.enabled true -c ~/carma-live-apply/live_apply/project.json
 ./carma config set 'metronome.output.port' <out-main> -c ~/carma-live-apply/live_apply/project.json
+./carma create audio-track -c ~/carma-live-apply/live_apply/project.json
 ```
+
+Note `<audio-id>`: the track id `create audio-track` prints (wired to the
+first bus, the Master — currently `<out-main>`).
 
 ## Step 3 — tempo change mid-take: clicks land on the current beat
 
@@ -73,10 +79,11 @@ From `target/release`, terminal A starts the daemon:
 ./carma daemon -c ~/carma-live-apply/live_apply/project.json
 ```
 
-From terminal B, start a take:
+From terminal B, record the take onto the track (the audio take needs no
+`-p`: it captures the first input port):
 
 ```sh
-./carma send record -c ~/carma-live-apply/live_apply/project.json
+./carma send record --track <audio-id> -c ~/carma-live-apply/live_apply/project.json
 ```
 
 Wait for the count-off to end (the take is recording) and then, while it is
@@ -98,9 +105,17 @@ Stop the take and confirm it finalizes:
 ./carma send stop -c ~/carma-live-apply/live_apply/project.json
 ```
 
+Expected: the take finalizes (`written_frames` > 0) and, because it recorded
+into `--track <audio-id>`, the stop registered the WAV as a `sources[]` entry
+and appended one clip to the track at the take-start position (the count-off
+end in ticks — the scaffold counts off 1 bar, so `position.audio` =
+564480000 = 96000 pre-roll frames × 5880). No manual wiring is needed; a take
+without `--track` places no clip (run sheet 07 Check G).
+
 ## Step 4 — route change mid-playback: no glitch, audio on the new port
 
-From terminal B, start a playback session:
+From terminal B, start a playback session (it now carries the take's clip
+from Step 3):
 
 ```sh
 ./carma send play -c ~/carma-live-apply/live_apply/project.json
@@ -126,51 +141,42 @@ still lands cleanly:
 Note: the take's capture input is unaffected by any of this — it was chosen by
 the `send record` that started it and never changes mid-take from `config set`.
 
-## Step 5 — build a track from the recording
+## Step 5 — the record-into-track stop already wrote the playable track
 
 A take-finalize is the one sanctioned daemon write-back to `project.json`:
-when the take ends cleanly with `written_frames > 0`, the
-daemon appends one `sources[]` entry referencing the WAV (id slugified from the
-take file stem, `sample_rate` 48000, `channels` 2, `frames` = `written_frames`),
-and broadcasts it as a `config` event with `staged` effect. A take written
-outside `media/` (an `-o` override) registers nothing. So after Step 3's stop
-the source already exists — read it back and confirm before wiring the track.
-Read the Master bus id too (the track's output route):
+when the take ends cleanly with `written_frames > 0`, the daemon registers one
+`sources[]` entry referencing the WAV (id slugified from the take file stem,
+`sample_rate` 48000, `channels` 2, `frames` = `written_frames`) and — for a
+take recorded with `--track <audio-id>` — appends its clip in the same
+project-lock critical section, broadcasting both as `config` events with
+`staged` effect. A take written outside `media/` (an `-o` override) registers
+nothing. So after Step 3's stop the track already exists and plays; read the
+auto-written document back and confirm:
 
 ```sh
 ./carma config get sources -c ~/carma-live-apply/live_apply/project.json
-./carma config get 'buses[0].id' -c ~/carma-live-apply/live_apply/project.json
+./carma config get 'tracks[0]' -c ~/carma-live-apply/live_apply/project.json
 ```
 
 Expected: one `sources[]` entry with `id` `take_<timestamp>` (the slugified
 stem), `path` `media/take_<timestamp>.wav`, `sample_rate` 48000, `channels` 2,
-`frames` = the `written_frames` value `send stop` returned in Step 3. Reference
-that auto-created id (not a hand-picked one) in the track's clip.
+`frames` = the `written_frames` value `send stop` returned in Step 3; the
+track gained one clip whose `content.source` names that auto-created id, whose
+`length.audio` equals `written_frames × 5880` (the `ticks_per_second /
+sample_rate` factor `282240000 / 48000`, the same factor doc 03 uses) and
+whose `position.audio` is the take-start position (564480000 with the
+scaffold's 1-bar count-off).
 
-Add a track holding one clip over the whole take. The clip length is the take's
-frame count in audio ticks: `written_frames × 5880` (the `ticks_per_second /
-sample_rate` factor `282240000 / 48000`, the same factor doc 03 uses to express
-the loop clip's length) — substitute the computed tick count, not the literal
-expression, in `length.audio`:
-
-```sh
-./carma config set 'tracks[0]' '{"id":"trk-take","name":"Take","channel":{"gain":{"value":0.8},"output":{"bus":"<master_bus_id>"}},"clips":[{"id":"clip-take","position":{"audio":0},"length":{"audio":<written_frames * 5880>},"content":{"type":"audio","source":"take_<timestamp>","offset":0}}]}' -c ~/carma-live-apply/live_apply/project.json
-```
-
-Verify the track reads back and plays it as a plain clip:
+Play the recorded take back as a plain clip:
 
 ```sh
-./carma config get 'tracks[0]' -c ~/carma-live-apply/live_apply/project.json
 ./carma send play -c ~/carma-live-apply/live_apply/project.json
 ./carma send stop -c ~/carma-live-apply/live_apply/project.json
 ```
 
-Expected: `config get` shows one `tracks[0]` entry whose clip's
-`content.source` names the auto-created `take_<timestamp>` source and whose
-`length.audio` equals `written_frames × 5880`; `send play` then plays the
-recorded guitar take back through the current Master bus route (whatever
-`out-main`/`out-alt` it points at), proof that a live take becomes a reusable
-track with no restart of the daemon.
+Expected: `send play` plays the recorded guitar take back through the current
+Master bus route (whatever `out-main`/`out-alt` it points at), proof that a
+live take becomes a reusable track with no restart of the daemon.
 
 ## Acceptance notes
 

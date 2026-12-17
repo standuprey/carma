@@ -196,11 +196,12 @@ clip length in audio ticks. Audio ticks are on the project's own clock
 (`ticks_per_second`, 282240000 in a fresh `carma create`), so for a 48 kHz
 take the length is `written_frames` (from `send stop`) × (282240000 ÷ 48000)
 = × 5880 ticks per frame — a 1979648-frame take is length 11640330240, not
-the frame count itself:
+the frame count itself. Substitute the computed `<take-ticks>` (= `written_frames
+× 5880`), never the frame count, in `length.audio`:
 
 ```sh
 ./carma config get sources
-./carma config set 'tracks[0].clips[0]' '{"id":"clip-1","position":{"audio":0},"length":{"audio":<take-frames>},"content":{"type":"audio","source":"<source-id>","offset":0}}'
+./carma config set 'tracks[0].clips[0]' '{"id":"clip-1","position":{"audio":0},"length":{"audio":<take-ticks>},"content":{"type":"audio","source":"<source-id>","offset":0}}'
 ```
 
 Start an unarmed playback pass:

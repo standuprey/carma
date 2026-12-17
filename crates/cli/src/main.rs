@@ -19,6 +19,11 @@ USAGE:
     carma create midi-track [-c <project.json>] [--output <bus_id>]
                                                append an empty midi track (wired to the
                                                named bus, or the first one) to the project
+    carma create audio-track [--source <source_id>] [--output <bus_id>] [-c <project.json>]
+                                               append an audio track (wired to the named
+                                               bus, or the first one); --source scaffolds
+                                               one playable clip at position 0 referencing
+                                               the source, so a just-recorded take plays
     carma record [-p <input_port_id>] [-o <out.wav>] [-c <project.json>]
                                                record a take inside a project until Ctrl-C
     carma metronome [--bpm <bpm>] [--bars <bars>] [-c <project.json>]
@@ -35,10 +40,13 @@ USAGE:
                                                (octave shift, velocity, gate = key hold); sends
                                                note on/off only while a midi take records
     carma status [-c <project.json>]           print the daemon's status snapshot
-    carma send record [-p <input_port_id>] [--track <midi_track_id>] [-c <project.json>]
-                                               start a take on the daemon; --track starts a
-                                               notes-only take (no input port, no WAV) whose
-                                               pushed notes merge into that midi track at stop
+    carma send record [--input-port <input_port_id>] [--track <track_id>] [-c <project.json>]
+                                               start a take on the daemon; --track on a midi
+                                               track starts a notes-only take (no input port,
+                                               no WAV) whose pushed notes merge into that
+                                               track at stop; --track on an audio track records
+                                               the normal audio take and appends its WAV as a
+                                               clip on that track at the take-start position
     carma send note <on|off> <pitch> [<velocity>] [-c <project.json>]
                                                push one note into the running notes-only take
                                                (on requires a velocity 0-127; off closes the
@@ -63,7 +71,9 @@ USAGE:
     carma send reload [-c <project.json>]      force the daemon to re-read project.json
 
 OPTIONS:
-    -p, --port <input_port_id>  input port to capture from (default: first ports.inputs)
+    -p, --port, --input-port <input_port_id>
+                               input port to capture from (default: first ports.inputs; the
+                               explicit --input-port name is preferred on `send record`)
     -o, --output <out.wav>      output file (default: <project>/media/take_<timestamp>.wav)
     --bpm <bpm>                 metronome tempo override (default: tempo[0].bpm)
     --bars <bars>               stop after this many whole bars (default: until Ctrl-C)
@@ -555,10 +565,12 @@ fn send_reload(args: impl Iterator<Item = String>) -> ExitCode {
 }
 
 /// Sends `record` to the daemon, accepting the shared `-c/--config` override,
-/// an explicit `-p/--port <id>` input port to capture, and `--track <id>` to
-/// start a notes-only take on a midi track instead. A port and a track are
-/// mutually exclusive (a notes-only take has no capture input). Prints the
-/// response's `result` on success. Options may appear in any order; other
+/// an explicit `--input-port <id>` (synonymous with `-p/--port`) input port to
+/// capture, and `--track <id>` to record into a track: a midi target starts
+/// the notes-only take (which refuses an input port — the daemon enforces
+/// that), an audio target records the normal audio take and appends its clip
+/// to that track at stop (its input port applies like any audio take). Prints
+/// the response's `result` on success. Options may appear in any order; other
 /// options and stray positionals are usage errors. The daemon itself refuses
 /// an unknown port or track before anything starts.
 fn send_record(mut args: impl Iterator<Item = String>) -> ExitCode {
@@ -567,7 +579,7 @@ fn send_record(mut args: impl Iterator<Item = String>) -> ExitCode {
     let mut track: Option<String> = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "-c" | "--config" | "-p" | "--port" | "--track" => match args.next() {
+            "-c" | "--config" | "-p" | "--port" | "--input-port" | "--track" => match args.next() {
                 Some(v) => {
                     if arg == "-c" || arg == "--config" {
                         file = PathBuf::from(v);
@@ -595,10 +607,6 @@ fn send_record(mut args: impl Iterator<Item = String>) -> ExitCode {
                 return ExitCode::from(2);
             }
         }
-    }
-    if track.is_some() && port.is_some() {
-        eprintln!("-p/--port and --track are mutually exclusive\n\n{USAGE}");
-        return ExitCode::from(2);
     }
     let mut r = request("record");
     set_port(&mut r, port);
@@ -964,12 +972,16 @@ fn devices() -> ExitCode {
 }
 
 /// `carma create <path> <name>`: scaffolds `<path>/<slug>/project.json` and
-/// prints the created file's path. `carma create midi-track` routes to the
-/// track authoring command instead (append an empty midi track to a project).
+/// prints the created file's path. `carma create midi-track` and `carma
+/// create audio-track` route to the track authoring commands instead (append
+/// a track to a project).
 fn create(mut args: impl Iterator<Item = String>) -> ExitCode {
     let first = args.next();
     if first.as_deref() == Some("midi-track") {
         return create_midi_track(args);
+    }
+    if first.as_deref() == Some("audio-track") {
+        return create_audio_track(args);
     }
     let base = match first {
         Some(v) => PathBuf::from(v),
@@ -1056,13 +1068,79 @@ fn create_midi_track(mut args: impl Iterator<Item = String>) -> ExitCode {
     }
 }
 
+/// `carma create audio-track [--source <source_id>] [--output <bus_id>]
+/// [-c <project.json>]`: appends an `"type":"audio"` track to the project
+/// (wired to the named bus, or the document's first one) and prints the new
+/// track's id. A direct document write like `create`/`import` — no daemon
+/// required; when one is up the append is announced with a `config
+/// tracks[<index>]` notify (a live-replan key), and no daemon is not an
+/// error. With `--source`, the track is scaffolded with one playable clip at
+/// audio-tick position 0 referencing the source (its `length` is the source's
+/// full recorded frames), so a just-recorded take plays back immediately; an
+/// unknown source or one without a `frames` length is refused.
+fn create_audio_track(mut args: impl Iterator<Item = String>) -> ExitCode {
+    let mut file = PathBuf::from("project.json");
+    let mut output: Option<String> = None;
+    let mut source: Option<String> = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-c" | "--config" => match args.next() {
+                Some(v) => file = PathBuf::from(v),
+                None => {
+                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--source" => match args.next() {
+                Some(v) => source = Some(v),
+                None => {
+                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--output" | "-o" => match args.next() {
+                Some(v) => output = Some(v),
+                None => {
+                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--help" | "-h" => {
+                println!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            other if other.starts_with('-') => {
+                eprintln!("unknown option: {other}\n\n{USAGE}");
+                return ExitCode::from(2);
+            }
+            other => {
+                eprintln!("unexpected extra argument: {other}\n\n{USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    match config::append_audio_track(&file, output.as_deref(), source.as_deref()) {
+        Ok((id, index)) => {
+            println!("{id}");
+            // Best-effort: a daemon picks the track up by re-planning; one
+            // not running simply ignores the notify.
+            let _ = send_config_notify(&file, &format!("tracks[{index}]"));
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("create audio-track failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn record(mut args: impl Iterator<Item = String>) -> ExitCode {
     let mut port: Option<String> = None;
     let mut out: Option<PathBuf> = None;
     let mut config_path = PathBuf::from("project.json");
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "-p" | "--port" => match args.next() {
+            "-p" | "--port" | "--input-port" => match args.next() {
                 Some(v) => port = Some(v),
                 None => {
                     eprintln!("missing value for {arg}\n\n{USAGE}");
