@@ -13,7 +13,7 @@ audio take play back from the track it was recorded into.
 
 Two terminals are used (A: the daemon/synth; B: the `send`/`config` commands;
 C: the vkey when playing notes). All `carma` commands run from inside
-`target/release` (the built binary) and are written as `./carma`.
+`target/release` (the built binary) and are written as `carma`.
 
 ## Prerequisites
 
@@ -21,7 +21,7 @@ C: the vkey when playing notes). All `carma` commands run from inside
   `target/release/carma`.
 - No Scarlett needed: the headless flow uses the fake device surface only.
   For Variant B, PipeWire is running (the default on this machine) and some
-  output device is visible in `./carma devices`.
+  output device is visible in `carma devices`.
 - A project to work in. The checks below assume `~/carma-midi/midi`; the
   first steps create it.
 
@@ -34,9 +34,9 @@ from the session fake below) so the project's ports are named exactly as the
 headless session resolves them (`Fake Input 1`, `Fake Headphones`):
 
 ```sh
-CARMA_DEVICES=fake ./carma create ~/carma-midi "Midi"
+CARMA_DEVICES=fake carma create ~/carma-midi "Midi"
 cd ~/carma-midi/midi
-./carma config set metronome.enabled true
+carma config set metronome.enabled true
 ```
 
 The scaffold carries the fake device names with the Master bus and the
@@ -51,12 +51,12 @@ project whose ports name live devices).
 ## Step 1 — authoring: midi track, audio track
 
 ```sh
-./carma create midi-track
-./carma create audio-track
+carma create midi-track
+carma create audio-track
 ```
 
 Both print the new track's id and append them to `tracks[]`. Note
-`<midi-id>` and `<audio-id>` (look them up with `./carma config get tracks`;
+`<midi-id>` and `<audio-id>` (look them up with `carma config get tracks`;
 `tracks[0]` is the midi track, `tracks[1]` the audio track).
 A direct document write: these need no daemon.
 
@@ -66,7 +66,7 @@ Terminal A:
 
 ```sh
 cd ~/carma-midi/midi
-CARMA_CAPTURE=fake ./carma daemon
+CARMA_CAPTURE=fake carma daemon
 ```
 
 All subsequent checks run from terminal B (same directory, same env).
@@ -76,8 +76,8 @@ All subsequent checks run from terminal B (same directory, same env).
 Terminal C runs the raw-key client, terminal B drives the take:
 
 ```sh
-CARMA_CAPTURE=fake ./carma vkey        # terminal C
-./carma send record --track "<midi-id>"  # terminal B
+CARMA_CAPTURE=fake carma vkey        # terminal C
+carma send record --track "<midi-id>"  # terminal B
 ```
 
 Expected:
@@ -94,19 +94,19 @@ Expected:
   twin):
 
   ```sh
-  ./carma send note on 60 100
-  ./carma send note off 60
+  carma send note on 60 100
+  carma send note off 60
   ```
 
   The on echoes `{"pitch":60}`; the off echoes the on→off gate in frames.
 
-- `./carma send status` while recording reports `{"state":"recording",
+- `carma send status` while recording reports `{"state":"recording",
   "take":{"track":"<midi-id>","notes":N}}` with N the completed notes.
 
 Stop the take:
 
 ```sh
-./carma send stop
+carma send stop
 ```
 
 Expected: `{"notes":N}` and `project.json` gained exactly one midi clip on
@@ -118,9 +118,9 @@ span replaces the notes there (the span's old notes are removed).
 ## Check B — the merged clip plays back
 
 ```sh
-./carma send play
-./carma send status
-./carma send stop
+carma send play
+carma send status
+carma send stop
 ```
 
 Expected: `status` reports `playing` while a play session runs and the merged
@@ -141,17 +141,17 @@ screen; audible in Variant B.)
 Record a plain audio take first:
 
 ```sh
-./carma send record
-./carma send stop
-./carma config get sources
+carma send record
+carma send stop
+carma config get sources
 ```
 
 Expected: `sources[]` gained one entry (`media/take_<timestamp>.wav` with its
 `frames`). Copy that id `<take-src>` and scaffold a playable track:
 
 ```sh
-./carma create audio-track --source "<take-src>"
-./carma send play
+carma create audio-track --source "<take-src>"
+carma send play
 ```
 
 Expected: the new audio track contains one clip at `position.audio` 0 with
@@ -161,10 +161,10 @@ the track immediately (audible in Variant B).
 ## Check E — `send record --input-port --track <audio-id>` appends the take
 
 ```sh
-./carma send record --input-port "<first-input-id>" --track "<audio-id>"
-./carma send stop
-./carma config get sources
-./carma config get 'tracks[<audio-index>]'
+carma send record --input-port "<first-input-id>" --track "<audio-id>"
+carma send stop
+carma config get sources
+carma config get 'tracks[<audio-index>]'
 ```
 
 Expected:
@@ -184,8 +184,8 @@ Expected:
 ## Check F — authoring refusals
 
 ```sh
-./carma create audio-track --source no-such-source
-./carma create audio-track --output no-such-bus
+carma create audio-track --source no-such-source
+carma create audio-track --output no-such-bus
 ```
 
 Expected: both fail with a concrete error before writing anything; the
@@ -194,9 +194,9 @@ document is untouched.
 ## Check G — a plain take still places no clip
 
 ```sh
-./carma send record
-./carma send stop
-./carma config get tracks
+carma send record
+carma send stop
+carma config get tracks
 ```
 
 Expected: the take registers its source as always, and **no** clip was
@@ -208,9 +208,9 @@ Repeat the checks with the device surface and the synth process instead of
 the fake sink and the in-process double:
 
 ```sh
-CARMA_CAPTURE= ./carma daemon     # terminal A: real devices
-./carma synth &                   # terminal C: the instrument process
-CARMA_CAPTURE= ./carma vkey       # terminal D: play notes audibly
+CARMA_CAPTURE= carma daemon     # terminal A: real devices
+carma synth &                   # terminal C: the instrument process
+CARMA_CAPTURE= carma vkey       # terminal D: play notes audibly
 ```
 
 Run Check A once more: the metronome count-off clicks from the output device,

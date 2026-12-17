@@ -13,7 +13,7 @@ produce: a performer hears their moves while playing, the merge survives a
 real stop, and the curve comes back out of the speakers.
 
 Performed by a human, not CI. All `carma` commands run from inside
-`target/release` (the built binary) and are written as `./carma`; the daemon
+`target/release` (the built binary) and are written as `carma`; the daemon
 itself runs in its own terminal while `send`/`config` commands run from
 another.
 
@@ -32,7 +32,7 @@ another.
 From `target/release`:
 
 ```sh
-./carma devices
+carma devices
 ```
 
 Find these two in the JSON list:
@@ -49,7 +49,7 @@ Port ids are project-local and generated at `carma create`, so read them from
 the generated file rather than hard-coding them.
 
 ```sh
-./carma create ~/carma-automation "Automation"
+carma create ~/carma-automation "Automation"
 cd ~/carma-automation/automation
 cat project.json
 ```
@@ -70,10 +70,10 @@ are audible (takes play no content on `trk-1` yet). All commands run from
 inside the project directory (the `project.json` here), so no `-c` is needed.
 
 ```sh
-./carma config set 'buses[0].channel.output.port' "<hp-id>"
-./carma config set metronome.enabled true
-./carma config set 'metronome.output.port' "<hp-id>"
-./carma config set 'tracks[0]' '{"id":"trk-1","channel":{"output":{"bus":"<master-id>"}},"clips":[]}'
+carma config set 'buses[0].channel.output.port' "<hp-id>"
+carma config set metronome.enabled true
+carma config set 'metronome.output.port' "<hp-id>"
+carma config set 'tracks[0]' '{"id":"trk-1","channel":{"output":{"bus":"<master-id>"}},"clips":[]}'
 ```
 
 Double-check the route and the track (metronome clicks must come out of the
@@ -81,8 +81,8 @@ headphones, and the track must carry both its id and its output bus so a
 later `send play` can resolve a route):
 
 ```sh
-./carma config get metronome
-./carma config get 'tracks[0]'
+carma config get metronome
+carma config get 'tracks[0]'
 ```
 
 Expected: `metronome.enabled` is `true`, `output.port` is `<hp-id>`, and the
@@ -97,7 +97,7 @@ output route, and `send play` then fails with
 From `target/release`, terminal A starts the daemon:
 
 ```sh
-./carma daemon
+carma daemon
 ```
 
 All subsequent checks run from terminal B, from inside the same project
@@ -108,8 +108,8 @@ directory.
 From terminal B, start a take on the instrument input:
 
 ```sh
-./carma send record -p "<inst-id>"
-./carma send status
+carma send record -p "<inst-id>"
+carma send status
 ```
 
 The 1-bar count-off clicks on the headphones first; `status` reports
@@ -118,7 +118,7 @@ capture starts. Takes never capture automation, so `send autom` is refused
 throughout the take — in the count-off and while recording:
 
 ```sh
-./carma send autom tracks.trk-1.gain 0.5
+carma send autom tracks.trk-1.gain 0.5
 ```
 
 Expected (both in `count-off` and in `recording`):
@@ -134,7 +134,7 @@ Expected (both in `count-off` and in `recording`):
   (target validation is a playback-path concern):
 
   ```sh
-  ./carma send autom tracks.no-such-track.gain 0.5
+  carma send autom tracks.no-such-track.gain 0.5
   ```
 
   Expected: `err: take-time automation capture is not supported; use send
@@ -143,21 +143,21 @@ Expected (both in `count-off` and in `recording`):
 Stop the take:
 
 ```sh
-./carma send stop
-./carma config get automation
+carma send stop
+carma config get automation
 ```
 
 Expected:
 
 - The take finalizes as before: `media/take_*.wav` exists (`sources[0]` was
   appended with the take's stem, `sample_rate` 48000, `channels` 2 — read it
-  back with `./carma config get sources`).
+  back with `carma config get sources`).
 - The `automation` member is `null`/absent — the refused `send autom` wrote
   nothing.
 - `send autom` while idle is refused:
 
   ```sh
-  ./carma send autom tracks.trk-1.gain 0.9
+  carma send autom tracks.trk-1.gain 0.9
   ```
 
   Expected: `err: no recording take`.
@@ -182,7 +182,7 @@ First confirm the track still has its id and output bus (the clip write below
 touches `tracks[0]`, so a partial write can drop them):
 
 ```sh
-./carma config get 'tracks[0]'
+carma config get 'tracks[0]'
 ```
 
 Expected: the track is `{"id":"trk-1","channel":{"output":{"bus":"<master-id>"}},"clips":[]}`.
@@ -200,15 +200,15 @@ the frame count itself. Substitute the computed `<take-ticks>` (= `written_frame
 × 5880`), never the frame count, in `length.audio`:
 
 ```sh
-./carma config get sources
-./carma config set 'tracks[0].clips[0]' '{"id":"clip-1","position":{"audio":0},"length":{"audio":<take-ticks>},"content":{"type":"audio","source":"<source-id>","offset":0}}'
+carma config get sources
+carma config set 'tracks[0].clips[0]' '{"id":"clip-1","position":{"audio":0},"length":{"audio":<take-ticks>},"content":{"type":"audio","source":"<source-id>","offset":0}}'
 ```
 
 Start an unarmed playback pass:
 
 ```sh
-./carma send play
-./carma send status
+carma send play
+carma send status
 ```
 
 Expected:
@@ -219,15 +219,15 @@ Expected:
 2. While it plays, audition a move — it is applied live within one quantum:
 
    ```sh
-   ./carma send autom tracks.trk-1.gain 0.15
+   carma send autom tracks.trk-1.gain 0.15
    ```
 
    Expected: the mix drops audibly, `status` stays `playing`.
 3. Stop the unarmed session:
 
    ```sh
-   ./carma send stop
-   ./carma config get 'automation.tracks.trk-1.gain'
+   carma send stop
+   carma config get 'automation.tracks.trk-1.gain'
    ```
 
    Expected: the document is **unchanged** — the auditioned `0.15` was
@@ -240,8 +240,8 @@ one live path. Keep the session playing and edit the curve's first point,
 then restore it:
 
 ```sh
-./carma config set 'automation.tracks.trk-1.gain[0].value' 0.55
-./carma config set 'automation.tracks.trk-1.gain[0].value' 0.9   # restore
+carma config set 'automation.tracks.trk-1.gain[0].value' 0.55
+carma config set 'automation.tracks.trk-1.gain[0].value' 0.9   # restore
 ```
 
 Expected: both notifies answer `{"effect":"staged"}` and the running mix
@@ -257,11 +257,11 @@ document (an armed stop is the one sanctioned merge; takes never capture).
 There is no click during playback, so count the moves against the clip.
 
 ```sh
-./carma send play --arm-automation
-./carma send autom tracks.trk-1.gain 0.75
-./carma send autom tracks.trk-1.pan 0.2
-./carma send autom tracks.trk-1.gain 0.5
-./carma send move 1.1
+carma send play --arm-automation
+carma send autom tracks.trk-1.gain 0.75
+carma send autom tracks.trk-1.pan 0.2
+carma send autom tracks.trk-1.gain 0.5
+carma send move 1.1
 ```
 
 Expected: `move` is refused (`cannot move while an armed pass captures
@@ -269,9 +269,9 @@ automation` — a backward jump would gather descending beats the stop merge
 cannot order); the pass keeps running. Stop it:
 
 ```sh
-./carma send stop
-./carma config get 'automation.tracks.trk-1.gain'
-./carma config get 'automation.tracks.trk-1.pan'
+carma send stop
+carma config get 'automation.tracks.trk-1.gain'
+carma config get 'automation.tracks.trk-1.pan'
 ```
 
 Expected: the armed moves merged into the existing curves — new points
@@ -282,7 +282,7 @@ with a subscribed client). A fresh pass renders the combined history without
 clicks:
 
 ```sh
-./carma send play
+carma send play
 ```
 
 Expected: the curve performed over the clip plays back as one pass — the
@@ -297,10 +297,10 @@ move while paused is enough (a second identical-beat move would crowd the same
 beat).
 
 ```sh
-./carma send play --arm-automation
-./carma send autom tracks.trk-1.gain 0.8      # note this ack's beat b1
-./carma send pause
-./carma send status
+carma send play --arm-automation
+carma send autom tracks.trk-1.gain 0.8      # note this ack's beat b1
+carma send pause
+carma send status
 ```
 
 Expected: `status` reports `{"state":"paused", ...}` and the `position` is
@@ -309,7 +309,7 @@ frozen (stops growing).
 While paused, issue one move:
 
 ```sh
-./carma send autom tracks.trk-1.gain 0.5
+carma send autom tracks.trk-1.gain 0.5
 ```
 
 Expected: the ack echoes **the same frozen beat** `b1` (the clock did not
@@ -318,10 +318,10 @@ advance during the pause).
 Resume from the same spot and keep performing:
 
 ```sh
-./carma send play
-./carma send autom tracks.trk-1.gain 0.9
-./carma send stop
-./carma config get 'automation.tracks.trk-1.gain'
+carma send play
+carma send autom tracks.trk-1.gain 0.9
+carma send stop
+carma config get 'automation.tracks.trk-1.gain'
 ```
 
 Expected: beats stay strictly ascending and the post-resume points continue
@@ -340,15 +340,15 @@ with the metronome enabled (playback has no click line and never re-grids).
 From terminal B, record again and wait for `recording`:
 
 ```sh
-./carma send record -p "<inst-id>"
-./carma send status
+carma send record -p "<inst-id>"
+carma send status
 ```
 
 While the take is still recording, change the tempo to 90 bpm (a beat is then
 2/3 s):
 
 ```sh
-./carma config set 'tempo[0].bpm' 90
+carma config set 'tempo[0].bpm' 90
 ```
 
 Expected: the click re-grids from the change point — no click is doubled or
@@ -358,7 +358,7 @@ Immediately after the change, a move is still refused (no capture grid to
 split):
 
 ```sh
-./carma send autom tracks.trk-1.gain 0.9
+carma send autom tracks.trk-1.gain 0.9
 ```
 
 Expected: `err: take-time automation capture is not supported; use send play
@@ -367,8 +367,8 @@ Expected: `err: take-time automation capture is not supported; use send play
 Stop and finish:
 
 ```sh
-./carma send stop
-./carma config get automation
+carma send stop
+carma config get automation
 ```
 
 Expected: the take finalizes to a WAV and the `automation` member stays
@@ -396,7 +396,7 @@ Expected: the take finalizes to a WAV and the `automation` member stays
 
 Mark all passed:
 
-- [ ] Both Scarlett interfaces visible via `./carma devices` (Step 0).
+- [ ] Both Scarlett interfaces visible via `carma devices` (Step 0).
 - [ ] Master bus and metronome routed to the headphones; track `trk-1` wired
       to the Master (Step 1).
 - [ ] Check A: `send autom` refused throughout the take (count-off and

@@ -10,7 +10,7 @@ the project's `media/` directory. This is the acceptance evidence fake-mode
 tests cannot produce.
 
 Performed by a human, not CI. All `carma` commands run from inside
-`target/release` (the built binary) and are written as `./carma`; the daemon
+`target/release` (the built binary) and are written as `carma`; the daemon
 itself runs in its own terminal while `send`/`status` commands run from
 another one.
 
@@ -30,7 +30,7 @@ another one.
 From `target/release`:
 
 ```sh
-./carma devices
+carma devices
 ```
 
 Find these two in the JSON list:
@@ -47,8 +47,8 @@ Port ids are project-local and generated at `carma create`, so read them from
 the project with `config get` rather than hard-coding them.
 
 ```sh
-./carma create ~/carma-verify "Daemon Check"
-./carma config get ports.inputs --config ~/carma-verify/daemon_check/project.json
+carma create ~/carma-verify "Daemon Check"
+carma config get ports.inputs --config ~/carma-verify/daemon_check/project.json
 ```
 
 A fresh create lists every discovered input (the onboard microphones come
@@ -67,9 +67,9 @@ the onboard speaker), so route it to the headphones. From `target/release`,
 using the absolute project file:
 
 ```sh
-./carma config set metronome.enabled true --config ~/carma-verify/daemon_check/project.json
-./carma config set metronome.output.port <headphone_output_id> --config ~/carma-verify/daemon_check/project.json
-./carma config set 'tempo[0].bpm' 120.0 --config ~/carma-verify/daemon_check/project.json
+carma config set metronome.enabled true --config ~/carma-verify/daemon_check/project.json
+carma config set metronome.output.port <headphone_output_id> --config ~/carma-verify/daemon_check/project.json
+carma config set 'tempo[0].bpm' 120.0 --config ~/carma-verify/daemon_check/project.json
 ```
 
 `config set` takes JSON when the value parses and a bare string otherwise, so
@@ -81,7 +81,7 @@ already scaffolds 120 bpm.
 Double-check the route:
 
 ```sh
-./carma config get metronome --config ~/carma-verify/daemon_check/project.json
+carma config get metronome --config ~/carma-verify/daemon_check/project.json
 ```
 
 Expected: `enabled` is `true` and `output.port` is the headphones id from
@@ -94,13 +94,13 @@ Start the daemon in its own terminal A (it runs until Ctrl-C). From the repo's
 `target/release`, pointed at the project:
 
 ```sh
-./carma daemon -c ~/carma-verify/daemon_check/project.json
+carma daemon -c ~/carma-verify/daemon_check/project.json
 ```
 
 From terminal B (in `target/release`), the project's status snapshot:
 
 ```sh
-./carma status -c ~/carma-verify/daemon_check/project.json
+carma status -c ~/carma-verify/daemon_check/project.json
 ```
 
 Expected:
@@ -120,7 +120,7 @@ the Scarlett Inst/Line input with `-p` (the project may list other inputs
 first):
 
 ```sh
-./carma send record -p "<inst_line_input_id>" -c ~/carma-verify/daemon_check/project.json
+carma send record -p "<inst_line_input_id>" -c ~/carma-verify/daemon_check/project.json
 ```
 
 Expected:
@@ -130,7 +130,7 @@ Expected:
 - Playing starts after the count-off. Sample the live position a few times:
 
   ```sh
-  ./carma send status -c ~/carma-verify/daemon_check/project.json
+  carma send status -c ~/carma-verify/daemon_check/project.json
   ```
 
   Expected, a few seconds apart: `"state":"recording"` with `"position"`
@@ -140,7 +140,7 @@ Expected:
 At the 5-second mark, stop the take:
 
 ```sh
-./carma send stop -c ~/carma-verify/daemon_check/project.json
+carma send stop -c ~/carma-verify/daemon_check/project.json
 ```
 
 Expected: `{"written_frames": <n>}` with `n ≈ 240000` (5 s × 48000 Hz;
@@ -185,9 +185,9 @@ accept the milliseconds of human Ctrl-time), written to
 Stop the daemon in terminal A with Ctrl-C, then from terminal B:
 
 ```sh
-./carma send record -c ~/carma-verify/daemon_check/project.json
-./carma status -c ~/carma-verify/daemon_check/project.json
-./carma send stop -c ~/carma-verify/daemon_check/project.json
+carma send record -c ~/carma-verify/daemon_check/project.json
+carma status -c ~/carma-verify/daemon_check/project.json
+carma send stop -c ~/carma-verify/daemon_check/project.json
 ```
 
 Expected: every command exits non-zero with a clear message:
@@ -200,7 +200,7 @@ no carma daemon on <socket path>
 
 Mark all passed:
 
-- [ ] Both Scarlett interfaces visible via `./carma devices`.
+- [ ] Both Scarlett interfaces visible via `carma devices`.
 - [ ] `carma send record -p <inst_line_input_id>` routes the take to the
       Scarlett Inst/Line; metronome enabled, routed to the Scarlett
       headphones at 120 bpm (Step 2 config confirmed).

@@ -12,7 +12,7 @@ device, routing, enabled and disabled metronome takes, sample-accurate length,
 real signal content, and clean playback.
 
 Performed by a human, not CI. All `carma` commands run from inside
-`target/release` (the built binary) and are written as `./carma`; run the
+`target/release` (the built binary) and are written as `carma`; run the
 recording commands from inside the project directory.
 
 ## Prerequisites
@@ -31,7 +31,7 @@ recording commands from inside the project directory.
 From `target/release`:
 
 ```sh
-./carma devices
+carma devices
 ```
 
 Find these two in the JSON list:
@@ -48,7 +48,7 @@ Port ids are project-local and generated at `carma create`, so read them from
 the generated file rather than hard-coding them.
 
 ```sh
-./carma create ~/projects "Metronome Check"
+carma create ~/projects "Metronome Check"
 cd ~/projects/metronome_check
 cat project.json
 ```
@@ -65,15 +65,15 @@ speaker), so you must re-route it to the headphones in Step 2.
 double quotes. From inside the project directory:
 
 ```sh
-./carma config set metronome.enabled true
-./carma config set metronome.output.port "<headphone_output_id>"
-./carma config set 'tempo[0].bpm' 120.0
+carma config set metronome.enabled true
+carma config set metronome.output.port "<headphone_output_id>"
+carma config set 'tempo[0].bpm' 120.0
 ```
 
 Double-check the route:
 
 ```sh
-./carma config get metronome
+carma config get metronome
 ```
 
 Expected: `enabled` is `true` and `output.port` is the headphones id from
@@ -89,7 +89,7 @@ Goal: a take of N = 5 measured seconds at 120 bpm grows to a WAV of ≈ 5 s
 2. Record, then Ctrl-C at the 5-second mark:
 
    ```sh
-   ./carma record -p "<inst_line_input_id>"
+   carma record -p "<inst_line_input_id>"
    ```
 
    During recording you should hear 120 bpm clicks on the headphones — a `|`
@@ -126,8 +126,8 @@ Goal: a take of N = 5 measured seconds at 120 bpm grows to a WAV of ≈ 5 s
 1. Disable the metronome and record normally through the project input port:
 
    ```sh
-   ./carma config set metronome.enabled false
-   ./carma record -p "<inst_line_input_id>"
+   carma config set metronome.enabled false
+   carma record -p "<inst_line_input_id>"
    ```
 
    Record a few seconds and Ctrl-C. Expected: normal capture into `media/`,
@@ -136,7 +136,7 @@ Goal: a take of N = 5 measured seconds at 120 bpm grows to a WAV of ≈ 5 s
 2. Confirm `-d` is removed — it must error, not capture by device name:
 
    ```sh
-   ./carma record -d "Input 2 Inst/Line"
+   carma record -d "Input 2 Inst/Line"
    ```
 
    Expected: `unknown option: -d` and a usage message (exit non-zero).
@@ -148,13 +148,13 @@ Goal: a longer metronome take stays clean and the downbeat stays distinct.
 1. Re-enable the metronome:
 
    ```sh
-   ./carma config set metronome.enabled true
+   carma config set metronome.enabled true
    ```
 
 2. Record for ~30 s:
 
    ```sh
-   ./carma record -p "<inst_line_input_id>"
+   carma record -p "<inst_line_input_id>"
    ```
 
 3. Listen to the entire file through the headphones: the click holds 120 bpm
@@ -175,7 +175,7 @@ Goal: a longer metronome take stays clean and the downbeat stays distinct.
 
 Mark all passed:
 
-- [ ] Both Scarlett interfaces visible via `./carma devices`.
+- [ ] Both Scarlett interfaces visible via `carma devices`.
 - [ ] Metronome ships to `metronome.output.port` (headphones), enabled at
       120 bpm (Step 2 config confirmed).
 - [ ] 5 timed seconds @ 120 bpm → WAV ≈ 5 s, ≈ 240000 frames, instrument-only

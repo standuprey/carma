@@ -11,7 +11,7 @@ holds only the guitar, and `send stop` returns the daemon to idle. This is the
 acceptance evidence fake-mode tests cannot produce.
 
 Performed by a human, not CI. All `carma` commands run from inside
-`target/release` (the built binary) and are written as `./carma`; the daemon
+`target/release` (the built binary) and are written as `carma`; the daemon
 itself runs in its own terminal while `send`/`status` commands run from
 another one.
 
@@ -38,7 +38,7 @@ groove at the boundary.
 From `target/release`:
 
 ```sh
-./carma devices
+carma devices
 ```
 
 Find these two in the JSON list:
@@ -55,8 +55,8 @@ Port ids are project-local and generated at `carma create`, so read them from
 the project with `config get` rather than hard-coding them.
 
 ```sh
-./carma create ~/carma-playback-verify "Loop Playback"
-./carma import ~/Projects/carma/docs/tests/fixtures/drums44.wav -c ~/carma-playback-verify/loop_playback/project.json
+carma create ~/carma-playback-verify "Loop Playback"
+carma import ~/Projects/carma/docs/tests/fixtures/drums44.wav -c ~/carma-playback-verify/loop_playback/project.json
 ```
 
 Expected:
@@ -87,7 +87,7 @@ Expected: `sample_rate=44100`, `bits_per_sample=16`. The project's `sources[]`
 gains one entry for the converted file:
 
 ```sh
-./carma config get sources -c ~/carma-playback-verify/loop_playback/project.json
+carma config get sources -c ~/carma-playback-verify/loop_playback/project.json
 ```
 
 Expected: one object with `id: "drums44"` (the committed fixture's file
@@ -106,7 +106,7 @@ The scaffold points the Master bus at the first discovered output (usually the
 onboard speaker), so route it to the headphones:
 
 ```sh
-./carma config set 'buses[0].channel.output.port' <headphone_output_id> -c ~/carma-playback-verify/loop_playback/project.json
+carma config set 'buses[0].channel.output.port' <headphone_output_id> -c ~/carma-playback-verify/loop_playback/project.json
 ```
 
 The loop is one clip on one track, spanning the whole imported file, and the
@@ -119,15 +119,15 @@ sample_rate = 282240000 / 48000`), i.e. `192000 × 5880 = 1_128_960_000` —
 wired to the first bus (the Master). The loop region is one JSON value:
 
 ```sh
-./carma create audio-track --source drums44 -c ~/carma-playback-verify/loop_playback/project.json
-./carma config set 'playback.loops[0]' '{"id":"loop-1","start":{"audio":0},"end":{"audio":1128960000},"repeat_count":"forever","enabled":true}' -c ~/carma-playback-verify/loop_playback/project.json
+carma create audio-track --source drums44 -c ~/carma-playback-verify/loop_playback/project.json
+carma config set 'playback.loops[0]' '{"id":"loop-1","start":{"audio":0},"end":{"audio":1128960000},"repeat_count":"forever","enabled":true}' -c ~/carma-playback-verify/loop_playback/project.json
 ```
 
 Double-check the wiring:
 
 ```sh
-./carma config get tracks -c ~/carma-playback-verify/loop_playback/project.json
-./carma config get playback -c ~/carma-playback-verify/loop_playback/project.json
+carma config get tracks -c ~/carma-playback-verify/loop_playback/project.json
+carma config get playback -c ~/carma-playback-verify/loop_playback/project.json
 ```
 
 Expected:
@@ -142,8 +142,8 @@ The take-mix check in Step 7 also needs the metronome on and routed to the
 same headphones (planning refuses a take whose clip and click routes differ):
 
 ```sh
-./carma config set metronome.enabled true -c ~/carma-playback-verify/loop_playback/project.json
-./carma config set 'metronome.output.port' <headphone_output_id> -c ~/carma-playback-verify/loop_playback/project.json
+carma config set metronome.enabled true -c ~/carma-playback-verify/loop_playback/project.json
+carma config set 'metronome.output.port' <headphone_output_id> -c ~/carma-playback-verify/loop_playback/project.json
 ```
 
 ## Step 3 — run the daemon and confirm it reports idle
@@ -152,13 +152,13 @@ Start the daemon in its own terminal A (it runs until Ctrl-C). From the repo's
 `target/release`, pointed at the project:
 
 ```sh
-./carma daemon -c ~/carma-playback-verify/loop_playback/project.json
+carma daemon -c ~/carma-playback-verify/loop_playback/project.json
 ```
 
 From terminal B (in `target/release`), the project's status snapshot:
 
 ```sh
-./carma status -c ~/carma-playback-verify/loop_playback/project.json
+carma status -c ~/carma-playback-verify/loop_playback/project.json
 ```
 
 Expected:
@@ -172,7 +172,7 @@ Expected:
 Start the playback session:
 
 ```sh
-./carma send play -c ~/carma-playback-verify/loop_playback/project.json
+carma send play -c ~/carma-playback-verify/loop_playback/project.json
 ```
 
 Expected:
@@ -191,7 +191,7 @@ sound as a click or a hiccup at each boundary.
 Sample the live position a few times while it plays:
 
 ```sh
-./carma send status -c ~/carma-playback-verify/loop_playback/project.json
+carma send status -c ~/carma-playback-verify/loop_playback/project.json
 ```
 
 Expected: `{"state":"playing","position":<value>, "take":null}` with
@@ -204,10 +204,10 @@ exactly like ticket 03 specifies.
 Stop and start the session twice in a row:
 
 ```sh
-./carma send stop -c ~/carma-playback-verify/loop_playback/project.json
-./carma send play -c ~/carma-playback-verify/loop_playback/project.json
-./carma send stop -c ~/carma-playback-verify/loop_playback/project.json
-./carma send play -c ~/carma-playback-verify/loop_playback/project.json
+carma send stop -c ~/carma-playback-verify/loop_playback/project.json
+carma send play -c ~/carma-playback-verify/loop_playback/project.json
+carma send stop -c ~/carma-playback-verify/loop_playback/project.json
+carma send play -c ~/carma-playback-verify/loop_playback/project.json
 ```
 
 Expected: `send stop` answers with the session position and the second `send
@@ -223,7 +223,7 @@ the Scarlett Inst/Line input with `-p` (the project may list other inputs
 first). `-p`'s value is the input id from Step 1's `config get ports` output:
 
 ```sh
-./carma send record -p "<inst_line_input_id>" -c ~/carma-playback-verify/loop_playback/project.json
+carma send record -p "<inst_line_input_id>" -c ~/carma-playback-verify/loop_playback/project.json
 ```
 
 Expected:
@@ -246,7 +246,7 @@ Expected:
 Sample the live position once during the take:
 
 ```sh
-./carma send status -c ~/carma-playback-verify/loop_playback/project.json
+carma send status -c ~/carma-playback-verify/loop_playback/project.json
 ```
 
 Expected: `{"state":"recording","position":<≈ 48000·elapsed>, "take":{...}}`
@@ -255,7 +255,7 @@ with `position` growing by ≈ 48000 frames per second.
 At the 5-second mark, stop the take:
 
 ```sh
-./carma send stop -c ~/carma-playback-verify/loop_playback/project.json
+carma send stop -c ~/carma-playback-verify/loop_playback/project.json
 ```
 
 Expected: `{"written_frames": <n>}` with `n ≈ 240000` (5 s × 48000 Hz;
@@ -300,8 +300,8 @@ accept the milliseconds of human Ctrl-time), written to
 From terminal B:
 
 ```sh
-./carma send stop -c ~/carma-playback-verify/loop_playback/project.json
-./carma status -c ~/carma-playback-verify/loop_playback/project.json
+carma send stop -c ~/carma-playback-verify/loop_playback/project.json
+carma status -c ~/carma-playback-verify/loop_playback/project.json
 ```
 
 Expected: `send stop` answers with the session position (or refuses `not
@@ -318,7 +318,7 @@ terminal A exits it.
 
 Mark all passed:
 
-- [ ] Both Scarlett interfaces visible via `./carma devices`.
+- [ ] Both Scarlett interfaces visible via `carma devices`.
 - [ ] `carma import` converts the 44.1 kHz fixture: media copy is
       48 kHz / 24-bit at `media/drums44.wav`; the 44.1 kHz / 16-bit original
       still exists untouched at `docs/tests/fixtures/drums44.wav`; `sources[]`

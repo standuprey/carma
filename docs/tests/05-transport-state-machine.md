@@ -10,7 +10,7 @@ resumes from the same spot, and a `move` mid-playback jumps audibly without a
 restart.
 
 Performed by a human, not CI. All `carma` commands run from inside
-`target/release` (the built binary) and are written as `./carma`; the daemon
+`target/release` (the built binary) and are written as `carma`; the daemon
 itself runs in its own terminal while `send`/`config` commands run from
 another.
 
@@ -32,7 +32,7 @@ another.
 From `target/release`:
 
 ```sh
-./carma devices
+carma devices
 ```
 
 Find at least one output named for the Scarlett (e.g. `Scarlett Solo (3rd Gen.)
@@ -47,27 +47,27 @@ metronome on and registers one clip so the playback checks are audible, not
 silent sessions.
 
 ```sh
-./carma create ~/carma-transport "Transport"
+carma create ~/carma-transport "Transport"
 ```
 
 Point the Master bus at the Scarlett headphone output (use the id from
 `Step 0`) and register a clip:
 
 ```sh
-./carma config set 'buses[0].channel.output.port' <scarlett-headphones-id> -c ~/carma-transport/transport/project.json
-./carma config set metronome.enabled true -c ~/carma-transport/transport/project.json
-./carma import <your-clip.wav> -c ~/carma-transport/transport/project.json
+carma config set 'buses[0].channel.output.port' <scarlett-headphones-id> -c ~/carma-transport/transport/project.json
+carma config set metronome.enabled true -c ~/carma-transport/transport/project.json
+carma import <your-clip.wav> -c ~/carma-transport/transport/project.json
 ```
 
 Then the imported clip's source id — the slugified input base name (e.g.
-`drums.wav` → `drums`, confirm with `./carma config get 'sources[0].id'`) — is
+`drums.wav` → `drums`, confirm with `carma config get 'sources[0].id'`) — is
 `<source-id>`; add a track holding one clip over the whole imported file (no
 tick math — `carma create audio-track --source` scaffolds a clip at
 `position.audio` 0 whose `length.audio` is the source's full frame count on
 the project's tick grid) so `send play` has audible content:
 
 ```sh
-./carma create audio-track --source <source-id> -c ~/carma-transport/transport/project.json
+carma create audio-track --source <source-id> -c ~/carma-transport/transport/project.json
 ```
 
 The track wires to the first bus (the Master, routed to the headphones in the
@@ -80,7 +80,7 @@ seconds long and repeat `send play` as needed.
 From `target/release`, terminal A starts the daemon:
 
 ```sh
-./carma daemon -c ~/carma-transport/transport/project.json
+carma daemon -c ~/carma-transport/transport/project.json
 ```
 
 All subsequent checks run from terminal B.
@@ -90,8 +90,8 @@ All subsequent checks run from terminal B.
 From terminal B:
 
 ```sh
-./carma send play -c ~/carma-transport/transport/project.json
-./carma send status -c ~/carma-transport/transport/project.json
+carma send play -c ~/carma-transport/transport/project.json
+carma send status -c ~/carma-transport/transport/project.json
 ```
 
 1. Expected: the clip sounds; `status` reports `{"state":"playing", "take":
@@ -100,7 +100,7 @@ From terminal B:
 2. While it plays:
 
    ```sh
-   ./carma send pause -c ~/carma-transport/transport/project.json
+   carma send pause -c ~/carma-transport/transport/project.json
    ```
 
    Expected: **audio stops**; `status` reports `{"state":"paused", ...}` and the
@@ -108,7 +108,7 @@ From terminal B:
 3. Resume from the same spot:
 
    ```sh
-   ./carma send play -c ~/carma-transport/transport/project.json
+   carma send play -c ~/carma-transport/transport/project.json
    ```
 
    Expected: **audio resumes** from the exact frozen position (no restart from
@@ -123,9 +123,9 @@ play, states `playing`/`paused` as above.
 From terminal B, with no session running (idle):
 
 ```sh
-./carma send move 3.1 -c ~/carma-transport/transport/project.json
-./carma send status -c ~/carma-transport/transport/project.json
-./carma send play -c ~/carma-transport/transport/project.json
+carma send move 3.1 -c ~/carma-transport/transport/project.json
+carma send status -c ~/carma-transport/transport/project.json
+carma send play -c ~/carma-transport/transport/project.json
 ```
 
 1. Expected: `move` succeeds (`{"position":<frame>}`); `status` still reports
@@ -141,9 +141,9 @@ begins at the moved position.
 From terminal B, start playback, let it play for a moment, then jump:
 
 ```sh
-./carma send play -c ~/carma-transport/transport/project.json
+carma send play -c ~/carma-transport/transport/project.json
 sleep 2
-./carma send move 1.1 -c ~/carma-transport/transport/project.json
+carma send move 1.1 -c ~/carma-transport/transport/project.json
 ```
 
 Expected: the live session **jumps audibly to the downbeat of bar 1** and keeps
@@ -163,8 +163,8 @@ to act fast. Two worked approaches:
 From terminal B:
 
 ```sh
-./carma send record -c ~/carma-transport/transport/project.json
-./carma send status -c ~/carma-transport/transport/project.json   # immediately
+carma send record -c ~/carma-transport/transport/project.json
+carma send status -c ~/carma-transport/transport/project.json   # immediately
 ```
 
 Immediately after `record`, while the 1-bar pre-roll is still clicking:
@@ -176,7 +176,7 @@ Immediately after `record`, while the 1-bar pre-roll is still clicking:
 To abort inside the pre-roll, `stop` fast:
 
 ```sh
-./carma send stop -c ~/carma-transport/transport/project.json
+carma send stop -c ~/carma-transport/transport/project.json
 ```
 
 Expected: the take is aborted **without writing a take file**, `status` reports
@@ -188,8 +188,8 @@ project folder.
 Let the count-off run past its 1 bar:
 
 ```sh
-./carma send record -c ~/carma-transport/transport/project.json
-./carma send status -c ~/carma-transport/transport/project.json
+carma send record -c ~/carma-transport/transport/project.json
+carma send status -c ~/carma-transport/transport/project.json
 ```
 
 After the clicks end: `status` reports `{"state":"recording", "take":{...}}`
@@ -197,7 +197,7 @@ and the `state` event crosses `count-off` → `recording` once. Wait a few
 seconds, capture something (play the guitar), then:
 
 ```sh
-./carma send stop -c ~/carma-transport/transport/project.json
+carma send stop -c ~/carma-transport/transport/project.json
 ```
 
 Expected: the take finalizes; `status` returns to `{"state":"idle"}` and a
@@ -209,7 +209,7 @@ Because the pre-roll is short, use a **pause/resume loop** or a **record →
 immediately record** to catch the window deliberately:
 
 - **Pause/resume loop:** enable a long `count_off_bars` (e.g.
-  `./carma config set metronome.count_off_bars 4`) for the first run so the
+  `carma config set metronome.count_off_bars 4`) for the first run so the
   clicks last four bars — you have time to confirm the `count-off` state and
   the `count-off` → `recording` transition, then set it back to 1 for the
   realistic 1-bar dance.
@@ -219,8 +219,8 @@ immediately record** to catch the window deliberately:
   0. Exercise it as:
 
   ```sh
-  ./carma send record -c ~/carma-transport/transport/project.json   # count-off starts
-  ./carma send record -c ~/carma-transport/transport/project.json   # quickly, still in pre-roll
+  carma send record -c ~/carma-transport/transport/project.json   # count-off starts
+  carma send record -c ~/carma-transport/transport/project.json   # quickly, still in pre-roll
   ```
 
   Expected: the first take is discarded (no take file), the clicks restart from
@@ -237,8 +237,8 @@ From terminal B, during a take (start one and let it reach `recording`, or use
 the D3 window):
 
 ```sh
-./carma send record -c ~/carma-transport/transport/project.json
-./carma send move 1.1 -c ~/carma-transport/transport/project.json
+carma send record -c ~/carma-transport/transport/project.json
+carma send move 1.1 -c ~/carma-transport/transport/project.json
 ```
 
 Expected: `move` is refused with an error (`cannot move while recording`) both
