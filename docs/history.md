@@ -38,8 +38,6 @@ Everything runs through one long-lived process and a socket; the CLI becomes a t
   as strings; `send record -p <port>` selects the captured input port. Scarlett verification
   procedure: `docs/tests/02-daemon.md`.
 
-Details: `docs/features/daemon/`.
-
 ## 3. Tracks and loops playback (closed 2026-12-12)
 
 Track/clip playback from project.json, with seamless loop regions, run through the daemon session
@@ -60,8 +58,6 @@ slot (the metronome's click line coexists as the shared clock/aligned lines).
   timeline testable headless.
 - Scarlett run sheet verifies: seamless loop wrap with no seam click, instant repeat play, take
   mixing with an input-only WAV, clean idle stop.
-
-Details: `docs/features/tracks-playback/`.
 
 ## 4. Live document application (closed 2026-12-13)
 
@@ -98,8 +94,6 @@ input stays per `send record -p`.
   controls/session/events/server; Unix socket code confined under `transport` per the transport-seam
   rule added to AGENTS.md. The tracks-playback epic folded into history as ticket 00.
 
-Details: `docs/features/live-document/`.
-
 ## 5. Transport state machine (closed 2026-12-13)
 
 Pause/resume for playback, count-off as a real transport state, and a moveable one-shot playhead —
@@ -131,8 +125,6 @@ clock is still a passive frame counter.
 - Delta from the epic brief: "bar-boundary stop semantics" (generalizing the metronome's
   `end_frame_of_bars` stop to the transport, so a `send stop` lands on a bar boundary) was **not**
   implemented and has no ticket — a `send stop` still lands wherever the session happens to be.
-
-Details: `docs/features/transport/`.
 
 ## 6. Automation: capture, store, apply (closed 2026-12-16)
 
@@ -188,8 +180,6 @@ stays deferred (the Scarlett Solo has no MIDI ports, so it was untestable on har
   bug found later becomes a follow-up ticket, never a silent fix.
 - Verification: five tickets 00–04; PRs #69–#74 merged, issues #64–#68 closed; `cargo test`
   (workspace) green with fmt + clippy clean per ticket.
-
-Details: `docs/features/automation/`.
 
 ## 7. MIDI tracks and virtual keyboard (closed 2026-12-17)
 
