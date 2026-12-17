@@ -27,36 +27,26 @@ C: the vkey when playing notes). All `carma` commands run from inside
 
 ## Step 0 — scaffold a project
 
+The headless run starts from a real `carma create` scaffold. `create` lists
+the live PipeWire surface, but run it under the **scaffolding** fake hook
+`CARMA_DEVICES=fake` (read only by `create`/`devices` — a different switch
+from the session fake below) so the project's ports are named exactly as the
+headless session resolves them (`Fake Input 1`, `Fake Headphones`):
+
 ```sh
-mkdir -p ~/carma-midi/midi
+CARMA_DEVICES=fake ./carma create ~/carma-midi "Midi"
 cd ~/carma-midi/midi
-cat > project.json <<'EOF'
-{
-  "sample_rate": 48000,
-  "ticks_per_second": 282240000,
-  "ports": {
-    "inputs": [ { "id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2] } ],
-    "outputs": [ { "id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2] } ]
-  },
-  "metronome": { "enabled": true, "count_off_bars": 1,
-    "first_beat": { "frequency_hz": 880, "gain": 0.8 },
-    "other_beats": { "frequency_hz": 440, "gain": 0.6 },
-    "output": { "port": "out-main" } },
-  "tempo": [ { "at": { "beats": 0 }, "bpm": 120 } ],
-  "meter": [ { "at": { "beats": 0 }, "numerator": 4, "denominator": 4 } ],
-  "sources": [],
-  "tracks": [],
-  "buses": [ { "id": "bus-master", "name": "Master",
-    "channel": { "gain": { "value": 1.0 }, "output": { "port": "out-main" } } } ]
-}
-EOF
+./carma config set metronome.enabled true
 ```
 
-The scaffold carries the fake surface's device names (`Fake Input 1` /
-`Fake Headphones`) — the names `CARMA_CAPTURE=fake` resolves — with the
-metronome already on and counting in one bar against the Master bus. A real
-`carma create` project (whose ports name live devices) is the Variant B
-starting point instead.
+The scaffold carries the fake device names with the Master bus and the
+metronome already routed to the first output (`Fake Headphones`), counting
+off one bar at 120 bpm — `create` only defaults the metronome to off, so
+the single `config set` turns the click on for the takes below. Every
+*session* command (the daemon, `send`, vkey) keeps `CARMA_CAPTURE=fake`;
+`CARMA_DEVICES=fake` above applied only to the scaffold. Variant B's
+starting point is the same `carma create` without the env hooks (a real
+project whose ports name live devices).
 
 ## Step 1 — authoring: midi track, audio track
 
@@ -232,9 +222,12 @@ the document writes are identical; only the sink and the instrument are real.
 
 ## Result
 
-Run 2026-12-17 on this machine, headless (fake surface), release build
-`target/release/carma`, daemon socket under a scratch `XDG_RUNTIME_DIR`, the
-vkey exercises under a pty. All checks below pass; extracted values are noted.
+Run 2026-12-17 on this machine, headless (fake surface), release build —
+performed against the then-hand-written scaffold (port ids `in-1`/
+`out-main`); a `carma create` scaffold generates fresh port ids, so
+substitute the printed ones in the commands below. `target/release/carma`,
+daemon socket under a scratch `XDG_RUNTIME_DIR`, the vkey exercises under a
+pty. All checks below pass; extracted values are noted.
 
 ```text
 Check A (vkey/note take vs metronome, merge at stop):       PASS
