@@ -204,13 +204,30 @@ appended to any track (`--track` is the only clip-placing take shape).
 
 ## Variant B — same flow with a real PipeWire output (audible)
 
-Repeat the checks with the device surface and the synth process instead of
-the fake sink and the in-process double:
+Variant B needs a *real project*: the Step 0 scaffold names the fake surface
+(`Fake Input 1` / `Fake Headphones`), which does not resolve on the real
+PipeWire graph. Scaffold a second, real project with no env hooks (this
+machine's Scarlett has no MIDI ports, so the input side stays the vkey — the
+keyboard *is* the controller; only the audio output becomes hardware):
 
 ```sh
-CARMA_CAPTURE= carma daemon     # terminal A: real devices
-carma synth &                   # terminal C: the instrument process
-CARMA_CAPTURE= carma vkey       # terminal D: play notes audibly
+carma create ~/carma-midi-real "Midi Real"
+cd ~/carma-midi-real/midi_real
+carma create midi-track
+carma create audio-track
+carma config set metronome.enabled true
+carma devices   # find a real output id, then route the click and the bus to it
+carma config set 'metronome.output.port' <real-output-id>
+carma config set 'buses[0].channel.output.port' <real-output-id>
+```
+
+Then repeat the checks with the device surface and the synth process instead
+of the fake sink and the in-process double:
+
+```sh
+carma daemon        # terminal A: real devices
+carma synth &       # terminal C: the instrument process
+carma vkey          # terminal D: play notes audibly
 ```
 
 Run Check A once more: the metronome count-off clicks from the output device,
