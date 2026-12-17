@@ -10,7 +10,7 @@ unsafe_with: []
 
 ## Outcome
 
-A midi track can reference an instrument from a new document-level `instruments[]` registry; an absent reference keeps the tone double. The daemon's live-apply whitelist stays untouched — instrument keys are `staged`, applied at the next plan or `reload`, like `automation`.
+A midi track can reference an instrument from a new document-level `instruments[]` registry; an absent reference keeps the tone double. The daemon's live-apply whitelist stays untouched — `instruments[]` registry keys are `staged`, applied at the next plan or `reload`, like `automation`.
 
 ## Scope
 
@@ -47,5 +47,5 @@ Authoring commands (`carma create` instrument flags); plugin parameter configura
 
 - Loading a project with `instruments[]` + a `channel.instrument` reference plans the midi line against that instrument; a project without references plans against the tone double.
 - An unknown id, an unsupported `format`, or a missing path fails the plan before anything starts, naming the id.
-- The `carma config set` path behaves like `automation`: instrument keys answer `staged`, apply at next plan/reload, never live.
+- The `carma config set` path behaves like `automation`: `instruments[]` registry keys answer `staged`, apply at next plan/reload, never live; a per-track `channel.instrument` edit goes through the ordinary `tracks` replan bucket (a replan is the next plan, and audible output stays the tone double until the host lands).
 - Scenario titles: registry+ref plans the named instrument; no ref keeps the tone double; unknown id fails fast; unsupported format fails fast; staged-not-live applies at the next plan.

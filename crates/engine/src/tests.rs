@@ -3472,6 +3472,52 @@ fn write_instrument_project(dir: &Path, instruments_json: &str, ref_id: Option<&
 }
 
 #[test]
+fn a_valid_reference_resolves_to_its_registry_entry_and_none_without_one() {
+    let dir = std::env::temp_dir().join(format!("carma_inst_res_{}", std::process::id()));
+    write_instrument_project(
+        &dir,
+        r#"[ { "id": "ivory", "format": "clap", "path": "plugins/ivory.clap" } ]"#,
+        Some("ivory"),
+    );
+    let cfg = config::FileConfig::open(&dir.join("project.json")).unwrap();
+    let tracks = cfg.tracks();
+    let track = tracks
+        .iter()
+        .find(|t| t.id.as_deref() == Some("trk-1"))
+        .unwrap();
+    let resolved = crate::midi::resolve_track_instrument(&cfg, track)
+        .unwrap()
+        .expect("a referenced instrument must resolve to its registry entry");
+    assert_eq!(resolved.id.as_deref(), Some("ivory"));
+    assert_eq!(resolved.format.as_deref(), Some("clap"));
+    assert_eq!(resolved.path.as_deref(), Some("plugins/ivory.clap"));
+    std::fs::remove_dir_all(&dir).ok();
+
+    // A track without a reference keeps the tone double default (None), even
+    // when the document carries a registry; the entry is only validated once
+    // a track actually references it.
+    let dir2 = std::env::temp_dir().join(format!("carma_inst_noref_{}", std::process::id()));
+    write_instrument_project(
+        &dir2,
+        r#"[ { "id": "ivory", "format": "clap", "path": "plugins/ivory.clap" } ]"#,
+        None,
+    );
+    let cfg2 = config::FileConfig::open(&dir2.join("project.json")).unwrap();
+    let tracks2 = cfg2.tracks();
+    let track2 = tracks2
+        .iter()
+        .find(|t| t.id.as_deref() == Some("trk-1"))
+        .unwrap();
+    assert!(
+        crate::midi::resolve_track_instrument(&cfg2, track2)
+            .unwrap()
+            .is_none(),
+        "no reference means the tone double"
+    );
+    std::fs::remove_dir_all(&dir2).ok();
+}
+
+#[test]
 fn a_referenced_instrument_plans_and_renders_like_the_tone_double() {
     let dir = std::env::temp_dir().join(format!("carma_inst_ok_{}", std::process::id()));
     write_instrument_project(
@@ -3479,8 +3525,8 @@ fn a_referenced_instrument_plans_and_renders_like_the_tone_double() {
         r#"[ { "id": "ivory", "format": "clap", "path": "plugins/ivory.clap" } ]"#,
         Some("ivory"),
     );
-    // A valid reference resolves and the line carries it, but ticket 00
-    // changes no audio: the voice is still the tone double through its gate.
+    // A valid reference resolves and the line carries it, but this change
+    // introduces no audio difference: the voice is still the tone double.
     let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
     assert_eq!(plan.lines.len(), 1, "one midi clip resolves to one line");
     let mut engine = engine_with_lines(plan);

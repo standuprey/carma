@@ -55,8 +55,8 @@ pub struct MidiLine {
 impl MidiLine {
     /// The resolved document instrument this line is bound to (`None` =
     /// the tone double); read by the plugin-host work when it binds a real
-    /// voice. The host tickets consume it; this ticket only validates and
-    /// stores it, so the getter is currently unreferenced.
+    /// voice. This change only validates and stores it, so the getter is
+    /// currently unreferenced.
     #[allow(dead_code)]
     pub(crate) fn instrument_config(&self) -> Option<&config::InstrumentConfig> {
         self.instrument_config.as_ref()
@@ -751,5 +751,35 @@ mod tests {
         // is silent: a crossing note is cut at the seam, never re-folded.
         assert_eq!(peak(&window(&mut line, 0, 1_024)), 0.0);
         assert_eq!(peak(&window(&mut line, 6_000, 1_024)), 0.0);
+    }
+
+    #[test]
+    fn a_line_carries_the_resolved_instrument_config_through_the_getter() {
+        let resolved = config::InstrumentConfig {
+            id: Some("ivory".into()),
+            format: Some("clap".into()),
+            path: Some("plugins/ivory.clap".into()),
+        };
+        let mut line = MidiLine::new(
+            vec![TimedNote {
+                pitch: 60,
+                velocity: 100,
+                start: 0,
+                gate: 1_024,
+            }],
+            0,
+            114_000,
+            // No loop section: the section head is a fold zone where body
+            // content is replaced by wrapped overhangs, which would silence
+            // the note at 0 — this test only checks identity carriage.
+            vec![],
+            Box::new(synth::ToneInstrument::new()),
+            Some(resolved.clone()),
+        );
+        assert_eq!(line.instrument_config(), Some(&resolved));
+        assert!(
+            peak(&window(&mut line, 0, 1_024)) > 0.01,
+            "the line must still render the voice"
+        );
     }
 }
