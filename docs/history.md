@@ -4,7 +4,7 @@ Closed work, in build order. This is the decision trace for past epics, not a ch
 Per-epic detail (spec, ticket status, verification, PRs) lives in `docs/features/<slug>/`
 (`spec.md`, `progress.json`, `tickets/`).
 
-## Exploration (pre-epic)
+## 1. Exploration (pre-epic)
 
 Before the epic roadmap existed, in one project file surface and one recorder:
 
@@ -21,7 +21,7 @@ Before the epic roadmap existed, in one project file surface and one recorder:
   thread, with an event-driven cached device snapshot and a stable `Device` key; the engine
   routes through it. Details: `docs/features/pipewire-session/`.
 
-## Daemon the engine (closed 2026-12-10)
+## 2. Daemon the engine (closed 2026-12-10)
 
 Everything runs through one long-lived process and a socket; the CLI becomes a thin client.
 
@@ -38,9 +38,7 @@ Everything runs through one long-lived process and a socket; the CLI becomes a t
   as strings; `send record -p <port>` selects the captured input port. Scarlett verification
   procedure: `docs/tests/02-daemon.md`.
 
-Details: `docs/features/daemon/`.
-
-## Tracks and loops playback (closed 2026-12-12)
+## 3. Tracks and loops playback (closed 2026-12-12)
 
 Track/clip playback from project.json, with seamless loop regions, run through the daemon session
 slot (the metronome's click line coexists as the shared clock/aligned lines).
@@ -61,9 +59,7 @@ slot (the metronome's click line coexists as the shared clock/aligned lines).
 - Scarlett run sheet verifies: seamless loop wrap with no seam click, instant repeat play, take
   mixing with an input-only WAV, clean idle stop.
 
-Details: `docs/features/tracks-playback/`.
-
-## Live document application (closed 2026-12-13)
+## 4. Live document application (closed 2026-12-13)
 
 `config set` stays the only persistence path, but a whitelisted write now notifies the daemon and
 re-plans the running engine at a quantum boundary. Note the deltas from the original epic brief: no
@@ -98,9 +94,7 @@ input stays per `send record -p`.
   controls/session/events/server; Unix socket code confined under `transport` per the transport-seam
   rule added to AGENTS.md. The tracks-playback epic folded into history as ticket 00.
 
-Details: `docs/features/live-document/`.
-
-## Transport state machine (closed 2026-12-13)
+## 5. Transport state machine (closed 2026-12-13)
 
 Pause/resume for playback, count-off as a real transport state, and a moveable one-shot playhead —
 all additive protocol strings, no persistence change. `carma daemon` remains the only authority; the
@@ -132,9 +126,7 @@ clock is still a passive frame counter.
   `end_frame_of_bars` stop to the transport, so a `send stop` lands on a bar boundary) was **not**
   implemented and has no ticket — a `send stop` still lands wherever the session happens to be.
 
-Details: `docs/features/transport/`.
-
-## Automation: capture, store, apply (closed 2026-12-16)
+## 6. Automation: capture, store, apply (closed 2026-12-16)
 
 Beat-keyed gain/pan curves per track and bus live in project.json's `automation` member and apply
 to playback and take monitor mixes at quantum boundaries; `send autom` is the one live control
@@ -189,4 +181,52 @@ stays deferred (the Scarlett Solo has no MIDI ports, so it was untestable on har
 - Verification: five tickets 00–04; PRs #69–#74 merged, issues #64–#68 closed; `cargo test`
   (workspace) green with fmt + clippy clean per ticket.
 
-Details: `docs/features/automation/`.
+## 7. MIDI tracks and virtual keyboard (closed 2026-12-17)
+
+The MIDI surface and its input path, from document content to a sounding
+instrument and the authoring that records onto tracks — all with no Scarlett:
+
+- MIDI track surface: `"type": "midi"` tracks alongside audio, with note clips
+  (pitch, velocity, beat-fractional gate) on the same live-apply path as
+  automation curves; notes bind to frames through the click-grid machinery, so
+  a tempo/meter change relocates them with the grid. Audio stays on the
+  sample-locked tick grid; midi clips position in fractional beats (the
+  roadmap's musical-vs-sample boundary, first decided here).
+- Note input: a `note` command/event pair on the JSONL socket; recorded
+  note-ons/offs land in a take episode and commit to the document at stop, one
+  clip on the target midi track at the take-start beat with in-span
+  replacement. The take registers no WAV — it is the notes-input camera only.
+- Instrument seam: a `carma synth` process renders voices; the engine emits
+  frame-stamped note on/off over a socket channel on the audio/midi I/O seam
+  and the synth's audio returns through the engine's mix. The narrow seam (the
+  same seam audio uses) keeps instruments swappable and the engine voice-free;
+  headless runs get the in-process tone double or a fake midi transport.
+- `carma vkey`: a raw-key terminal client mapping computer keys to notes
+  (octave shift, velocity, gate = key hold) — a frontend speaking the protocol;
+  sends only while a midi take records, echoes every press on its own screen.
+- Authoring surface (this epic's close): `carma create midi-track` and `carma
+  create audio-track [--source <id>]` (a direct document write — with
+  `--source`, one playable clip at position 0 referencing the source) wire
+  tracks onto a bus without a daemon, and `carma send record --track` records
+  onto them: a midi target is the notes-only take (above); an audio target is
+  today's audio take whose stop additionally appends the recorded WAV as a
+  clip on the track at the take-start position — a take without `--track`
+  stays exactly as before. The input port is selected explicitly as
+  `--input-port` (with `-p`/`--port` kept as aliases); an audio `--track`
+  take accepts it, a midi (notes-only) take refuses it.
+- Take beds mute their target track's own clips (midi and audio alike) while
+  every other track and the click play — the recorded-over content stays out
+  of the monitor.
+- Run sheet `docs/tests/07-midi.md` (per-epic numbering): the whole flow
+  headless with the fake surface — vkey/note take vs the metronome, stop
+  (merge), octave-shift while playing, playback, `create audio-track
+  --source`, `record --track <audio>` clip placement — recorded PASS on this
+  machine on 2026-12-17; a real-PipeWire-output variant (Variant B) is
+  documented, deferred on this machine because every real carma stream fails
+  at sink creation with `pipewire: Creation failed` (pre-existing: the plain
+  `carma record` path fails identically; `pw-cat` plays fine — an
+  environment/session quirk to revisit on a desktop audio session).
+- Verification: five tickets 00–03 (00 describes the surface, 01 the note
+  input, 02 the synth+vkey, 03 the authoring and run sheet); PRs #79–#82
+  merged, issues #75–#78 closed; `cargo test` (workspace) green with fmt +
+  clippy clean per ticket.
