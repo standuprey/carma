@@ -1,7 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-17T01:05Z",
-  "next": "Gate 3: waiting for my decision (Code review passed. Fixes applied: atomic take source+clip write (one project-lock section), run sheet check E recorded value corrected to the count-off end (564480000), test comment de-referenced. 384 passed, fmt+clippy clean at 5213cba.)",
+  "updated": "2026-12-17T01:27Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -106,8 +105,7 @@
       }
     },
     "03": {
-      "status": "review",
-      "next": "Gate 3: waiting for the merge decision (Code review passed. Fixes applied: atomic take source+clip write (one project-lock section), run sheet check E recorded value corrected to the count-off end (564480000), test comment de-referenced. 384 passed, fmt+clippy clean at 5213cba.)",
+      "status": "done",
       "verification": "workspace cargo test green (383 passed, 0 failed) at 90c985d; fmt + clippy clean. Run sheet 07 ran headless 2026-12-17: checks A-G PASS; Variant B deferred (pre-existing pipewire: Creation failed on real sinks). Epic closed in docs/directions.md + history.md.",
       "branch": "ticket/midi-03",
       "prs": [
@@ -128,12 +126,12 @@
           "checked": "2026-12-17T00:56Z"
         }
       ],
-      "updated": "2026-12-17T01:05Z",
+      "updated": "2026-12-17T01:27Z",
       "worktree": "/home/standup/Projects/carma",
       "acceptance": {
-        "state": "pending",
-        "at": "2026-12-17T01:05Z",
-        "note": "Code review passed. Fixes applied: atomic take source+clip write (one project-lock section), run sheet check E recorded value corrected to the count-off end (564480000), test comment de-referenced. 384 passed, fmt+clippy clean at 5213cba."
+        "state": "approved",
+        "at": "2026-12-17T01:27Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
       }
     }
   }
