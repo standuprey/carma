@@ -1,6 +1,7 @@
 {
   "version": 1,
-  "updated": "2026-12-17T00:54Z",
+  "updated": "2026-12-17T01:05Z",
+  "next": "Gate 3: waiting for my decision (Code review passed. Fixes applied: atomic take source+clip write (one project-lock section), run sheet check E recorded value corrected to the count-off end (564480000), test comment de-referenced. 384 passed, fmt+clippy clean at 5213cba.)",
   "gates": {
     "G0": {
       "state": "approved",
@@ -106,7 +107,7 @@
     },
     "03": {
       "status": "review",
-      "next": "PR 83 review pending; /dt-review 03",
+      "next": "Gate 3: waiting for the merge decision (Code review passed. Fixes applied: atomic take source+clip write (one project-lock section), run sheet check E recorded value corrected to the count-off end (564480000), test comment de-referenced. 384 passed, fmt+clippy clean at 5213cba.)",
       "verification": "workspace cargo test green (383 passed, 0 failed) at 90c985d; fmt + clippy clean. Run sheet 07 ran headless 2026-12-17: checks A-G PASS; Variant B deferred (pre-existing pipewire: Creation failed on real sinks). Epic closed in docs/directions.md + history.md.",
       "branch": "ticket/midi-03",
       "prs": [
@@ -116,7 +117,7 @@
           "branch": "ticket/midi-03",
           "base": "master",
           "state": "open",
-          "checked": "2026-12-17T00:54Z"
+          "checked": "2026-12-17T00:56Z"
         }
       ],
       "issues": [
@@ -124,11 +125,16 @@
           "ref": "#78",
           "url": "https://github.com/standuprey/carma/issues/78",
           "state": "open",
-          "checked": "2026-12-17T00:04Z"
+          "checked": "2026-12-17T00:56Z"
         }
       ],
-      "updated": "2026-12-17T00:54Z",
-      "worktree": "/home/standup/Projects/carma"
+      "updated": "2026-12-17T01:05Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "pending",
+        "at": "2026-12-17T01:05Z",
+        "note": "Code review passed. Fixes applied: atomic take source+clip write (one project-lock section), run sheet check E recorded value corrected to the count-off end (564480000), test comment de-referenced. 384 passed, fmt+clippy clean at 5213cba."
+      }
     }
   }
 }
