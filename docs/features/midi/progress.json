@@ -105,15 +105,20 @@
       }
     },
     "03": {
-      "claim": {
-        "owner": "01a28150-1108-725a-9796-d77cb2a34687",
-        "checkout": "/home/standup/Projects/carma",
-        "acquired": "2026-12-17T00:04Z"
-      },
-      "status": "in_progress",
-      "next": "PR review pending; /dt-review 03",
+      "status": "review",
+      "next": "PR 83 review pending; /dt-review 03",
       "verification": "workspace cargo test green (383 passed, 0 failed) at 90c985d; fmt + clippy clean. Run sheet 07 ran headless 2026-12-17: checks A-G PASS; Variant B deferred (pre-existing pipewire: Creation failed on real sinks). Epic closed in docs/directions.md + history.md.",
       "branch": "ticket/midi-03",
+      "prs": [
+        {
+          "number": 83,
+          "url": "https://github.com/standuprey/carma/pull/83",
+          "branch": "ticket/midi-03",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-17T00:54Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#78",
