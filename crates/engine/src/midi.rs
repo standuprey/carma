@@ -362,7 +362,10 @@ impl crate::CarmaEngine {
                     clip_start,
                     clip_length,
                     sections.to_vec(),
-                    audio_io::midi_instrument(midi_link.clone()),
+                    audio_io::midi_instrument(
+                        midi_link.clone(),
+                        instrument_config.as_ref().and_then(|c| c.id.as_deref()),
+                    ),
                     instrument_config.clone(),
                 );
                 midi_recipes.push(TakeClipRecipe {

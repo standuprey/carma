@@ -15,6 +15,7 @@ members = [
     "crates/wav",
     "crates/import",
     "crates/synth",
+    "crates/test-clap",
 ]
 
 [workspace.package]

@@ -80,13 +80,14 @@ with the optional `metronome.count_off` block (`frequency_hz`, `gain`);
 without the block the deeper default is used, so existing projects keep
 working.
 
-MIDI notes render through a separate instrument process. Author tracks,
-run the synth, and play notes into a take with the raw-key client:
+MIDI notes render through the plugin host. Author tracks, start the daemon
+(it spawns the host), and play notes into a take with the raw-key client:
 
 ```sh
 carma create midi-track                 # empty midi track, wired to the first bus
 carma create audio-track --source <id>  # audio track, one playable clip at 0
-carma synth &                           # the instrument process (binds the midi socket)
+carma daemon                            # also spawns `carma synth` (the plugin host)
+carma synth &                           # re-attach a dead host by hand, if needed
 carma vkey                              # raw-key client: octave shift, velocity, gate
 carma send record --track <midi-track-id>   # notes-only take; merges one clip at stop
 ```
@@ -110,7 +111,7 @@ carma config get|set              read or write a project JSON value
 carma import <file>...            convert audio files into media/ and register
                                   them as sources
 carma daemon                      run the daemon until SIGINT/SIGTERM
-carma synth                       run the instrument process (foreground)
+carma synth                       run the plugin host (foreground)
 carma vkey                        raw-key terminal client: map keys to notes
 carma status                      print the daemon's status snapshot
 carma send <cmd>                  forward one command to the running daemon
@@ -193,11 +194,13 @@ project's socket. Prints the socket path on start.
 **`status`** — prints the daemon's status snapshot (transport position, active
 take/playback) as compact JSON. Fails fast if no daemon is running.
 
-**`synth`** — the VST-instrument process. Binds the midi socket transport
-(the daemon's listener) and answers render windows: frame-stamped note data
-in, rendered stereo audio out, using the same voice core as the in-process
-instrument. Runs foreground like `daemon`; Ctrl-C stops it, `&` backgrounds
-it. Notes on midi tracks only sound when this process is up.
+**`synth`** — the plugin host: binds the midi socket transport (the daemon's
+listener) and answers render windows — frame-stamped note data in, rendered
+stereo audio out. Stateless windows render through the same builtin tone
+voice as the in-process double; session windows render loaded CLAP
+instruments from the project's `instruments[]` registry. The daemon spawns
+it at start (override the command with `CARMA_HOST`), and a hand run
+re-attaches a dead host.
 
 **`vkey`** — a raw-key terminal client for the note input path: maps computer
 keys to notes (octave shift keys, velocity, gate = key hold) and sends
@@ -362,7 +365,7 @@ crates/
   engine      facade: plan, route, run a take or playback session
   playback    clip rendering, seamless loop regions
   import      media decoding -> media/ WAVs -> sources[]
-  synth       VST-instrument process: midi socket transport, voice rendering
+  synth       plugin host: midi socket transport, tone voice + CLAP sessions
   wav         standalone WAV framing used by recorder/playback
   protocol    JSONL envelope, request/response types
   daemon      long-lived engine process + control socket

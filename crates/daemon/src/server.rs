@@ -86,6 +86,54 @@ impl Daemon {
         } else {
             None
         };
+        // The plugin host, spawned once from `CARMA_HOST` (default: this
+        // binary's `synth` subcommand against the same project). Only a
+        // transport-bound daemon spawns a host — fake runs never touch a
+        // host process. The host is not respawned: a dead or missing host
+        // keeps the seam's silence-plus-one-error semantics, and the next
+        // host connection re-attaches (the midi epic's manual flow and the
+        // run sheets keep working, a newer `carma synth` included). A reaper
+        // thread waits on the child so it never lingers as a zombie; the
+        // host exits on its own when the daemon's socket closes.
+        if midi_link.is_some() {
+            let syntax = |e: &str| format!("host command: {e}");
+            let (program, args) = match std::env::var("CARMA_HOST") {
+                Ok(command) if !command.trim().is_empty() => {
+                    let mut parts = command.split_whitespace();
+                    let program = parts
+                        .next()
+                        .ok_or_else(|| DaemonError::Configure(syntax("empty CARMA_HOST")))?
+                        .to_string();
+                    (program, parts.map(str::to_string).collect::<Vec<_>>())
+                }
+                Ok(_) => return Err(DaemonError::Configure(syntax("empty CARMA_HOST"))),
+                Err(_) => {
+                    let exe = std::env::current_exe()
+                        .map_err(|e| DaemonError::Configure(syntax(&e.to_string())))?;
+                    (
+                        exe.to_string_lossy().into_owned(),
+                        vec![
+                            "synth".to_string(),
+                            "-c".to_string(),
+                            config.to_string_lossy().into_owned(),
+                        ],
+                    )
+                }
+            };
+            // The host reconnects to the midi socket it computes from the
+            // same project, so it inherits this daemon's working directory
+            // (the config path is passed verbatim, like a manual run).
+            let mut child = std::process::Command::new(&program)
+                .args(&args)
+                .spawn()
+                .map_err(|e| DaemonError::Configure(syntax(&format!("{program} {e}"))))?;
+            std::thread::Builder::new()
+                .name("carma-host-reap".into())
+                .spawn(move || {
+                    let _ = child.wait();
+                })
+                .map_err(|e| DaemonError::Configure(syntax(&e.to_string())))?;
+        }
         let shared = Arc::new(ServerState {
             config_path: config.to_path_buf(),
             take: Mutex::new(None),

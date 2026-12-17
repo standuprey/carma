@@ -486,6 +486,13 @@ impl CarmaEngine {
             port = Self::merge_take_port(port, Some(target_port.to_string()))?;
             let mix = playback::ChannelMix::from_automation(target, bus, None, None, None)
                 .map_err(|e| e.to_string())?;
+            // The target track's referenced instrument binds the take monitor
+            // line exactly like a playback line (an unresolvable reference
+            // failed the plan before anything started; here it binds the id
+            // for the transport twin's session, the tone double for fake).
+            let take_instrument = crate::midi::resolve_track_instrument(config, target)
+                .map_err(|e| e.to_string())?
+                .and_then(|c| c.id);
             let state = self
                 .midi_take
                 .clone()
@@ -493,7 +500,7 @@ impl CarmaEngine {
             lines.push(Box::new(playback::LiveMixLine::new(
                 Box::new(crate::midi::LiveMidiNoteLine::new(
                     state,
-                    audio_io::midi_instrument(self.midi_link.clone()),
+                    audio_io::midi_instrument(self.midi_link.clone(), take_instrument.as_deref()),
                 )),
                 Arc::new(Mutex::new(mix)),
             )));

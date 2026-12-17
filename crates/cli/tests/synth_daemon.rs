@@ -1,11 +1,14 @@
-//! The daemon's dead-synth handling: with `CARMA_MIDI=transport` the daemon
+//! The daemon's plugin-host handling: with `CARMA_MIDI=transport` the daemon
 //! renders its midi clip lines through the midi socket transport (even under
-//! fake audio, so the scenario runs headless), and the `carma synth` process
-//! answers the render windows. Killing the synth mid-playback leaves the
-//! daemon alive, its midi lines silent, and one `error` event on the wire; a
-//! restarted synth re-attaches without touching the running session.
+//! fake audio, so the scenarios run headless), spawns the `carma synth` host
+//! from `CARMA_HOST` at start, and the host answers the render windows — for
+//! the tone double over the stateless window protocol and for a registered
+//! CLAP instrument over the session protocol. Killing the host mid-playback
+//! leaves the daemon alive, its midi lines silent, and one `error` event on
+//! the wire; a restarted host re-attaches without touching the running
+//! session. A plain fake run never spawns or talks to a host process.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -24,7 +27,8 @@ fn scratch(label: &str) -> PathBuf {
 }
 
 /// A project with one midi track holding a one-bar clip of four notes, so a
-/// playback session runs long enough to kill the synth mid-take.
+/// playback session runs long enough to kill the synth mid-take. No
+/// `instruments[]` registry: the midi line binds the tone double.
 fn write_midi_project(dir: &Path) {
     std::fs::write(
         dir.join("project.json"),
@@ -56,19 +60,98 @@ fn write_midi_project(dir: &Path) {
     .unwrap();
 }
 
-fn spawn_daemon(dir: &Path, runtime: &Path) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_carma"))
+/// The compiled test-clap library, found by walking up from this test binary
+/// to the profile's `libtest_clap.so` (cli lists it as a dev-dependency, so
+/// the workspace builds it for these tests).
+fn test_clap_library() -> PathBuf {
+    let exe = std::env::current_exe().expect("test binary path");
+    let mut dir = exe.parent().expect("exe directory").to_path_buf();
+    loop {
+        let candidate = dir.join("libtest_clap.so");
+        if candidate.exists() {
+            return candidate;
+        }
+        if !dir.pop() {
+            panic!("libtest_clap.so not found above {}", exe.display());
+        }
+    }
+}
+
+/// A project whose midi track references `instruments[]` entry `tone` (the
+/// test-clap voice copied to a `.clap` path): the daemon-spawned host must
+/// open a plugin session for it.
+fn write_clap_project(dir: &Path) {
+    std::fs::create_dir_all(dir.join("plugins")).unwrap();
+    std::fs::copy(test_clap_library(), dir.join("plugins").join("tone.clap")).unwrap();
+    std::fs::write(
+        dir.join("project.json"),
+        r#"{
+  "ports": {
+    "inputs": [ { "id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2] } ],
+    "outputs": [ { "id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2] } ]
+  },
+  "tempo": [ { "at": { "beats": 0 }, "bpm": 120 } ],
+  "meter": [ { "at": { "beats": 0 }, "numerator": 4, "denominator": 4 } ],
+  "sources": [],
+  "instruments": [ { "id": "tone", "format": "clap", "path": "plugins/tone.clap" } ],
+  "tracks": [
+    { "id": "trk-m", "name": "Keys", "type": "midi",
+      "channel": { "gain": { "value": 1.0 }, "pan": { "value": 0.0 }, "mute": { "value": false },
+                   "instrument": "tone", "output": { "bus": "bus-master" } },
+      "clips": [
+        { "id": "clip-1", "position": { "beats": 0 }, "length": { "beats": 4 },
+          "content": { "type": "midi", "notes": [
+            { "at": { "beats": 0 }, "pitch": 60, "velocity": 100, "gate": { "beats": 0.9 } },
+            { "at": { "beats": 1 }, "pitch": 64, "velocity": 100, "gate": { "beats": 0.9 } },
+            { "at": { "beats": 2 }, "pitch": 67, "velocity": 100, "gate": { "beats": 0.9 } },
+            { "at": { "beats": 3 }, "pitch": 72, "velocity": 100, "gate": { "beats": 0.9 } }
+          ] } }
+      ] }
+  ],
+  "buses": [ { "id": "bus-master", "name": "Master", "channel": { "output": { "port": "out-main" } } } ]
+}"#,
+    )
+    .unwrap();
+}
+
+/// Starts `carma daemon` with the fake surface plus the midi transport (or a
+/// plain fake run when `use_transport` is false). `host` names a launcher
+/// script the daemon spawns via `CARMA_HOST`; `CARMA_HOST_PID`/`CARMA_BIN`
+/// are handed to the script so it can record its pid and exec the host.
+fn spawn_daemon(dir: &Path, runtime: &Path, use_transport: bool, host: Option<&Path>) -> Child {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_carma"));
+    command
         .args(["daemon"])
         .current_dir(dir)
         .env("XDG_RUNTIME_DIR", runtime)
-        .env("CARMA_CAPTURE", "fake")
-        .env("CARMA_MIDI", "transport")
+        .env("CARMA_CAPTURE", "fake");
+    if use_transport {
+        command.env("CARMA_MIDI", "transport");
+    }
+    if let Some(host) = host {
+        let pid_file = dir.join("host.pid");
+        let carma = env!("CARGO_BIN_EXE_carma");
+        std::fs::write(
+            dir.join("host.sh"),
+            "#!/bin/sh\necho $$ > \"$CARMA_HOST_PID_FILE\"\nexec \"$CARMA_BIN\" synth -c project.json\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir.join("host.sh"), std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+        command
+            .env("CARMA_HOST", host.to_string_lossy().into_owned())
+            .env("CARMA_HOST_PID_FILE", pid_file)
+            .env("CARMA_BIN", carma);
+    }
+    command
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
         .expect("carma daemon must start")
 }
 
+/// A manually started host (the reconnect step after a killed host).
 fn spawn_synth(dir: &Path, runtime: &Path) -> Child {
     Command::new(env!("CARGO_BIN_EXE_carma"))
         .args(["synth", "-c", "project.json"])
@@ -96,9 +179,9 @@ fn control_socket(dir: &Path, runtime: &Path) -> PathBuf {
     runtime.join("carma").join(format!("{slug}.sock"))
 }
 
-fn kill_int(child: &Child) {
+fn kill_int(pid: u32) {
     let status = Command::new("kill")
-        .args(["-INT", &child.id().to_string()])
+        .args(["-INT", &pid.to_string()])
         .status()
         .expect("kill -INT must run");
     assert!(status.success());
@@ -176,67 +259,9 @@ impl ErrorSubscriber {
     }
 }
 
-#[test]
-fn a_dead_synth_leaves_the_daemon_alive_and_broadcasts_an_error_event() {
-    let dir = scratch("ok");
-    let runtime = scratch("rt");
-    write_midi_project(&dir);
-    let control = control_socket(&dir, &runtime);
-    let mut daemon = spawn_daemon(&dir, &runtime);
-    wait_for_socket(&control);
-    std::thread::sleep(Duration::from_millis(100)); // daemon settles on the project
-    let errors = ErrorSubscriber::connect(&dir, &runtime);
-
-    let mut synth = spawn_synth(&dir, &runtime);
-    // Midis must play back with the synth answering the render windows.
-    let play = send(&dir, &runtime, &["play"]);
-    assert!(
-        play["lines"].as_u64().unwrap_or(0) >= 1,
-        "play must start a session with the midi line: {play}"
-    );
-    std::thread::sleep(Duration::from_millis(400));
-    assert!(
-        errors.error_events().is_empty(),
-        "no error while the synth is alive: {:?}",
-        errors.error_events()
-    );
-
-    // Kill the synth mid-playback: the daemon keeps serving, one error event
-    // names the dead instrument, and the session is untouched (still
-    // playing, answering status).
-    kill_int(&synth);
-    let _ = synth.wait();
-    let seen = errors.wait_for_errors(1, Duration::from_secs(5));
-    assert!(
-        !seen.is_empty(),
-        "a dead synth must broadcast an error event"
-    );
-    assert!(
-        seen.iter().all(|l| l.contains("synth")),
-        "the error must name the dead synth: {seen:?}"
-    );
-    let status = send(&dir, &runtime, &["status"]);
-    assert_eq!(
-        status["state"], "playing",
-        "the daemon must keep serving with the session untouched: {status}"
-    );
-
-    // A restarted synth re-attaches: the channel is served again and no
-    // second error follows while it answers.
-    let mut synth2 = spawn_synth(&dir, &runtime);
-    std::thread::sleep(Duration::from_millis(700));
-    assert_eq!(
-        errors.error_events().len(),
-        1,
-        "a re-attached synth must not error again"
-    );
-    let status = send(&dir, &runtime, &["status"]);
-    assert_eq!(status["state"], "playing");
-    send(&dir, &runtime, &["stop"]);
-    kill_int(&synth2);
-    let _ = synth2.wait();
-    kill_int(&daemon);
-
+fn stop_daemon(mut daemon: Child, dir: &Path, runtime: &Path) {
+    let control = control_socket(dir, runtime);
+    kill_int(daemon.id());
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         match daemon.try_wait() {
@@ -249,9 +274,132 @@ fn a_dead_synth_leaves_the_daemon_alive_and_broadcasts_an_error_event() {
             Err(e) => panic!("daemon wait failed: {e}"),
         }
     }
-    let mut stderr = String::new();
-    let _ = daemon.stderr.take().unwrap().read_to_string(&mut stderr);
-    let _ = stderr;
+    assert!(!control.exists(), "SIGINT must remove the control socket");
+}
+
+#[test]
+fn a_killed_daemon_spawned_host_broadcasts_one_error_and_a_reconnect_serves_again() {
+    let dir = scratch("ok");
+    let runtime = scratch("rt");
+    write_midi_project(&dir);
+    let control = control_socket(&dir, &runtime);
+    // The daemon spawns the host via the launcher script (so its pid is a
+    // closed record the test can kill) instead of the default binary command.
+    let script = dir.join("host.sh");
+    let daemon = spawn_daemon(&dir, &runtime, true, Some(&script));
+    wait_for_socket(&control);
+    std::thread::sleep(Duration::from_millis(200)); // daemon settles + host connects
+    let errors = ErrorSubscriber::connect(&dir, &runtime);
+
+    // Midis must play back with the daemon-spawned host answering windows.
+    let play = send(&dir, &runtime, &["play"]);
+    assert!(
+        play["lines"].as_u64().unwrap_or(0) >= 1,
+        "play must start a session with the midi line: {play}"
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(
+        errors.error_events().is_empty(),
+        "no error while the host is alive: {:?}",
+        errors.error_events()
+    );
+
+    // Kill the host mid-playback: the daemon keeps serving, one error event
+    // names the dead host, and the session stays up (still answering).
+    let host_pid: u32 = std::fs::read_to_string(dir.join("host.pid"))
+        .expect("the daemon-spawned host must record its pid")
+        .trim()
+        .parse()
+        .expect("pid file holds a number");
+    kill_int(host_pid);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && std::fs::read_to_string(dir.join("host.pid")).is_ok() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let seen = errors.wait_for_errors(1, Duration::from_secs(5));
+    assert!(
+        !seen.is_empty(),
+        "a dead host must broadcast an error event"
+    );
+    assert!(
+        seen.iter().all(|l| l.contains("synth")),
+        "the error must name the dead host: {seen:?}"
+    );
+    let status = send(&dir, &runtime, &["status"]);
+    assert_eq!(
+        status["state"], "playing",
+        "the daemon must keep serving with the session untouched: {status}"
+    );
+
+    // A restarted host re-attaches: the channel is served again and no
+    // second error follows while it answers.
+    let mut synth2 = spawn_synth(&dir, &runtime);
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(
+        errors.error_events().len(),
+        1,
+        "a re-attached host must not error again"
+    );
+    send(&dir, &runtime, &["stop"]);
+    kill_int(synth2.id());
+    let _ = synth2.wait();
+    stop_daemon(daemon, &dir, &runtime);
     std::fs::remove_dir_all(&dir).ok();
     std::fs::remove_dir_all(&runtime).ok();
+}
+
+#[test]
+fn the_daemon_spawned_host_serves_a_loaded_clap_instrument() {
+    let dir = scratch("clap");
+    let runtime = scratch("clap-rt");
+    write_clap_project(&dir);
+    let control = control_socket(&dir, &runtime);
+    // Default host command: the daemon respawns this binary's `synth`.
+    let daemon = spawn_daemon(&dir, &runtime, true, None);
+    wait_for_socket(&control);
+    std::thread::sleep(Duration::from_millis(200));
+    let errors = ErrorSubscriber::connect(&dir, &runtime);
+
+    // Playing the midi track selects the registered instrument's session; a
+    // refused or unloadable plugin would surface as an error within moments.
+    let play = send(&dir, &runtime, &["play"]);
+    assert!(
+        play["lines"].as_u64().unwrap_or(0) >= 1,
+        "play must start a session with the midi line: {play}"
+    );
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(
+        errors.error_events().is_empty(),
+        "the host must serve the loaded plugin without errors: {:?}",
+        errors.error_events()
+    );
+    let status = send(&dir, &runtime, &["status"]);
+    assert_eq!(status["state"], "playing", "the session keeps playing");
+    send(&dir, &runtime, &["stop"]);
+    stop_daemon(daemon, &dir, &runtime);
+}
+
+#[test]
+fn a_plain_fake_run_never_binds_a_midi_socket() {
+    let dir = scratch("fake");
+    let runtime = scratch("fake-rt");
+    write_midi_project(&dir);
+    let control = control_socket(&dir, &runtime);
+    let daemon = spawn_daemon(&dir, &runtime, false, None);
+    wait_for_socket(&control);
+    std::thread::sleep(Duration::from_millis(200));
+    let midi = runtime.join("carma").join(format!(
+        "{}.midi.sock",
+        dir.file_name().unwrap().to_str().unwrap()
+    ));
+    assert!(
+        !midi.exists(),
+        "a fake run must never bind the midi transport (no host process)"
+    );
+    let status = send(&dir, &runtime, &["status"]);
+    assert_eq!(
+        status["state"], "idle",
+        "the fake daemon answers without a host: {status}"
+    );
+    stop_daemon(daemon, &dir, &runtime);
 }

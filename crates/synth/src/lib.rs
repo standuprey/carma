@@ -10,11 +10,18 @@
 //! order, any number of times with the identical result. That is what keeps
 //! midi playback deterministic in tests and across loop folds.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 use interfaces::{CHANNELS, SAMPLE_RATE};
 
 pub mod wire;
+
+/// The CLAP hosting side of the midi seam. `unsafe_code` is denied across
+/// the crate and allowed only here, where the one unavoidable call — loading
+/// a user-configured CLAP library into the process — lives behind a safe,
+/// documented wrapper ([`host::load_entry`]).
+#[allow(unsafe_code)]
+pub mod host;
 
 /// One frame-stamped note: MIDI `pitch`/`velocity` 0–127, `start` on the
 /// session timeline in frames, `gate` the note's length in frames.
@@ -71,18 +78,36 @@ impl Default for ToneInstrument {
 }
 
 /// Runs the `carma synth` process: connects to the daemon's midi socket
-/// (the seam's `midi_socket_path`) and serves render windows with the same
-/// minimal tone voice the in-process double renders. One request per line
-/// in, one rendered reply per line out; a closed connection (the daemon
-/// died) ends the process cleanly.
-pub fn serve(socket: &std::path::Path) -> Result<(), String> {
-    use std::io::{BufRead, BufReader, Write};
+/// (the seam's `midi_socket_path`) and serves render windows. Stateless
+/// window requests keep rendering through the same minimal tone voice the
+/// in-process double uses, unchanged; a session command loads the named
+/// `instruments[]` entry from the project document (a CLAP instrument) and
+/// session windows render through it. One request per line in, one rendered
+/// reply per line out; a closed connection (the daemon died) ends the
+/// process cleanly.
+pub fn serve(socket: &std::path::Path, config: &std::path::Path) -> Result<(), String> {
     use std::os::unix::net::UnixStream;
 
-    let mut conn = UnixStream::connect(socket)
+    let conn = UnixStream::connect(socket)
         .map_err(|e| format!("no midi socket on {}: {e}", socket.display()))?;
+    serve_stream(conn, config)
+}
+
+/// Serves one connected midi socket ([`serve`] wires the process up to the
+/// daemon's listener): the request/reply loop for both the stateless window
+/// and the CLAP session protocols. Public so tests drive the loop over an
+/// in-process socket pair; production callers use [`serve`].
+pub fn serve_stream(
+    mut conn: std::os::unix::net::UnixStream,
+    config: &std::path::Path,
+) -> Result<(), String> {
+    use std::io::{BufRead, BufReader, Write};
+
     let mut reader = BufReader::new(conn.try_clone().map_err(|e| e.to_string())?);
     let mut instrument = ToneInstrument::new();
+    // The active plugin session, keyed by the instrument id it was started
+    // for: a `start` for the same id is a no-op, a different id reloads.
+    let mut session: Option<(String, host::ClapSession)> = None;
     loop {
         let mut line = String::new();
         match reader.read_line(&mut line) {
@@ -90,16 +115,97 @@ pub fn serve(socket: &std::path::Path) -> Result<(), String> {
             Err(e) => return Err(format!("reading the midi socket: {e}")),
             Ok(_) => {}
         }
-        let request: wire::RenderRequest = serde_json::from_str(line.trim())
-            .map_err(|e| format!("the daemon sent a malformed render request: {e}"))?;
-        let mut out = vec![0.0f32; request.frames.saturating_mul(CHANNELS)];
-        instrument.render(&request.notes, request.position, &mut out);
-        let reply = wire::RenderReply { audio: out };
+        let request: wire::HostRequest = serde_json::from_str(line.trim())
+            .map_err(|e| format!("the daemon sent a malformed request: {e}"))?;
+        let reply = match request {
+            wire::HostRequest::Stateless(request) => {
+                let mut out = vec![0.0f32; request.frames.saturating_mul(CHANNELS)];
+                instrument.render(&request.notes, request.position, &mut out);
+                wire::HostReply::Audio(wire::RenderReply { audio: out })
+            }
+            wire::HostRequest::SessionStart(wire::SessionCommand::Start {
+                instrument: id,
+                sample_rate,
+            }) => {
+                if sample_rate != SAMPLE_RATE {
+                    wire::HostReply::Session(wire::SessionAnswer::Err {
+                        error: format!("unsupported sample rate {sample_rate}"),
+                    })
+                } else if session.as_ref().map(|(active, _)| active) == Some(&id) {
+                    // The twin retries the session on reconnect; the already
+                    // active session serves as-is.
+                    wire::HostReply::Session(wire::SessionAnswer::Ok)
+                } else {
+                    match start_session(config, &id) {
+                        Ok(new_session) => {
+                            session = Some((id, new_session));
+                            wire::HostReply::Session(wire::SessionAnswer::Ok)
+                        }
+                        Err(error) => wire::HostReply::Session(wire::SessionAnswer::Err { error }),
+                    }
+                }
+            }
+            wire::HostRequest::Window(window) => match &mut session {
+                // A session window for the active session renders through the
+                // plugin. A plugin that fails mid-window is dead to this
+                // session: drop it and answer a session error, which the
+                // transport twin treats as a dead-session episode (silence
+                // plus the daemon's one `error` announce).
+                Some((_, active)) => {
+                    let mut out = vec![0.0f32; window.window.frames.saturating_mul(CHANNELS)];
+                    match active.render_window(
+                        &window.window.notes,
+                        window.window.position,
+                        window.window.frames,
+                        &mut out,
+                    ) {
+                        Ok(()) => wire::HostReply::Audio(wire::RenderReply { audio: out }),
+                        Err(error) => {
+                            session = None;
+                            wire::HostReply::Session(wire::SessionAnswer::Err { error })
+                        }
+                    }
+                }
+                // A window with no active session falls back to the tone
+                // double, so a stateless client keeps working unchanged.
+                None => {
+                    let mut out = vec![0.0f32; window.window.frames.saturating_mul(CHANNELS)];
+                    instrument.render(&window.window.notes, window.window.position, &mut out);
+                    wire::HostReply::Audio(wire::RenderReply { audio: out })
+                }
+            },
+        };
         let mut line = serde_json::to_string(&reply).map_err(|e| format!("encode reply: {e}"))?;
         line.push('\n');
         conn.write_all(line.as_bytes())
             .map_err(|e| format!("writing the midi socket: {e}"))?;
     }
+}
+
+/// Loads the plugin the project's `instruments[]` registry names `id`: the
+/// entry's first descriptor becomes the session's instrument. An unknown id,
+/// a non-`clap` entry or a plugin that fails to load is an `Err` naming the
+/// cause — never a silent fallback to the tone double.
+fn start_session(config: &std::path::Path, id: &str) -> Result<host::ClapSession, String> {
+    let document = config::FileConfig::open(config)
+        .map_err(|e| format!("cannot read the project for instrument {id}: {e}"))?;
+    let entry = document
+        .instruments()
+        .into_iter()
+        .find(|i| i.id.as_deref() == Some(id))
+        .ok_or_else(|| format!("no instrument with id {id}"))?;
+    let format = entry
+        .format
+        .as_deref()
+        .ok_or_else(|| format!("instrument {id} has no format"))?;
+    if format != "clap" {
+        return Err(format!("instrument {id} uses unsupported format {format}"));
+    }
+    let path = entry
+        .path
+        .as_deref()
+        .ok_or_else(|| format!("instrument {id} has no path"))?;
+    host::ClapSession::load(std::path::Path::new(path))
 }
 
 impl Instrument for ToneInstrument {
