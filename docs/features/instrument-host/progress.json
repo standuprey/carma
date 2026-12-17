@@ -1,7 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-17T19:37Z",
-  "next": "Gate 3: waiting for my decision (Review fixes applied at d7a5d1c (resolve tests, staged pin, playback fixture compile fix, wording). Verdict: merge.)",
+  "updated": "2026-12-17T19:55Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -16,11 +15,7 @@
   },
   "tickets": {
     "00": {
-      "status": "review",
-      "next": "Gate 3: waiting for the merge decision (Review fixes applied at d7a5d1c (resolve tests, staged pin, playback fixture compile fix, wording). Verdict: merge.)",
-      "todo": [
-        "Review fixes applied at d7a5d1c: valid-ref resolve + identity-getter tests, daemon staged pin, playback fixture compile fix (committed branch failed cargo check -p playback --tests), comment/doc wording. Workspace 395 tests pass, fmt+clippy clean."
-      ],
+      "status": "done",
       "verification": "workspace cargo test 393 passed 0 failed at abd0ae7 (config 53, engine 80); fmt+clippy clean. Staged-not-live by exclusion (instruments not whitelisted). Audio unchanged: referenced instruments render the tone double.",
       "branch": "ticket/instrument-host-00",
       "prs": [
@@ -41,12 +36,12 @@
           "checked": "2026-12-17T19:00Z"
         }
       ],
-      "updated": "2026-12-17T19:37Z",
+      "updated": "2026-12-17T19:55Z",
       "worktree": "/home/standup/Projects/carma",
       "acceptance": {
-        "state": "pending",
-        "at": "2026-12-17T19:37Z",
-        "note": "Review fixes applied at d7a5d1c (resolve tests, staged pin, playback fixture compile fix, wording). Verdict: merge."
+        "state": "approved",
+        "at": "2026-12-17T19:55Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
       }
     },
     "01": {
