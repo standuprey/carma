@@ -108,10 +108,14 @@ carma send stop
 ```
 
 Expected: `{"notes":N}` and `project.json` gained exactly one midi clip on
-`<midi-id>`: `position.beats` = the take-start beat (the count-off end, beat
-4 with a 1-bar 4/4 pre-roll), notes sorted by onset at clip-relative
-`at.beats`, each with its captured velocity and gate. A re-take over the same
-span replaces the notes there (the span's old notes are removed).
+`<midi-id>`: `position.beats` = 0 (the take is anchored at the project
+start — the count-off is a performer cue, never arrangement space, so the
+content never starts a bar in), notes sorted by onset at clip-relative
+`at.beats` measured from the count-off end, each with its captured velocity
+and gate. Takes fold, they never delete: a re-take appends a newer clip on
+top of the old one, and at playback the newest take wins wherever clips
+overlap — the older content stays in the document, rendered silent
+underneath.
 
 ## Check B — the merged clip plays back
 
@@ -169,8 +173,9 @@ Expected:
 - The take records as normal (input port, WAV, count-off, click bed); its
   own existing clips are muted in its take bed.
 - At stop: `sources[]` gained the take's WAV **and** `<audio-id>` gained one
-  clip at `position.audio` = the take-start position (the count-off end in
-  ticks; 0 without a pre-roll) with `length.audio` = the recorded frames in
+  clip at `position.audio` = 0 (the take anchors at the project start like a
+  midi take; the WAV already begins at capture, so the count-off never
+  becomes arrangement space) with `length.audio` = the recorded frames in
   ticks, `content.source` = the new take source — the take is immediately
   playable on the track it was recorded into.
 - An unknown `<audio-id>` never records: `send record --track
@@ -212,9 +217,10 @@ Check A (vkey/note take vs metronome, merge at stop):       PASS
   - count-off take: `status` showed count-off during the 1-bar pre-roll and
     `recording` after; a note inside the pre-roll is dropped (gate 0) and a
     stop before capture aborts with `{"aborted":"count-off"}` leaving no clip.
-  - two `send note` pairs (the vkey's wire twin) merged on stop: clip at
-    `position.beats` 4.0 (= the count-off end / take start), gates 26584 /
-    26475 frames, velocities as played — the count-off clicks and the notes
+  - two `send note` pairs (the vkey's wire twin) merged on stop: clip
+    anchored at `position.beats` 0.0 (the count-off ends the take's session
+    pre-roll but the content starts the project), gates 26584 / 26475
+    frames, velocities as played — the count-off clicks and the notes
     rendered audibly through the synth process.
 Check B (merged clip plays back):                           PASS
   - `send play` rendered `{"lines":2}` and stopped with a session position;
@@ -230,10 +236,11 @@ Check D (create audio-track --source plays a recorded take): PASS
     play` rendered `{"lines":3}` and stopped cleanly.
 Check E (record --input-port --track appends the clip):     PASS
   - `send record --input-port <mic> --track <audio>` recorded to media/;
-    stop wrote 49408 frames and appended one clip at `position.audio`
-    564480000 (the count-off end: the 1-bar pre-roll is 96000 frames × 5880)
-    with `length.audio` 290519040 (= 49408 × 5880) and `content.source` =
-    the registered take; `sources[]` gained the take entry. Refusals verified:
+    stop wrote 49408 frames and appended one clip at `position.audio` 0
+    (anchored at the project start; the 1-bar pre-roll ran but counts only
+    the concert clock, not the arrangement) with `length.audio` 290519040
+    (= 49408 × 5880) and `content.source` = the registered take; `sources[]`
+    gained the take entry. Refusals verified:
     unknown id ("no track with id …"), midi target + input-port
     ("mutually exclusive"). A later plain take kept clips unchanged.
 Check F (authoring refusals fail before writing):           PASS

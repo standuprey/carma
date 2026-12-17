@@ -73,6 +73,13 @@ carma config set tempo[0].bpm 100
 carma record
 ```
 
+The count-off clicks sound **deeper** than the click you record against (220
+Hz by default, an octave below the other-beat click) so the count-in is
+unmistakable and the first recorded downbeat is obvious. Tune or replace them
+with the optional `metronome.count_off` block (`frequency_hz`, `gain`);
+without the block the deeper default is used, so existing projects keep
+working.
+
 MIDI notes render through a separate instrument process. Author tracks,
 run the synth, and play notes into a take with the raw-key client:
 
@@ -321,7 +328,8 @@ scaffolded file contains:
   (`ticks_per_second` 282240000, `subdivisions_per_quarter_note` 960)
 - `ports.inputs` / `ports.outputs` with generated ids
 - `tempo[]` / `meter[]` maps (e.g. `[{"at":{"beats":0},"bpm":120.0}]`)
-- `metronome` block (`enabled`, `count_off_bars`, click tones, `output.port`)
+- `metronome` block (`enabled`, `count_off_bars`, click tones, optional
+  `count_off` tone, `output.port`)
 - track surface: `sources`, `tracks`, `buses` (a Master bus routed to the
   first output), `playback` (start position and `loops[]`)
 

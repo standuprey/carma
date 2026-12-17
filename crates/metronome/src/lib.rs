@@ -48,7 +48,8 @@ const DECAY_RATE: f64 = 4.0;
 /// cap only stops an absurd near-instant tempo from spinning).
 const MAX_REBASE_SLIDE: u64 = 256;
 
-/// Tone parameters for one click type (the downbeat or every other beat).
+/// Tone parameters for one click type (the count-off, the downbeat or every
+/// other beat).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ClickTone {
     /// Tone pitch in Hz, e.g. 880 for the metronome's `first_beat`.
@@ -64,12 +65,19 @@ pub struct ClickLineConfig {
     /// `metronome.enabled`: when false the line renders silence.
     pub enabled: bool,
     /// `metronome.count_off_bars`: whole bars of clicks rendered before the
-    /// first recorded-beat cycle.
+    /// first recorded-beat cycle. Every click whose beat index is below
+    /// [`ClickLine::count_off_beats`] is a count-off click, played with the
+    /// [`ClickLineConfig::count_off`] tone.
     pub count_off_bars: u32,
     /// `tempo[0].bpm`, e.g. 120.0.
     pub bpm: f64,
     /// `meter[0].numerator`, e.g. 4: every `numerator`-th beat is a downbeat.
     pub numerator: u32,
+    /// `metronome.count_off` tone used on every count-off click — deeper than
+    /// the recorded cycle's first/other-beat tones, so the count-in is
+    /// unmistakable: the deeper ticks stop exactly when the recording starts
+    /// and the first regular downbeat sounds.
+    pub count_off: ClickTone,
     /// `metronome.first_beat` tone used on downbeats.
     pub first_beat: ClickTone,
     /// `metronome.other_beats` tone used on every non-downbeat.
@@ -631,11 +639,13 @@ impl ClickLine {
 
     /// The decaying sine at `offset` frames into the click, or zero when the
     /// metronome is disabled.
-    fn click_sample(&self, is_downbeat: bool, offset: u64) -> f32 {
+    fn click_sample(&self, count_off: bool, is_downbeat: bool, offset: u64) -> f32 {
         if !self.config.enabled {
             return 0.0;
         }
-        let tone = if is_downbeat {
+        let tone = if count_off {
+            &self.config.count_off
+        } else if is_downbeat {
             &self.config.first_beat
         } else {
             &self.config.other_beats
@@ -672,6 +682,7 @@ impl PlaybackSource for ClickLine {
                 break;
             }
             let is_downbeat = self.is_downbeat(k as u64);
+            let count_off = (k as u64) < self.count_off_beats();
             for f in 0..frames {
                 let g = position + f as u64;
                 if g < start {
@@ -680,7 +691,7 @@ impl PlaybackSource for ClickLine {
                 if g >= start + self.click_frames {
                     break;
                 }
-                let v = self.click_sample(is_downbeat, g - start);
+                let v = self.click_sample(count_off, is_downbeat, g - start);
                 out[f * CHANNELS] += v;
                 out[f * CHANNELS + 1] += v;
             }
@@ -729,6 +740,10 @@ mod tests {
                     frequency_hz: 440.0,
                     gain: 0.6,
                 },
+                count_off: ClickTone {
+                    frequency_hz: 220.0,
+                    gain: 0.8,
+                },
             },
             &[TempoChange {
                 at_beat: 0,
@@ -773,6 +788,10 @@ mod tests {
                 other_beats: ClickTone {
                     frequency_hz: 440.0,
                     gain: 0.6,
+                },
+                count_off: ClickTone {
+                    frequency_hz: 220.0,
+                    gain: 0.8,
                 },
             },
             &[TempoChange {
@@ -834,6 +853,10 @@ mod tests {
                 other_beats: ClickTone {
                     frequency_hz: 440.0,
                     gain: 0.6,
+                },
+                count_off: ClickTone {
+                    frequency_hz: 220.0,
+                    gain: 0.8,
                 },
             },
             &[
@@ -898,6 +921,10 @@ mod tests {
                 other_beats: ClickTone {
                     frequency_hz: 440.0,
                     gain: 0.6,
+                },
+                count_off: ClickTone {
+                    frequency_hz: 220.0,
+                    gain: 0.8,
                 },
             },
             &[
@@ -972,6 +999,10 @@ mod click_tests {
             other_beats: ClickTone {
                 frequency_hz: 440.0,
                 gain: 0.6,
+            },
+            count_off: ClickTone {
+                frequency_hz: 220.0,
+                gain: 0.8,
             },
         })
     }
@@ -1066,13 +1097,24 @@ mod click_tests {
             let head = mono(&stream, k * 24_000, 2_400);
             assert!(head.iter().any(|x| x.abs() > 1e-3), "beat {k} must click");
         }
-        // The count-off bar (beats 0..3) precedes the recorded cycle whose
-        // downbeat is beat 4, rendered with the same first-beat tone.
+        // The count-off bar (beats 0..3) uses its own deeper tone, so the
+        // count-in is unmistakable against the recorded cycle whose downbeat
+        // follows at beat 4 with the first-beat tone.
         let pre = mono(&stream, 0, 2_400);
         let cycle = mono(&stream, 4 * 24_000, 2_400);
-        assert_eq!(
+        assert_ne!(
             pre, cycle,
-            "count-off downbeat and recorded-cycle downbeat must match"
+            "count-off and recorded-cycle downbeats must differ in tone"
+        );
+        let pre_hz = zero_crossings(&pre, 1e-3) as f64 / 0.05 / 2.0;
+        let cycle_hz = zero_crossings(&cycle, 1e-3) as f64 / 0.05 / 2.0;
+        assert!(
+            (pre_hz - 220.0).abs() < 20.0,
+            "count-off pitch {pre_hz} Hz, expected ~220 (deeper)"
+        );
+        assert!(
+            (cycle_hz - 880.0).abs() < 30.0,
+            "recorded-cycle downbeat pitch {cycle_hz} Hz, expected ~880"
         );
     }
 
@@ -1090,6 +1132,10 @@ mod click_tests {
             other_beats: ClickTone {
                 frequency_hz: 440.0,
                 gain: 0.6,
+            },
+            count_off: ClickTone {
+                frequency_hz: 220.0,
+                gain: 0.8,
             },
         };
         cfg.enabled = false;
@@ -1123,6 +1169,10 @@ mod map_tests {
             other_beats: ClickTone {
                 frequency_hz: 440.0,
                 gain: 0.6,
+            },
+            count_off: ClickTone {
+                frequency_hz: 220.0,
+                gain: 0.8,
             },
         }
     }
@@ -1240,6 +1290,10 @@ mod map_tests {
             other_beats: ClickTone {
                 frequency_hz: 440.0,
                 gain: 0.6,
+            },
+            count_off: ClickTone {
+                frequency_hz: 220.0,
+                gain: 0.8,
             },
         };
         let line = ClickLine::from_maps(
@@ -1387,6 +1441,10 @@ mod rebased_tests {
             other_beats: ClickTone {
                 frequency_hz: 440.0,
                 gain: 0.6,
+            },
+            count_off: ClickTone {
+                frequency_hz: 220.0,
+                gain: 0.8,
             },
         }
     }
@@ -1605,6 +1663,10 @@ mod rebased_same_values {
                 other_beats: ClickTone {
                     frequency_hz: 440.0,
                     gain: 0.6,
+                },
+                count_off: ClickTone {
+                    frequency_hz: 220.0,
+                    gain: 0.8,
                 },
             },
             &[TempoChange {

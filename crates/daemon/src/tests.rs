@@ -4609,10 +4609,12 @@ fn record_into_audio_track_finalizes_the_source_and_appends_a_clip_at_stop() {
 }
 
 #[test]
-fn record_into_audio_track_positions_the_clip_at_the_count_off_end() {
+fn record_into_audio_track_anchors_the_clip_at_the_project_start() {
     let dir = std::env::temp_dir().join(format!("carma_daemon_audco_{}", std::process::id()));
-    // 1 bar of 4/4 at 120 bpm: a 96 000-frame pre-roll, so the take starts
-    // 96 000 frames in and the appended clip must sit there.
+    // 1 bar of 4/4 at 120 bpm: a 96 000-frame pre-roll, so the take started
+    // 96 000 frames into its session, but the WAV already begins at capture
+    // and the clip must anchor at position 0 — the count-off is a performer
+    // cue, not arrangement space.
     write_audio_track_project(&dir, 1);
     let mut shared = idle_state();
     shared.config_path = dir.join("project.json");
@@ -4621,7 +4623,7 @@ fn record_into_audio_track_positions_the_clip_at_the_count_off_end() {
     let env = respond(take_track_request("r1", "trk-a"), &shared, None);
     assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
     wait_for_capture(&shared, "pre-rolled audio-track take");
-    // Read the count-off end off the running engine before the stop.
+    // Confirm the pre-roll really ran before the stop.
     let offset = shared
         .take
         .lock()
@@ -4639,9 +4641,8 @@ fn record_into_audio_track_positions_the_clip_at_the_count_off_end() {
     let track = &cfg.tracks()[0];
     assert_eq!(track.clips.len(), 1);
     assert_eq!(
-        track.clips[0].position_ticks,
-        cfg.frame_to_tick(offset).unwrap(),
-        "the clip sits at the take-start position (the count-off end)"
+        track.clips[0].position_ticks, 0,
+        "the clip anchors at the project start, not the count-off end"
     );
     std::fs::remove_dir_all(&dir).ok();
 }

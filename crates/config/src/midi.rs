@@ -1,10 +1,10 @@
-//! The notes-only take write-back: merging a captured note episode into the
+//! The notes-only take write-back: appending a captured note episode to the
 //! document, the notes twin of [`crate::automation::merge_automation_episode`].
-//! Under the shared project lock a stopped take appends one midi clip on the
-//! target track at the take-start beat and removes every existing note of
-//! that track's clips whose onset falls inside the take's transport span, so
-//! recording over a region replaces the information there — including the
-//! previous take's notes when the same span is re-taken.
+//! Under the shared project lock a stopped take appends one anchored midi
+//! clip (position 0) on the target track and touches nothing else: takes are
+//! folded, not destructive, and the engine decides what sounds at playback
+//! (the newest take wins over overlapping older content, which stays in the
+//! document and is only silent underneath).
 
 #![forbid(unsafe_code)]
 
@@ -27,31 +27,32 @@ pub struct MidiTakeNote {
     pub gate_beats: f64,
 }
 
-/// Merges a notes-only take's episode into the target track under the shared
+/// Appends a notes-only take's episode to the target track under the shared
 /// project lock, the same write-back pattern the daemon uses for a take
-/// source and an automation episode:
+/// source. A take is **taken-folded, never destructive**: retakes simply
+/// append a newer clip on top of whatever already exists — nothing is
+/// removed, rewritten or deleted from the document. The engine decides what
+/// *sounds* at playback: the newest take wins wherever clips overlap and
+/// older content stays silent underneath (see `engine::merge_midi_recipes`),
+/// so a re-recorded part replaces the old one audibly without losing it.
 ///
-/// - Existing notes of the target track's midi clips whose onset
-///   (`clip.position.beats + note.at.beats`) falls inside the take's
-///   transport span `[start_beats, stop_beats]` (both ends inclusive) are
-///   removed; notes before the take start and after the stop position stay
-///   untouched. An empty take still removes the span's notes, so a re-take
-///   replaces the previous take.
 /// - The captured notes become one new clip appended to the track at
 ///   `position.beats = start_beats`, notes written at their clip-relative
 ///   offsets (sorted ascending) and `length.beats` at the furthest note end.
+///   Takes are anchored at the project start (the caller passes 0), so the
+///   count-off never becomes arrangement space.
+/// - An empty take (no notes captured) changes nothing and no clip is
+///   appended.
 ///
-/// Returns the changed keys, one per changed document surface — the appended
-/// clip's path `tracks[<idx>].clips[<n>]` when notes were captured, else the
-/// track's clips path `tracks[<idx>].clips` when only removals changed the
-/// track — so the daemon can announce each with a `config` event. Nothing
-/// changed returns no keys. The target id must name a `"type": "midi"`
-/// track in the document; an audio track or an unknown id is an error.
+/// Returns the changed keys — the appended clip's path
+/// `tracks[<idx>].clips[<n>]` when notes were captured, else nothing — so
+/// the daemon can announce each with a `config` event. Nothing changed
+/// returns no keys. The target id must name a `"type": "midi"` track in
+/// the document; an audio track or an unknown id is an error.
 pub fn merge_midi_take(
     config_path: &Path,
     track_id: &str,
     start_beats: f64,
-    stop_beats: f64,
     notes: &[MidiTakeNote],
 ) -> Result<Vec<String>, ConfigError> {
     with_project_lock(config_path, |config| {
@@ -67,55 +68,6 @@ pub fn merge_midi_take(
             return Err(ConfigError::InvalidJson(format!(
                 "track {track_id} is not a midi track"
             )));
-        }
-
-        let mut removed = false;
-        if let Some(clips) = arr[idx].get_mut("clips").and_then(Value::as_array_mut) {
-            for clip in clips {
-                // Only midi content clips carry note onsets; audio clips and
-                // clips without a beats position are left alone (a clip the
-                // reader would drop anyway is not a merge target).
-                if clip
-                    .get("content")
-                    .and_then(|c| c.get("type"))
-                    .and_then(Value::as_str)
-                    != Some("midi")
-                {
-                    continue;
-                }
-                let Some(position) = clip
-                    .get("position")
-                    .and_then(|p| p.get("beats"))
-                    .and_then(Value::as_f64)
-                else {
-                    continue;
-                };
-                let Some(content) = clip.get_mut("content") else {
-                    continue;
-                };
-                let Some(notes_arr) = content.get_mut("notes").and_then(Value::as_array_mut) else {
-                    continue;
-                };
-                let kept: Vec<Value> = notes_arr
-                    .iter()
-                    .filter_map(|note| {
-                        let at = note
-                            .get("at")
-                            .and_then(|a| a.get("beats"))
-                            .and_then(Value::as_f64)?;
-                        let onset = position + at;
-                        if onset >= start_beats && onset <= stop_beats {
-                            None
-                        } else {
-                            Some(note.clone())
-                        }
-                    })
-                    .collect();
-                if kept.len() != notes_arr.len() {
-                    removed = true;
-                    *notes_arr = kept;
-                }
-            }
         }
 
         let mut keys = Vec::new();
@@ -151,8 +103,6 @@ pub fn merge_midi_take(
             let n = clips.len();
             clips.push(clip);
             keys.push(format!("tracks[{idx}].clips[{n}]"));
-        } else if removed {
-            keys.push(format!("tracks[{idx}].clips"));
         }
         if !keys.is_empty() {
             config.set("tracks", tracks)?;
@@ -218,17 +168,16 @@ mod tests {
     }
 
     #[test]
-    fn merge_appends_a_clip_and_removes_notes_inside_the_span() {
+    fn merge_appends_the_take_and_never_touches_existing_clips() {
         let path = tmp_project("append", midi_doc());
-        // Take from beat 2 to beat 6: clip-1's notes (onsets 4.0 and 4.5) are
-        // inside and removed; clip-2's note (onset 0.5) is before the take
-        // start and survives. Two captured notes land at clip-relative
-        // offsets 0.0 and 0.75 in a new clip at beat 2.
+        // Two captured notes land at clip-relative offsets 0.0 and 0.75 in a
+        // new clip appended at the take start (2.0). Existing clips are left
+        // byte-for-byte alone — take folding is non-destructive; the engine
+        // decides what sounds at playback (the newest take wins on top).
         let keys = merge_midi_take(
             &path,
             "trk-m",
             2.0,
-            6.0,
             &[note(0.0, 60, 100, 0.5), note(0.75, 64, 90, 0.25)],
         )
         .unwrap();
@@ -236,24 +185,18 @@ mod tests {
 
         let cfg = FileConfig::open(&path).unwrap();
         let midi = &cfg.tracks()[1];
-        assert_eq!(midi.midi_clips.len(), 1 + 2, "the merged clip is appended");
+        assert_eq!(midi.midi_clips.len(), 3, "the take is appended");
 
-        let old_clip1 = midi
+        let old_clips = midi
             .midi_clips
             .iter()
-            .find(|c| c.id.as_deref() == Some("clip-1"))
-            .unwrap();
-        assert!(
-            old_clip1.notes.is_empty(),
-            "span notes are removed: {:?}",
-            old_clip1.notes
+            .filter(|c| c.id.as_deref() == Some("clip-1") || c.id.as_deref() == Some("clip-2"))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            old_clips.iter().map(|c| c.notes.len()).sum::<usize>(),
+            3,
+            "no existing note is removed or rewritten"
         );
-        let survived = midi
-            .midi_clips
-            .iter()
-            .find(|c| c.id.as_deref() == Some("clip-2"))
-            .unwrap();
-        assert_eq!(survived.notes.len(), 1, "outside note stays");
 
         let merged = midi
             .midi_clips
@@ -287,33 +230,35 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_take_removes_the_span_and_reports_the_clips_surface() {
+    fn an_empty_take_appends_nothing_and_changes_nothing() {
         let path = tmp_project("empty", midi_doc());
-        // No captured notes: the span still erases beat 4.0 and 4.5 onsets and
-        // the announced key names the clips surface, not an appended clip.
-        let keys = merge_midi_take(&path, "trk-m", 2.0, 6.0, &[]).unwrap();
-        assert_eq!(keys, vec!["tracks[1].clips".to_string()]);
+        // No captured notes: nothing is appended and — take folding being
+        // non-destructive — every existing clip stays untouched, so no key is
+        // announced at all.
+        let keys = merge_midi_take(&path, "trk-m", 2.0, &[]).unwrap();
+        assert!(keys.is_empty(), "nothing changed: {keys:?}");
 
         let cfg = FileConfig::open(&path).unwrap();
         let midi = &cfg.tracks()[1];
         assert_eq!(midi.midi_clips.len(), 2, "no clip is appended");
-        let clip1 = midi
-            .midi_clips
-            .iter()
-            .find(|c| c.id.as_deref() == Some("clip-1"))
-            .unwrap();
-        assert!(clip1.notes.is_empty());
+        assert_eq!(
+            midi.midi_clips.iter().map(|c| c.notes.len()).sum::<usize>(),
+            3,
+            "every existing note stays"
+        );
         std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 
     #[test]
-    fn a_retake_of_the_same_span_replaces_the_previous_takes_notes() {
+    fn a_retake_layers_on_top_and_keeps_the_previous_take() {
         let path = tmp_project("retake", midi_doc());
         // First take writes a clip at beat 2 with one note (onset 2.0).
-        merge_midi_take(&path, "trk-m", 2.0, 3.0, &[note(0.0, 60, 100, 0.5)]).unwrap();
-        // A second take over the same span replaces that note (onset 2.0
-        // falls inside [2, 3]) with a new clip holding different content.
-        let keys = merge_midi_take(&path, "trk-m", 2.0, 3.0, &[note(0.0, 72, 110, 1.0)]).unwrap();
+        merge_midi_take(&path, "trk-m", 2.0, &[note(0.0, 60, 100, 0.5)]).unwrap();
+        // A second take over the same position appends a second clip; nothing
+        // is removed — the old take stays in the document and the engine
+        // plays the newer clip on top (its masking is the engine's business,
+        // not this write-back's).
+        let keys = merge_midi_take(&path, "trk-m", 2.0, &[note(0.0, 72, 110, 1.0)]).unwrap();
         assert_eq!(keys, vec!["tracks[1].clips[3]".to_string()]);
         let cfg = FileConfig::open(&path).unwrap();
         let midi = &cfg.tracks()[1];
@@ -323,42 +268,25 @@ mod tests {
             .iter()
             .filter(|c| c.position_beats == 2.0)
             .collect();
-        assert_eq!(
-            at_two.len(),
-            2,
-            "the re-take appends a fresh clip and the old one stays"
-        );
-        let first = at_two.iter().find(|c| c.notes.is_empty()).unwrap();
-        let second = at_two
-            .iter()
-            .find(|c| c.notes.len() == 1 && c.notes[0].pitch == 72)
-            .unwrap();
-        assert_ne!(
-            first.id, second.id,
-            "a re-take appends a fresh clip rather than rewriting the old one"
-        );
-        assert!(
-            first.notes.is_empty(),
-            "the previous take's note is inside the span and removed"
-        );
-        assert_eq!(second.notes[0].at_beats, 0.0);
-        assert_eq!(second.notes[0].velocity, 110);
+        assert_eq!(at_two.len(), 2, "both takes remain in the document");
+        assert_eq!(at_two[0].notes[0].pitch, 60, "the first take is preserved");
+        assert_eq!(at_two[1].notes[0].pitch, 72, "the new take is on top");
         std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 
     #[test]
     fn unknown_and_audio_tracks_are_refused_and_no_change_reports_no_keys() {
         let path = tmp_project("refuse", midi_doc());
-        let err = merge_midi_take(&path, "trk-nope", 2.0, 6.0, &[]).unwrap_err();
+        let err = merge_midi_take(&path, "trk-nope", 2.0, &[]).unwrap_err();
         assert!(
             err.to_string().contains("no track with id trk-nope"),
             "{err}"
         );
-        let err = merge_midi_take(&path, "trk-a", 2.0, 6.0, &[]).unwrap_err();
+        let err = merge_midi_take(&path, "trk-a", 2.0, &[]).unwrap_err();
         assert!(err.to_string().contains("is not a midi track"), "{err}");
 
         // A span touching no notes and no captured notes changes nothing.
-        let keys = merge_midi_take(&path, "trk-m", 8.0, 9.0, &[]).unwrap();
+        let keys = merge_midi_take(&path, "trk-m", 8.0, &[]).unwrap();
         assert!(keys.is_empty(), "nothing changed: {keys:?}");
         std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }

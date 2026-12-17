@@ -27,6 +27,7 @@ pub struct ToneConfig {
 pub struct MetronomeConfig {
     pub enabled: Option<bool>,
     pub count_off_bars: Option<u32>,
+    pub count_off: ToneConfig,
     pub first_beat: ToneConfig,
     pub other_beats: ToneConfig,
     pub output_port: Option<String>,
@@ -56,12 +57,19 @@ impl FileConfig {
                 })
                 .and_then(Value::as_f64),
         };
+        let tone_count_off = || ToneConfig {
+            frequency_hz: self
+                .get("metronome.count_off.frequency_hz")
+                .and_then(Value::as_f64),
+            gain: self.get("metronome.count_off.gain").and_then(Value::as_f64),
+        };
         MetronomeConfig {
             enabled: self.get("metronome.enabled").and_then(Value::as_bool),
             count_off_bars: self
                 .get("metronome.count_off_bars")
                 .and_then(Value::as_u64)
                 .map(|n| n as u32),
+            count_off: tone_count_off(),
             first_beat: tone(true),
             other_beats: tone(false),
             output_port: self
@@ -141,11 +149,13 @@ mod tests {
     fn reads_a_full_metronome_block() {
         let cfg = open_text(
             "full",
-            r#"{"metronome":{"enabled":true,"count_off_bars":2,"first_beat":{"frequency_hz":880,"gain":0.8},"other_beats":{"frequency_hz":440,"gain":0.6},"output":{"port":"out-main"}},"tempo":[{"bpm":120}],"meter":[{"numerator":4}]}"#,
+            r#"{"metronome":{"enabled":true,"count_off_bars":2,"count_off":{"frequency_hz":180,"gain":0.7},"first_beat":{"frequency_hz":880,"gain":0.8},"other_beats":{"frequency_hz":440,"gain":0.6},"output":{"port":"out-main"}},"tempo":[{"bpm":120}],"meter":[{"numerator":4}]}"#,
         );
         let m = cfg.metronome_config();
         assert_eq!(m.enabled, Some(true));
         assert_eq!(m.count_off_bars, Some(2));
+        assert_eq!(m.count_off.frequency_hz, Some(180.0));
+        assert_eq!(m.count_off.gain, Some(0.7));
         assert_eq!(m.first_beat.frequency_hz, Some(880.0));
         assert_eq!(m.first_beat.gain, Some(0.8));
         assert_eq!(m.other_beats.frequency_hz, Some(440.0));

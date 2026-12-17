@@ -327,6 +327,10 @@ mod tests {
             metronome::ClickLineConfig {
                 enabled: false,
                 count_off_bars: 0,
+                count_off: metronome::ClickTone {
+                    frequency_hz: 220.0,
+                    gain: 0.8,
+                },
                 bpm: 120.0,
                 numerator: 4,
                 first_beat: metronome::ClickTone {

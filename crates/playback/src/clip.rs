@@ -37,6 +37,12 @@ pub struct ClipLine {
     /// take (never pushed to the playback plan) or in a document without
     /// enabled loops: the clip always renders at its absolute position.
     pub(crate) sections: Vec<LoopSection>,
+    /// Absolute session-frame intervals a newer clip on the same track sits on
+    /// top of (take fold): frames inside these ranges render silent, older
+    /// content stays in the document but is muted underneath. Computed by the
+    /// plan builder from the later clips in the track's clip array; empty for
+    /// a clip nothing newer covers.
+    pub(crate) muted: Vec<(u64, u64)>,
 }
 
 impl PlaybackSource for ClipLine {
@@ -137,6 +143,9 @@ impl ClipLine {
 
     /// Renders the clip's content at its absolute position for window
     /// `[position, position + out.len() / CHANNELS)`, scaled by the gain.
+    /// The window's overlap with the clip is walked in sub-spans so the muted
+    /// (newer-clip-covered) ranges stay silent while everything else reads the
+    /// source: a covered band never cuts an uncovered one.
     fn render_span(&mut self, position: u64, out: &mut [f32]) {
         let frames = out.len() / CHANNELS;
         // Overlap of the window [position, position+frames) with the clip
@@ -148,18 +157,43 @@ impl ClipLine {
         if a >= b {
             return;
         }
-        let out_first = (a - position) as usize * CHANNELS;
-        let n = (b - a) as usize;
-        let clip_offset = a - self.start;
-        let src_first = self.source_offset.saturating_add(clip_offset);
-        let span = &mut out[out_first..out_first + n * CHANNELS];
-        if self.source.read_frames(src_first, n, span).is_err() {
-            // A source read failure mid-session (e.g. the file vanished) leaves
-            // the window silent instead of aborting the whole session.
-            span.fill(0.0);
-            return;
+        let mut w = a;
+        while w < b {
+            // A window band inside a muted interval is the newer take's ground:
+            // skip it (the caller already filled `out` with silence).
+            let mut mute_end = None;
+            for &(ms, me) in &self.muted {
+                if w >= ms && w < me {
+                    mute_end = Some(me.min(b));
+                    break;
+                }
+            }
+            if let Some(end) = mute_end {
+                w = end;
+                continue;
+            }
+            // Draw the run of unmuted frames up to the next muted interval
+            // (or the window end).
+            let mut seg_end = b;
+            for &(ms, _) in &self.muted {
+                if ms > w && ms < seg_end {
+                    seg_end = ms;
+                }
+            }
+            let out_first = (w - position) as usize * CHANNELS;
+            let n = (seg_end - w) as usize;
+            let clip_offset = w - self.start;
+            let src_first = self.source_offset.saturating_add(clip_offset);
+            let span = &mut out[out_first..out_first + n * CHANNELS];
+            if self.source.read_frames(src_first, n, span).is_err() {
+                // A source read failure mid-session (e.g. the file vanished)
+                // leaves the band silent instead of aborting the session.
+                span.fill(0.0);
+            } else {
+                self.apply_gain_and_fade(clip_offset, span);
+            }
+            w = seg_end;
         }
-        self.apply_gain_and_fade(clip_offset, span);
     }
 }
 
@@ -181,6 +215,7 @@ mod tests {
             gain_r: 0.5,
             fade_in_frames: 0,
             sections: vec![],
+            muted: vec![],
         };
         // Window [50, 250): clip covers timeline [100, 150), which lands on
         // out frames [50, 100).
@@ -211,6 +246,7 @@ mod tests {
             gain_r: 1.0,
             fade_in_frames: 0,
             sections: vec![],
+            muted: vec![],
         };
         let mut out = vec![0.0f32; 500 * 2];
         line.render(0, &mut out);
@@ -218,6 +254,36 @@ mod tests {
             out.iter().all(|s| (s - 0.25).abs() < 1e-5),
             "content must come from the offset span"
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn clip_line_mutes_the_covered_band_and_keeps_the_rest() {
+        let dir = temp_dir("muted");
+        let path = constant24(&dir, "tone.wav", 12000, 0.25);
+        let mut line = ClipLine {
+            source: WavSource::open(&path).unwrap(),
+            start: 0,
+            length: 12000,
+            source_offset: 0,
+            gain_l: 1.0,
+            gain_r: 1.0,
+            fade_in_frames: 0,
+            sections: vec![],
+            muted: vec![(0, 6000)],
+        };
+        let mut out = vec![0.0f32; 12000 * 2];
+        line.render(0, &mut out);
+        for f in 0..6000 {
+            assert_eq!(out[f * 2], 0.0, "covered band must be silent");
+        }
+        for f in 6000..12000 {
+            assert!(
+                (out[f * 2] - 0.25).abs() < 1e-6,
+                "the unmuted tail must keep the content, got {} at {f}",
+                out[f * 2]
+            );
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -242,6 +308,7 @@ mod tests {
                 end: 24000,
                 passes: None,
             }],
+            muted: vec![],
         };
 
         // Slice content at fast positions: window 23500..24000 is source
@@ -317,6 +384,7 @@ mod tests {
                 end: 24000,
                 passes: None,
             }],
+            muted: vec![],
         };
         // No folded position inside [0, 24000) may sound: the clip starts at
         // or after the section end and its content only ever plays linearly
@@ -354,6 +422,7 @@ mod tests {
                 end: 6000,
                 passes: None,
             }],
+            muted: vec![],
         };
 
         // Right after the wrap (folded position 1000, following section end
@@ -434,6 +503,7 @@ mod tests {
                 end: 4000,
                 passes: None,
             }],
+            muted: vec![],
         };
         let mut out = vec![0.0f32; 100 * 2];
         line.render(0, &mut out);
@@ -461,6 +531,7 @@ mod tests {
             gain_r: 0.4,
             fade_in_frames: 100,
             sections: vec![],
+            muted: vec![],
         };
         let mut out = vec![0.0f32; 200 * 2];
         line.render(0, &mut out);

@@ -24,6 +24,11 @@ const DEFAULT_DOWNBEAT_HZ: f64 = 880.0;
 const DEFAULT_DOWNBEAT_GAIN: f64 = 0.8;
 const DEFAULT_OTHER_HZ: f64 = 440.0;
 const DEFAULT_OTHER_GAIN: f64 = 0.6;
+/// The count-off default tone, an octave below the other-beat click: clearly
+/// deeper than the whole recorded cycle, so the count-in is distinguishable
+/// from the click a take records against.
+const DEFAULT_COUNT_OFF_HZ: f64 = 220.0;
+const DEFAULT_COUNT_OFF_GAIN: f64 = 0.8;
 
 /// Wraps raw playback recipes in swappable live-mix lines and builds the
 /// session's silent-grid live state: document curves bind at plan time, and
@@ -655,10 +660,18 @@ impl CarmaEngine {
             // but keeping the meter map (it overrides only the tempo axis).
             tempo = vec![TempoChange { at_beat: 0, bpm }];
         }
+        // The count-off tone is optional: an absent `metronome.count_off`
+        // block falls back to the deeper default, so existing projects never
+        // fail to start a take over the missing sub-block.
+        let count_off = ClickTone {
+            frequency_hz: m.count_off.frequency_hz.unwrap_or(DEFAULT_COUNT_OFF_HZ),
+            gain: m.count_off.gain.unwrap_or(DEFAULT_COUNT_OFF_GAIN) as f32,
+        };
         let line = ClickLine::from_maps(
             ClickLineConfig {
                 enabled: true,
                 count_off_bars: m.count_off_bars.unwrap_or(0),
+                count_off,
                 first_beat: tone(m.first_beat, true),
                 other_beats: tone(m.other_beats, false),
                 // `from_maps` derives timing from the change maps; these two
@@ -833,12 +846,21 @@ impl CarmaEngine {
                 })
             }
         };
+        // The count-off tone stays optional even on an enabled metronome: an
+        // absent `metronome.count_off` block falls back to the deeper default
+        // instead of failing the take (unlike first/other-beat, which the
+        // ticket requires to fail fast when malformed).
+        let count_off = ClickTone {
+            frequency_hz: m.count_off.frequency_hz.unwrap_or(DEFAULT_COUNT_OFF_HZ),
+            gain: m.count_off.gain.unwrap_or(DEFAULT_COUNT_OFF_GAIN) as f32,
+        };
         let tempo = config.tempo_map();
         let meter = config.meter_map();
         let line = ClickLine::from_maps(
             ClickLineConfig {
                 enabled,
                 count_off_bars: m.count_off_bars.unwrap_or(0),
+                count_off,
                 first_beat: tone(m.first_beat, true)?,
                 other_beats: tone(m.other_beats, false)?,
                 // `from_maps` derives timing from the change maps; these two

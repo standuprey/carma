@@ -116,7 +116,7 @@ fn resolve_clips(
             .iter()
             .find(|(id, _)| bus.id.as_deref() == Some(id.as_str()))
             .map(|(_, a)| a);
-        for clip in &track.clips {
+        for (ci, clip) in track.clips.iter().enumerate() {
             let label = clip.id.as_deref().unwrap_or("<unnamed>");
             let length_ticks = clip
                 .length_ticks
@@ -131,6 +131,29 @@ fn resolve_clips(
             let length = config
                 .tick_to_frame(length_ticks)
                 .map_err(|e| format!("clip {label}: {e}"))?;
+            // Take fold, audio twin of the midi newest-wins rule: later clips
+            // in the track's array sit on top, so every absolute frame a newer
+            // clip covers is muted for this one (never removed from the
+            // document).
+            let muted = track.clips[ci + 1..]
+                .iter()
+                .map(|nc| {
+                    let ns = config.tick_to_frame(nc.position_ticks).map_err(|e| {
+                        format!("clip {}: {e}", nc.id.as_deref().unwrap_or("<unnamed>"))
+                    })?;
+                    let nl = config
+                        .tick_to_frame(nc.length_ticks.ok_or_else(|| {
+                            format!(
+                                "clip {} has no length",
+                                nc.id.as_deref().unwrap_or("<unnamed>")
+                            )
+                        })?)
+                        .map_err(|e| {
+                            format!("clip {}: {e}", nc.id.as_deref().unwrap_or("<unnamed>"))
+                        })?;
+                    Ok((ns, ns.saturating_add(nl)))
+                })
+                .collect::<Result<Vec<(u64, u64)>, String>>()?;
             let source_offset = match clip.offset_ticks {
                 Some(t) => config
                     .tick_to_frame(t)
@@ -154,6 +177,7 @@ fn resolve_clips(
                 gain_r: 1.0,
                 fade_in_frames,
                 sections: sections.unwrap_or(&[]).to_vec(),
+                muted,
             };
             out.push(BuiltClip {
                 line,
@@ -306,6 +330,10 @@ fn automation_grid(config: &FileConfig) -> Result<ClickLine, String> {
         ClickLineConfig {
             enabled: false,
             count_off_bars: 0,
+            count_off: ClickTone {
+                frequency_hz: 220.0,
+                gain: 0.8,
+            },
             bpm: tempo.first().map(|c| c.bpm).unwrap_or(120.0),
             numerator: meter.first().map(|c| c.numerator).unwrap_or(4),
             first_beat: ClickTone {
@@ -335,6 +363,76 @@ mod tests {
         let built = build_lines(&config, &dir, None).unwrap();
         assert_eq!(built.output_port.as_deref(), Some("out-1"));
         assert_eq!(built.lines.len(), 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_newer_audio_take_mutes_the_older_underneath_but_keeps_its_tail() {
+        let dir = temp_dir("takesfold");
+        // Older take: a full 0.25 s of a constant tone at 0.25. Newer take on
+        // top: a 0.125 s constant tone at 1.0 covering [0, 6000) frames. The
+        // fold rule must play the newer take in the covered head, keep the
+        // older take's tail [#6000, 12000) audible, and never delete either
+        // clip from the plan.
+        constant24(&dir, "media/older.wav", 12000, 0.25);
+        constant24(&dir, "media/newer.wav", 6000, 1.0);
+        std::fs::write(
+            dir.join("project.json"),
+            r#"{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "sources": [
+    { "id": "src-old", "path": "media/older.wav" },
+    { "id": "src-new", "path": "media/newer.wav" }
+  ],
+  "tracks": [
+    {
+      "id": "trk-1",
+      "channel": { "gain": { "value": 1.0 }, "pan": { "value": 0.0 },
+                    "mute": { "value": false }, "output": { "bus": "bus-master" } },
+      "clips": [
+        { "id": "clip-old", "position": { "audio": 0 },
+          "length": { "audio": 70560000 },
+          "content": { "type": "audio", "source": "src-old" } },
+        { "id": "clip-new", "position": { "audio": 0 },
+          "length": { "audio": 35280000 },
+          "content": { "type": "audio", "source": "src-new" } }
+      ]
+    }
+  ],
+  "buses": [ { "id": "bus-master", "channel": { "output": { "port": "out-1" } } } ]
+}"#,
+        )
+        .unwrap();
+        let config = FileConfig::open(&dir.join("project.json")).unwrap();
+        let mut built = build_lines(&config, &dir, None).unwrap();
+        assert_eq!(built.lines.len(), 2, "both takes resolve to lines");
+
+        // Each line renders into its own zeroed scratch (the shared-mixer
+        // contract) and the scratch is summed.
+        let mut mix = vec![0.0f32; 12_000 * 2];
+        let mut scratch = vec![0.0f32; 12_000 * 2];
+        for line in &mut built.lines {
+            line.render(0, &mut scratch);
+            for (m, s) in mix.iter_mut().zip(scratch.iter()) {
+                *m += s;
+            }
+            scratch.fill(0.0);
+        }
+        for f in 0..6_000 {
+            assert!(
+                (mix[f * 2] - 1.0).abs() < 1e-3,
+                "the covered head must sound the newer take, got {} at {f}",
+                mix[f * 2]
+            );
+        }
+        for f in 6_000..12_000 {
+            assert!(
+                (mix[f * 2] - 0.25).abs() < 1e-3,
+                "the older take's tail keeps playing, got {} at {f}",
+                mix[f * 2]
+            );
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 

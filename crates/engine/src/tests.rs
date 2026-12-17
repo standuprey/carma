@@ -477,6 +477,10 @@ fn record_worker_renders_clicks_to_the_sink_but_never_into_the_wav() {
             frequency_hz: 440.0,
             gain: 0.6,
         },
+        count_off: ClickTone {
+            frequency_hz: 220.0,
+            gain: 0.8,
+        },
     })));
 
     let path = std::env::temp_dir().join(format!("carma_metronome_{}.wav", std::process::id()));
@@ -555,6 +559,10 @@ fn count_off_pre_roll_delays_recording_but_click_plays_through() {
         other_beats: ClickTone {
             frequency_hz: 440.0,
             gain: 0.6,
+        },
+        count_off: ClickTone {
+            frequency_hz: 220.0,
+            gain: 0.8,
         },
     })));
 
@@ -640,6 +648,10 @@ fn take_mix_clip_starts_after_the_count_off_pre_roll() {
         other_beats: ClickTone {
             frequency_hz: 440.0,
             gain: 0.6,
+        },
+        count_off: ClickTone {
+            frequency_hz: 220.0,
+            gain: 0.8,
         },
     })));
     engine.add_playback(Box::new(TakeClipLine::new(
@@ -1345,6 +1357,10 @@ fn take_mixes_click_and_clip_into_the_sink_but_the_wav_stays_pure_input() {
         other_beats: ClickTone {
             frequency_hz: 440.0,
             gain: 0.6,
+        },
+        count_off: ClickTone {
+            frequency_hz: 220.0,
+            gain: 0.8,
         },
     })));
     engine.add_playback(built.lines.remove(0));
@@ -2225,6 +2241,10 @@ fn live_tempo_apply_is_a_noop_without_a_click_line_but_errors_on_a_bad_map() {
         other_beats: ClickTone {
             frequency_hz: 440.0,
             gain: 0.6,
+        },
+        count_off: ClickTone {
+            frequency_hz: 220.0,
+            gain: 0.8,
         },
     })));
     engine.metronome_line = Some(std::sync::Arc::clone(&shared));
@@ -3408,6 +3428,72 @@ fn midi_clip_renders_tone_for_exactly_its_gate() {
 }
 
 #[test]
+fn the_newest_midi_clip_wins_on_top_and_the_older_stays_silent_underneath() {
+    // Two overlapping takes on one midi track, apart from anything the take
+    // bed does: an older clip (first in the array) with notes at beats 0, 2
+    // and 6, and a newer take on top with one note at beat 1. The newer clip
+    // covers beats [0, 1.5), so the older note at beat 0 is masked out while
+    // the older notes at beats 2 and 6 keep sounding — nothing is deleted.
+    let dir = std::env::temp_dir().join(format!("carma_midi_top_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("project.json"),
+        r#"{
+  "ports": { "outputs": [ { "id": "out-main", "name": "Fake Headphones" } ] },
+  "tempo": [ { "at": { "beats": 0 }, "bpm": 120 } ],
+  "meter": [ { "at": { "beats": 0 }, "numerator": 4, "denominator": 4 } ],
+  "sources": [],
+  "tracks": [
+    {
+      "id": "trk-1", "type": "midi",
+      "channel": { "output": { "bus": "bus-master" } },
+      "clips": [
+        { "id": "older", "position": { "beats": 0.0 },
+          "content": { "type": "midi", "notes": [
+            { "at": { "beats": 0.0 }, "pitch": 60, "velocity": 100, "gate": { "beats": 0.5 } },
+            { "at": { "beats": 2.0 }, "pitch": 62, "velocity": 100, "gate": { "beats": 0.5 } },
+            { "at": { "beats": 6.0 }, "pitch": 64, "velocity": 100, "gate": { "beats": 0.5 } }
+          ] } },
+        { "id": "newer", "position": { "beats": 0.0 },
+          "content": { "type": "midi", "notes": [
+            { "at": { "beats": 1.0 }, "pitch": 72, "velocity": 110, "gate": { "beats": 0.5 } }
+          ] } }
+      ]
+    }
+  ],
+  "buses": [
+    { "id": "bus-master", "name": "Master", "channel": { "output": { "port": "out-main" } } }
+  ]
+}"#,
+    )
+    .unwrap();
+
+    let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
+    assert_eq!(plan.lines.len(), 2, "both takes resolve to lines");
+    let mut engine = engine_with_lines(plan);
+
+    // Beat 0 (frame 0): the older note is covered by the newer take's extent
+    // [0, 1.5) and must not sound.
+    let head = render_peak(&mut engine, 2048, 1024);
+    assert_eq!(head, (0.0, 0.0), "the covered older note is silent");
+    // Beat 1: the newer take's own note sounds.
+    let top = render_peak(&mut engine, 24_000 + 2048, 1024);
+    assert!(top.0 > 0.01, "the newer note must sound on top: {top:?}");
+    // Beats 2 and 6: outside the newer extent, the older notes still play.
+    let older_2 = render_peak(&mut engine, 2 * 24_000 + 2048, 1024);
+    assert!(
+        older_2.0 > 0.01,
+        "the uncovered older note at beat 2 must play"
+    );
+    let older_6 = render_peak(&mut engine, 6 * 24_000 + 2048, 1024);
+    assert!(
+        older_6.0 > 0.01,
+        "the uncovered older note at beat 6 must play"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn midi_velocity_gain_mute_and_pan_scale_the_tone() {
     let dir = std::env::temp_dir().join(format!("carma_midi_scales_{}", std::process::id()));
     let vel100 = r#"[{"at":{"beats":0.0},"pitch":60,"velocity":100,"gate":{"beats":1.0}}]"#;
@@ -3805,13 +3891,33 @@ fn notes_take_bed_mutes_the_target_keeps_others_and_sounds_pushed_notes() {
 
     // A **held** note (its off never arrived) must sound on the monitor
     // while the take runs: the live line renders pending notes as sounding
-    // from their onset through the current window, so playing the vkey is
-    // audible during the take and not only after the gate closes.
+    // from their onset, so playing the vkey is audible during the take and
+    // not only after the gate closes.
     engine.midi_take_note_on(200_000, 62, 90);
     let held = render_peak(&mut engine, 205_000, 1_024);
     assert!(
         held.0 > 0.01,
         "a held pushed note must sound before its off: {held:?}"
+    );
+    // The held tone must be continuous across window edges: an open note's
+    // gate is a fixed sentinel, so the instrument's envelope never re-draws
+    // a release ramp at a window boundary (a growing gate squeezed and
+    // re-released the tone every window, buzzing instead of sounding).
+    let w = 1_024usize;
+    let mut first = vec![0.0f32; w * CHANNELS];
+    engine.render_quantum(204_000, &mut first);
+    let mut second = vec![0.0f32; w * CHANNELS];
+    engine.render_quantum(204_000 + w as u64, &mut second);
+    let tail = first[first.len() - 16..].iter().map(|s| s.abs());
+    let tail_mean = tail.sum::<f32>() / 16.0;
+    assert!(
+        tail_mean > 0.1,
+        "the held tone must not fade at a window edge: {tail_mean}"
+    );
+    let boundary_jump = (first[first.len() - CHANNELS] - second[0]).abs();
+    assert!(
+        boundary_jump < 0.1,
+        "the held tone must be seamless across the window edge: {boundary_jump}"
     );
     let gate2 = engine.midi_take_note_off(215_000, 62).unwrap();
     assert_eq!(gate2, 15_000, "gate = off − on");
@@ -3820,6 +3926,45 @@ fn notes_take_bed_mutes_the_target_keeps_others_and_sounds_pushed_notes() {
         after_off,
         (0.0, 0.0),
         "after the off the held note stops at its gate: {after_off:?}"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn the_count_off_clicks_use_the_deeper_default_tone() {
+    // The run-sheet fixture (metronome enabled, one bar of count-off, no
+    // `count_off` sub-block): the click line a midi/audio take builds must
+    // sound its count-in clicks at the deeper default, so the count-off is
+    // distinguishable from the recorded cycle's downbeat.
+    let dir = std::env::temp_dir().join(format!("carma_mt_click_{}", std::process::id()));
+    write_midi_take_project(&dir, 1);
+    let mut line = CarmaEngine::click_line_from_file(&dir.join("project.json")).unwrap();
+    assert_eq!(line.count_off_beats(), 4, "one 4/4 bar of pre-roll clicks");
+
+    // Zero crossings over the click's 50 ms tell the dominant pitch: 220 Hz
+    // crosses ~22 times, the 880 Hz downbeat ~88.
+    use interfaces::{PlaybackSource as _, CHANNELS};
+    let crossings = |line: &mut ClickLine, at: u64| -> u64 {
+        let mut out = vec![0.0f32; 2_400 * CHANNELS];
+        line.render(at, &mut out);
+        let mut flips = 0u64;
+        let mut last = 0i8;
+        for s in out.iter().step_by(CHANNELS) {
+            if s.abs() > 1e-3 {
+                let sign = if *s > 0.0 { 1 } else { -1 };
+                if last != 0 && sign != last {
+                    flips += 1;
+                }
+                last = sign;
+            }
+        }
+        flips
+    };
+    let octave_ratio = crossings(&mut line, 4 * 24_000);
+    let count_off = crossings(&mut line, 0);
+    assert!(
+        count_off * 4 <= octave_ratio + 40,
+        "count-off crossings {count_off} should be about a quarter of the downbeat's {octave_ratio}"
     );
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -3868,8 +4013,10 @@ fn notes_inside_the_pre_roll_are_dropped_and_merge_resolves_session_beats() {
     engine.clock.lock().unwrap().advance(264_000);
     let merge = engine.midi_take_merge().unwrap().unwrap();
     assert_eq!(merge.track_id, "trk-t");
-    assert_eq!(merge.start_beats, 8.0, "take start = the count-off end");
-    assert_eq!(merge.stop_beats, 11.0);
+    assert_eq!(
+        merge.start_beats, 0.0,
+        "the take anchors at the project start, not the count-off end"
+    );
     assert_eq!(
         merge.notes,
         vec![

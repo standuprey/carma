@@ -73,11 +73,14 @@ Confirmed 2026-12-17 with the ticket owner after the ticket-start interview.
   port); the CLI no longer refuses the pair up front — the daemon dispatches on the
   track kind.
 - At stop, the audio take's WAV registers as a `sources[]` entry as today and one clip
-  is appended to the target track at the take-start position (the count-off end, in
-  audio ticks; position 0 with no pre-roll — the midi take-start precedent) with
-  `length` = the recorded frame count in ticks, referencing the registered source. A
-  plain append: no removal/displacement of overlapping clips (out of scope). A take
-  without `--track` places no clip. Status/stop results for audio takes stay as today
+  is appended to the target track anchored at position 0 — the WAV already begins at
+  capture, so like a midi take the take starts the arrangement and the count-off never
+  becomes arrangement space — with `length` = the recorded frame count in ticks,
+  referencing the registered source. A plain append: no removal/displacement of
+  overlapping clips. At playback the same take-fold rule as midi applies: the newest
+  audio clip on a track sounds wherever clips overlap and older clips stay in the
+  document, silent underneath. A take without `--track` places no clip.
+  Status/stop results for audio takes stay as today
   (no `take.track` echo).
 - The target track's own clips are muted in its own take bed (plan and replan); other
   tracks and the click play as before.

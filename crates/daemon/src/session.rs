@@ -523,9 +523,9 @@ pub fn session_stop(shared: &ServerState) -> StopResult {
                         // when its source was registered); a plain take only
                         // registers the source.
                         match audio_track {
-                            Some(track_id) => register_take_into_track(
-                                shared, &engine, &out_path, &track_id, frames,
-                            ),
+                            Some(track_id) => {
+                                register_take_into_track(shared, &out_path, &track_id, frames)
+                            }
                             None => register_take_source(shared, &out_path, frames),
                         }
                     }
@@ -642,15 +642,15 @@ pub(crate) fn register_take_source(shared: &ServerState, out_path: &std::path::P
 /// Registers a record-into-track take's finalized WAV as a `sources[]` entry
 /// AND places its clip on the target audio track in one project-lock critical
 /// section — the stop half of `send record --track <audio-id>`, the audio twin
-/// of [`merge_session_notes`]. The clip sits at the take-start position (the
-/// count-off end — `recording_offset` — in the document's audio ticks, 0 with
-/// no pre-roll) with `length` the recorded frame span in ticks, referencing
-/// the source registered in the same critical section. A failure is announced
-/// as an `error` event and never fails the stop that already finalized the
-/// take; outside `media/` the take is skipped like any plain take.
+/// of [`merge_session_notes`]. The clip is anchored at `position.audio` 0 —
+/// the WAV already begins at capture, so like a midi take the count-off never
+/// becomes arrangement space — with `length` the recorded frame span in
+/// ticks, referencing the source registered in the same critical section. A
+/// failure is announced as an `error` event and never fails the stop that
+/// already finalized the take; outside `media/` the take is skipped like any
+/// plain take.
 pub(crate) fn register_take_into_track(
     shared: &ServerState,
-    engine: &CarmaEngine,
     out_path: &std::path::Path,
     track_id: &str,
     frames: u64,
@@ -671,9 +671,12 @@ pub(crate) fn register_take_into_track(
     let position_length = (|| -> Result<(u64, u64), String> {
         let config = config::FileConfig::open(&shared.config_path)
             .map_err(|e| format!("read project: {e}"))?;
-        let position = config
-            .frame_to_tick(engine.recording_offset())
-            .map_err(|e| e.to_string())?;
+        // The take is anchored at the project start: the WAV already begins
+        // at capture (the count-off end when one pre-rolled), so its clip
+        // sits at position 0 and the recorded material starts the arrangement
+        // wherever it was actually played — the count-off is a performer cue,
+        // never arrangement space.
+        let position = 0;
         let length = config.frame_to_tick(frames).map_err(|e| e.to_string())?;
         Ok((position, length))
     })();
@@ -787,11 +790,13 @@ pub(crate) fn merge_session_automation(shared: &ServerState, engine: &CarmaEngin
 /// a notes-only take's stop (audio takes never capture notes): the engine
 /// converts the episode to beats and hands it to
 /// [`config::merge_midi_take`], which under the shared project lock appends
-/// one clip at the take-start beat and removes the notes inside the take's
-/// span; each changed surface announces a staged `config` event. A merge
+/// one anchored clip (position 0); each changed surface announces a staged
+/// `config` event. A merge
 /// failure never fails the stop: an `error` event states the notes were not
-/// saved. A take whose document lost the grid (no usable tempo map) reports
-/// the same failure.
+/// saved. Takes append and never remove: the newest take wins at playback
+/// over overlapping older content, which stays in the document silent
+/// underneath (the engine's newest-wins midi planning). A take whose
+/// document lost the grid (no usable tempo map) reports the same failure.
 pub(crate) fn merge_session_notes(shared: &ServerState, engine: &CarmaEngine) {
     match engine.midi_take_merge() {
         Ok(Some(merge)) => {
@@ -799,7 +804,6 @@ pub(crate) fn merge_session_notes(shared: &ServerState, engine: &CarmaEngine) {
                 &shared.config_path,
                 &merge.track_id,
                 merge.start_beats,
-                merge.stop_beats,
                 &merge.notes,
             ) {
                 Ok(keys) => {

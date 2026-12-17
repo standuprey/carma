@@ -31,12 +31,15 @@ wrinkle from automation capture, applied to notes.
   like today (notes arriving inside the pre-roll are dropped). The target track's own
   clips are muted in its take bed; the click and every other track's clips still play.
   Pushed notes render audibly through the instrument seam from ticket 00.
-- Stop merges and replaces: notes captured by the take become one new note clip at the
-  take-start beat (clip-relative fractional-beat offsets), and every existing note of
-  the target track's clips whose position falls inside the take's transport span —
-  take start to the stop position, in beats — is removed, so recording over existing
-  midi replaces the information at the recorded position. Notes before the take start
-  and after the stop position stay untouched. The merge works under the shared project
+- Stop merges, folded and non-destructive: notes captured by the take become one new
+  note clip anchored at `position.beats` 0 — the take is anchored at the project
+  start, so the count-off pre-roll (a performer cue) never becomes arrangement space
+  and recorded content starts where it was actually played; each note sits at its
+  clip-relative fractional-beat offset measured from the count-off end. A re-take
+  simply appends a newer clip on top of whatever exists: nothing is removed,
+  rewritten or deleted, and at playback the engine plays the newest take wherever
+  clips overlap, keeping the older content silent underneath (older clips stay in
+  the document for later editing). The merge works under the shared project
   lock, broadcasts one `config` event per changed document surface, and a merge
   failure announces an `error` without failing the stop (the automation merge
   precedent). A take aborted inside count-off leaves the document untouched. Recording

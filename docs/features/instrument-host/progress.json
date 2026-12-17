@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "updated": "2026-12-17T15:55Z",
+  "gates": {
+    "G0": {
+      "state": "approved",
+      "at": "2026-12-17T15:55Z",
+      "note": "CLAP plugin host behind the midi seam: instruments[] registry + per-track refs (staged, tone double default), carma synth -> plugin host with session protocol, stateful semantics (sequential passes, move restart, tails), tone-as-CLAP CI equivalence + HITL run sheet 08. Format decided in conversation; no spike."
+    },
+    "G2": {
+      "state": "approved",
+      "at": "2026-12-17T15:55Z",
+      "note": "CLAP plugin host behind the midi seam: instruments[] registry + per-track refs (staged, tone double default), carma synth -> plugin host with session protocol, stateful semantics (sequential passes, move restart, tails), tone-as-CLAP CI equivalence + HITL run sheet 08. Format decided in conversation; no spike."
+    }
+  },
+  "tickets": {
+    "00": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#84",
+          "url": "https://github.com/standuprey/carma/issues/84",
+          "state": "open"
+        }
+      ]
+    },
+    "01": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#85",
+          "url": "https://github.com/standuprey/carma/issues/85",
+          "state": "open"
+        }
+      ]
+    },
+    "02": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#86",
+          "url": "https://github.com/standuprey/carma/issues/86",
+          "state": "open"
+        }
+      ]
+    },
+    "03": {
+      "status": "todo",
+      "issues": [
+        {
+          "ref": "#87",
+          "url": "https://github.com/standuprey/carma/issues/87",
+          "state": "open"
+        }
+      ]
+    }
+  }
+}
