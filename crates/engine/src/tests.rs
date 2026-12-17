@@ -3802,6 +3802,25 @@ fn notes_take_bed_mutes_the_target_keeps_others_and_sounds_pushed_notes() {
     assert!(body.0 > 0.01, "the pushed note must sound through its gate");
     let after = render_peak(&mut engine, 130_000, 1_024);
     assert_eq!(after, (0.0, 0.0), "the pushed note stops at its gate");
+
+    // A **held** note (its off never arrived) must sound on the monitor
+    // while the take runs: the live line renders pending notes as sounding
+    // from their onset through the current window, so playing the vkey is
+    // audible during the take and not only after the gate closes.
+    engine.midi_take_note_on(200_000, 62, 90);
+    let held = render_peak(&mut engine, 205_000, 1_024);
+    assert!(
+        held.0 > 0.01,
+        "a held pushed note must sound before its off: {held:?}"
+    );
+    let gate2 = engine.midi_take_note_off(215_000, 62).unwrap();
+    assert_eq!(gate2, 15_000, "gate = off − on");
+    let after_off = render_peak(&mut engine, 215_000, 1_024);
+    assert_eq!(
+        after_off,
+        (0.0, 0.0),
+        "after the off the held note stops at its gate: {after_off:?}"
+    );
     std::fs::remove_dir_all(&dir).ok();
 }
 

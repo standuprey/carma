@@ -339,13 +339,17 @@ impl MidiTakeState {
     }
 }
 
-/// The live monitor line of a notes-only take: renders every completed
-/// pushed note at its session-timeline onset through the instrument seam,
-/// **adding** to the window like [`MidiLine`]. Stateless beyond the shared
-/// episode, so a window renders at any position, in any order, identically.
-/// Not folded or delayed: pushed-note frames are already session frames
-/// (count-off pre-roll included), unlike the document clips the take replans
-/// behind `TakeClipLine`.
+/// The live monitor line of a notes-only take: renders every pushed note at
+/// its session-timeline onset through the instrument seam, **adding** to the
+/// window like [`MidiLine`]. Stateless beyond the shared episode, so a window
+/// renders at any position, in any order, identically. Not folded or delayed:
+/// pushed-note frames are already session frames (count-off pre-roll
+/// included), unlike the document clips the take replans behind
+/// `TakeClipLine`. A note sounds from its onset **while held**: a note whose
+/// off has not arrived is rendered pending with a gate reaching the current
+/// window's end (the monitor thickens it window by window as the take runs),
+/// and its off closes it at the real gate — the live playing is audible
+/// during the take, not only after each note completes.
 pub(crate) struct LiveMidiNoteLine {
     state: Arc<Mutex<MidiTakeState>>,
     instrument: Box<dyn Instrument>,
@@ -366,12 +370,15 @@ impl PlaybackSource for LiveMidiNoteLine {
         }
         let window_end = position.saturating_add(frames as u64);
         let state = self.state.lock().unwrap();
-        if state.notes.is_empty() {
+        if state.notes.is_empty() && state.pending.is_empty() {
             return;
         }
-        // Copy the window's overlapping notes (the episode is sorted by
-        // onset, so the voice grant stays deterministic); a note with its
-        // onset in the window, or merely spanning it from before, contributes.
+        // Collect the window's overlapping completed notes (the episode is
+        // sorted by onset) plus every pending note whose onset lies before
+        // the window's end, rendered with a gate reaching that end so the
+        // note sounds through the current live window until its off closes
+        // it. Both sets sort by onset afterwards, so the instrument's voice
+        // grant (first N by start) stays deterministic.
         let mut active: Vec<TimedNote> = Vec::new();
         for n in &state.notes {
             let end = n.frame.saturating_add(n.gate.max(1));
@@ -384,6 +391,20 @@ impl PlaybackSource for LiveMidiNoteLine {
                 });
             }
         }
+        for (pitch, (on_frame, velocity)) in state.pending.iter() {
+            if *on_frame < window_end {
+                active.push(TimedNote {
+                    pitch: *pitch,
+                    velocity: *velocity,
+                    start: *on_frame,
+                    gate: window_end.saturating_sub(*on_frame).max(1),
+                });
+            }
+        }
+        if active.is_empty() {
+            return;
+        }
+        active.sort_by_key(|n| (n.start, n.pitch));
         self.instrument.render(&active, position, out);
     }
 }

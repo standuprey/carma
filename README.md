@@ -86,64 +86,29 @@ carma send record --track <midi-track-id>   # notes-only take; merges one clip a
 
 ## The CLI
 
-Run `carma help` (or no arguments) for the full usage text.
+Every command has its own help: `carma help` (or no arguments) lists the
+commands, and `carma <command> --help` — including the nested trees `carma
+create midi-track`, `carma create audio-track`, `carma config get|set` and
+every `carma send <cmd>` — prints that command's own rubrics. `carma help
+<command>` is the long form of `--help`.
 
 ```
-carma devices                              list input/output devices as JSON
-carma create <path> <name>                 scaffold a new project
-carma create midi-track [-c <project.json>] [--output <bus_id>]
-                                           append an empty midi track (wired to the
-                                           named bus, or the first one) to the project
-carma create audio-track [--source <source_id>] [--output <bus_id>] [-c <project.json>]
-                                           append an audio track (wired to the named
-                                           bus, or the first one); --source scaffolds
-                                           one playable clip at position 0 referencing
-                                           the source, so a just-recorded take plays
-carma record [-p <input_port_id>] [-o <out.wav>] [-c <project.json>]
-                                           record a take inside a project until Ctrl-C
-carma metronome [--bpm <bpm>] [--bars <bars>] [-c <project.json>]
-                                           play the click to metronome.output.port until Ctrl-C
-carma config get [--config <file>] [<path>]  read a project JSON value
-carma config set <path> <value> [--config <file>]  write a value (JSON, or a bare string)
-carma import <file>... [-c <project.json>] convert audio files into media/ as 48 kHz 24-bit
-                                           WAV and register them as sources
-carma daemon [-c <project.json>]           run the daemon until SIGINT/SIGTERM
-carma synth [-c <project.json>]            run the instrument process (foreground; Ctrl-C
-                                           stops it, `&` backgrounds it); it binds the midi
-                                           socket transport and renders notes to audio
-carma vkey [-c <project.json>]             raw-key terminal client: map keys to notes
-                                           (octave shift, velocity, gate = key hold); sends
-                                           note on/off only while a midi take records
-carma status [-c <project.json>]           print the daemon's status snapshot
-carma send record [--input-port <input_port_id>] [--track <track_id>] [-c <project.json>]
-                                           start a take on the daemon; --track on a midi
-                                           track starts a notes-only take (no input port,
-                                           no WAV) whose pushed notes merge into that
-                                           track at stop; --track on an audio track records
-                                           the normal audio take and appends its WAV as a
-                                           clip on that track at the take-start position
-carma send note <on|off> <pitch> [<velocity>] [-c <project.json>]
-                                           push one note into the running notes-only take
-                                           (on requires a velocity 0-127; off closes the
-                                           pending note, its gate is echoed; refused while
-                                           idle, playing or recording an audio take)
-carma send autom <target> <value> [-c <project.json>]
-                                           feed a live automation value to a playback
-                                           session (applied live at the next quantum;
-                                           discarded unless the play was armed; refused
-                                           while a take is recording)
-carma send play [--arm-automation] [-c <project.json>]
-                                           play the project's clips to their resolved output
-                                           until stop (resumes a paused playback session);
-                                           --arm-automation merges performed automation into
-                                           the document when the session stops
-carma send pause [-c <project.json>]       pause the running playback session (play resumes it)
-carma send move <pos> [-c <project.json>]  set the transport position (idle: next play starts there;
-                                           playing: jump the live session there). <pos> is an absolute
-                                           frame or bar.beat[.subdiv]
-carma send stop [-c <project.json>]        end the current take or playback session
-carma send status [-c <project.json>]      print the daemon's status snapshot
-carma send reload [-c <project.json>]      force the daemon to re-read project.json
+carma devices                     list input/output devices as JSON
+carma create <path> <name>        scaffold a new project
+carma create midi-track           append an empty midi track to a project
+carma create audio-track          append an audio track to a project
+carma record                      record a take inside a project until Ctrl-C
+carma metronome                   play the click until Ctrl-C
+carma config get|set              read or write a project JSON value
+carma import <file>...            convert audio files into media/ and register
+                                  them as sources
+carma daemon                      run the daemon until SIGINT/SIGTERM
+carma synth                       run the instrument process (foreground)
+carma vkey                        raw-key terminal client: map keys to notes
+carma status                      print the daemon's status snapshot
+carma send <cmd>                  forward one command to the running daemon
+                                  (record|note|play|pause|stop|move|autom|
+                                  reload|status)
 ```
 
 Shared options:

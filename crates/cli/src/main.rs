@@ -10,75 +10,441 @@ use interfaces::{Engine, SAMPLE_RATE};
 
 mod vkey;
 
+/// Top-level help: the command index. Every command routes `--help`/`-h` to its
+/// own dedicated rubrics below; a usage error points at the right one instead of
+/// dumping this whole page. `carma help [<cmd> [<sub>]]` also resolves to it via
+/// [`help_for`].
 const USAGE: &str = "\
 carma — modular audio recorder
 
 USAGE:
-    carma devices                              list input/output devices as JSON
-    carma create <path> <name>                 scaffold a new project
+    carma <command> [options]
+
+COMMANDS:
+    devices                     list input/output devices as JSON
+    create <path> <name>        scaffold a new project
+    create midi-track           append an empty midi track to a project
+    create audio-track          append an audio track to a project
+    record                      record a take inside a project until Ctrl-C
+    metronome                   play the click until Ctrl-C
+    config get|set              read or write a project JSON value
+    import <file>...            convert audio files into media/ and register them
+                                as sources
+    daemon                      run the daemon until SIGINT/SIGTERM
+    synth                       run the instrument process (foreground)
+    vkey                        raw-key terminal client: map keys to notes
+    status                      print the daemon's status snapshot
+    send <cmd>                  forward one command to the running daemon
+                                (record|note|play|pause|stop|move|autom|reload|status)
+
+OPTIONS:
+    -h, --help              print this page; `carma <command> --help` (or
+                            `carma help <command>`) prints that command's own
+                            rubrics. The nested trees carry their own pages:
+                            `create midi-track`, `create audio-track`,
+                            `config get`, `config set` and every `send <cmd>`.
+";
+
+const DEVICES_HELP: &str = "\
+carma devices — list input/output devices as JSON
+
+USAGE:
+    carma devices
+
+Lists every hardware input/output the engine sees as one JSON array, e.g.
+[{\"name\":\"Headphones\",\"direction\":\"output\",\"hardware_channels\":[1,2]}].
+
+No options.
+";
+
+const CREATE_HELP: &str = "\
+carma create <path> <name> — scaffold a new project
+
+USAGE:
+    carma create <path> <name>
+
+Scaffolds <path>/<slug>/project.json and prints the created file's path.
+Track authoring lives under the same command (see below for each):
     carma create midi-track [-c <project.json>] [--output <bus_id>]
-                                               append an empty midi track (wired to the
-                                               named bus, or the first one) to the project
     carma create audio-track [--source <source_id>] [--output <bus_id>] [-c <project.json>]
-                                               append an audio track (wired to the named
-                                               bus, or the first one); --source scaffolds
-                                               one playable clip at position 0 referencing
-                                               the source, so a just-recorded take plays
+
+Run `carma create midi-track --help` or `carma create audio-track --help`.
+";
+
+const CREATE_MIDI_TRACK_HELP: &str = "\
+carma create midi-track — append an empty midi track to a project
+
+USAGE:
+    carma create midi-track [-c <project.json>] [--output <bus_id>]
+
+Appends an \"type\":\"midi\" track wired to the named bus, or the document's
+first one, and prints the new track's id. A direct document write: no daemon
+required; a running daemon picks the append up by re-planning. No daemon is
+not an error.
+
+OPTIONS:
+    -o, --output <bus_id>   bus to wire the track to (default: first bus)
+    -c, --config <file>     project file to read/write (default: project.json)
+    -h, --help              print this help
+";
+
+const CREATE_AUDIO_TRACK_HELP: &str = "\
+carma create audio-track — append an audio track to a project
+
+USAGE:
+    carma create audio-track [--source <source_id>] [--output <bus_id>] [-c <project.json>]
+
+Appends an \"type\":\"audio\" track wired to the named bus, or the document's
+first one, and prints the new track's id. A direct document write: no daemon
+required; a running daemon picks the append up by re-planning. With --source
+the track is scaffolded with one playable clip at audio-tick position 0
+referencing the source, so a just-recorded take plays back immediately.
+
+OPTIONS:
+    --source <source_id>    scaffold one clip referencing this source
+    -o, --output <bus_id>   bus to wire the track to (default: first bus)
+    -c, --config <file>     project file to read/write (default: project.json)
+    -h, --help              print this help
+";
+
+const RECORD_HELP: &str = "\
+carma record — record a take inside a project until Ctrl-C
+
+USAGE:
     carma record [-p <input_port_id>] [-o <out.wav>] [-c <project.json>]
-                                               record a take inside a project until Ctrl-C
-    carma metronome [--bpm <bpm>] [--bars <bars>] [-c <project.json>]
-                                               play the click to metronome.output.port until Ctrl-C
-    carma config get [--config <file>] [<path>]  read a project JSON value
-    carma config set <path> <value> [--config <file>]  write a value (JSON, or a bare string)
-    carma import <file>... [-c <project.json>] convert audio files into media/ as 48 kHz 24-bit
-                                               WAV and register them as sources
-    carma daemon [-c <project.json>]           run the daemon until SIGINT/SIGTERM
-    carma synth [-c <project.json>]            run the instrument process (foreground; Ctrl-C
-                                               stops it, `&` backgrounds it); it binds the midi
-                                               socket transport and renders notes to audio
-    carma vkey [-c <project.json>]             raw-key terminal client: map keys to notes
-                                               (octave shift, velocity, gate = key hold); sends
-                                               note on/off only while a midi take records
-    carma status [-c <project.json>]           print the daemon's status snapshot
-    carma send record [--input-port <input_port_id>] [--track <track_id>] [-c <project.json>]
-                                               start a take on the daemon; --track on a midi
-                                               track starts a notes-only take (no input port,
-                                               no WAV) whose pushed notes merge into that
-                                               track at stop; --track on an audio track records
-                                               the normal audio take and appends its WAV as a
-                                               clip on that track at the take-start position
-    carma send note <on|off> <pitch> [<velocity>] [-c <project.json>]
-                                               push one note into the running notes-only take
-                                               (on requires a velocity 0-127; off closes the
-                                               pending note, its gate is echoed; refused while
-                                               idle, playing or recording an audio take)
-    carma send autom <target> <value> [-c <project.json>]
-                                               feed a live automation value to a playback
-                                               session (applied live at the next quantum;
-                                               discarded unless the play was armed; refused
-                                               while a take is recording)
-    carma send play [--arm-automation] [-c <project.json>]
-                                               play the project's clips to their resolved output
-                                               until stop (resumes a paused playback session);
-                                               --arm-automation merges performed automation into
-                                               the document when the session stops
-    carma send pause [-c <project.json>]       pause the running playback session (play resumes it)
-    carma send move <pos> [-c <project.json>]  set the transport position (idle: next play starts there;
-                                               playing: jump the live session there). <pos> is an absolute
-                                               frame or bar.beat[.subdiv]
-    carma send stop [-c <project.json>]        end the current take or playback session
-    carma send status [-c <project.json>]      print the daemon's status snapshot
-    carma send reload [-c <project.json>]      force the daemon to re-read project.json
 
 OPTIONS:
     -p, --port, --input-port <input_port_id>
-                               input port to capture from (default: first ports.inputs; the
-                               explicit --input-port name is preferred on `send record`)
-    -o, --output <out.wav>      output file (default: <project>/media/take_<timestamp>.wav)
-    --bpm <bpm>                 metronome tempo override (default: tempo[0].bpm)
-    --bars <bars>               stop after this many whole bars (default: until Ctrl-C)
-    -c, --config <file>         project file to read/write (default: project.json)
+                               input port to capture (default: first ports.inputs)
+    -o, --output, --out <out.wav>
+                               output file (default: <project>/media/take_<timestamp>.wav)
+    -c, --config <file>        project file (default: project.json)
+    -h, --help                 print this help
 ";
+
+const METRONOME_HELP: &str = "\
+carma metronome — play the click to the routed output until Ctrl-C
+
+USAGE:
+    carma metronome [--bpm <bpm>] [--bars <bars>] [-c <project.json>]
+
+OPTIONS:
+    --bpm <bpm>         tempo override (default: tempo[0].bpm)
+    --bars <bars>       stop after this many whole bars (default: until Ctrl-C)
+    -c, --config <file> project file (default: project.json)
+    -h, --help          print this help
+";
+
+const IMPORT_HELP: &str = "\
+carma import <file>... — convert audio files into media/ and register them as sources
+
+USAGE:
+    carma import <file>... [-c <project.json>]
+
+Converts each input audio file — a WAV at any supported coding/rate, or a
+compressed format (mp3, ogg/vorbis, flac, aiff) — into <project>/media/ as a
+48 kHz / 24-bit PCM WAV and appends one sources[] entry per file. An input
+that already is a 48k/24-bit WAV is copied without re-encoding. A corrupt or
+undecodable input fails the whole import and the document stays untouched.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+const DAEMON_HELP: &str = "\
+carma daemon — run the daemon until SIGINT/SIGTERM
+
+USAGE:
+    carma daemon [-c <project.json>]
+
+Binds the control socket and serves JSONL requests until interrupted. Fails
+fast on a bad project file and on a second daemon already holding the
+project's socket. Prints the socket path on start.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+const SYNTH_HELP: &str = "\
+carma synth — run the instrument process (foreground)
+
+USAGE:
+    carma synth [-c <project.json>]
+
+Binds the midi socket transport and renders notes to audio. Ctrl-C stops it;
+`&` backgrounds it. The daemon must be running.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+const VKEY_HELP: &str = "\
+carma vkey — raw-key terminal client: map keys to notes
+
+USAGE:
+    carma vkey [-c <project.json>]
+
+Maps computer keys to notes (octave shift, velocity, gate = key hold), echoes
+every mapped press, and sends note on/off only while a midi take records.
+Runs until Esc or Ctrl-C. The daemon must be running.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+const STATUS_HELP: &str = "\
+carma status — print the daemon's status snapshot
+
+USAGE:
+    carma status [-c <project.json>]
+
+Prints the daemon's status snapshot (the `status` request's result) as
+compact JSON. Fails fast without a daemon.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+const SEND_HELP: &str = "\
+carma send <cmd> — forward one command to the running daemon
+
+USAGE:
+    carma send record [--input-port <input_port_id>] [--track <track_id>] [-c <project.json>]
+    carma send note <on|off> <pitch> [<velocity>] [-c <project.json>]
+    carma send play [--arm-automation] [-c <project.json>]
+    carma send pause [-c <project.json>]
+    carma send stop [-c <project.json>]
+    carma send move <pos> [-c <project.json>]
+    carma send autom <target> <value> [-c <project.json>]
+    carma send reload [-c <project.json>]
+    carma send status [-c <project.json>]
+
+Run `carma send <cmd> --help` for a subcommand's own rubrics.
+";
+
+const SEND_RECORD_HELP: &str = "\
+carma send record — start a take on the daemon
+
+USAGE:
+    carma send record [--input-port <input_port_id>] [--track <track_id>] [-c <project.json>]
+
+Starts a take on the daemon and prints the response's result. --track on a
+midi track starts a notes-only take (no input port, no WAV) whose pushed
+notes merge into that track at stop; --track on an audio track records the
+normal audio take and appends its WAV as a clip on that track at the
+take-start position.
+
+OPTIONS:
+    -p, --port, --input-port <input_port_id>
+                               input port to capture (default: first ports.inputs)
+    --track <track_id>         record into this track (midi: notes-only take;
+                               audio: audio take appended as a clip)
+    -c, --config <file>        project file (default: project.json)
+    -h, --help                 print this help
+";
+
+const SEND_NOTE_HELP: &str = "\
+carma send note — push one note into the running notes-only take
+
+USAGE:
+    carma send note <on|off> <pitch> [<velocity>] [-c <project.json>]
+
+`on` requires a velocity 0-127 (the note's velocity); `off` closes the
+pending note on the pitch — its gate is echoed. Refused while idle, playing
+or recording an audio take.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+const SEND_PLAY_HELP: &str = "\
+carma send play — play the project's clips until stop
+
+USAGE:
+    carma send play [--arm-automation] [-c <project.json>]
+
+Plays the project's clips to their resolved output until stop (resumes a
+paused playback session). --arm-automation merges performed automation into
+the document when the session stops.
+
+OPTIONS:
+    --arm-automation    capture `send autom` moves during the pass
+    -c, --config <file> project file (default: project.json)
+    -h, --help          print this help
+";
+
+const SEND_PAUSE_HELP: &str = "\
+carma send pause — pause the running playback session
+
+USAGE:
+    carma send pause [-c <project.json>]
+
+Freezes the running playback session; `send play` resumes it.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+const SEND_STOP_HELP: &str = "\
+carma send stop — end the current take or playback session
+
+USAGE:
+    carma send stop [-c <project.json>]
+
+Ends whatever is active: the recording take or the playback session.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+const SEND_MOVE_HELP: &str = "\
+carma send move — set the transport position
+
+USAGE:
+    carma send move <pos> [-c <project.json>]
+
+Sets the transport position. Idle: the next play starts there. Playing: jumps
+the live session there. <pos> is an absolute frame or bar.beat[.subdiv].
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+const SEND_AUTOM_HELP: &str = "\
+carma send autom — feed a live automation value to a playback session
+
+USAGE:
+    carma send autom <target> <value> [-c <project.json>]
+
+Feeds a live value for target (tracks|buses.<id>.<gain|pan>) into the running
+playback session, applied live at the next quantum. Discarded unless the play
+was armed; refused while a take is recording.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+const SEND_RELOAD_HELP: &str = "\
+carma send reload — force the daemon to re-read project.json
+
+USAGE:
+    carma send reload [-c <project.json>]
+
+Tells the running daemon to re-read the project document fully — the manual
+fallback for hand-edited files.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+const CONFIG_HELP: &str = "\
+carma config — read or write project JSON values
+
+USAGE:
+    carma config get [--config <file>] [<path>]
+    carma config set <path> <value> [--config <file>]
+
+SUBCOMMANDS:
+    get [<path>]      print the value at the dot+index path (or the whole document)
+    set <path> <value>  write <value> at path, persisting the change
+
+Run `carma config get --help` or `carma config set --help` for the details.
+";
+
+const CONFIG_GET_HELP: &str = "\
+carma config get — read a project JSON value
+
+USAGE:
+    carma config get [--config <file>] [<path>]
+
+Prints the value at the dot+index path, or the whole document when no path is
+given. Errors when the file is absent or the path does not exist.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+const CONFIG_SET_HELP: &str = "\
+carma config set — write a project JSON value
+
+USAGE:
+    carma config set <path> <value> [--config <file>]
+
+Writes <value> at the dot+index path, persisting the change. The value is
+parsed as JSON when it parses; otherwise the raw text is written as a string.
+When a daemon runs, the CLI also sends a best-effort notify so it re-plans.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+/// Resolves `carma help [<cmd> [<sub>]]` to a help page, mirroring the parse
+/// tree of the `--help`/`-h` dispatch inside every command.
+fn help_for(parts: &[&str]) -> Option<&'static str> {
+    match parts {
+        [] => Some(USAGE),
+        ["devices"] => Some(DEVICES_HELP),
+        ["create"] => Some(CREATE_HELP),
+        ["create", "midi-track"] => Some(CREATE_MIDI_TRACK_HELP),
+        ["create", "audio-track"] => Some(CREATE_AUDIO_TRACK_HELP),
+        ["record"] => Some(RECORD_HELP),
+        ["metronome"] => Some(METRONOME_HELP),
+        ["config"] => Some(CONFIG_HELP),
+        ["config", "get"] => Some(CONFIG_GET_HELP),
+        ["config", "set"] => Some(CONFIG_SET_HELP),
+        ["import"] => Some(IMPORT_HELP),
+        ["daemon"] => Some(DAEMON_HELP),
+        ["synth"] => Some(SYNTH_HELP),
+        ["vkey"] => Some(VKEY_HELP),
+        ["status"] => Some(STATUS_HELP),
+        ["send"] => Some(SEND_HELP),
+        ["send", "record"] => Some(SEND_RECORD_HELP),
+        ["send", "note"] => Some(SEND_NOTE_HELP),
+        ["send", "play"] => Some(SEND_PLAY_HELP),
+        ["send", "pause"] => Some(SEND_PAUSE_HELP),
+        ["send", "stop"] => Some(SEND_STOP_HELP),
+        ["send", "move"] => Some(SEND_MOVE_HELP),
+        ["send", "autom"] => Some(SEND_AUTOM_HELP),
+        ["send", "reload"] => Some(SEND_RELOAD_HELP),
+        ["send", "status"] => Some(STATUS_HELP),
+        _ => None,
+    }
+}
+
+/// `carma help [<cmd> [<sub>]]`: prints the top-level page, or a command's own
+/// rubrics — identical output to that command's `--help`.
+fn help(args: impl Iterator<Item = String>) -> ExitCode {
+    let parts: Vec<String> = args.collect();
+    let refs: Vec<&str> = parts.iter().map(String::as_str).collect();
+    match help_for(&refs) {
+        Some(text) => {
+            println!("{text}");
+            ExitCode::SUCCESS
+        }
+        None => {
+            let topic = if refs.is_empty() {
+                "<none>".to_string()
+            } else {
+                refs.join(" ")
+            };
+            eprintln!("unknown help topic: {topic}\n\ntry 'carma --help' for the command list");
+            ExitCode::from(2)
+        }
+    }
+}
 
 /// One decision point for the test capture surface: `CARMA_CAPTURE=fake` swaps
 /// every device for the built-in fake source and sink so the CLI's project
@@ -96,6 +462,38 @@ fn capture_fake() -> Result<bool, ExitCode> {
     }
 }
 
+/// Parses the one-flag commands' shared `-c/--config` override, routing
+/// `--help`/`-h` to that command's own rubrics (`help`) and usage errors to a
+/// short pointer (`hint`). Returns the resolved config path, or the exit code
+/// already printed by the parse.
+fn parse_config_only(
+    mut args: impl Iterator<Item = String>,
+    help: &str,
+    hint: &str,
+) -> Result<PathBuf, ExitCode> {
+    let mut config_path = PathBuf::from("project.json");
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-c" | "--config" => match args.next() {
+                Some(v) => config_path = PathBuf::from(v),
+                None => {
+                    eprintln!("missing value for {arg}{hint}");
+                    return Err(ExitCode::from(2));
+                }
+            },
+            "--help" | "-h" => {
+                println!("{help}");
+                return Err(ExitCode::SUCCESS);
+            }
+            other => {
+                eprintln!("unknown option: {other}{hint}");
+                return Err(ExitCode::from(2));
+            }
+        }
+    }
+    Ok(config_path)
+}
+
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let Some(cmd) = args.next() else {
@@ -104,7 +502,7 @@ fn main() -> ExitCode {
     };
 
     match cmd.as_str() {
-        "devices" => devices(),
+        "devices" => devices(args),
         "create" => create(args),
         "record" => record(args),
         "metronome" => metronome(args),
@@ -115,12 +513,13 @@ fn main() -> ExitCode {
         "vkey" => vkey(args),
         "status" => status(args),
         "send" => send(args),
-        "--help" | "-h" | "help" => {
+        "--help" | "-h" => {
             println!("{USAGE}");
             ExitCode::SUCCESS
         }
+        "help" => help(args),
         other => {
-            eprintln!("unknown command: {other}\n\n{USAGE}");
+            eprintln!("unknown command: {other}\n\ntry 'carma --help' for the command list");
             ExitCode::from(2)
         }
     }
@@ -131,27 +530,12 @@ fn main() -> ExitCode {
 /// frame-stamped note data in, rendered stereo audio out, using the same
 /// voice core as the in-process instrument. Runs foreground like `carma
 /// daemon`; Ctrl-C stops it.
-fn synth(mut args: impl Iterator<Item = String>) -> ExitCode {
-    let mut config_path = PathBuf::from("project.json");
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "-c" | "--config" => match args.next() {
-                Some(v) => config_path = PathBuf::from(v),
-                None => {
-                    eprintln!("missing value for {arg}\n\n{USAGE}");
-                    return ExitCode::from(2);
-                }
-            },
-            "--help" | "-h" => {
-                println!("{USAGE}");
-                return ExitCode::SUCCESS;
-            }
-            other => {
-                eprintln!("unknown option: {other}\n\n{USAGE}");
-                return ExitCode::from(2);
-            }
-        }
-    }
+fn synth(args: impl Iterator<Item = String>) -> ExitCode {
+    let config_path =
+        match parse_config_only(args, SYNTH_HELP, "\n\ntry 'carma synth --help' for usage") {
+            Ok(p) => p,
+            Err(code) => return code,
+        };
     let socket = match audio_io::midi_socket_path(&config_path) {
         Ok(p) => p,
         Err(e) => {
@@ -175,27 +559,12 @@ fn synth(mut args: impl Iterator<Item = String>) -> ExitCode {
 /// records. Runs until Esc or Ctrl-C; a mapped press echoes its mapping
 /// everywhere and is only sent while a midi take records (the daemon
 /// frame-stamps the note and measures the gate).
-fn vkey(mut args: impl Iterator<Item = String>) -> ExitCode {
-    let mut config_path = PathBuf::from("project.json");
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "-c" | "--config" => match args.next() {
-                Some(v) => config_path = PathBuf::from(v),
-                None => {
-                    eprintln!("missing value for {arg}\n\n{USAGE}");
-                    return ExitCode::from(2);
-                }
-            },
-            "--help" | "-h" => {
-                println!("{USAGE}");
-                return ExitCode::SUCCESS;
-            }
-            other => {
-                eprintln!("unknown option: {other}\n\n{USAGE}");
-                return ExitCode::from(2);
-            }
-        }
-    }
+fn vkey(args: impl Iterator<Item = String>) -> ExitCode {
+    let config_path =
+        match parse_config_only(args, VKEY_HELP, "\n\ntry 'carma vkey --help' for usage") {
+            Ok(p) => p,
+            Err(code) => return code,
+        };
     let socket = match daemon::socket_path(&config_path) {
         Ok(p) => p,
         Err(e) => {
@@ -301,7 +670,12 @@ fn vkey(mut args: impl Iterator<Item = String>) -> ExitCode {
         for event in events {
             match event {
                 vkey::VkeyEvent::Echo(text) => {
-                    println!("{text}");
+                    // Raw mode leaves the ONLCR translation off (crossterm
+                    // sets OPOST clear), so a bare `\n` moves the cursor down
+                    // without returning to column 0 and every echo would land
+                    // at the previous line's end column. A leading `\r` puts
+                    // each echo on its own line.
+                    println!("\r{text}");
                     let _ = stdout.flush();
                 }
                 vkey::VkeyEvent::NoteOn { pitch, velocity } => {
@@ -402,6 +776,7 @@ fn vkey_request_status(
 /// input fails the whole import with a message naming it, and the document
 /// stays untouched.
 fn import_audio(mut args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma import --help' for usage";
     let mut config_path = PathBuf::from("project.json");
     let mut files: Vec<PathBuf> = Vec::new();
     while let Some(arg) = args.next() {
@@ -409,23 +784,23 @@ fn import_audio(mut args: impl Iterator<Item = String>) -> ExitCode {
             "-c" | "--config" => match args.next() {
                 Some(v) => config_path = PathBuf::from(v),
                 None => {
-                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    eprintln!("missing value for {arg}{HINT}");
                     return ExitCode::from(2);
                 }
             },
             "--help" | "-h" => {
-                println!("{USAGE}");
+                println!("{IMPORT_HELP}");
                 return ExitCode::SUCCESS;
             }
             other if other.starts_with('-') => {
-                eprintln!("unknown option: {other}\n\n{USAGE}");
+                eprintln!("unknown option: {other}{HINT}");
                 return ExitCode::from(2);
             }
             other => files.push(PathBuf::from(other)),
         }
     }
     if files.is_empty() {
-        eprintln!("import needs at least one file\n\n{USAGE}");
+        eprintln!("import needs at least one file{HINT}");
         return ExitCode::from(2);
     }
 
@@ -457,27 +832,12 @@ fn import_audio(mut args: impl Iterator<Item = String>) -> ExitCode {
 /// foreground, binding the control socket and serving JSONL requests until
 /// SIGINT/SIGTERM. Fail-fast on a bad project file and on a second daemon
 /// already holding the project's socket.
-fn daemon(mut args: impl Iterator<Item = String>) -> ExitCode {
-    let mut config_path = PathBuf::from("project.json");
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "-c" | "--config" => match args.next() {
-                Some(v) => config_path = PathBuf::from(v),
-                None => {
-                    eprintln!("missing value for {arg}\n\n{USAGE}");
-                    return ExitCode::from(2);
-                }
-            },
-            "--help" | "-h" => {
-                println!("{USAGE}");
-                return ExitCode::SUCCESS;
-            }
-            other => {
-                eprintln!("unknown option: {other}\n\n{USAGE}");
-                return ExitCode::from(2);
-            }
-        }
-    }
+fn daemon(args: impl Iterator<Item = String>) -> ExitCode {
+    let config_path =
+        match parse_config_only(args, DAEMON_HELP, "\n\ntry 'carma daemon --help' for usage") {
+            Ok(p) => p,
+            Err(code) => return code,
+        };
 
     let socket = match daemon::socket_path(&config_path) {
         Ok(p) => p,
@@ -507,12 +867,13 @@ fn daemon(mut args: impl Iterator<Item = String>) -> ExitCode {
 /// (the `result` of the `status` request) as compact JSON, or fails fast
 /// without a daemon.
 fn status(args: impl Iterator<Item = String>) -> ExitCode {
-    let (file, positionals) = match split_config_args(args) {
+    const HINT: &str = "\n\ntry 'carma status --help' for usage";
+    let (file, positionals) = match split_config_args(args, STATUS_HELP, HINT) {
         Ok(p) => p,
         Err(code) => return code,
     };
     if let Some(extra) = positionals.first() {
-        eprintln!("unexpected extra argument: {extra}\n\n{USAGE}");
+        eprintln!("unexpected extra argument: {extra}{HINT}");
         return ExitCode::from(2);
     }
     match send_cmd(&file, request("status")) {
@@ -535,7 +896,7 @@ fn status(args: impl Iterator<Item = String>) -> ExitCode {
 /// without a daemon or on an `err` response.
 fn send(mut args: impl Iterator<Item = String>) -> ExitCode {
     let Some(cmd) = args.next() else {
-        eprintln!("missing command for send\n\n{USAGE}");
+        eprintln!("missing command for send\n\ntry 'carma send --help' for usage");
         return ExitCode::from(2);
     };
     match cmd.as_str() {
@@ -548,8 +909,12 @@ fn send(mut args: impl Iterator<Item = String>) -> ExitCode {
         "move" => send_move(args),
         "autom" => send_autom(args),
         "reload" => send_reload(args),
+        "--help" | "-h" => {
+            println!("{SEND_HELP}");
+            ExitCode::SUCCESS
+        }
         other => {
-            eprintln!("unknown send command: {other}\n\n{USAGE}");
+            eprintln!("unknown send command: {other}\n\ntry 'carma send --help' for usage");
             ExitCode::from(2)
         }
     }
@@ -574,6 +939,7 @@ fn send_reload(args: impl Iterator<Item = String>) -> ExitCode {
 /// options and stray positionals are usage errors. The daemon itself refuses
 /// an unknown port or track before anything starts.
 fn send_record(mut args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma send record --help' for usage";
     let mut file = PathBuf::from("project.json");
     let mut port: Option<String> = None;
     let mut track: Option<String> = None;
@@ -590,20 +956,20 @@ fn send_record(mut args: impl Iterator<Item = String>) -> ExitCode {
                     }
                 }
                 None => {
-                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    eprintln!("missing value for {arg}{HINT}");
                     return ExitCode::from(2);
                 }
             },
             "--help" | "-h" => {
-                println!("{USAGE}");
+                println!("{SEND_RECORD_HELP}");
                 return ExitCode::SUCCESS;
             }
             other if other.starts_with('-') => {
-                eprintln!("unknown option: {other}\n\n{USAGE}");
+                eprintln!("unknown option: {other}{HINT}");
                 return ExitCode::from(2);
             }
             other => {
-                eprintln!("unexpected extra argument: {other}\n\n{USAGE}");
+                eprintln!("unexpected extra argument: {other}{HINT}");
                 return ExitCode::from(2);
             }
         }
@@ -630,7 +996,8 @@ fn send_record(mut args: impl Iterator<Item = String>) -> ExitCode {
 /// recording an audio take). Prints the response's `result` on success and
 /// fails fast without a daemon or on an `err` response.
 fn send_note(args: impl Iterator<Item = String>) -> ExitCode {
-    let (file, positionals) = match split_config_args(args) {
+    const HINT: &str = "\n\ntry 'carma send note --help' for usage";
+    let (file, positionals) = match split_config_args(args, SEND_NOTE_HELP, HINT) {
         Ok(p) => p,
         Err(code) => return code,
     };
@@ -638,7 +1005,7 @@ fn send_note(args: impl Iterator<Item = String>) -> ExitCode {
         Some("on") => true,
         Some("off") => false,
         _ => {
-            eprintln!("note requires on|off\n\n{USAGE}");
+            eprintln!("note requires on|off{HINT}");
             return ExitCode::from(2);
         }
     };
@@ -646,12 +1013,12 @@ fn send_note(args: impl Iterator<Item = String>) -> ExitCode {
         Some(p) => match p.parse() {
             Ok(v) if v <= 127 => v,
             _ => {
-                eprintln!("note pitch must be 0-127\n\n{USAGE}");
+                eprintln!("note pitch must be 0-127{HINT}");
                 return ExitCode::from(2);
             }
         },
         None => {
-            eprintln!("note requires a pitch\n\n{USAGE}");
+            eprintln!("note requires a pitch{HINT}");
             return ExitCode::from(2);
         }
     };
@@ -659,18 +1026,18 @@ fn send_note(args: impl Iterator<Item = String>) -> ExitCode {
         Some(v) => match v.parse() {
             Ok(n) if n <= 127 => Some(n),
             _ => {
-                eprintln!("note velocity must be 0-127\n\n{USAGE}");
+                eprintln!("note velocity must be 0-127{HINT}");
                 return ExitCode::from(2);
             }
         },
         None => None,
     };
     if on && velocity.is_none() {
-        eprintln!("note on requires a velocity\n\n{USAGE}");
+        eprintln!("note on requires a velocity{HINT}");
         return ExitCode::from(2);
     }
     if let Some(extra) = positionals.get(3) {
-        eprintln!("unexpected extra argument: {extra}\n\n{USAGE}");
+        eprintln!("unexpected extra argument: {extra}{HINT}");
         return ExitCode::from(2);
     }
     let mut r = request("note");
@@ -695,6 +1062,7 @@ fn send_note(args: impl Iterator<Item = String>) -> ExitCode {
 /// Without the flag the moves are auditioned and discarded. Prints the
 /// response's `result` on success.
 fn send_play(mut args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma send play --help' for usage";
     let mut file = PathBuf::from("project.json");
     let mut arm = false;
     while let Some(arg) = args.next() {
@@ -702,21 +1070,21 @@ fn send_play(mut args: impl Iterator<Item = String>) -> ExitCode {
             "-c" | "--config" => match args.next() {
                 Some(v) => file = PathBuf::from(v),
                 None => {
-                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    eprintln!("missing value for {arg}{HINT}");
                     return ExitCode::from(2);
                 }
             },
             "--arm-automation" => arm = true,
             "--help" | "-h" => {
-                println!("{USAGE}");
+                println!("{SEND_PLAY_HELP}");
                 return ExitCode::SUCCESS;
             }
             other if other.starts_with('-') => {
-                eprintln!("unknown option: {other}\n\n{USAGE}");
+                eprintln!("unknown option: {other}{HINT}");
                 return ExitCode::from(2);
             }
             other => {
-                eprintln!("unexpected extra argument: {other}\n\n{USAGE}");
+                eprintln!("unexpected extra argument: {other}{HINT}");
                 return ExitCode::from(2);
             }
         }
@@ -741,12 +1109,13 @@ fn send_play(mut args: impl Iterator<Item = String>) -> ExitCode {
 /// wire. Accepts only the shared `-c/--config` override; a missing or extra
 /// argument is a usage error.
 fn send_move(args: impl Iterator<Item = String>) -> ExitCode {
-    let (file, positionals) = match split_config_args(args) {
+    const HINT: &str = "\n\ntry 'carma send move --help' for usage";
+    let (file, positionals) = match split_config_args(args, SEND_MOVE_HELP, HINT) {
         Ok(p) => p,
         Err(code) => return code,
     };
     if positionals.len() != 1 {
-        eprintln!("move requires exactly one position (e.g. `3.2` or `100000`)\n\n{USAGE}");
+        eprintln!("move requires exactly one position (e.g. `3.2` or `100000`){HINT}");
         return ExitCode::from(2);
     }
     let pos = positionals[0].clone();
@@ -772,21 +1141,19 @@ fn send_move(args: impl Iterator<Item = String>) -> ExitCode {
 /// an unknown target. Accepts only the shared `-c/--config` override; a
 /// missing or extra argument is a usage error.
 fn send_autom(args: impl Iterator<Item = String>) -> ExitCode {
-    let (file, positionals) = match split_config_args(args) {
+    const HINT: &str = "\n\ntry 'carma send autom --help' for usage";
+    let (file, positionals) = match split_config_args(args, SEND_AUTOM_HELP, HINT) {
         Ok(p) => p,
         Err(code) => return code,
     };
     if positionals.len() != 2 {
-        eprintln!("autom requires a target (tracks|buses.<id>.<gain|pan>) and a value\n\n{USAGE}");
+        eprintln!("autom requires a target (tracks|buses.<id>.<gain|pan>) and a value{HINT}");
         return ExitCode::from(2);
     }
     let value: f64 = match positionals[1].parse() {
         Ok(v) => v,
         Err(_) => {
-            eprintln!(
-                "autom value must be a number, got {}\n\n{USAGE}",
-                positionals[1]
-            );
+            eprintln!("autom value must be a number, got {}{HINT}", positionals[1]);
             return ExitCode::from(2);
         }
     };
@@ -809,12 +1176,27 @@ fn send_autom(args: impl Iterator<Item = String>) -> ExitCode {
 /// status` argument handling (only the shared `-c/--config` override), and
 /// prints the response's `result` on success.
 fn send_fixed(cmd: &str, args: impl Iterator<Item = String>) -> ExitCode {
-    let (file, positionals) = match split_config_args(args) {
+    let (help, hint) = match cmd {
+        "pause" => (
+            SEND_PAUSE_HELP,
+            "\n\ntry 'carma send pause --help' for usage",
+        ),
+        "stop" => (SEND_STOP_HELP, "\n\ntry 'carma send stop --help' for usage"),
+        "reload" => (
+            SEND_RELOAD_HELP,
+            "\n\ntry 'carma send reload --help' for usage",
+        ),
+        _ => (
+            SEND_HELP,
+            "\n\ntry 'carma send --help' for the command list",
+        ),
+    };
+    let (file, positionals) = match split_config_args(args, help, hint) {
         Ok(p) => p,
         Err(code) => return code,
     };
     if let Some(extra) = positionals.first() {
-        eprintln!("unexpected extra argument: {extra}\n\n{USAGE}");
+        eprintln!("unexpected extra argument: {extra}{hint}");
         return ExitCode::from(2);
     }
     match send_cmd(&file, request(cmd)) {
@@ -958,7 +1340,15 @@ fn send_cmd(
 
 /// Prints the input/output device surface as one JSON array, e.g.
 /// `[{"name":"Headphones","direction":"output","hardware_channels":[1,2]}]`.
-fn devices() -> ExitCode {
+fn devices(mut args: impl Iterator<Item = String>) -> ExitCode {
+    if let Some(arg) = args.next() {
+        if arg == "--help" || arg == "-h" {
+            println!("{DEVICES_HELP}");
+            return ExitCode::SUCCESS;
+        }
+        eprintln!("unknown option: {arg}\n\ntry 'carma devices --help' for usage");
+        return ExitCode::from(2);
+    }
     match CarmaEngine::devices_json() {
         Ok(list) => {
             println!("{}", serde_json::to_string(&list).unwrap_or_default());
@@ -976,6 +1366,7 @@ fn devices() -> ExitCode {
 /// create audio-track` route to the track authoring commands instead (append
 /// a track to a project).
 fn create(mut args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma create --help' for usage";
     let first = args.next();
     if first.as_deref() == Some("midi-track") {
         return create_midi_track(args);
@@ -983,22 +1374,26 @@ fn create(mut args: impl Iterator<Item = String>) -> ExitCode {
     if first.as_deref() == Some("audio-track") {
         return create_audio_track(args);
     }
+    if first.as_deref() == Some("--help") || first.as_deref() == Some("-h") {
+        println!("{CREATE_HELP}");
+        return ExitCode::SUCCESS;
+    }
     let base = match first {
         Some(v) => PathBuf::from(v),
         None => {
-            eprintln!("missing project path for create\n\n{USAGE}");
+            eprintln!("missing project path for create{HINT}");
             return ExitCode::from(2);
         }
     };
     let name = match args.next() {
         Some(v) => v,
         None => {
-            eprintln!("missing project name for create\n\n{USAGE}");
+            eprintln!("missing project name for create{HINT}");
             return ExitCode::from(2);
         }
     };
     if let Some(extra) = args.next() {
-        eprintln!("unexpected extra argument: {extra}\n\n{USAGE}");
+        eprintln!("unexpected extra argument: {extra}{HINT}");
         return ExitCode::from(2);
     }
 
@@ -1021,6 +1416,7 @@ fn create(mut args: impl Iterator<Item = String>) -> ExitCode {
 /// the append is announced with a `config tracks[<index>]` notify (a live-
 /// replan key), and no daemon is not an error.
 fn create_midi_track(mut args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma create midi-track --help' for usage";
     let mut file = PathBuf::from("project.json");
     let mut output: Option<String> = None;
     while let Some(arg) = args.next() {
@@ -1028,27 +1424,27 @@ fn create_midi_track(mut args: impl Iterator<Item = String>) -> ExitCode {
             "-c" | "--config" => match args.next() {
                 Some(v) => file = PathBuf::from(v),
                 None => {
-                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    eprintln!("missing value for {arg}{HINT}");
                     return ExitCode::from(2);
                 }
             },
             "--output" | "-o" => match args.next() {
                 Some(v) => output = Some(v),
                 None => {
-                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    eprintln!("missing value for {arg}{HINT}");
                     return ExitCode::from(2);
                 }
             },
             "--help" | "-h" => {
-                println!("{USAGE}");
+                println!("{CREATE_MIDI_TRACK_HELP}");
                 return ExitCode::SUCCESS;
             }
             other if other.starts_with('-') => {
-                eprintln!("unknown option: {other}\n\n{USAGE}");
+                eprintln!("unknown option: {other}{HINT}");
                 return ExitCode::from(2);
             }
             other => {
-                eprintln!("unexpected extra argument: {other}\n\n{USAGE}");
+                eprintln!("unexpected extra argument: {other}{HINT}");
                 return ExitCode::from(2);
             }
         }
@@ -1079,6 +1475,7 @@ fn create_midi_track(mut args: impl Iterator<Item = String>) -> ExitCode {
 /// full recorded frames), so a just-recorded take plays back immediately; an
 /// unknown source or one without a `frames` length is refused.
 fn create_audio_track(mut args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma create audio-track --help' for usage";
     let mut file = PathBuf::from("project.json");
     let mut output: Option<String> = None;
     let mut source: Option<String> = None;
@@ -1087,34 +1484,34 @@ fn create_audio_track(mut args: impl Iterator<Item = String>) -> ExitCode {
             "-c" | "--config" => match args.next() {
                 Some(v) => file = PathBuf::from(v),
                 None => {
-                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    eprintln!("missing value for {arg}{HINT}");
                     return ExitCode::from(2);
                 }
             },
             "--source" => match args.next() {
                 Some(v) => source = Some(v),
                 None => {
-                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    eprintln!("missing value for {arg}{HINT}");
                     return ExitCode::from(2);
                 }
             },
             "--output" | "-o" => match args.next() {
                 Some(v) => output = Some(v),
                 None => {
-                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    eprintln!("missing value for {arg}{HINT}");
                     return ExitCode::from(2);
                 }
             },
             "--help" | "-h" => {
-                println!("{USAGE}");
+                println!("{CREATE_AUDIO_TRACK_HELP}");
                 return ExitCode::SUCCESS;
             }
             other if other.starts_with('-') => {
-                eprintln!("unknown option: {other}\n\n{USAGE}");
+                eprintln!("unknown option: {other}{HINT}");
                 return ExitCode::from(2);
             }
             other => {
-                eprintln!("unexpected extra argument: {other}\n\n{USAGE}");
+                eprintln!("unexpected extra argument: {other}{HINT}");
                 return ExitCode::from(2);
             }
         }
@@ -1135,6 +1532,7 @@ fn create_audio_track(mut args: impl Iterator<Item = String>) -> ExitCode {
 }
 
 fn record(mut args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma record --help' for usage";
     let mut port: Option<String> = None;
     let mut out: Option<PathBuf> = None;
     let mut config_path = PathBuf::from("project.json");
@@ -1143,30 +1541,30 @@ fn record(mut args: impl Iterator<Item = String>) -> ExitCode {
             "-p" | "--port" | "--input-port" => match args.next() {
                 Some(v) => port = Some(v),
                 None => {
-                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    eprintln!("missing value for {arg}{HINT}");
                     return ExitCode::from(2);
                 }
             },
             "-o" | "--output" | "--out" => match args.next() {
                 Some(v) => out = Some(PathBuf::from(v)),
                 None => {
-                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    eprintln!("missing value for {arg}{HINT}");
                     return ExitCode::from(2);
                 }
             },
             "-c" | "--config" => match args.next() {
                 Some(v) => config_path = PathBuf::from(v),
                 None => {
-                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    eprintln!("missing value for {arg}{HINT}");
                     return ExitCode::from(2);
                 }
             },
             "--help" | "-h" => {
-                println!("{USAGE}");
+                println!("{RECORD_HELP}");
                 return ExitCode::SUCCESS;
             }
             other => {
-                eprintln!("unknown option: {other}\n\n{USAGE}");
+                eprintln!("unknown option: {other}{HINT}");
                 return ExitCode::from(2);
             }
         }
@@ -1251,6 +1649,7 @@ fn record(mut args: impl Iterator<Item = String>) -> ExitCode {
 /// `-c/--config` override (default `./project.json`) and fails fast like
 /// `record` on a bad project file or an unresolved output port.
 fn metronome(mut args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma metronome --help' for usage";
     let mut config_path = PathBuf::from("project.json");
     let mut bpm: Option<f64> = None;
     let mut bars: Option<u64> = None;
@@ -1259,7 +1658,7 @@ fn metronome(mut args: impl Iterator<Item = String>) -> ExitCode {
             "-c" | "--config" => match args.next() {
                 Some(v) => config_path = PathBuf::from(v),
                 None => {
-                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    eprintln!("missing value for {arg}{HINT}");
                     return ExitCode::from(2);
                 }
             },
@@ -1267,12 +1666,12 @@ fn metronome(mut args: impl Iterator<Item = String>) -> ExitCode {
                 Some(v) => match v.parse::<f64>() {
                     Ok(n) if n > 0.0 => bpm = Some(n),
                     _ => {
-                        eprintln!("invalid --bpm value: {v}\n\n{USAGE}");
+                        eprintln!("invalid --bpm value: {v}{HINT}");
                         return ExitCode::from(2);
                     }
                 },
                 None => {
-                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    eprintln!("missing value for {arg}{HINT}");
                     return ExitCode::from(2);
                 }
             },
@@ -1280,21 +1679,21 @@ fn metronome(mut args: impl Iterator<Item = String>) -> ExitCode {
                 Some(v) => match v.parse::<u64>() {
                     Ok(n) if n >= 1 => bars = Some(n),
                     _ => {
-                        eprintln!("invalid --bars value: {v}\n\n{USAGE}");
+                        eprintln!("invalid --bars value: {v}{HINT}");
                         return ExitCode::from(2);
                     }
                 },
                 None => {
-                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    eprintln!("missing value for {arg}{HINT}");
                     return ExitCode::from(2);
                 }
             },
             "--help" | "-h" => {
-                println!("{USAGE}");
+                println!("{METRONOME_HELP}");
                 return ExitCode::SUCCESS;
             }
             other => {
-                eprintln!("unknown option: {other}\n\n{USAGE}");
+                eprintln!("unknown option: {other}{HINT}");
                 return ExitCode::from(2);
             }
         }
@@ -1345,26 +1744,31 @@ fn metronome(mut args: impl Iterator<Item = String>) -> ExitCode {
 /// (default `./project.json`). Both subcommands error when the file is absent.
 fn config(mut args: impl Iterator<Item = String>) -> ExitCode {
     let Some(sub) = args.next() else {
-        eprintln!("missing config subcommand (get|set)\n\n{USAGE}");
+        eprintln!("missing config subcommand (get|set)\n\ntry 'carma config --help' for usage");
         return ExitCode::from(2);
     };
     match sub.as_str() {
         "get" => config_get(args),
         "set" => config_set(args),
+        "--help" | "-h" => {
+            println!("{CONFIG_HELP}");
+            ExitCode::SUCCESS
+        }
         other => {
-            eprintln!("unknown config subcommand: {other}\n\n{USAGE}");
+            eprintln!("unknown config subcommand: {other}\n\ntry 'carma config --help' for usage");
             ExitCode::from(2)
         }
     }
 }
 
 fn config_get(args: impl Iterator<Item = String>) -> ExitCode {
-    let (file, positionals) = match split_config_args(args) {
+    const HINT: &str = "\n\ntry 'carma config get --help' for usage";
+    let (file, positionals) = match split_config_args(args, CONFIG_GET_HELP, HINT) {
         Ok(p) => p,
         Err(code) => return code,
     };
     if positionals.len() > 1 {
-        eprintln!("unexpected extra argument: {}\n\n{USAGE}", positionals[1]);
+        eprintln!("unexpected extra argument: {}{HINT}", positionals[1]);
         return ExitCode::from(2);
     }
     let path = positionals.into_iter().next();
@@ -1390,13 +1794,15 @@ fn config_get(args: impl Iterator<Item = String>) -> ExitCode {
 /// and the positional arguments, stopping on the first parsing error.
 fn split_config_args(
     args: impl Iterator<Item = String>,
+    help: &str,
+    hint: &str,
 ) -> Result<(PathBuf, Vec<String>), ExitCode> {
     let mut file = PathBuf::from("project.json");
     let mut positionals = Vec::new();
     let mut items: Vec<String> = args.collect();
     let mut it = items.drain(..);
     while let Some(arg) = it.next() {
-        match handle_config_opt(|v| file = PathBuf::from(v), &arg, &mut it) {
+        match handle_config_opt(|v| file = PathBuf::from(v), help, hint, &arg, &mut it) {
             ConfigTok::Exit(code) => return Err(code),
             ConfigTok::Option => continue,
             ConfigTok::Positional => positionals.push(arg),
@@ -1420,6 +1826,8 @@ enum ConfigTok {
 /// collected argument iterator, consuming a `--config` value when present.
 fn handle_config_opt(
     mut on_file: impl FnMut(String),
+    help: &str,
+    hint: &str,
     arg: &str,
     it: &mut impl Iterator<Item = String>,
 ) -> ConfigTok {
@@ -1430,16 +1838,16 @@ fn handle_config_opt(
                 ConfigTok::Option
             }
             None => {
-                eprintln!("missing value for {arg}\n\n{USAGE}");
+                eprintln!("missing value for {arg}{hint}");
                 ConfigTok::Exit(ExitCode::from(2))
             }
         },
         "--help" | "-h" => {
-            println!("{USAGE}");
+            println!("{help}");
             ConfigTok::Exit(ExitCode::SUCCESS)
         }
         other if other.starts_with('-') => {
-            eprintln!("unknown option: {other}\n\n{USAGE}");
+            eprintln!("unknown option: {other}{hint}");
             ConfigTok::Exit(ExitCode::from(2))
         }
         _ => ConfigTok::Positional,
@@ -1455,7 +1863,8 @@ fn handle_config_opt(
 /// always sends the written key path verbatim). Reaching no daemon is not an
 /// error — the file was still written, so the set succeeds either way.
 fn config_set(args: impl Iterator<Item = String>) -> ExitCode {
-    let (file, positionals) = match split_config_args(args) {
+    const HINT: &str = "\n\ntry 'carma config set --help' for usage";
+    let (file, positionals) = match split_config_args(args, CONFIG_SET_HELP, HINT) {
         Ok(p) => p,
         Err(code) => return code,
     };
@@ -1463,15 +1872,15 @@ fn config_set(args: impl Iterator<Item = String>) -> ExitCode {
     let path = positionals.next();
     let value = positionals.next();
     if let Some(extra) = positionals.next() {
-        eprintln!("unexpected extra argument: {extra}\n\n{USAGE}");
+        eprintln!("unexpected extra argument: {extra}{HINT}");
         return ExitCode::from(2);
     }
     let Some(path) = path else {
-        eprintln!("missing path for config set\n\n{USAGE}");
+        eprintln!("missing path for config set{HINT}");
         return ExitCode::from(2);
     };
     let Some(value) = value else {
-        eprintln!("missing value for config set\n\n{USAGE}");
+        eprintln!("missing value for config set{HINT}");
         return ExitCode::from(2);
     };
 
