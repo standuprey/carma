@@ -9,7 +9,7 @@ mod midi;
 mod pipewire;
 
 pub use fake::{fake_devices, FakeAudioSource, FakeOutputSink};
-pub use midi::midi_instrument;
+pub use midi::{midi_instrument, midi_socket_path, MidiLink};
 pub use pipewire::{
     find_capture_device, find_node, list_capture_devices, list_devices, session_start_count,
     AudioIoError, Device, DeviceChange, DeviceSubscription, Direction, PipeWireAudioSource,

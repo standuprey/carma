@@ -33,6 +33,7 @@ fn idle_state() -> ServerState {
         subscribers: Mutex::new(Vec::new()),
         next_sub: AtomicU64::new(0),
         fake_mode: false,
+        midi_link: None,
         recorder_factory: None,
     }
 }
@@ -52,6 +53,7 @@ fn subscriber_state(events: &[&str]) -> (ServerState, UnixStream) {
         }]),
         next_sub: AtomicU64::new(2),
         fake_mode: false,
+        midi_link: None,
         recorder_factory: None,
     };
     (state, client)
@@ -239,6 +241,7 @@ fn record_while_recording_answers_already_recording() {
         subscribers: Mutex::new(Vec::new()),
         next_sub: AtomicU64::new(0),
         fake_mode: false,
+        midi_link: None,
         recorder_factory: None,
     };
 
@@ -3205,6 +3208,7 @@ fn move_is_refused_while_a_take_is_recording() {
         subscribers: Mutex::new(Vec::new()),
         next_sub: AtomicU64::new(0),
         fake_mode: false,
+        midi_link: None,
         recorder_factory: None,
     };
 
@@ -3270,6 +3274,7 @@ fn move_is_refused_while_an_armed_playback_session_captures() {
         subscribers: Mutex::new(Vec::new()),
         next_sub: AtomicU64::new(0),
         fake_mode: false,
+        midi_link: None,
         recorder_factory: None,
     };
 

@@ -111,6 +111,11 @@ pub struct CarmaEngine {
     /// [`CarmaEngine::replan_session`] rebuilds the same kind of sink
     /// (`FakeOutputSink` vs `PipeWireOutputSink`) the plan-time route opened.
     pub(crate) fake: bool,
+    /// The midi transport link of a real run: when present, midi lines render
+    /// through the `carma synth` process over the audio/midi seam instead of
+    /// the in-process tone double. Set by the plans that received it from the
+    /// daemon; `None` for fake runs and bare engines (the in-process double).
+    pub(crate) midi_link: Option<Arc<audio_io::MidiLink>>,
     /// Frames of capture discarded before recording starts (the count-off
     /// pre-roll). Clicks still play to the sink across this window.
     pub(crate) recording_offset: u64,

@@ -1,6 +1,7 @@
 {
   "version": 1,
-  "updated": "2026-12-16T22:56Z",
+  "updated": "2026-12-17T00:02Z",
+  "next": "Gate 3: waiting for my decision (Code review merge verdict at f8e9bdd: fixes applied (held-note close uses note-on pitch; vkey quit no longer hangs; midi socket bind probes and rebinds stale sockets like the control socket, chmod 0600; keymap acceptance table amended h->?); workspace cargo test 366 green, fmt + clippy clean)",
   "gates": {
     "G0": {
       "state": "approved",
@@ -75,15 +76,38 @@
       }
     },
     "02": {
-      "status": "todo",
+      "status": "review",
+      "next": "Gate 3: waiting for the merge decision (Code review merge verdict at f8e9bdd: fixes applied (held-note close uses note-on pitch; vkey quit no longer hangs; midi socket bind probes and rebinds stale sockets like the control socket, chmod 0600; keymap acceptance table amended h->?); workspace cargo test 366 green, fmt + clippy clean)",
+      "todo": [
+        "real-DevicePipeWire run sheet belongs to ticket 03; vkey gate measured daemon-side (ticket 01 path)"
+      ],
+      "verification": "workspace cargo test green (366 passed, 0 failed, 0 ignored) at f8e9bdd: vkey unit (13, incl. octave-shift-close regression), synth wire (2), vkey pty scenario, synth process scenario, daemon dead-synth scenario, all existing; fmt + clippy clean after review fixes",
+      "branch": "ticket/midi-02",
+      "prs": [
+        {
+          "number": 82,
+          "url": "https://github.com/standuprey/carma/pull/82",
+          "branch": "ticket/midi-02",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-16T23:53Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#77",
           "url": "https://github.com/standuprey/carma/issues/77",
           "state": "open",
-          "checked": "2026-12-16T22:32Z"
+          "checked": "2026-12-16T23:53Z"
         }
-      ]
+      ],
+      "updated": "2026-12-17T00:02Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "pending",
+        "at": "2026-12-17T00:02Z",
+        "note": "Code review merge verdict at f8e9bdd: fixes applied (held-note close uses note-on pitch; vkey quit no longer hangs; midi socket bind probes and rebinds stale sockets like the control socket, chmod 0600; keymap acceptance table amended h->?); workspace cargo test 366 green, fmt + clippy clean"
+      }
     },
     "03": {
       "status": "todo",
@@ -92,7 +116,7 @@
           "ref": "#78",
           "url": "https://github.com/standuprey/carma/issues/78",
           "state": "open",
-          "checked": "2026-12-16T22:32Z"
+          "checked": "2026-12-16T23:53Z"
         }
       ]
     }

@@ -367,7 +367,7 @@ impl CarmaEngine {
                 config,
                 path,
                 sections,
-                self.fake,
+                self.midi_link.clone(),
                 playback::BuiltPlayback {
                     recipes: Vec::new(),
                     output_port: None,
@@ -420,7 +420,7 @@ impl CarmaEngine {
             lines.push(Box::new(playback::LiveMixLine::new(
                 Box::new(crate::midi::LiveMidiNoteLine::new(
                     state,
-                    audio_io::midi_instrument(self.fake),
+                    audio_io::midi_instrument(self.midi_link.clone()),
                 )),
                 Arc::new(Mutex::new(mix)),
             )));
@@ -445,6 +445,7 @@ impl CarmaEngine {
         config_path: &Path,
         track_id: &str,
         fake: bool,
+        midi_link: Option<Arc<audio_io::MidiLink>>,
     ) -> Result<ProjectMidiTake, EngineError> {
         let config = config::FileConfig::open(config_path)
             .map_err(|e| EngineError::Start(format!("not a project: {e}")))?;
@@ -491,7 +492,7 @@ impl CarmaEngine {
             &config,
             config_path,
             &sections,
-            fake,
+            midi_link.clone(),
             playback::BuiltPlayback {
                 recipes: Vec::new(),
                 output_port: None,
@@ -518,6 +519,7 @@ impl CarmaEngine {
             None => Self::with_sink(Box::new(FakeOutputSink::new())),
         };
         engine.fake = fake;
+        engine.midi_link = midi_link;
         engine.plan_source = Some((config_path.to_path_buf(), SessionMode::Take));
         engine.wired_output_port = union;
         engine.notes_only = true;
@@ -642,7 +644,11 @@ impl CarmaEngine {
     /// and no device is opened. `fake` stands in every device with the fake
     /// surface (`CARMA_CAPTURE=fake`), so command-boundary scenarios run
     /// without a PipeWire daemon.
-    pub fn plan_playback(config_path: &Path, fake: bool) -> Result<PlaybackPlan, EngineError> {
+    pub fn plan_playback(
+        config_path: &Path,
+        fake: bool,
+        midi_link: Option<Arc<audio_io::MidiLink>>,
+    ) -> Result<PlaybackPlan, EngineError> {
         let config = config::FileConfig::open(config_path)
             .map_err(|e| EngineError::Start(format!("not a project: {e}")))?;
         let base = config_path.parent().unwrap_or(Path::new("."));
@@ -661,8 +667,15 @@ impl CarmaEngine {
         // frames through the beat grid and render through the instrument seam
         // (in-process double, or the synth process' transport later). A
         // document without midi tracks is returned unchanged.
-        let built = Self::merge_midi_recipes(&config, config_path, &sections, fake, built, None)
-            .map_err(EngineError::Start)?;
+        let built = Self::merge_midi_recipes(
+            &config,
+            config_path,
+            &sections,
+            midi_link.clone(),
+            built,
+            None,
+        )
+        .map_err(EngineError::Start)?;
         let mut engine = match built.output_port.as_deref() {
             Some(port_id) => {
                 // Resolve the routed port id through `ports.outputs` to the
@@ -682,6 +695,7 @@ impl CarmaEngine {
         engine.set_loop_sections(sections);
         engine.set_playback_start(start_frame);
         engine.fake = fake;
+        engine.midi_link = midi_link;
         engine.plan_source = Some((config_path.to_path_buf(), SessionMode::Playback));
         engine.wired_output_port = built.output_port.clone();
         let (lines, live) = wrap_playback_live(&config, config_path, built)?;

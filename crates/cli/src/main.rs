@@ -8,6 +8,8 @@ use std::process::ExitCode;
 use engine::CarmaEngine;
 use interfaces::{Engine, SAMPLE_RATE};
 
+mod vkey;
+
 const USAGE: &str = "\
 carma — modular audio recorder
 
@@ -26,6 +28,12 @@ USAGE:
     carma import <file>... [-c <project.json>] convert audio files into media/ as 48 kHz 24-bit
                                                WAV and register them as sources
     carma daemon [-c <project.json>]           run the daemon until SIGINT/SIGTERM
+    carma synth [-c <project.json>]            run the instrument process (foreground; Ctrl-C
+                                               stops it, `&` backgrounds it); it binds the midi
+                                               socket transport and renders notes to audio
+    carma vkey [-c <project.json>]             raw-key terminal client: map keys to notes
+                                               (octave shift, velocity, gate = key hold); sends
+                                               note on/off only while a midi take records
     carma status [-c <project.json>]           print the daemon's status snapshot
     carma send record [-p <input_port_id>] [--track <midi_track_id>] [-c <project.json>]
                                                start a take on the daemon; --track starts a
@@ -93,6 +101,8 @@ fn main() -> ExitCode {
         "config" => config(args),
         "import" => import_audio(args),
         "daemon" => daemon(args),
+        "synth" => synth(args),
+        "vkey" => vkey(args),
         "status" => status(args),
         "send" => send(args),
         "--help" | "-h" | "help" => {
@@ -102,6 +112,271 @@ fn main() -> ExitCode {
         other => {
             eprintln!("unknown command: {other}\n\n{USAGE}");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// `carma synth [-c <project.json>]`: the VST-instrument process. Binds the
+/// midi socket transport (the daemon's listener) and answers render windows:
+/// frame-stamped note data in, rendered stereo audio out, using the same
+/// voice core as the in-process instrument. Runs foreground like `carma
+/// daemon`; Ctrl-C stops it.
+fn synth(mut args: impl Iterator<Item = String>) -> ExitCode {
+    let mut config_path = PathBuf::from("project.json");
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-c" | "--config" => match args.next() {
+                Some(v) => config_path = PathBuf::from(v),
+                None => {
+                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--help" | "-h" => {
+                println!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            other => {
+                eprintln!("unknown option: {other}\n\n{USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let socket = match audio_io::midi_socket_path(&config_path) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("synth failed: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match synth::serve(&socket) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("synth: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `carma vkey [-c <project.json>]`: the raw-key terminal client. Prints its
+/// keymap, maps computer keys to notes (octave shift, velocity, gate = key
+/// hold), echoes every mapped press on its own screen, subscribes to
+/// `state`/`position` and sends `note` on/off only while a midi take
+/// records. Runs until Esc or Ctrl-C; a mapped press echoes its mapping
+/// everywhere and is only sent while a midi take records (the daemon
+/// frame-stamps the note and measures the gate).
+fn vkey(mut args: impl Iterator<Item = String>) -> ExitCode {
+    let mut config_path = PathBuf::from("project.json");
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-c" | "--config" => match args.next() {
+                Some(v) => config_path = PathBuf::from(v),
+                None => {
+                    eprintln!("missing value for {arg}\n\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--help" | "-h" => {
+                println!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            other => {
+                eprintln!("unknown option: {other}\n\n{USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let socket = match daemon::socket_path(&config_path) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("vkey failed: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let stream = match std::os::unix::net::UnixStream::connect(&socket) {
+        Ok(s) => s,
+        Err(_) => {
+            eprintln!("no carma daemon on {}", socket.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let vkey = std::sync::Arc::new(std::sync::Mutex::new(vkey::Vkey::new()));
+    println!("{}", vkey.lock().unwrap().keymap.help_text());
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+
+    let quit = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let writer = std::sync::Arc::new(std::sync::Mutex::new(
+        stream.try_clone().expect("clone vkey socket"),
+    ));
+    // The event reader owns the connection's reader side: it drains every
+    // line — events and note/status responses alike — and on a `state`
+    // transition re-queries `status` so the vkey knows exactly whether a
+    // midi take is recording (the `state` event alone does not carry the
+    // take kind). The socket dies with the daemon, which quits the client.
+    let reader_vkey = std::sync::Arc::clone(&vkey);
+    let reader_writer = std::sync::Arc::clone(&writer);
+    let reader_quit = std::sync::Arc::clone(&quit);
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        let mut reader = std::io::BufReader::new(stream);
+        // Opt into the event stream: `state` marks take boundaries and
+        // `position` the session clock (subscribed per the client contract;
+        // the take-kind query is `status`, sent below and on every state
+        // transition the `state` event alone cannot answer).
+        let mut sub = request("subscribe");
+        if let protocol::Message::Request { events, .. } = &mut sub {
+            *events = Some(vec!["state".into(), "position".into()]);
+        }
+        let _ = vkey_write(&reader_writer, sub);
+        vkey_request_status(&reader_writer, &mut reader, &reader_vkey);
+        loop {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    let envelope: protocol::Envelope = match serde_json::from_str(line.trim()) {
+                        Ok(e) => e,
+                        Err(_) => continue,
+                    };
+                    match envelope.message {
+                        protocol::Message::State { state }
+                            if state == "recording" || state == "count-off" =>
+                        {
+                            vkey_request_status(&reader_writer, &mut reader, &reader_vkey);
+                        }
+                        protocol::Message::State { .. } => {
+                            reader_vkey.lock().unwrap().set_recording(false);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        reader_quit.store(true, std::sync::atomic::Ordering::Release);
+    });
+
+    use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
+    if crossterm::terminal::enable_raw_mode().is_err() {
+        eprintln!("vkey needs a terminal");
+        return ExitCode::FAILURE;
+    }
+    let mut stdout = std::io::stdout();
+    use std::io::Write;
+    loop {
+        if quit.load(std::sync::atomic::Ordering::Acquire) {
+            break;
+        }
+        if !crossterm::event::poll(std::time::Duration::from_millis(100)).unwrap_or(false) {
+            continue;
+        }
+        let Event::Key(key) = crossterm::event::read().unwrap() else {
+            continue;
+        };
+        let KeyCode::Char(ch) = key.code else {
+            if key.code == KeyCode::Esc {
+                break;
+            }
+            continue;
+        };
+        if ch == 'c' && key.modifiers.contains(KeyModifiers::CONTROL) {
+            break;
+        }
+        let kind = match key.kind {
+            KeyEventKind::Press => vkey::KeyKind::Press,
+            KeyEventKind::Release => vkey::KeyKind::Release,
+            // Auto-repeat of a held key must not retrigger the note.
+            _ => continue,
+        };
+        let events = vkey.lock().unwrap().on_key(ch, kind);
+        for event in events {
+            match event {
+                vkey::VkeyEvent::Echo(text) => {
+                    println!("{text}");
+                    let _ = stdout.flush();
+                }
+                vkey::VkeyEvent::NoteOn { pitch, velocity } => {
+                    let mut r = request("note");
+                    set_on(&mut r, true);
+                    set_pitch(&mut r, u64::from(pitch));
+                    set_velocity(&mut r, Some(u64::from(velocity)));
+                    let _ = vkey_write(&writer, r);
+                }
+                vkey::VkeyEvent::NoteOff { pitch } => {
+                    let mut r = request("note");
+                    set_on(&mut r, false);
+                    set_pitch(&mut r, u64::from(pitch));
+                    let _ = vkey_write(&writer, r);
+                }
+            }
+        }
+    }
+    let _ = crossterm::terminal::disable_raw_mode();
+    // The reader thread is not joined: it blocks on the daemon socket with
+    // no read timeout, so joining would hang the quit until the daemon dies
+    // (or never). Main returning exits the process, which terminates the
+    // thread and closes the socket, telling the daemon this client left.
+    ExitCode::SUCCESS
+}
+
+/// Writes one request line onto the shared vkey socket without waiting for
+/// the response (the event reader drains it; note sends are fire-and-forget
+/// by design — the daemon measures timing and the client never blocks).
+fn vkey_write(
+    writer: &std::sync::Mutex<std::os::unix::net::UnixStream>,
+    r: protocol::Message,
+) -> Result<(), String> {
+    use std::io::Write;
+    let mut stream = writer.lock().unwrap();
+    let line = serde_json::to_string(&protocol::Envelope::new(r))
+        .map_err(|e| format!("encode request: {e}"))?;
+    writeln!(stream, "{line}").map_err(|e| format!("write request: {e}"))
+}
+
+/// Asks `status` on the shared vkey socket and, when the response arrives,
+/// tells the vkey whether a midi take is currently recording (a take whose
+/// result carries `take.track`). Called once at connect and whenever a
+/// `state` event says a take is counting in or recording.
+fn vkey_request_status(
+    writer: &std::sync::Mutex<std::os::unix::net::UnixStream>,
+    reader: &mut std::io::BufReader<std::os::unix::net::UnixStream>,
+    vkey: &std::sync::Arc<std::sync::Mutex<vkey::Vkey>>,
+) {
+    use std::io::BufRead;
+    let mut r = request("status");
+    if let protocol::Message::Request { id, .. } = &mut r {
+        *id = "vkey-status".into();
+    }
+    if vkey_write(writer, r).is_err() {
+        return;
+    }
+    loop {
+        let mut line = String::new();
+        match reader.read_line(&mut line) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {
+                let envelope: protocol::Envelope = match serde_json::from_str(line.trim()) {
+                    Ok(e) => e,
+                    Err(_) => continue,
+                };
+                match envelope.message {
+                    protocol::Message::Ok { id, result } if id == "vkey-status" => {
+                        let take = result.get("take");
+                        let midi_take = result["state"] == "recording"
+                            && take
+                                .and_then(|t| t.get("track"))
+                                .and_then(serde_json::Value::as_str)
+                                .is_some();
+                        vkey.lock().unwrap().set_recording(midi_take);
+                        return;
+                    }
+                    protocol::Message::Err { id, .. } if id.as_deref() == Some("vkey-status") => {
+                        return;
+                    }
+                    // A note response or any other line crosses the status
+                    // request; keep reading until the status answers.
+                    _ => {}
+                }
+            }
         }
     }
 }

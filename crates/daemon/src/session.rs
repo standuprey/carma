@@ -64,9 +64,13 @@ pub fn session_record(
     }
     match track {
         Some(track_id) => {
-            let plan =
-                CarmaEngine::plan_midi_take(&shared.config_path, &track_id, shared.fake_mode)
-                    .map_err(|e| e.to_string())?;
+            let plan = CarmaEngine::plan_midi_take(
+                &shared.config_path,
+                &track_id,
+                shared.fake_mode,
+                shared.midi_link.clone(),
+            )
+            .map_err(|e| e.to_string())?;
             let echo = plan.track_id.clone();
             let mut engine = plan.engine;
             if let Err(e) = engine.start_midi_take() {
@@ -312,8 +316,12 @@ pub fn session_play(shared: &ServerState, arm: Option<bool>) -> Result<Value, St
     // unaffected: it continues from the frozen position and leaves the
     // transient playhead untouched.
     let one_shot = shared.playhead.lock().unwrap().take();
-    let plan = CarmaEngine::plan_playback(&shared.config_path, shared.fake_mode)
-        .map_err(|e| e.to_string())?;
+    let plan = CarmaEngine::plan_playback(
+        &shared.config_path,
+        shared.fake_mode,
+        shared.midi_link.clone(),
+    )
+    .map_err(|e| e.to_string())?;
     let line_count = plan.lines.len();
     let mut engine = plan.engine;
     if let Some(start) = one_shot {
@@ -703,6 +711,14 @@ pub fn status_snapshot(shared: &ServerState) -> Value {
 /// `recording` transition is broadcast once, so subscribers see the state
 /// change without the supervisor repeating it.
 pub fn sample_take(shared: &ServerState) {
+    // The midi transport may fail independently of the active take: a dead,
+    // missing or restarted `carma synth` is sampled here so subscribers hear
+    // one `error` event per failure episode while the daemon keeps serving.
+    if let Some(link) = &shared.midi_link {
+        if let Some(error) = link.consume_announce() {
+            broadcast(shared, &Message::Error { error });
+        }
+    }
     let error = {
         let slot = shared.take.lock().unwrap();
         match slot.as_ref() {

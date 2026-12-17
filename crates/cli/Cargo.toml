@@ -15,6 +15,9 @@ config = { workspace = true }
 protocol = { workspace = true }
 daemon = { workspace = true }
 import = { workspace = true }
+synth = { workspace = true }
+audio-io = { workspace = true }
+crossterm = "0.29"
 serde_json.workspace = true
 
 [dev-dependencies]

@@ -14,9 +14,11 @@
 
 use interfaces::{CHANNELS, SAMPLE_RATE};
 
+pub mod wire;
+
 /// One frame-stamped note: MIDI `pitch`/`velocity` 0–127, `start` on the
 /// session timeline in frames, `gate` the note's length in frames.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TimedNote {
     pub pitch: u8,
     pub velocity: u8,
@@ -65,6 +67,38 @@ impl ToneInstrument {
 impl Default for ToneInstrument {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Runs the `carma synth` process: connects to the daemon's midi socket
+/// (the seam's `midi_socket_path`) and serves render windows with the same
+/// minimal tone voice the in-process double renders. One request per line
+/// in, one rendered reply per line out; a closed connection (the daemon
+/// died) ends the process cleanly.
+pub fn serve(socket: &std::path::Path) -> Result<(), String> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+
+    let mut conn = UnixStream::connect(socket)
+        .map_err(|e| format!("no midi socket on {}: {e}", socket.display()))?;
+    let mut reader = BufReader::new(conn.try_clone().map_err(|e| e.to_string())?);
+    let mut instrument = ToneInstrument::new();
+    loop {
+        let mut line = String::new();
+        match reader.read_line(&mut line) {
+            Ok(0) => return Ok(()),
+            Err(e) => return Err(format!("reading the midi socket: {e}")),
+            Ok(_) => {}
+        }
+        let request: wire::RenderRequest = serde_json::from_str(line.trim())
+            .map_err(|e| format!("the daemon sent a malformed render request: {e}"))?;
+        let mut out = vec![0.0f32; request.frames.saturating_mul(CHANNELS)];
+        instrument.render(&request.notes, request.position, &mut out);
+        let reply = wire::RenderReply { audio: out };
+        let mut line = serde_json::to_string(&reply).map_err(|e| format!("encode reply: {e}"))?;
+        line.push('\n');
+        conn.write_all(line.as_bytes())
+            .map_err(|e| format!("writing the midi socket: {e}"))?;
     }
 }
 
