@@ -258,9 +258,10 @@ Check D (create audio-track --source plays a recorded take): PASS
     play` rendered 3 lines (midi clip + both audio clips).
 Check E (record --input-port --track appends the clip):     PASS
   - `send record --input-port in-1 --track <audio>` recorded to media/;
-    stop wrote 26454 frames and appended one clip at `position.audio` 0 with
-    `length.audio` 155549520 (= 26454 × 5880) and `content.source` = the
-    registered take; `sources[]` gained the take entry. Refusals verified:
+    stop wrote 26454 frames and appended one clip at `position.audio`
+    564480000 (the count-off end: the 1-bar pre-roll is 96000 frames × 5880)
+    with `length.audio` 155549520 (= 26454 × 5880) and `content.source` =
+    the registered take; `sources[]` gained the take entry. Refusals verified:
     unknown id ("no track with id …"), midi target + input-port
     ("mutually exclusive"). The staged config events (`sources[0]` then
     `tracks[0].clips[0]`) are asserted by the daemon scenarios.

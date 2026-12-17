@@ -310,6 +310,54 @@ mod tests {
     }
 
     #[test]
+    fn append_take_source_and_audio_clip_lands_source_and_clip_in_one_critical_section() {
+        let (_dir, path) = tmp_project(
+            "takeboth",
+            r#"{
+  "sources": [],
+  "tracks": [ { "id": "trk-a", "type": "audio", "clips": [] } ]
+}"#,
+        );
+        let src = TakeSource {
+            path: "media/take_1.wav".into(),
+            sample_rate: 48000,
+            channels: 2,
+            frames: 48000,
+        };
+        let (id, index, clip_key) =
+            append_take_source_and_audio_clip(&path, "take_1", &src, "trk-a", 5880, 282_240_000)
+                .unwrap();
+        assert_eq!(id, "take_1");
+        assert_eq!(index, 0);
+        assert_eq!(clip_key, "tracks[0].clips[0]");
+        let cfg = FileConfig::open(&path).unwrap();
+        let sources = cfg.get("sources").and_then(Value::as_array).unwrap();
+        assert_eq!(sources.len(), 1);
+        let track = &cfg.tracks()[0];
+        assert_eq!(track.clips.len(), 1);
+        assert_eq!(track.clips[0].source, "take_1");
+        assert_eq!(track.clips[0].position_ticks, 5880);
+        assert_eq!(track.clips[0].length_ticks, Some(282_240_000));
+
+        // A midi target refuses the whole write — neither side lands.
+        let (_dir2, path2) = tmp_project(
+            "takebothm",
+            r#"{"sources": [], "tracks": [ { "id": "trk-m", "type": "midi", "clips": [] } ]}"#,
+        );
+        let err = append_take_source_and_audio_clip(&path2, "take_2", &src, "trk-m", 0, 5880)
+            .unwrap_err();
+        assert!(err.to_string().contains("is a midi track"), "{err}");
+        let cfg = FileConfig::open(&path2).unwrap();
+        assert!(cfg
+            .get("sources")
+            .and_then(Value::as_array)
+            .unwrap()
+            .is_empty());
+        std::fs::remove_dir_all(&_dir).ok();
+        std::fs::remove_dir_all(&_dir2).ok();
+    }
+
+    #[test]
     fn append_audio_take_clip_appends_on_the_audio_track_and_refuses_midi() {
         let (_dir, path) = tmp_project(
             "takeclip",
@@ -401,25 +449,61 @@ pub fn append_take_source(
     source: &TakeSource,
 ) -> Result<(String, usize), ConfigError> {
     with_project_lock(config_path, |config| {
-        let mut sources = config.get("sources").cloned().unwrap_or_else(|| json!([]));
-        let arr = sources
-            .as_array_mut()
-            .ok_or_else(|| ConfigError::InvalidJson("sources is not an array".into()))?;
-        let taken: Vec<String> = arr
-            .iter()
-            .filter_map(|s| s.get("id").and_then(Value::as_str).map(str::to_string))
-            .collect();
-        let id = dedup_id(&slugify(base_id), |c| taken.iter().any(|t| t == c));
-        let index = arr.len();
-        arr.push(json!({
-            "id": id,
-            "path": source.path,
-            "sample_rate": source.sample_rate,
-            "channels": source.channels,
-            "frames": source.frames,
-        }));
-        config.set("sources", sources)?;
-        Ok((id, index))
+        append_source_entry(config, base_id, source)
+    })
+}
+
+/// Appends the `sources[]` entry for `source` (deduped against the document's
+/// existing ids) and returns `(id, index)`. Must be called under the shared
+/// project lock: it is the payload of [`append_take_source`] and the first
+/// half of [`append_take_source_and_audio_clip`]'s single critical section.
+fn append_source_entry(
+    config: &mut FileConfig,
+    base_id: &str,
+    source: &TakeSource,
+) -> Result<(String, usize), ConfigError> {
+    let mut sources = config.get("sources").cloned().unwrap_or_else(|| json!([]));
+    let arr = sources
+        .as_array_mut()
+        .ok_or_else(|| ConfigError::InvalidJson("sources is not an array".into()))?;
+    let taken: Vec<String> = arr
+        .iter()
+        .filter_map(|s| s.get("id").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    let id = dedup_id(&slugify(base_id), |c| taken.iter().any(|t| t == c));
+    let index = arr.len();
+    arr.push(json!({
+        "id": id,
+        "path": source.path,
+        "sample_rate": source.sample_rate,
+        "channels": source.channels,
+        "frames": source.frames,
+    }));
+    config.set("sources", sources)?;
+    Ok((id, index))
+}
+
+/// The take-save writer for a take that recorded into an audio track (`send
+/// record --track <audio-id>`): under ONE project-lock critical section it
+/// appends the take's `sources[]` entry and then the clip referencing it, so
+/// a concurrent document write can never split the pair — the take's WAV and
+/// its clip land or are lost together, never one without the other. Returns
+/// `(source_id, source_index, clip_key)` so the daemon can announce both
+/// `config` events (the source append and the `tracks[<idx>].clips[<n>]`
+/// append). Errors exactly as either writer does.
+pub fn append_take_source_and_audio_clip(
+    config_path: &Path,
+    base_id: &str,
+    source: &TakeSource,
+    track_id: &str,
+    position_ticks: u64,
+    length_ticks: u64,
+) -> Result<(String, usize, String), ConfigError> {
+    with_project_lock(config_path, |config| {
+        let (source_id, source_index) = append_source_entry(config, base_id, source)?;
+        let clip_key =
+            append_audio_clip_to_track(config, track_id, &source_id, position_ticks, length_ticks)?;
+        Ok((source_id, source_index, clip_key))
     })
 }
 
@@ -587,37 +671,50 @@ pub fn append_audio_take_clip(
     length_ticks: u64,
 ) -> Result<String, ConfigError> {
     with_project_lock(config_path, |config| {
-        let mut tracks = config.get("tracks").cloned().unwrap_or_else(|| json!([]));
-        let arr = tracks
-            .as_array_mut()
-            .ok_or_else(|| ConfigError::InvalidJson("tracks is not an array".into()))?;
-        let idx = arr
-            .iter()
-            .position(|t| t.get("id").and_then(Value::as_str) == Some(track_id))
-            .ok_or_else(|| ConfigError::InvalidJson(format!("no track with id {track_id}")))?;
-        if arr[idx].get("type").and_then(Value::as_str) == Some("midi") {
-            return Err(ConfigError::InvalidJson(format!(
-                "track {track_id} is a midi track; an audio take targets an audio track"
-            )));
-        }
-        let clips = arr[idx]
-            .get_mut("clips")
-            .and_then(Value::as_array_mut)
-            .ok_or_else(|| {
-                ConfigError::InvalidJson(format!(
-                    "track {track_id} has no clips array to append to"
-                ))
-            })?;
-        let n = clips.len();
-        clips.push(json!({
-            "id": uuid::Uuid::new_v4().simple().to_string(),
-            "position": { "audio": position_ticks },
-            "length": { "audio": length_ticks },
-            "content": { "type": "audio", "source": source_id, "offset": 0 },
-        }));
-        config.set("tracks", tracks)?;
-        Ok(format!("tracks[{idx}].clips[{n}]"))
+        append_audio_clip_to_track(config, track_id, source_id, position_ticks, length_ticks)
     })
+}
+
+/// Appends one clip to the named audio track under the shared project lock
+/// and returns the changed key `tracks[<idx>].clips[<n>]`. Refuses a midi
+/// target (a notes-only take owns it) and an unknown id. Shared by
+/// [`append_audio_take_clip`] and, nested inside its single critical section,
+/// [`append_take_source_and_audio_clip`].
+fn append_audio_clip_to_track(
+    config: &mut FileConfig,
+    track_id: &str,
+    source_id: &str,
+    position_ticks: u64,
+    length_ticks: u64,
+) -> Result<String, ConfigError> {
+    let mut tracks = config.get("tracks").cloned().unwrap_or_else(|| json!([]));
+    let arr = tracks
+        .as_array_mut()
+        .ok_or_else(|| ConfigError::InvalidJson("tracks is not an array".into()))?;
+    let idx = arr
+        .iter()
+        .position(|t| t.get("id").and_then(Value::as_str) == Some(track_id))
+        .ok_or_else(|| ConfigError::InvalidJson(format!("no track with id {track_id}")))?;
+    if arr[idx].get("type").and_then(Value::as_str) == Some("midi") {
+        return Err(ConfigError::InvalidJson(format!(
+            "track {track_id} is a midi track; an audio take targets an audio track"
+        )));
+    }
+    let clips = arr[idx]
+        .get_mut("clips")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| {
+            ConfigError::InvalidJson(format!("track {track_id} has no clips array to append to"))
+        })?;
+    let n = clips.len();
+    clips.push(json!({
+        "id": uuid::Uuid::new_v4().simple().to_string(),
+        "position": { "audio": position_ticks },
+        "length": { "audio": length_ticks },
+        "content": { "type": "audio", "source": source_id, "offset": 0 },
+    }));
+    config.set("tracks", tracks)?;
+    Ok(format!("tracks[{idx}].clips[{n}]"))
 }
 
 /// The first id free of collision against `is_taken`: `base` itself, else

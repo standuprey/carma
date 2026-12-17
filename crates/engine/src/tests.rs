@@ -3907,7 +3907,7 @@ fn a_notes_take_writes_no_wav_and_drops_the_missing_pending_pair() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-// --- Record into an audio track (ticket 03 authoring) ---
+// --- Record into an audio track (take authoring) ---
 
 /// Writes a project with two audio tracks — the take target `trk-t` (its clip
 /// at frame 96 000 must be muted in its take bed) and a second track `trk-o`

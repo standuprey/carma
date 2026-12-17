@@ -517,12 +517,16 @@ pub fn session_stop(shared: &ServerState) -> StopResult {
                     if frames > 0 {
                         // The WAV registers as a source as today; a take that
                         // records into a track also places its clip on that
-                        // track at the take-start position, both under the
-                        // project lock. A clip only exists when a source was
-                        // registered (the clip references it).
-                        let source_id = register_take_source(shared, &out_path, frames);
-                        if let (Some(track_id), Some(source_id)) = (audio_track, source_id) {
-                            place_audio_take_clip(shared, &engine, &track_id, &source_id, frames);
+                        // track at the take-start position. A record-into-
+                        // track take's source and clip land together in one
+                        // project-lock critical section (a clip only exists
+                        // when its source was registered); a plain take only
+                        // registers the source.
+                        match audio_track {
+                            Some(track_id) => register_take_into_track(
+                                shared, &engine, &out_path, &track_id, frames,
+                            ),
+                            None => register_take_source(shared, &out_path, frames),
                         }
                     }
                     StopResult::Ok(json!({ "written_frames": frames }))
@@ -583,24 +587,22 @@ pub fn session_stop(shared: &ServerState) -> StopResult {
 /// added to the project). The write goes through the shared project lock so a
 /// concurrent `config set`/`import` write is never lost; a failure to append is
 /// announced as an `error` event stating the file was saved but not added, and
-/// never fails the stop that already finalized the take. Returns the appended
-/// source's id, so a record-into-track take's stop can place its clip
-/// referencing that source; `None` when nothing was registered.
-pub(crate) fn register_take_source(
-    shared: &ServerState,
-    out_path: &std::path::Path,
-    frames: u64,
-) -> Option<String> {
+/// never fails the stop that already finalized the take.
+pub(crate) fn register_take_source(shared: &ServerState, out_path: &std::path::Path, frames: u64) {
     use interfaces::{CHANNELS, SAMPLE_RATE};
 
-    let project_dir = shared.config_path.parent()?;
+    let Some(project_dir) = shared.config_path.parent() else {
+        return;
+    };
     // Only outward to `media/`: a take written outside it (via `-o`) is skipped.
     let media_dir = project_dir.join("media");
     let Ok(rel) = out_path.strip_prefix(&media_dir) else {
         // Outside `media/`: silent skip.
-        return None;
+        return;
     };
-    let stem = out_path.file_stem().and_then(|s| s.to_str())?;
+    let Some(stem) = out_path.file_stem().and_then(|s| s.to_str()) else {
+        return;
+    };
     let source = config::TakeSource {
         path: format!("media/{}", rel.display()),
         sample_rate: SAMPLE_RATE.into(),
@@ -608,7 +610,7 @@ pub(crate) fn register_take_source(
         frames,
     };
     match config::append_take_source(&shared.config_path, &config::slugify(stem), &source) {
-        Ok((id, index)) => {
+        Ok((_id, index)) => {
             // Announce the append like any document write the daemon could not
             // apply (sources is not a live key): `Staged`, never an engine
             // replan.
@@ -619,13 +621,11 @@ pub(crate) fn register_take_source(
                     effect: protocol::LiveEffect::Staged,
                 },
             );
-            Some(id)
         }
         Err(e) => {
             // Append failure: the take file was saved and finalized, but it
             // did not make it into the project. Report loudly; the stop
-            // already succeeded (and no clip is placed — its source would
-            // not resolve).
+            // already succeeded.
             broadcast(
                 shared,
                 &Message::Error {
@@ -635,51 +635,104 @@ pub(crate) fn register_take_source(
                     ),
                 },
             );
-            None
         }
     }
 }
 
-/// Appends the finalized take's clip to its target audio track — the stop
-/// half of `send record --track <audio-id>`, the audio twin of
-/// [`merge_session_notes`]. The clip sits at the take-start position (the
+/// Registers a record-into-track take's finalized WAV as a `sources[]` entry
+/// AND places its clip on the target audio track in one project-lock critical
+/// section — the stop half of `send record --track <audio-id>`, the audio twin
+/// of [`merge_session_notes`]. The clip sits at the take-start position (the
 /// count-off end — `recording_offset` — in the document's audio ticks, 0 with
 /// no pre-roll) with `length` the recorded frame span in ticks, referencing
-/// the source [`register_take_source`] just appended. The conversion and the
-/// append go through the shared project lock; a failure is announced as an
-/// `error` event and never fails the stop that already finalized the take.
-pub(crate) fn place_audio_take_clip(
+/// the source registered in the same critical section. A failure is announced
+/// as an `error` event and never fails the stop that already finalized the
+/// take; outside `media/` the take is skipped like any plain take.
+pub(crate) fn register_take_into_track(
     shared: &ServerState,
     engine: &CarmaEngine,
+    out_path: &std::path::Path,
     track_id: &str,
-    source_id: &str,
     frames: u64,
 ) {
-    let result = (|| -> Result<String, String> {
+    use interfaces::{CHANNELS, SAMPLE_RATE};
+
+    let Some(project_dir) = shared.config_path.parent() else {
+        return;
+    };
+    // Only outward to `media/`: a take written outside it (via `-o`) is skipped.
+    let media_dir = project_dir.join("media");
+    let Ok(rel) = out_path.strip_prefix(&media_dir) else {
+        return;
+    };
+    let Some(stem) = out_path.file_stem().and_then(|s| s.to_str()) else {
+        return;
+    };
+    let position_length = (|| -> Result<(u64, u64), String> {
         let config = config::FileConfig::open(&shared.config_path)
             .map_err(|e| format!("read project: {e}"))?;
         let position = config
             .frame_to_tick(engine.recording_offset())
             .map_err(|e| e.to_string())?;
         let length = config.frame_to_tick(frames).map_err(|e| e.to_string())?;
-        config::append_audio_take_clip(&shared.config_path, track_id, source_id, position, length)
-            .map_err(|e| e.to_string())
+        Ok((position, length))
     })();
-    match result {
-        Ok(key) => {
-            broadcast(
-                shared,
-                &Message::Config {
-                    key,
-                    effect: protocol::LiveEffect::Staged,
-                },
-            );
-        }
+    let (position, length) = match position_length {
+        Ok(v) => v,
         Err(e) => {
             broadcast(
                 shared,
                 &Message::Error {
                     error: format!("audio take clip was not saved: {e}"),
+                },
+            );
+            return;
+        }
+    };
+    let source = config::TakeSource {
+        path: format!("media/{}", rel.display()),
+        sample_rate: SAMPLE_RATE.into(),
+        channels: CHANNELS as u64,
+        frames,
+    };
+    match config::append_take_source_and_audio_clip(
+        &shared.config_path,
+        &config::slugify(stem),
+        &source,
+        track_id,
+        position,
+        length,
+    ) {
+        Ok((_source_id, source_index, clip_key)) => {
+            // Both appends landed in the same critical section; announce each
+            // like any document write the daemon could not apply live
+            // (`sources` and a take's clip are not live keys): `Staged`,
+            // never an engine replan.
+            broadcast(
+                shared,
+                &Message::Config {
+                    key: format!("sources[{source_index}]"),
+                    effect: protocol::LiveEffect::Staged,
+                },
+            );
+            broadcast(
+                shared,
+                &Message::Config {
+                    key: clip_key,
+                    effect: protocol::LiveEffect::Staged,
+                },
+            );
+        }
+        Err(e) => {
+            // Append failure: neither side made it into the project. Report
+            // loudly; the stop already succeeded.
+            broadcast(
+                shared,
+                &Message::Error {
+                    error: format!(
+                        "take saved {} but its source and clip were not added to the project: {e}",
+                        out_path.display()
+                    ),
                 },
             );
         }
