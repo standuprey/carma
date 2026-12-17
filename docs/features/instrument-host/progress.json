@@ -1,6 +1,7 @@
 {
   "version": 1,
-  "updated": "2026-12-17T20:47Z",
+  "updated": "2026-12-17T21:36Z",
+  "next": "Gate 3: waiting for my decision (Reviewed the merged PR #89 (a42f618) directly. No blockers; two shoulds (cross-window note retrigger, session-window tone fallback) and nits are optional follow-ups; verdict: merge.)",
   "gates": {
     "G0": {
       "state": "approved",
@@ -46,11 +47,9 @@
     },
     "01": {
       "status": "review",
-      "next": "closed by /dt-review 01",
+      "next": "closed by /dt-check-merged after the fix commit lands",
       "todo": [
-        "ticket 02 builds on render_session ordering and per-window note events",
-        "multi-output-port CLAP layouts out of 01's scope (host assumes one stereo out)",
-        "docs/tests/07-midi.md terminal C is auto-spawned now; run sheet 08 (ticket 03) documents the flow"
+        "review fixes applied at 5c4865b (local, unmerged): carried notes no longer retrigger, session window w/o session is silent, max_frames ceiling, test-clap voice phase + 2 regression tests; 409 tests green; verify how the fix commit lands"
       ],
       "verification": "cargo test --workspace 407 passed (was 393) at b15d993; fmt+clippy clean. synth: session loads test clap, stateless still tone, refused session err. twin: session via host, refused plugin silent + one announce, dead host + reconnect. cli: killed spawned host -> one error + reconnect; loaded clap served; fake run never binds a midi socket. Existing midi/daemon tests green.",
       "branch": "ticket/instrument-host-01",
@@ -60,20 +59,26 @@
           "url": "https://github.com/standuprey/carma/pull/89",
           "branch": "ticket/instrument-host-01",
           "base": "master",
-          "state": "open",
-          "checked": "2026-12-17T20:47Z"
+          "state": "merged",
+          "checked": "2026-12-17T21:07Z"
         }
       ],
       "issues": [
         {
           "ref": "#85",
           "url": "https://github.com/standuprey/carma/issues/85",
-          "state": "open",
-          "checked": "2026-12-17T19:56Z"
+          "state": "closed",
+          "checked": "2026-12-17T21:08Z"
         }
       ],
-      "updated": "2026-12-17T20:47Z",
-      "worktree": "/home/standup/Projects/carma"
+      "updated": "2026-12-17T21:36Z",
+      "worktree": "/home/standup/Projects/carma",
+      "acceptance": {
+        "state": "pending",
+        "at": "2026-12-17T21:19Z",
+        "note": "Reviewed the merged PR #89 (a42f618) directly. No blockers; two shoulds (cross-window note retrigger, session-window tone fallback) and nits are optional follow-ups; verdict: merge."
+      },
+      "reopened": true
     },
     "02": {
       "status": "todo",
@@ -82,7 +87,7 @@
           "ref": "#86",
           "url": "https://github.com/standuprey/carma/issues/86",
           "state": "open",
-          "checked": "2026-12-17T19:56Z"
+          "checked": "2026-12-17T21:08Z"
         }
       ]
     },
@@ -93,7 +98,7 @@
           "ref": "#87",
           "url": "https://github.com/standuprey/carma/issues/87",
           "state": "open",
-          "checked": "2026-12-17T19:56Z"
+          "checked": "2026-12-17T21:08Z"
         }
       ]
     }

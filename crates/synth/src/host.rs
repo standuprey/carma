@@ -20,8 +20,13 @@ use crate::TimedNote;
 /// rate; the daemon passes it in the session start).
 const SESSION_SAMPLE_RATE: u32 = interfaces::SAMPLE_RATE;
 /// The one output port's channel count; every single-out instrument exposes
-/// a stereo pair (multi-port layouts are a later slice).
+/// a stereo pair (multi-port layouts are a later change).
 const OUTPUT_CHANNELS: usize = interfaces::CHANNELS;
+/// The host's declared maximum process block. Every window the daemon may
+/// ask for stays under this ceiling, so no `process` call ever exceeds what
+/// the plugin dimensioned at activation (the CLAP contract: a host must not
+/// go past `max_frames_count`).
+const MAX_WINDOW_FRAMES: u32 = 1 << 20;
 
 /// The host's thread-safe callback state. CLAP hosts implement shared,
 /// main-thread and audio-thread handler types; this host performs no
@@ -111,7 +116,7 @@ impl ClapSession {
                 PluginAudioConfiguration {
                     sample_rate: f64::from(SESSION_SAMPLE_RATE),
                     min_frames_count: 1,
-                    max_frames_count: 4096,
+                    max_frames_count: MAX_WINDOW_FRAMES,
                 },
             )
             .map_err(|e| format!("cannot activate {}: {e}", path.display()))?;
@@ -148,15 +153,14 @@ impl ClapSession {
             if end <= position || start >= window_end {
                 continue;
             }
-            // Frames on the session timeline, rebased onto the window. A note
-            // that started before the window begins fresh at its head; a note
-            // whose span crosses the window end gets its off at the last
-            // frame, so no inserted voice ever rings past the block.
-            let on = start.saturating_sub(position).min(frames as u64 - 1) as u32;
-            let relative_end = end.saturating_sub(position);
-            let off = relative_end
-                .saturating_sub(1)
-                .clamp(u64::from(on), frames as u64 - 1) as u32;
+            // The plugin instance is stateful across windows, so the note
+            // events describe only what happens inside this window: a note
+            // starting here fires its note-on; a note ending here (at or
+            // before the window's last frame) fires its note-off just after
+            // its final live frame. A note carried from an earlier window is
+            // never re-triggered, and a note still live at the window end
+            // keeps sounding without an off, so sustained notes stream
+            // across window boundaries exactly once.
             let velocity = (f64::from(note.velocity) / 127.0).clamp(0.0, 1.0);
             let pckn = clack_host::events::Pckn::new(
                 0u16,
@@ -164,12 +168,21 @@ impl ClapSession {
                 u16::from(note.pitch),
                 u32::from(note.pitch),
             );
-            events.push(&clack_host::events::event_types::NoteOnEvent::new(
-                on, pckn, velocity,
-            ));
-            events.push(&clack_host::events::event_types::NoteOffEvent::new(
-                off, pckn, velocity,
-            ));
+            if start >= position {
+                let on = (start - position).min(frames as u64 - 1) as u32;
+                events.push(&clack_host::events::event_types::NoteOnEvent::new(
+                    on, pckn, velocity,
+                ));
+            }
+            if end <= window_end {
+                let off = end
+                    .saturating_sub(1)
+                    .saturating_sub(position)
+                    .min(frames as u64 - 1) as u32;
+                events.push(&clack_host::events::event_types::NoteOffEvent::new(
+                    off, pckn, velocity,
+                ));
+            }
         }
         let input_events = InputEvents::from_buffer(&events);
         let mut input_ports = AudioPorts::with_capacity(0, 0);

@@ -238,3 +238,78 @@ fn an_unknown_or_unloadable_instrument_answers_a_session_error() {
         .expect("serve loop join")
         .expect("serve loop exits cleanly");
 }
+
+#[test]
+fn a_session_window_without_a_session_is_silent() {
+    let dir = scratch("no-session");
+    let project = write_project(&dir, &test_clap_library());
+    let (mut stream, join) = serve(&project);
+
+    // No session start: the window envelope must render silence — the
+    // session protocol never falls back to the tone double.
+    let reply = round_trip(
+        &mut stream,
+        r#"{"window":{"position":0,"frames":4800,"notes":[{"pitch":60,"velocity":100,"start":0,"gate":2400}]}}"#,
+    );
+    let audio: Vec<f32> = reply["audio"]
+        .as_array()
+        .expect("window reply carries audio")
+        .iter()
+        .map(|v| v.as_f64().unwrap() as f32)
+        .collect();
+    assert_eq!(peak(&audio), 0.0, "no session must mean a silent window");
+
+    drop(stream);
+    join.join()
+        .expect("serve loop join")
+        .expect("serve loop exits cleanly");
+}
+
+#[test]
+fn a_note_carried_across_windows_is_not_retriggered() {
+    let dir = scratch("carry");
+    let project = write_project(&dir, &test_clap_library());
+    let (mut stream, join) = serve(&project);
+    let _ = round_trip(
+        &mut stream,
+        r#"{"session":"start","instrument":"tone","sample_rate":48000}"#,
+    );
+
+    // A note spanning two windows with a period that is not an exact number
+    // of cycles per window: it starts in the first and, without a fresh
+    // note-on, the sine keeps its phase into the second. A retrigger would
+    // restart the voice at phase zero — a silent first sample.
+    let first = round_trip(
+        &mut stream,
+        r#"{"window":{"position":0,"frames":4800,"notes":[{"pitch":61,"velocity":100,"start":0,"gate":9600}]}}"#,
+    );
+    let first_audio: Vec<f32> = first["audio"]
+        .as_array()
+        .expect("window reply carries audio")
+        .iter()
+        .map(|v| v.as_f64().unwrap() as f32)
+        .collect();
+    assert!(peak(&first_audio) > 0.01, "the note starts in window one");
+
+    let second = round_trip(
+        &mut stream,
+        r#"{"window":{"position":4800,"frames":4800,"notes":[{"pitch":61,"velocity":100,"start":0,"gate":9600}]}}"#,
+    );
+    let second_audio: Vec<f32> = second["audio"]
+        .as_array()
+        .expect("window reply carries audio")
+        .iter()
+        .map(|v| v.as_f64().unwrap() as f32)
+        .collect();
+    assert_eq!(second_audio.len(), 4800 * 2, "one stereo window");
+    assert!(
+        second_audio[0].abs() > 0.01,
+        "the carried note must continue its phase, not retrigger: {}",
+        second_audio[0]
+    );
+
+    drop(stream);
+    join.join()
+        .expect("serve loop join")
+        .expect("serve loop exits cleanly");
+}
