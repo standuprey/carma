@@ -37,8 +37,6 @@ dependencies = [
  "serde_json",
  "synth",
  "test-clap",
- "test-clap-counter",
- "test-clap-tail",
  "thiserror 1.0.69",
 ]
 
@@ -207,6 +205,7 @@ dependencies = [
  "daemon",
  "engine",
  "import",
+ "instrument",
  "interfaces",
  "protocol",
  "recorder",
@@ -380,8 +379,6 @@ dependencies = [
  "serde_json",
  "synth",
  "test-clap",
- "test-clap-counter",
- "test-clap-tail",
 ]
 
 [[package]]
@@ -485,6 +482,16 @@ checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
 dependencies = [
  "equivalent",
  "hashbrown",
+]
+
+[[package]]
+name = "instrument"
+version = "0.1.0"
+dependencies = [
+ "config",
+ "interfaces",
+ "serde_json",
+ "synth",
 ]
 
 [[package]]
@@ -1178,8 +1185,6 @@ dependencies = [
  "serde",
  "serde_json",
  "test-clap",
- "test-clap-counter",
- "test-clap-tail",
 ]
 
 [[package]]
@@ -1203,22 +1208,6 @@ checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
 
 [[package]]
 name = "test-clap"
-version = "0.1.0"
-dependencies = [
- "clack-extensions",
- "clack-plugin",
-]
-
-[[package]]
-name = "test-clap-counter"
-version = "0.1.0"
-dependencies = [
- "clack-extensions",
- "clack-plugin",
-]
-
-[[package]]
-name = "test-clap-tail"
 version = "0.1.0"
 dependencies = [
  "clack-extensions",

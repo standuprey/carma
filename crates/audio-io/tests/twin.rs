@@ -25,9 +25,19 @@ fn project(label: &str) -> PathBuf {
     dir
 }
 
-/// Writes a project whose registry points `id` at `plugin_path`.
-fn write_instrument_project(dir: &Path, id: &str, plugin_path: &Path) -> PathBuf {
+/// Writes a project whose registry points `id` at `plugin_path`, naming the
+/// descriptor inside the library when `plugin` is given (the merged test
+/// library holds every voice, so the twin scenarios select by name).
+fn write_instrument_project(
+    dir: &Path,
+    id: &str,
+    plugin_path: &Path,
+    plugin: Option<&str>,
+) -> PathBuf {
     let project = dir.join("project.json");
+    let plugin = plugin
+        .map(|p| format!(", \"plugin\": \"{p}\""))
+        .unwrap_or_default();
     std::fs::write(
         &project,
         format!(
@@ -36,7 +46,7 @@ fn write_instrument_project(dir: &Path, id: &str, plugin_path: &Path) -> PathBuf
   "version": {{ "major": 1, "minor": 0 }},
   "name": "twin test",
   "ports": {{ "inputs": [], "outputs": [] }},
-  "instruments": [ {{ "id": "{id}", "format": "clap", "path": "{}" }} ]
+  "instruments": [ {{ "id": "{id}", "format": "clap", "path": "{}"{plugin} }} ]
 }}"#,
             plugin_path.display()
         ),
@@ -196,7 +206,7 @@ fn the_session_twin_renders_through_a_real_host_and_a_refused_instrument_is_sile
     let dir = project("session");
     let plugin = dir.join("tone.clap");
     std::fs::copy(test_clap_library(), &plugin).unwrap();
-    let config = write_instrument_project(&dir, "ivory", &plugin);
+    let config = write_instrument_project(&dir, "ivory", &plugin, None);
     let link = MidiLink::bind(&config).expect("bind the midi socket");
     let host = real_host(&config);
 
@@ -212,7 +222,7 @@ fn the_session_twin_renders_through_a_real_host_and_a_refused_instrument_is_sile
     host.join().unwrap();
 
     let dir2 = project("refused");
-    let config2 = write_instrument_project(&dir2, "gone", Path::new("plugins/nope.clap"));
+    let config2 = write_instrument_project(&dir2, "gone", Path::new("plugins/nope.clap"), None);
     let link2 = MidiLink::bind(&config2).expect("bind the midi socket");
     let host2 = real_host(&config2);
     let mut refused = midi_instrument(Some(link2.clone()), Some("gone"));
@@ -257,7 +267,7 @@ fn the_session_twin_renders_through_a_real_host_and_a_refused_instrument_is_sile
 #[test]
 fn a_refused_instrument_is_parked_not_respawned_and_a_restart_retries_it() {
     let dir = project("park");
-    let config = write_instrument_project(&dir, "gone", Path::new("plugins/nope.clap"));
+    let config = write_instrument_project(&dir, "gone", Path::new("plugins/nope.clap"), None);
     let link = MidiLink::bind(&config).expect("bind the midi socket");
     let host = real_host(&config);
     let mut refused = midi_instrument(Some(link.clone()), Some("gone"));
@@ -324,7 +334,7 @@ fn a_refused_instrument_is_parked_not_respawned_and_a_restart_retries_it() {
 #[test]
 fn a_dead_host_silences_lines_once_and_a_reconnect_serves_again() {
     let dir = project("dead");
-    let config = write_instrument_project(&dir, "leave-unused", Path::new("ignored.clap"));
+    let config = write_instrument_project(&dir, "leave-unused", Path::new("ignored.clap"), None);
     let link = MidiLink::bind(&config).expect("bind the midi socket");
     let socket = midi_socket_path(&config).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
@@ -394,8 +404,9 @@ fn count_one_peak() -> f32 {
 fn a_move_restart_resets_the_stateful_session_to_a_fresh_instance() {
     let dir = project("restart");
     let plugin = dir.join("counter.clap");
-    std::fs::copy(plugin_library("test_clap_counter"), &plugin).unwrap();
-    let config = write_instrument_project(&dir, "cnt", &plugin);
+    std::fs::copy(plugin_library("test_clap"), &plugin).unwrap();
+    let config =
+        write_instrument_project(&dir, "cnt", &plugin, Some("dev.carma.test-clap-counter"));
     let link = MidiLink::bind(&config).expect("bind the midi socket");
     let host = real_host(&config);
 
@@ -446,8 +457,8 @@ fn a_move_restart_resets_the_stateful_session_to_a_fresh_instance() {
 fn the_transport_line_reports_the_remaining_ring_and_it_count_down_to_silence() {
     let dir = project("tail");
     let plugin = dir.join("tail.clap");
-    std::fs::copy(plugin_library("test_clap_tail"), &plugin).unwrap();
-    let config = write_instrument_project(&dir, "echo", &plugin);
+    std::fs::copy(plugin_library("test_clap"), &plugin).unwrap();
+    let config = write_instrument_project(&dir, "echo", &plugin, Some("dev.carma.test-clap-tail"));
     let link = MidiLink::bind(&config).expect("bind the midi socket");
     let host = real_host(&config);
 

@@ -92,6 +92,15 @@ carma vkey                              # raw-key client: octave shift, velocity
 carma send record --track <midi-track-id>   # notes-only take; merges one clip at stop
 ```
 
+An unbound midi track renders through the built-in tone voice (the in-process
+double). To sound a real instrument, register a CLAP plugin library first and
+point the track at the registry entry:
+
+```sh
+carma instrument add ~/plug/surge-xt.clap --id surge
+carma config set tracks[0].channel.instrument surge
+```
+
 ## The CLI
 
 Every command has its own help: `carma help` (or no arguments) lists the
@@ -110,6 +119,8 @@ carma metronome                   play the click until Ctrl-C
 carma config get|set              read or write a project JSON value
 carma import <file>...            convert audio files into media/ and register
                                   them as sources
+carma instrument add|list         register an external CLAP plugin library into a
+                                  project and list the registered instruments
 carma daemon                      run the daemon until SIGINT/SIGTERM
 carma synth                       run the plugin host (foreground)
 carma vkey                        raw-key terminal client: map keys to notes
@@ -186,6 +197,16 @@ copied without re-encoding. Prints one line per import; a corrupt file fails
 the whole import and leaves the document untouched. Runs in-process, never
 through the daemon.
 
+**`instrument add` / `instrument list`** — register an existing CLAP plugin
+library into the project: `add <library.clap> [--id <id>] [--plugin <id>]`
+copies the library into `<project>/plugins/`, prints the plugin ids the
+library exposes, and appends an `instruments[]` entry (`id` from `--id` or
+the file stem, `format` clap, the project-relative path; `--plugin` pins the
+descriptor to load — without it the library's first descriptor is used). An
+id that is already registered, or a `--plugin` id the library does not
+expose, is refused with nothing written. `list` prints the registered
+entries. Both are direct document writes, no daemon, like `import`.
+
 **`daemon`** — the long-lived engine process. Binds a JSONL control socket at
 `$XDG_RUNTIME_DIR/carma/<slug>.sock` and serves requests until SIGINT/SIGTERM.
 Fails fast on a corrupt project file or when another daemon already holds the
@@ -197,15 +218,21 @@ take/playback) as compact JSON. Fails fast if no daemon is running.
 **`synth`** — the plugin host: binds the midi socket transport (the daemon's
 listener) and answers render windows — frame-stamped note data in, rendered
 stereo audio out. Stateless windows render through the same builtin tone
-voice as the in-process double; session windows render loaded CLAP
-instruments from the project's `instruments[]` registry. The daemon spawns
-it at start (override the command with `CARMA_HOST`), and a hand run
-re-attaches a dead host.
+voice as the in-process double; session windows render registered CLAP
+instruments from the project's `instruments[]` registry. A registry entry's
+`plugin` names the descriptor inside the `.clap` library to load, a missing
+`plugin` loads the library's first descriptor, and a `plugin` the library
+does not expose refuses the session instead of loading a different voice.
+The daemon spawns it at start (override the command with `CARMA_HOST`), and
+a hand run re-attaches a dead host.
 
 **`vkey`** — a raw-key terminal client for the note input path: maps computer
 keys to notes (octave shift keys, velocity, gate = key hold) and sends
 `note on/off` only while a midi take records, echoing every press on its own
-screen. A frontend speaking the protocol — the engine stays UI-free.
+screen. On a terminal that reports key press/repeat/release, a release
+closes the note and auto-repeat never toggles it; a dumb terminal keeps the
+fallback where re-pressing a held key closes it. A frontend speaking the
+protocol — the engine stays UI-free.
 
 **`send <cmd>`** — thin client forwarding one command to the daemon:
 `record` (start a take; `--input-port <id>` chooses the capture port like
@@ -262,8 +289,11 @@ receives nothing; an empty or unknown event list is refused.
 
 Events (each its own JSONL line):
 
-- `{"v":1,"type":"state","state":"idle"}` / `"playing"` / `"recording"` —
-  episode transitions, broadcast on `record`, `play` and `stop`.
+- `{"v":1,"type":"state","state":"idle"}` / `"count-off"` / `"recording"` /
+  `"playing"` / `"paused"` — episode transitions, broadcast on `record`,
+  `play`, `pause` and `stop`: a recording take reports `count-off` during
+  its pre-roll and `recording` only once capture starts; `pause` freezes a
+  playback session at `paused`.
 - `{"v":1,"type":"position","frames":1234}` — transport position in
   session frames (count-off included), throttled ~20 Hz while a session runs.
 - `{"v":1,"type":"config","key":"tempo[0].bpm","effect":"eligible"}` —
@@ -334,12 +364,17 @@ scaffolded file contains:
 - `metronome` block (`enabled`, `count_off_bars`, click tones, optional
   `count_off` tone, `output.port`)
 - track surface: `sources`, `tracks`, `buses` (a Master bus routed to the
-  first output), `playback` (start position and `loops[]`)
+  first output), `playback` (start position and `loops[]`), `instruments`
+  (registered CLAP plugin libraries — see `carma instrument add`) and
+  `automation` (gain/pan curves per track and bus, written by
+  `send autom` / an armed playback pass)
 
 Tracks come in two kinds: `"audio"` tracks hold sample-locked audio clips
 (`position`/`length` in audio ticks), `"midi"` tracks hold note clips
 (pitch, velocity, gate) positioned in fractional beats on the click-grid
-machinery, so a tempo/meter change relocates them with the grid.
+machinery, so a tempo/meter change relocates them with the grid. A midi
+track's `channel.instrument` references an `instruments[]` id; without it
+the track renders through the built-in tone voice.
 
 Transport state (position, active take, trips) lives in daemon memory, never
 in the file. `config set` and the authoring commands are the persistence
@@ -365,6 +400,7 @@ crates/
   engine      facade: plan, route, run a take or playback session
   playback    clip rendering, seamless loop regions
   import      media decoding -> media/ WAVs -> sources[]
+  instrument  register external CLAP libraries -> plugins/ -> instruments[]
   synth       plugin host: midi socket transport, tone voice + CLAP sessions
   wav         standalone WAV framing used by recorder/playback
   protocol    JSONL envelope, request/response types

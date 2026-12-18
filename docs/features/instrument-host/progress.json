@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-18T03:32Z",
+  "updated": "2026-12-18T13:38Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -110,15 +110,33 @@
       }
     },
     "03": {
-      "status": "todo",
+      "status": "review",
+      "next": "after the user runs run sheet 08: record PASS or the documented deferral, answer /dt-review follow-ups, then /dt-check-merged once PR 91 is merged",
+      "todo": [
+        "run sheet 08 awaiting the user: register in-repo + external CLAP, hear counter/tail/external through daemon+vkey, record PASS or deferral (epic-7 real-sink quirk), then close"
+      ],
+      "verification": "cargo test --workspace 56 suites green at 2c0667b; fmt + clippy clean. Equivalence: session+window wire byte==in-process double (synth/tests/equivalence.rs); session refusal of unknown plugin id + first-descriptor default (session.rs); instrument add/list cli tests 3/3; vkey event-type modes 16 unit; twin/engine counter+tail fixtures via merged lib descriptors. PR #91 pushed.",
+      "branch": "ticket/instrument-host-03",
+      "prs": [
+        {
+          "number": 91,
+          "url": "https://github.com/standuprey/carma/pull/91",
+          "branch": "ticket/instrument-host-03",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-18T13:38Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#87",
           "url": "https://github.com/standuprey/carma/issues/87",
           "state": "open",
-          "checked": "2026-12-18T02:12Z"
+          "checked": "2026-12-18T03:32Z"
         }
-      ]
+      ],
+      "updated": "2026-12-18T13:38Z",
+      "worktree": "/home/standup/Projects/carma"
     }
   }
 }

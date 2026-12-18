@@ -14,5 +14,3 @@ clack-extensions = { version = "0.2.0", features = ["tail", "clack-host"] }
 
 [dev-dependencies]
 test-clap = { path = "../test-clap" }
-test-clap-counter = { path = "../test-clap-counter" }
-test-clap-tail = { path = "../test-clap-tail" }

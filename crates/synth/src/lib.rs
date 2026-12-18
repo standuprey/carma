@@ -208,10 +208,12 @@ pub fn serve_stream(
     }
 }
 
-/// Loads the plugin the project's `instruments[]` registry names `id`: the
-/// entry's first descriptor becomes the session's instrument. An unknown id,
-/// an entry whose format has no backend or a plugin that fails to load is an
-/// `Err` naming the cause — never a silent fallback to the tone double. The
+/// Loads the plugin the project's `instruments[]` registry names `id`:
+/// `entry.plugin` (when present) names the descriptor *inside* the library;
+/// absent, the entry's first descriptor becomes the session's instrument. An
+/// unknown id, an unknown plugin name, an entry whose format has no backend
+/// or a plugin that fails to load is an `Err` naming the cause — never a
+/// silent fallback to the tone double. The
 /// dispatch is the host's format factory: `entry.format` picks the [`Session`]
 /// implementation, so a later VST3 backend (or another) lands here as one
 /// more arm, with no engine or wire change.
@@ -232,9 +234,10 @@ fn start_session(config: &std::path::Path, id: &str) -> Result<Box<dyn host::Ses
         .as_deref()
         .ok_or_else(|| format!("instrument {id} has no path"))?;
     match format {
-        "clap" => Ok(Box::new(host::ClapSession::load(std::path::Path::new(
-            path,
-        ))?)),
+        "clap" => Ok(Box::new(host::ClapSession::load(
+            std::path::Path::new(path),
+            entry.plugin.as_deref(),
+        )?)),
         other => Err(format!("instrument {id} uses unsupported format {other}")),
     }
 }

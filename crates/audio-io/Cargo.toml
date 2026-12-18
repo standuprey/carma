@@ -14,5 +14,3 @@ thiserror = "1"
 
 [dev-dependencies]
 test-clap = { path = "../test-clap" }
-test-clap-counter = { path = "../test-clap-counter" }
-test-clap-tail = { path = "../test-clap-tail" }

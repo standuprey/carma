@@ -1,0 +1,11 @@
+[package]
+name = "instrument"
+version.workspace = true
+edition.workspace = true
+description = "registering external CLAP instruments into a project's instruments[] registry (carma instrument add/list)"
+
+[dependencies]
+config = { path = "../config" }
+interfaces = { path = "../interfaces" }
+synth = { path = "../synth" }
+serde_json = "1"
