@@ -1,0 +1,12 @@
+[package]
+name = "test-clap-counter"
+version.workspace = true
+edition.workspace = true
+description = "a stateful test CLAP instrument: the cumulative note-on count encoded in the output amplitude"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+clack-plugin = "0.2.0"
+clack-extensions = { version = "0.2.0", features = ["audio-ports", "clack-plugin"] }
