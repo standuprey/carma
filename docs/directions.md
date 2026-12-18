@@ -5,7 +5,10 @@ Working roadmap toward the headless-DAW vision, decided in conversation:
 - `carma daemon` owns the engine; `carma send` is transient actions only; `carma config set` is the
   only persistence path. Document vs episode: project.json holds user intent, the daemon holds the present.
 - Bi-directional JSONL socket (Unix socket, WebSocket later) for any client: py/js/TUI/web.
-- No AI-assisted music creation; the frontend is user-built and swappable — the engine stays UI-free.
+- The engine and CLI stay deterministic and LLM-free; AI is purely a frontend concern. A swappable
+  frontend may host an assistant (epic 8) that drives the same protocol surface as any client, and the
+  op-language contracts (wav ops, config set, instruments registry) are designed to be LLM-generable —
+  but nothing AI-shaped lives inside carma.
 - Timeline positions carry explicit units, decided in conversation: musical objects (curves,
   the click, midi notes) reposition in fractional beats resolved per plan and relocate with
   tempo; sample-locked objects (audio clips, `playback.start`) stay on the tick grid and do
@@ -48,7 +51,8 @@ Planned shape (confirmed by the spike and the plan):
   audio/midi seam; midi lines onto it; live and offline determinism semantics settled.
 - Tail handling: a stateful instrument rings past its last note; the seam must answer how much
   tail remains (offline render later needs it), and loops must ring across their seam.
-- The tone double is retracted behind the host as the built-in test instrument.
+- The tone double is retracted behind the host as the built-in test instrument; a later epic
+  (the sampler, epic 6) builds the second in-repo CLAP instrument.
 - Midi input is untouched: `vkey`, notes-only takes and their document surface stay as is.
 
 ## 2. Offline render and stems
@@ -89,7 +93,28 @@ registers sources; the engine renders clips into a sink on wall clock, determini
 - Scale: bounded, headless, deterministic; the only growth axis is output file size; write
   errors abort with the take path's cleanup behavior.
 
-## 3. Frontend proof and protocol hardening
+## 3. Project history (new)
+
+The document is the only durable state and every writer (`config set`, `create`, the take's
+source+clip write-back, automation merge) rewrites project.json atomically under the project
+lock. Later epics mutate the document more (sampler adds an instrument entry, hum-to-midi adds
+midi clips); versioning is cheap insurance taken before that.
+
+- Every project.json write archives the pre-write version into
+  `<project>/history/project_<timestamp>.json` (filesystem-safe `YYYY-MM-DDTHH-MM-SS`),
+  captured inside `save()` before the atomic rename, serialized under the same project lock as
+  every other writer — never a daemon concern, the daemon never writes.
+- 5 s debounce: a burst of saves within 5 s produces one snapshot — the version before the
+  burst (archive only if the last archive is ≥5 s old). Debounce state survives separate CLI
+  invocations via a marker file in the history folder, not process memory.
+- `carma history list` and `carma history restore <ts>`; restore goes through the normal save
+  path so the pre-restore version is archived too.
+- Pruning: keep the last `history.limit` snapshots (default 100, a project.json member,
+  `0` = keep all, configurable via `config set history.limit`).
+- Verification: each writer archives the pre-write version; a rapid burst archives once; a
+  restored snapshot byte-equals the archived content.
+
+## 4. Frontend proof and protocol hardening
 
 The CLI is the only frontend. The protocol shell is in place: versioned v1 JSONL envelope
 (`{v, id, type, cmd}`), `subscribe` with known event names (`state`, `position`, `error`,
@@ -103,3 +128,77 @@ Remaining:
 - Harden the protocol from real client use: documented error codes (today errors are free-form
   strings), one doc entry per message, the JSONL readline pattern as reference py/js snippets.
 - Acceptance gate: record a real take with the Scarlett through daemon + a non-CLI frontend, daily.
+
+Epic 8's prompting assistant is a mode of this frontend, not a new binary.
+
+## 5. carma wav: waveform editor (new)
+
+A stand-alone CLI (no daemon, no device — like `carma import` and `carma render`) for waveform
+editing, and the document that defines the LLM contract.
+
+- `carma wav apply <src> <dst> <ops.json>` — a deterministic single pass over a new output
+  file; never edits in place. `<src>` may itself be the output of a prior apply, so edits chain.
+- Op language over sample-frame regions: each op is `{op, region, params}` where a region is
+  `{start, end}` in frames or `ref: <name>` pointing at a prior op's named output. Any op may
+  carry a `name`, making its result addressable — ops compose, results feed results (the
+  morphing power), no intermediate temp files.
+- v1 op set: `normalize`, `gain`, `fade`, `trim`, `reverse`, `slice`, `pitch-shift`,
+  `time-stretch`, `mix`, `replace`, plus `fn` — a per-sample expression over a region,
+  deterministic and bounded, the sample-level surgery primitive (LLM-authored the way
+  generated fixtures are: a formula, never a literal value list). Boundary: every op is
+  deterministic given (src, ops document) — reruns are byte-identical, malformed ops error
+  naming the op index, writes are atomic like `config set`.
+- Generation vs editing are not symmetric: a generated file's formula is its own source of
+  truth, while editing existing recorded audio is perception-blind to the LLM — the
+  high-level ops (pitch-shift, time-stretch, mix) carry the perception, the LLM composes
+  them and confirms by ear on the rerun.
+- The ops.json document is the LLM contract: designed to be generated by a model, verified by
+  rerun byte-identity, and epic 8's assistant shells out to it. Nothing AI-shaped inside the tool.
+
+## 6. carma sampler (new)
+
+Slices a wav into individual sounds and maps them onto a playable instrument — built as the
+second in-repo CLAP instrument, not a native voice.
+
+- The sampler is a CLAP instrument on the same `clack` bindings as epic 1's tone-clap test,
+  registered through the epic-1 registry (`instruments[]`, `channel.instrument`) like any
+  plugin: no parallel native path, it drops into the host seam, and it's LLM-addressable
+  through the document.
+- Slicing authoring: automatic transient detection proposes slice points; the user moves and
+  deletes them before committing. Every cut is click-free — it lands on the nearest zero
+  crossing or gets a short (ms-order) fade at the boundary, per slice.
+- The slice map and keymap are the instrument's state: structured JSON in the document (an
+  extension of the registry entry), handed to the plugin at activate — `config set`-able,
+  applied at the next plan like the registry, never an opaque plugin blob.
+- Output: slice boundaries + the instrument entry; sliced audio may be written to `media/` as
+  sources so the wav editor can further process them.
+
+## 7. Hum to midi (new)
+
+- Offline analysis only, monophonic input (a hum): a recorded take or wav in the project is
+  analyzed into note events and lands as a midi clip on a target track. No live analysis.
+- Notes are quantized before they land — this epic eats the "midi track quantization" misc item.
+- Reuses the midi clip surface (closed epic 7) and the pitch DSP groundwork from the wav epic.
+- Non-quantized editing and polyphony are explicitly out of scope.
+
+## 8. prompting: the frontend assistant (new)
+
+- A mode of epic 4's frontend, not a new binary: reads project state, you prompt an action, it
+  runs through the same protocol/CLI surface the UI uses.
+- Two modes: `/execute <prompt>` attempts the action directly and asks a clarifying question
+  when the intent is ambiguous; otherwise a conversational propose → confirm → run loop. No
+  silent side effects.
+- The tool surface it drives are the deterministic contracts built earlier: `config set`, wav
+  apply, `note`/`autom`, `create`, `render` — no daemon changes, no engine AI.
+
+## 9. Misc backlog (last, rolling)
+
+The container epic for small items as they surface; points may move into earlier epics when a
+natural home appears. Currently:
+
+- vkey release refinement: gate = key hold exists, but dumb terminals fall back to re-press-to-close;
+  make release detection robust and verify the observed press-on/press-off feel.
+- `config set` schema validation: typed checks before the write (e.g. `tempo[0].bpm` must be a
+  positive number, track shapes valid) instead of blind JSON-path writes.
+- Live waveform event during recording: the daemon streams partial take frames or a probe event
+  so a frontend can draw the wave as it records.

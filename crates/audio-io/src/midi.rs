@@ -83,6 +83,14 @@ struct Shared {
     /// switching to a *different* instrument already reload via the normal
     /// selection path, so one consumption restarts every active pass.
     restart: bool,
+    /// The instrument id whose session `start` the host refused — a permanent
+    /// config/load problem (an unsupported format, an unloadable plugin), not
+    /// a dead host. The instrument is parked: its windows render silence
+    /// without re-sending the refused start, so the connection is not dropped
+    /// and the synth is not respawned on every window. A move-restart, a
+    /// selection of a different instrument, or a fresh host connection clears
+    /// the park and retries.
+    refused: Option<Box<str>>,
 }
 
 /// The daemon side of the midi socket transport. The daemon binds one
@@ -195,6 +203,7 @@ impl MidiLink {
             current_session: None,
             announce: None,
             restart: false,
+            refused: None,
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let accept_shared = Arc::clone(&shared);
@@ -223,6 +232,7 @@ impl MidiLink {
                                 inner.current_session = None;
                                 inner.announce = None;
                                 inner.restart = false;
+                                inner.refused = None;
                             }
                             Err(_) => {
                                 inner.conn = None;
@@ -254,11 +264,12 @@ impl MidiLink {
     }
 
     /// Arms a session restart: a transport `move` (the engine's
-    /// [`crate::`][engine] `jump_playback` rebasing the walk). The next
-    /// session window re-sends its `session start`, so the host (re)loads
-    /// the instrument with fresh state and the pass restarts from wherever
-    /// the move landed. Pure-window lines are unaffected: they never hold
-    /// memory to reset.
+    /// `jump_playback` rebasing the walk). The next session window re-sends
+    /// its `session start`, so the host (re)loads the instrument with fresh
+    /// state and the pass restarts from wherever the move landed. A parked
+    /// refusal — an instrument whose start the host refused — is retried by
+    /// the same restart (one attempt; a still-refusing host re-parks it).
+    /// Pure-window lines are unaffected: they never hold memory to reset.
     pub fn restart_sessions(&self) {
         self.shared.lock().unwrap().restart = true;
     }
@@ -353,18 +364,31 @@ impl MidiLink {
         // A move-restart forces a fresh selection even for the currently
         // loaded instrument; it is consumed by the first session window, and
         // every other line either switches instruments (which reloads via
-        // the selection path) or shares this instrument's fresh session.
+        // the selection path) or shares this instrument's fresh session. It
+        // also retries a parked refusal: the instrument may have been fixed.
         let restart = inner.restart;
         if restart {
             inner.restart = false;
+            inner.refused = None;
+        }
+        // A parked refusal renders silence without re-sending the refused
+        // start: the host would refuse again, and the old silent path dropped
+        // the connection (the synth exited and was respawned) on every
+        // window. A move-restart above or a fresh host connection retries.
+        if inner.refused.as_deref() == Some(instrument_id) {
+            return Ok(0);
         }
         if inner.current_session.as_deref() != Some(instrument_id) || restart {
             let (writer, reader) = inner.conn.as_mut().expect("conn present");
             // Loading a plugin is real work, not a stall: a heavy instrument
             // may take well past the window timeout, and a host still loading
             // is not dead. The window timeout applies again after the
-            // handshake answers.
-            let _ = writer.set_read_timeout(Some(SESSION_START_TIMEOUT));
+            // handshake answers. (Both stream clones share the socket, so
+            // either could carry it; set it on the reader that actually
+            // blocks in `read_line`.)
+            let _ = reader
+                .get_ref()
+                .set_read_timeout(Some(SESSION_START_TIMEOUT));
             match writer.write_all(line.as_bytes()) {
                 Ok(()) => {}
                 Err(_) => {
@@ -378,19 +402,32 @@ impl MidiLink {
                 }
                 Ok(_) => {}
             }
-            let _ = writer.set_read_timeout(Some(RENDER_TIMEOUT));
+            let _ = reader.get_ref().set_read_timeout(Some(RENDER_TIMEOUT));
             let answer: synth::wire::HostReply = serde_json::from_str(reply.trim())
                 .map_err(|e| format!("the synth sent a malformed session reply: {e}"))?;
             match answer {
                 synth::wire::HostReply::Session(synth::wire::SessionAnswer::Ok) => {
                     inner.current_session = Some(instrument_id.to_string());
+                    // A live selection after a parked refusal recovers the
+                    // episode: a later failure announces again instead of
+                    // staying muted by the earlier refusal.
+                    inner.dead = false;
                 }
                 synth::wire::HostReply::Session(synth::wire::SessionAnswer::Err { error }) => {
-                    // The host refused the instrument: the episode dies like
-                    // a dead host, the refusal is the one announcement, and
-                    // the next host connection (or a corrected project)
-                    // starts again.
-                    return self.silent(&mut inner, &error);
+                    // The host refused the instrument (an unsupported format,
+                    // an unloadable plugin): a permanent config problem, not
+                    // a dead host. Park the instrument — refusal announced
+                    // once, then silence until a move-restart or a fresh host
+                    // connection retries — instead of the old dead-host
+                    // cycle of dropping the connection (the synth exits, the
+                    // daemon respawns it, the next window refuses again).
+                    inner.refused = Some(instrument_id.into());
+                    if !inner.dead {
+                        inner.dead = true;
+                        inner.announce =
+                            Some(format!("instrument {instrument_id} refused: {error}"));
+                    }
+                    return Ok(0);
                 }
                 synth::wire::HostReply::Audio(_) => {
                     return self.silent(
@@ -456,6 +493,9 @@ impl MidiLink {
         inner.conn = None;
         inner.current_session = None;
         inner.restart = false;
+        // A genuinely dead host starts a fresh episode: the next connection
+        // retries any parked refusal too.
+        inner.refused = None;
         if !inner.dead {
             inner.dead = true;
             inner.announce = Some(message.to_string());
