@@ -255,6 +255,73 @@ fn the_session_twin_renders_through_a_real_host_and_a_refused_instrument_is_sile
 }
 
 #[test]
+fn a_refused_instrument_is_parked_not_respawned_and_a_restart_retries_it() {
+    let dir = project("park");
+    let config = write_instrument_project(&dir, "gone", Path::new("plugins/nope.clap"));
+    let link = MidiLink::bind(&config).expect("bind the midi socket");
+    let host = real_host(&config);
+    let mut refused = midi_instrument(Some(link.clone()), Some("gone"));
+
+    // Wait for the host to connect and refuse the session start (earlier
+    // renders may announce an absent synth while the host thread still
+    // connects); every window renders silence — never the tone double.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let announce = loop {
+        let samples = render(&mut refused, 0, 4800);
+        assert_eq!(
+            peak(&samples),
+            0.0,
+            "a refused instrument must render silence, not the tone double"
+        );
+        if let Some(announce) = link.consume_announce() {
+            if announce.contains("nope.clap") {
+                break announce;
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the host must refuse the session in time"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(
+        announce.contains("nope.clap"),
+        "the announcement must name the unloadable plugin: {announce}"
+    );
+
+    // The park is not the old dead-host cycle: the connection stays up (the
+    // synth process does not exit and get respawned on the next window), so
+    // the host keeps serving after more refused render attempts.
+    render(&mut refused, 0, 4800);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        !host.is_finished(),
+        "a parked refusal must not drop the host connection"
+    );
+    assert_eq!(
+        link.consume_announce(),
+        None,
+        "no second announcement while the refusal is parked"
+    );
+
+    // A move-restart retries the refused instrument (one fresh selection);
+    // the host refuses again, so the line stays silent and the park holds.
+    link.restart_sessions();
+    render(&mut refused, 0, 4800);
+    assert_eq!(peak(&(render(&mut refused, 0, 4800))), 0.0);
+    assert_eq!(
+        link.consume_announce(),
+        None,
+        "a re-refusal must not re-announce within the same episode"
+    );
+
+    drop(refused);
+    drop(link);
+    host.join().unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn a_dead_host_silences_lines_once_and_a_reconnect_serves_again() {
     let dir = project("dead");
     let config = write_instrument_project(&dir, "leave-unused", Path::new("ignored.clap"));
