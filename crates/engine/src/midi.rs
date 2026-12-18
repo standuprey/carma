@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use interfaces::{PlaybackSource, CHANNELS};
-use playback::{LoopSection, TakeClipRecipe};
+use playback::{active_section, LoopSection, TakeClipRecipe};
 use synth::{Instrument, TimedNote};
 
 /// A midi line: the session-timeline slice of one note clip, rendered through
@@ -43,6 +43,16 @@ pub struct MidiLine {
     /// construction to the largest possible folded list for the active
     /// section.
     folded: Vec<TimedNote>,
+    /// The clip's last content frame (`clip_start + clip_length`): past it
+    /// (and outside every looping region) the line renders only the
+    /// instrument's remaining ring, then silence.
+    clip_end: u64,
+    /// The instrument's remaining ring after the last rendered window, from
+    /// the seam's tail report. While it is positive past the content end the
+    /// line keeps feeding the session so a stateful instrument rings out;
+    /// once it reaches 0 the line returns silence without touching the
+    /// instrument. Always 0 for pure-window instruments.
+    remaining_tail: u64,
     instrument: Box<dyn Instrument>,
     /// The document instrument this line is bound to: the resolved
     /// `instruments[]` entry the track's `channel.instrument` referenced, or
@@ -87,6 +97,7 @@ impl MidiLine {
             })
             .collect();
         let folded = Vec::new();
+        let clip_end = clip_start.saturating_add(clip_length);
         Self {
             notes,
             clip_start,
@@ -94,16 +105,33 @@ impl MidiLine {
             sections,
             overhangs,
             folded,
+            clip_end,
+            remaining_tail: 0,
             instrument,
             instrument_config,
         }
     }
 
     /// Renders the clip at its absolute position: every note whose
-    /// `[start, start + gate)` overlaps the window contributes.
+    /// `[start, start + gate)` overlaps the window contributes, and the
+    /// line picks up the instrument's remaining-ring report afterwards.
     fn render_span(&mut self, position: u64, out: &mut [f32]) {
-        self.instrument.render(&self.notes, position, out);
+        let tail = render_through(&mut self.instrument, &self.notes, position, out);
+        self.remaining_tail = tail;
     }
+}
+
+/// Renders `notes` at `position` through the instrument and returns the
+/// instrument's remaining ring afterwards (a sub-window's report, e.g. the
+/// fold pass, replaces the value the earlier pass left).
+fn render_through(
+    instrument: &mut Box<dyn Instrument>,
+    notes: &[TimedNote],
+    position: u64,
+    out: &mut [f32],
+) -> u64 {
+    instrument.render(notes, position, out);
+    instrument.remaining_tail()
 }
 
 impl PlaybackSource for MidiLine {
@@ -111,6 +139,17 @@ impl PlaybackSource for MidiLine {
         out.fill(0.0);
         let frames = out.len() / CHANNELS;
         if frames == 0 || self.notes.is_empty() {
+            return;
+        }
+        // The clip's content is done and no loop region replays it any more:
+        // keep rendering only while the instrument still rings (the seam's
+        // remaining-tail report), then silence — a stateful instrument's
+        // delay/reverb tail is heard past the clip, a pure-window one is 0
+        // from the start and this path returns exactly as before.
+        if position >= self.clip_end
+            && active_section(&self.sections, position).is_none()
+            && self.remaining_tail == 0
+        {
             return;
         }
         if self.sections.is_empty() {
@@ -186,17 +225,19 @@ impl PlaybackSource for MidiLine {
         if self.folded.is_empty() {
             return;
         }
-        self.instrument.render(&self.folded, low, zone);
+        self.remaining_tail = render_through(&mut self.instrument, &self.folded, low, zone);
     }
 }
 
 /// Resolves a midi track's referenced instrument from the document registry:
 /// `None` when the track has no `channel.instrument` (the tone double
-/// default), the referenced entry otherwise. A reference to an unknown id, a
-/// non-`clap` format, or an entry missing its format or path fails the plan
-/// before anything starts — never a silent fallback to the tone double.
-/// The engine never reads the reference on an audio track; only midi tracks
-/// (playback clips and notes-only take targets) are validated.
+/// default), the referenced entry otherwise. A reference to an unknown id or
+/// an entry without a loadable path fails the plan before anything starts —
+/// never a silent fallback to the tone double. The format vocabulary is the
+/// host's: the plan accepts any `format` value (`"clap"` today, a later
+/// `"vst3"` entry too) and the host's session factory refuses what has no
+/// backend. The engine never reads the reference on an audio track; only
+/// midi tracks (playback clips and notes-only take targets) are validated.
 pub(crate) fn resolve_track_instrument(
     config: &config::FileConfig,
     track: &config::TrackConfig,
@@ -213,15 +254,6 @@ pub(crate) fn resolve_track_instrument(
         .into_iter()
         .find(|i| i.id.as_deref() == Some(ref_id))
         .ok_or_else(|| format!("midi track {label} references unknown instrument {ref_id}"))?;
-    let format = entry
-        .format
-        .as_deref()
-        .ok_or_else(|| format!("instrument {ref_id} has no format"))?;
-    if format != "clap" {
-        return Err(format!(
-            "instrument {ref_id} uses unsupported format {format}"
-        ));
-    }
     let path = entry.path.as_deref().unwrap_or("");
     if path.is_empty() {
         return Err(format!("instrument {ref_id} has no path"));

@@ -1023,9 +1023,12 @@ fn pause_freezes_the_session_clock_and_resume_continues_it() {
         );
         settled = now;
     }
+    // The agreed pause fade-out draws the last 0.05 s (2400 frames at
+    // 48 kHz) before the session truly freezes.
+    let fade_frames = (0.05 * SAMPLE_RATE as f64) as u64;
     assert!(
-        settled <= before + interfaces::QUANTUM as u64,
-        "pause must settle within one in-flight window"
+        settled <= before + interfaces::QUANTUM as u64 + fade_frames,
+        "pause must settle after the in-flight window and the fade-out"
     );
     std::thread::sleep(std::time::Duration::from_millis(120));
     assert_eq!(
@@ -3560,34 +3563,45 @@ fn an_unknown_instrument_reference_fails_the_plan_before_start() {
 }
 
 #[test]
-fn an_instrument_with_unsupported_or_missing_format_path_fails_the_plan() {
-    for (label, entry, expect) in [
+fn an_instrument_without_a_loadable_path_fails_the_plan_but_the_format_is_the_hosts() {
+    // The engine checks the reference resolves; the format vocabulary is the
+    // host's (a `vst3` entry — or one without a format at all — plans, and
+    // the host's session factory refuses what has no backend). Only an entry
+    // with nothing to load fails before start.
+    for (label, entry, expected) in [
         (
-            "badfmt",
+            "vst3",
             r#"[ { "id": "ivory", "format": "vst3", "path": "ivory.vst3" } ]"#,
-            "unsupported format vst3",
+            true,
         ),
         (
             "nofmt",
             r#"[ { "id": "ivory", "path": "ivory.clap" } ]"#,
-            "no format",
+            true,
         ),
         (
             "nopath",
             r#"[ { "id": "ivory", "format": "clap" } ]"#,
-            "no path",
+            false,
         ),
     ] {
         let dir = std::env::temp_dir().join(format!("carma_inst_{}_{}", label, std::process::id()));
         write_instrument_project(&dir, entry, Some("ivory"));
-        let err = match CarmaEngine::plan_playback(&dir.join("project.json"), true, None) {
-            Ok(_) => panic!("[{label}] a malformed instrument entry must not plan"),
-            Err(e) => e,
-        };
-        assert!(
-            err.to_string().contains(expect),
-            "[{label}] expected {expect:?}, got: {err:?}"
-        );
+        if expected {
+            assert!(
+                CarmaEngine::plan_playback(&dir.join("project.json"), true, None).is_ok(),
+                "[{label}] the engine must accept the format, the host owns it"
+            );
+        } else {
+            let err = match CarmaEngine::plan_playback(&dir.join("project.json"), true, None) {
+                Ok(_) => panic!("[{label}] an entry without a path must not plan"),
+                Err(e) => e,
+            };
+            assert!(
+                err.to_string().contains("no path"),
+                "[{label}] expected 'no path', got: {err:?}"
+            );
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 }
@@ -4444,4 +4458,402 @@ fn record_into_audio_track_uses_the_count_off_end_as_the_take_pole() {
         "the bed is the click + the other track's clip"
     );
     std::fs::remove_dir_all(&dir).ok();
+}
+
+// --- Stateful session semantics (instrument-host 02) ---
+
+/// The compiled plugin library of a `test-clap-*` workspace crate, found by
+/// scanning the whole `target/debug` tree for the newest `lib<name>.so` (cargo
+/// rebuilds dev-dependency cdylibs into `build/<crate>/<hash>/out/`, while a
+/// possibly stale copy sits at `debug/lib<name>.so`).
+fn plugin_library(name: &str) -> PathBuf {
+    let exe = std::env::current_exe().expect("test binary path");
+    // Climb to the target root: the directory that directly contains `debug`.
+    let mut debug = exe.parent().expect("exe directory").to_path_buf();
+    while !debug.file_name().is_some_and(|n| n == "debug") {
+        if !debug.pop() {
+            panic!("no target/debug above {}", exe.display());
+        }
+    }
+    let want = format!("lib{name}.so");
+    let mut best: Option<(PathBuf, std::time::SystemTime)> = None;
+    let mut stack = vec![debug];
+    while let Some(dir) = stack.pop() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                stack.push(path);
+            } else if path.file_name().is_some_and(|n| n == want.as_str()) {
+                if let Ok(meta) = std::fs::metadata(&path) {
+                    let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+                    if best.as_ref().map(|(_, t)| mtime > *t).unwrap_or(true) {
+                        best = Some((path, mtime));
+                    }
+                }
+            }
+        }
+    }
+    best.map(|(p, _)| p)
+        .unwrap_or_else(|| panic!("{want} not found under target/debug"))
+}
+
+/// Spawns a real `carma synth` host for `config` (in-process over the bound
+/// midi socket).
+fn serve_host(config: &std::path::Path) -> std::thread::JoinHandle<()> {
+    let config = config.to_path_buf();
+    std::thread::spawn(move || {
+        let socket = audio_io::midi_socket_path(&config).expect("midi socket path");
+        let conn = std::os::unix::net::UnixStream::connect(&socket).expect("host connects");
+        let _ = synth::serve_stream(conn, &config);
+    })
+}
+
+/// Writes a playback project with one midi track holding a one-note clip at
+/// beat 0 (gate 1 beat = 24000 frames) referenced to the registry instrument
+/// `id` (at `plugin_path`), and an optional `playback.loops` region from
+/// frame 0 to `loop_end_frames` with `loop_count` (`None` = no loops).
+fn write_session_project(
+    dir: &Path,
+    plugin_path: &Path,
+    id: &str,
+    loop_end_frames: Option<u64>,
+    loop_count: &str,
+) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let loops = match loop_end_frames {
+        Some(end) => format!(
+            r#""playback": {{ "start": {{ "audio": 0 }}, "loops": [ {{ "start": {{ "audio": 0 }}, "end": {{ "audio": {} }}, "repeat_count": "{loop_count}", "enabled": true }} ] }},"#,
+            ticks(end)
+        ),
+        None => String::new(),
+    };
+    std::fs::write(
+        dir.join("project.json"),
+        format!(
+            r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ] }},
+  "tempo": [ {{ "at": {{ "beats": 0 }}, "bpm": 120 }} ],
+  "meter": [ {{ "at": {{ "beats": 0 }}, "numerator": 4, "denominator": 4 }} ],
+  "instruments": [ {{ "id": "{id}", "format": "clap", "path": "{}" }} ],
+  "tracks": [
+    {{
+      "id": "trk-1",
+      "type": "midi",
+      "channel": {{ "gain": {{ "value": 1.0 }}, "pan": {{ "value": 0.0 }}, "mute": {{ "value": false }},
+                   "instrument": "{id}", "output": {{ "bus": "bus-master" }} }},
+      "clips": [
+        {{
+          "id": "clip-1",
+          "position": {{ "beats": 0 }},
+          "content": {{ "type": "midi", "notes": [
+            {{ "at": {{ "beats": 0 }}, "pitch": 60, "velocity": 100, "gate": {{ "beats": 1.0 }} }}
+          ] }}
+        }}
+      ]
+    }}
+  ],
+  {loops}
+  "buses": [
+    {{ "id": "bus-master", "name": "Master", "channel": {{ "output": {{ "port": "out-main" }} }} }}
+  ]
+}}"#,
+            plugin_path.display()
+        ),
+    )
+    .unwrap();
+    dir.join("project.json")
+}
+
+/// The counter instrument's expected peak for one fed note (count 1 of 10 at
+/// velocity 100).
+fn count_one_peak() -> f32 {
+    0.1 * 100.0 / 127.0
+}
+
+/// Renders a window at `position`, retrying until the transport has answered
+/// (the `carma synth` host connects asynchronously to the bound midi socket),
+/// then returns the window's per-channel peaks.
+fn render_until_audible(engine: &mut CarmaEngine, position: u64, frames: usize) -> (f32, f32) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let p = render_peak(engine, position, frames);
+        if p.0 > 0.05 {
+            return p;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the host must answer a window in time"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_loop_lap_replays_the_content_through_the_session_without_resetting_state() {
+    let dir = std::env::temp_dir().join(format!("carma_lap_{}", std::process::id()));
+    let plugin = dir.join("counter.clap");
+    let path = write_session_project(&dir, &plugin, "cnt", Some(48000), "forever");
+    std::fs::copy(plugin_library("test_clap_counter"), &plugin).unwrap();
+    let link = audio_io::MidiLink::bind(&path).expect("bind the midi socket");
+    let host = serve_host(&path);
+    let plan = CarmaEngine::plan_playback(&path, true, Some(link)).unwrap();
+    let mut engine = engine_with_lines(plan);
+
+    // Lap 1: the note fires, the counter reaches 1 (retrying until the host
+    // has attached to the midi socket).
+    let lap1 = render_until_audible(&mut engine, 0, 48_000);
+    assert!(
+        (lap1.0 - count_one_peak()).abs() < 0.01,
+        "lap 1 must sound at the count-1 level, got {:.4}",
+        lap1.0
+    );
+
+    // Lap 2 begins one lap later (walk frame 48000 folds to the section head);
+    // the note replays through the same session — memory kept, so the count
+    // grows to 2 instead of reissuing from a fresh instance.
+    let lap2 = render_peak(&mut engine, 48_000, 48_000);
+    assert!(
+        (lap2.0 - 2.0 * count_one_peak()).abs() < 0.02,
+        "lap 2 must replay at the count-2 level, got {:.4}",
+        lap2.0
+    );
+
+    drop(engine);
+    host.join().unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_move_restart_via_the_transport_reloads_the_session_from_the_target() {
+    let dir = std::env::temp_dir().join(format!("carma_mv_{}", std::process::id()));
+    let plugin = dir.join("counter.clap");
+    let path = write_session_project(&dir, &plugin, "cnt", None, "forever");
+    std::fs::copy(plugin_library("test_clap_counter"), &plugin).unwrap();
+    let link = audio_io::MidiLink::bind(&path).expect("bind the midi socket");
+    let host = serve_host(&path);
+    let plan = CarmaEngine::plan_playback(&path, true, Some(link.clone())).unwrap();
+    let mut engine = engine_with_lines(plan);
+
+    // Two fed windows: the session kept its memory, count 2.
+    let first = render_until_audible(&mut engine, 0, 48_000);
+    assert!((first.0 - count_one_peak()).abs() < 0.01, "{:.4}", first.0);
+    let second = render_peak(&mut engine, 0, 48_000);
+    assert!(
+        (second.0 - 2.0 * count_one_peak()).abs() < 0.02,
+        "kept session counts 2, got {:.4}",
+        second.0
+    );
+
+    // The engine arms a transport restart exactly like a `move` (the link's
+    // restart flag is what jump_playback sets): the next window reloads the
+    // instrument fresh from the target and the count restarts at 1.
+    link.restart_sessions();
+    let restarted = render_peak(&mut engine, 0, 48_000);
+    assert!(
+        (restarted.0 - count_one_peak()).abs() < 0.01,
+        "a moved pass must restart at count 1, got {:.4}",
+        restarted.0
+    );
+
+    drop(engine);
+    drop(link);
+    host.join().unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_line_rings_for_the_reported_tail_and_then_goes_silent() {
+    let dir = std::env::temp_dir().join(format!("carma_tr_{}", std::process::id()));
+    let plugin = dir.join("tail.clap");
+    let path = write_session_project(&dir, &plugin, "echo", None, "forever");
+    std::fs::copy(plugin_library("test_clap_tail"), &plugin).unwrap();
+    let link = audio_io::MidiLink::bind(&path).expect("bind the midi socket");
+    let host = serve_host(&path);
+    let plan = CarmaEngine::plan_playback(&path, true, Some(link.clone())).unwrap();
+    let mut engine = engine_with_lines(plan);
+
+    // The clip's content runs to frame 24000 (the note's gate end); the
+    // echo keeps it ringing to ~28800. The line renders the ring past its
+    // last note, then silence — a take or stop would have cut here instead.
+    // A plugin's clock is its feed, so the test feeds one continuous
+    // 1024-frame window stream from 0 (the way real playback does): the
+    // note-off lands in its window, the echo rings past the content end, and
+    // the final window is silence.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let p = render_peak(&mut engine, 0, 1024);
+        if p.0 > 0.05 {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the host must answer the tail instrument in time"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // Restart the session (a move's signal) so the waiting loop's feeds do
+    // not offset the instrument's frame clock, then play the clip linearly.
+    link.restart_sessions();
+    for pos in (0u64..30_720).step_by(1024) {
+        let p = render_peak(&mut engine, pos, 1024);
+        if pos == 24_576 {
+            assert!(
+                p.0 > 0.0,
+                "the ring must cross the clip's end, got {:.4}",
+                p.0
+            );
+        }
+        if pos == 26_624 {
+            assert!(p.0 > 0.0, "the ring must still reach 26624, got {:.4}", p.0);
+        }
+        if pos == 29_696 {
+            assert_eq!(p, (0.0, 0.0), "once the tail is spent the line is silent");
+        }
+    }
+
+    drop(engine);
+    drop(link);
+    host.join().unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn the_tone_double_renders_identical_bytes_under_moves_and_loop_folds() {
+    // A fake session (no link, no host): the tone double is position-
+    // addressable — a move that lands back on the same content, and a loop
+    // lap folding its walk position back into the section, must reproduce the
+    // exact same window bytes as the first render.
+    let dir = std::env::temp_dir().join(format!("carma_bb_{}", std::process::id()));
+    let path = dir.join("project.json");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        &path,
+        r#"{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": { "outputs": [ { "id": "out-main", "name": "Fake Headphones" } ] },
+  "tempo": [ { "at": { "beats": 0 }, "bpm": 120 } ],
+  "meter": [ { "at": { "beats": 0 }, "numerator": 4, "denominator": 4 } ],
+  "tracks": [
+    { "id": "trk-1", "type": "midi",
+      "channel": { "gain": { "value": 1.0 }, "output": { "bus": "bus-master" } },
+      "clips": [
+        { "id": "clip-1", "position": { "beats": 0 },
+          "content": { "type": "midi", "notes": [
+            { "at": { "beats": 0.0 }, "pitch": 60, "velocity": 100, "gate": { "beats": 0.5 } },
+            { "at": { "beats": 2.0 }, "pitch": 64, "velocity": 90, "gate": { "beats": 0.5 } }
+          ] } }
+      ] }
+  ],
+  "playback": { "start": { "audio": 0 }, "loops": [ { "start": { "audio": 0 }, "end": { "audio": 282240000 }, "repeat_count": "forever", "enabled": true } ] },
+  "buses": [ { "id": "bus-master", "name": "Master", "channel": { "output": { "port": "out-main" } } } ]
+}"#,
+    )
+    .unwrap();
+    let plan = CarmaEngine::plan_playback(&path, true, None).unwrap();
+    let mut engine = engine_with_lines(plan);
+
+    // Same walk window rendered twice (a move that lands back on the spot).
+    let mut a = vec![0.0f32; 1024 * CHANNELS];
+    engine.render_quantum(2048, &mut a);
+    let mut b = vec![0.0f32; 1024 * CHANNELS];
+    engine.render_quantum(2048, &mut b);
+    assert_eq!(a, b, "a re-rendered window must byte-match");
+
+    // The same content at a loop lap: walk frame 50272 folds to 2048.
+    let mut c = vec![0.0f32; 1024 * CHANNELS];
+    engine.render_quantum(50_048, &mut c);
+    assert_eq!(a, c, "a loop lap must byte-match the folded content");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A constant-tone playback line for the pause-fade test (a sine would alias
+/// the fade measurement).
+struct LoudLine;
+
+impl PlaybackSource for LoudLine {
+    fn render(&mut self, _position: u64, out: &mut [f32]) {
+        for sample in out {
+            *sample = 0.5;
+        }
+    }
+}
+
+#[test]
+fn pause_fades_the_sound_out_before_the_session_freezes() {
+    let records = Arc::new(Mutex::new(Vec::new()));
+    let mut engine = CarmaEngine::with_parts(
+        Box::new(FakeAudioSource::new()),
+        Box::new(RecordingSink::new(Arc::clone(&records))),
+        Box::new(|_| unreachable!("no recording in a playback session")),
+    );
+    engine
+        .run_playback(vec![Box::new(LoudLine) as Box<dyn PlaybackSource + Send>])
+        .unwrap();
+    engine.pause_playback();
+
+    // The fade renders 2400 frames past the pause before freezing.
+    let fade_frames = (0.05 * SAMPLE_RATE as f64) as u64;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut frames = engine.sink_frames_played();
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let now = engine.sink_frames_played();
+        if now == frames {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the paused session must settle"
+        );
+        frames = now;
+    }
+    assert!(
+        frames >= fade_frames && frames <= fade_frames + interfaces::QUANTUM as u64,
+        "the fade must play about 2400 frames past the pause, got {frames}"
+    );
+    let played = records.lock().unwrap().clone();
+    // The last rendered frames end at silence: the ramp lands on zero.
+    let tail_peak = played
+        .iter()
+        .rev()
+        .take(2 * CHANNELS)
+        .fold(0.0f32, |a, s| a.max(s.abs()));
+    assert!(
+        tail_peak < 0.005,
+        "the fade must end near zero, got {tail_peak}"
+    );
+    // The fade ramps down: the start of the last quantum is louder than the
+    // very end.
+    let n = played.len();
+    let mid = &played[n - 2 * CHANNELS * 64..n - 2 * CHANNELS];
+    let mid_peak = mid.iter().fold(0.0f32, |a, s| a.max(s.abs()));
+    assert!(
+        mid_peak > tail_peak * 8.0,
+        "the fade must ramp downward: {mid_peak} vs {tail_peak}"
+    );
+
+    // Frozen: nothing more reaches the sink, and resume continues.
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    let frozen = engine.sink_frames_played();
+    assert!(
+        frozen <= frames + interfaces::QUANTUM as u64,
+        "after the fade the session must be frozen (grew to {frozen})"
+    );
+    engine.resume_playback();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while engine.sink_frames_played() <= frozen {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "resumed playback must keep rendering"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    engine.stop_playback();
 }

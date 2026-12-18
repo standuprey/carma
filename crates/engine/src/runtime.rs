@@ -14,6 +14,12 @@ use metronome::ClickLine;
 
 use crate::{CarmaEngine, SessionMode};
 
+/// The fade-out a paused playback session renders before freezing: 0.05 s at
+/// the session sample rate, so the sound soft-stops instead of clicking. The
+/// session clock advances through the fade, and only then does the session
+/// truly freeze. Takes keep their hard stop — the take WAV is untouched.
+const PAUSE_FADE_FRAMES: u64 = (0.05 * SAMPLE_RATE as f64) as u64;
+
 /// The live metronome line as a playback source: renders from an engine-shared
 /// `Arc` handle, so a tempo/meter rebase swaps the grid atomically at a quantum
 /// window boundary without touching the take's playback timeline, and every
@@ -520,7 +526,10 @@ impl CarmaEngine {
     /// the section boundaries (entry, seam, count end) and every sub-window
     /// renders at its folded position (`folded_position`), so a window
     /// crossing a section's end frames the tail then the head of the section
-    /// contiguously inside the one sink block the window renders.
+    /// contiguously inside the one sink block the window renders. A pause
+    /// renders a 0.05 s fade-out first (the session clock continues through
+    /// it) and only then freezes, so the sound soft-stops instead of
+    /// clicking; a resume during the fade cancels it and keeps playing.
     pub fn run_playback(
         &mut self,
         lines: Vec<Box<dyn PlaybackSource + Send>>,
@@ -567,18 +576,39 @@ impl CarmaEngine {
             let mut pause_anchor: Option<Instant> = None;
             let mut buf = vec![0.0f32; QUANTUM as usize * CHANNELS];
             let mut scratch = vec![0.0f32; QUANTUM as usize * CHANNELS];
+            // The pause fade-out: when `paused` first sets, the worker keeps
+            // rendering (and advancing the clock) for [`PAUSE_FADE_FRAMES`]
+            // more frames with a gain ramp down to zero, so the sound fades
+            // out instead of clicking (DAW behavior); only then does the
+            // session truly freeze. `fade_left` counts the remaining ramp
+            // frames; `fading` is what tells "fade in progress" from "fade
+            // finished, frozen".
+            let mut fading = false;
+            let mut fade_left: u64 = 0;
             loop {
                 if !playing.load(Ordering::Acquire) {
                     break;
                 }
                 if paused.load(Ordering::Acquire) {
-                    // Paused: accumulate wall time and wait; do not render or
-                    // advance the clock.
-                    if pause_anchor.is_none() {
-                        pause_anchor = Some(Instant::now());
+                    if !fading {
+                        // Begin the fade-out: render and play up to the fade
+                        // length more, then freeze.
+                        fading = true;
+                        fade_left = PAUSE_FADE_FRAMES;
+                    } else if fade_left == 0 {
+                        // Fade done: truly frozen — accumulate wall time and
+                        // wait; do not render or advance the clock.
+                        if pause_anchor.is_none() {
+                            pause_anchor = Some(Instant::now());
+                        }
+                        std::thread::sleep(Duration::from_millis(1));
+                        continue;
                     }
-                    std::thread::sleep(Duration::from_millis(1));
-                    continue;
+                } else if fading {
+                    // Resume landed mid-fade: cancel the fade and carry on
+                    // from wherever the clock got to.
+                    fading = false;
+                    fade_left = 0;
                 }
                 if let Some(anchor) = pause_anchor.take() {
                     pause_elapsed = pause_elapsed.saturating_add(anchor.elapsed());
@@ -589,7 +619,10 @@ impl CarmaEngine {
                     std::thread::sleep(Duration::from_millis(1));
                     continue;
                 }
-                let n = (target - rendered).min(QUANTUM as u64) as usize;
+                let mut n = (target - rendered).min(QUANTUM as u64) as usize;
+                if fading {
+                    n = n.min(fade_left as usize);
+                }
                 // The render origin is read fresh every window, so a live
                 // `jump_playback` rebase lands the next window on the moved
                 // frame while the session keeps advancing from there.
@@ -604,12 +637,26 @@ impl CarmaEngine {
                 if !lines.is_empty() {
                     let (mix, scratch) = (&mut buf[..n * CHANNELS], &mut scratch[..n * CHANNELS]);
                     render_lines_window(&mut lines, &resolved, pos, mix, scratch);
+                    if fading {
+                        // The ramp runs over the whole fade window: the first
+                        // kept frame plays at full level, the last at silence,
+                        // so nothing clips at either end.
+                        let total = PAUSE_FADE_FRAMES as f64;
+                        let done = total - fade_left as f64;
+                        for (j, sample) in mix.iter_mut().enumerate() {
+                            let gain = 1.0 - (done + (j / CHANNELS) as f64) / total;
+                            *sample *= gain.max(0.0) as f32;
+                        }
+                    }
                     sink.lock().unwrap().play(mix);
                 }
                 drop(lines);
                 clock.lock().unwrap().advance(n as u64);
                 rendered = rendered.wrapping_add(n as u64);
                 rendered_box.store(rendered, Ordering::Relaxed);
+                if fading {
+                    fade_left = fade_left.saturating_sub(n as u64);
+                }
             }
         });
         self.handle = Some(handle);
@@ -637,6 +684,14 @@ impl CarmaEngine {
         let mut clk = self.clock.lock().unwrap();
         clk.reset();
         clk.advance(frame);
+        // A move into a stateful pass must restart it: the transport twin
+        // re-selects its session so the host reloads the instrument fresh
+        // from the moved frame (the tone double is unaffected — it has no
+        // memory to reset). Rendered in the same window the worker renders
+        // the moved position.
+        if let Some(link) = &self.midi_link {
+            link.restart_sessions();
+        }
         Ok(())
     }
 
