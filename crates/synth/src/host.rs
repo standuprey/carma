@@ -1,8 +1,14 @@
-//! The CLAP plugin-host side of `carma synth`: loads an `instruments[]`
-//! entry's `.clap` file, activates its first plugin and renders midi windows
-//! through it. Instruments are stateful event-stream devices, so a session is
-//! one activated plugin instance that windows render through in order; the
+//! The plugin-host side of `carma synth`: loads an `instruments[]` entry's
+//! plugin file, activates its first plugin and renders midi windows through
+//! it. Instruments are stateful event-stream devices, so a session is one
+//! activated plugin instance that windows render through in order; the
 //! daemon's transport twin drives the session protocol on the midi socket.
+//!
+//! [`Session`] is the format seam: one implementation per plugin format
+//! (today only CLAP, via [`ClapSession`]), selected by the registry's
+//! `format` value in the serve loop. The per-window note-on/off computation
+//! is [`window_note_events`], format-neutral, so a later backend (VST3 or
+//! another) reuses it and lands as a host-only diff.
 //!
 //! Loading a dynamic library is inherently unsafe (the file may run
 //! constructors and expose arbitrary code), so the raw `clack-host` load is
@@ -10,6 +16,7 @@
 
 use std::path::Path;
 
+use clack_extensions::tail::{PluginTail, TailLength};
 use clack_host::events::io::{EventBuffer, InputEvents, OutputEvents};
 use clack_host::prelude::*;
 use clack_host::process::audio_buffers::AudioPorts;
@@ -65,7 +72,90 @@ pub(crate) unsafe fn load_entry(
     unsafe { PluginEntry::load(path) }
 }
 
-/// One active plugin session: the loaded entry (kept alive so the library
+/// One format-neutral note event inside a session window: a note-on or
+/// note-off at a window-relative frame. Both the CLAP converter and a later
+/// backend (VST3 or another) build their own event objects from the same
+/// list, so the per-window event computation is written once.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct SessionNoteEvent {
+    /// The event's frame, relative to the window's start.
+    pub(crate) time: u32,
+    pub(crate) pitch: u8,
+    /// Normalized 0..=1 velocity.
+    pub(crate) velocity: f64,
+    /// True = note-on, false = note-off.
+    pub(crate) on: bool,
+}
+
+/// Computes the note events a window `[position, position + frames)` must
+/// carry, in a format-neutral shape. The plugin instance is stateful across
+/// windows, so the events describe only what happens inside this window: a
+/// note starting here fires its note-on; a note ending here (at or before
+/// the window's last frame) fires its note-off just after its final live
+/// frame. A note carried from an earlier window is never re-triggered, and a
+/// note still live at the window end keeps sounding without an off, so
+/// sustained notes stream across window boundaries exactly once.
+///
+/// `frames` must be non-zero (a session never renders an empty window).
+pub(crate) fn window_note_events(
+    notes: &[TimedNote],
+    position: u64,
+    frames: usize,
+) -> Vec<SessionNoteEvent> {
+    let window_end = position.saturating_add(frames as u64);
+    let mut events = Vec::new();
+    for note in notes {
+        let start = note.start;
+        let end = start.saturating_add(note.gate.max(1));
+        if end <= position || start >= window_end {
+            continue;
+        }
+        let velocity = (f64::from(note.velocity) / 127.0).clamp(0.0, 1.0);
+        if start >= position {
+            events.push(SessionNoteEvent {
+                time: (start - position).min(frames as u64 - 1) as u32,
+                pitch: note.pitch,
+                velocity,
+                on: true,
+            });
+        }
+        if end <= window_end {
+            events.push(SessionNoteEvent {
+                time: end
+                    .saturating_sub(1)
+                    .saturating_sub(position)
+                    .min(frames as u64 - 1) as u32,
+                pitch: note.pitch,
+                velocity,
+                on: false,
+            });
+        }
+    }
+    events
+}
+
+/// One active plugin session behind the format seam: a loaded instrument
+/// that session windows render through in arrival order. A session is
+/// stateful — the instrument keeps its memory between windows — so every
+/// implementation renders exactly what it is fed, when it is fed.
+pub(crate) trait Session {
+    /// Renders one window: the notes whose spans overlap
+    /// `[position, position + frames)` become the window's events, the
+    /// plugin processes the block, and the stereo output is interleaved into
+    /// `out`. Returns the instrument's remaining ring in frames after this
+    /// window (`u64::MAX` = it never silences; 0 = no tail or rung out), so
+    /// the seam can carry exactly how long a midi line must keep ringing
+    /// past its last note.
+    fn render_window(
+        &mut self,
+        notes: &[TimedNote],
+        position: u64,
+        frames: usize,
+        out: &mut [f32],
+    ) -> Result<u64, String>;
+}
+
+/// One active CLAP session: the loaded entry (kept alive so the library
 /// stays mapped), the activated instance and its started audio processor.
 /// Windows render through the processor in arrival order.
 pub(crate) struct ClapSession {
@@ -84,7 +174,10 @@ pub(crate) struct ClapSession {
 
 impl ClapSession {
     /// Loads the `.clap` file at `path`, instantiates its first plugin
-    /// descriptor and activates it at the in-process sample rate.
+    /// descriptor and activates it at the in-process sample rate. Loading
+    /// is a fresh activity every call: a repeated `start` for the same
+    /// instrument is a restart, not a no-op, so a `move` (or any other
+    /// fresh-pass signal) gets a genuinely new instance with clean state.
     pub(crate) fn load(path: &Path) -> Result<Self, String> {
         // SAFETY: the serve loop resolves `path` from the project's
         // `instruments[]` registry (the user's own configuration).
@@ -141,46 +234,29 @@ impl ClapSession {
         position: u64,
         frames: usize,
         out: &mut [f32],
-    ) -> Result<(), String> {
+    ) -> Result<u64, String> {
         if frames == 0 {
-            return Ok(());
+            return Ok(0);
         }
         let mut events = EventBuffer::new();
-        for note in notes {
-            let start = note.start;
-            let end = start.saturating_add(note.gate.max(1));
-            let window_end = position.saturating_add(frames as u64);
-            if end <= position || start >= window_end {
-                continue;
-            }
-            // The plugin instance is stateful across windows, so the note
-            // events describe only what happens inside this window: a note
-            // starting here fires its note-on; a note ending here (at or
-            // before the window's last frame) fires its note-off just after
-            // its final live frame. A note carried from an earlier window is
-            // never re-triggered, and a note still live at the window end
-            // keeps sounding without an off, so sustained notes stream
-            // across window boundaries exactly once.
-            let velocity = (f64::from(note.velocity) / 127.0).clamp(0.0, 1.0);
+        for event in window_note_events(notes, position, frames) {
             let pckn = clack_host::events::Pckn::new(
                 0u16,
                 0u16,
-                u16::from(note.pitch),
-                u32::from(note.pitch),
+                u16::from(event.pitch),
+                u32::from(event.pitch),
             );
-            if start >= position {
-                let on = (start - position).min(frames as u64 - 1) as u32;
+            if event.on {
                 events.push(&clack_host::events::event_types::NoteOnEvent::new(
-                    on, pckn, velocity,
+                    event.time,
+                    pckn,
+                    event.velocity,
                 ));
-            }
-            if end <= window_end {
-                let off = end
-                    .saturating_sub(1)
-                    .saturating_sub(position)
-                    .min(frames as u64 - 1) as u32;
+            } else {
                 events.push(&clack_host::events::event_types::NoteOffEvent::new(
-                    off, pckn, velocity,
+                    event.time,
+                    pckn,
+                    event.velocity,
                 ));
             }
         }
@@ -222,6 +298,109 @@ impl ClapSession {
             sample[0] = left[frame];
             sample[1] = right[frame];
         }
-        Ok(())
+        // The instrument's remaining ring after this window, straight from
+        // its own word (the CLAP tail extension; plugins without it report no
+        // tail, i.e. 0). The seam carries this out so the midi line knows
+        // exactly how long to keep drawing past its last note.
+        let tail = {
+            let handle = self.processor.plugin_handle();
+            match handle.get_extension::<PluginTail>() {
+                Some(plugin_tail) => match plugin_tail.get(&handle) {
+                    TailLength::Finite(frames) => u64::from(frames),
+                    TailLength::Infinite => u64::MAX,
+                },
+                None => 0,
+            }
+        };
+        Ok(tail)
+    }
+}
+
+impl Session for ClapSession {
+    fn render_window(
+        &mut self,
+        notes: &[TimedNote],
+        position: u64,
+        frames: usize,
+        out: &mut [f32],
+    ) -> Result<u64, String> {
+        ClapSession::render_window(self, notes, position, frames, out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note(start: u64, gate: u64) -> TimedNote {
+        TimedNote {
+            pitch: 60,
+            velocity: 100,
+            start,
+            gate,
+        }
+    }
+
+    #[test]
+    fn a_note_starting_in_window_fires_its_on_and_off_in_window() {
+        let events = window_note_events(&[note(1000, 2000)], 0, 4800);
+        assert_eq!(
+            events,
+            vec![
+                SessionNoteEvent {
+                    time: 1000,
+                    pitch: 60,
+                    velocity: 100.0 / 127.0,
+                    on: true
+                },
+                SessionNoteEvent {
+                    time: 2999,
+                    pitch: 60,
+                    velocity: 100.0 / 127.0,
+                    on: false
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_carried_note_is_not_re_triggered_and_keeps_sounding_past_the_window_end() {
+        // The note started before the window: no note-on inside it. Its gate
+        // ends past the window's end, so no note-off either — the voice
+        // streams across the boundary, exactly once.
+        let events = window_note_events(&[note(100, 100_000)], 4800, 4800);
+        assert_eq!(events, vec![]);
+    }
+
+    #[test]
+    fn a_note_ending_inside_the_window_fires_its_off_just_after_its_last_live_frame() {
+        // The note's gate ends exactly at the window's end: the off lands on
+        // the last live frame (end - 1), and the on fires at the window start.
+        let events = window_note_events(&[note(0, 4800)], 0, 4800);
+        assert_eq!(events.len(), 2);
+        assert_eq!(
+            events[0],
+            SessionNoteEvent {
+                time: 0,
+                pitch: 60,
+                velocity: 100.0 / 127.0,
+                on: true
+            }
+        );
+        assert_eq!(
+            events[1],
+            SessionNoteEvent {
+                time: 4799,
+                pitch: 60,
+                velocity: 100.0 / 127.0,
+                on: false
+            }
+        );
+    }
+
+    #[test]
+    fn notes_outside_the_window_contribute_no_events() {
+        assert_eq!(window_note_events(&[note(0, 100)], 4800, 4800), vec![]);
+        assert_eq!(window_note_events(&[note(9600, 100)], 4800, 4800), vec![]);
     }
 }

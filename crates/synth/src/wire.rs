@@ -23,12 +23,20 @@ pub struct RenderRequest {
     pub notes: Vec<TimedNote>,
 }
 
-/// The reply to a [`RenderRequest`]: the window's rendered audio,
-/// `frames * CHANNELS` interleaved f32 samples.
+/// The reply to a render-window request: the window's rendered audio,
+/// `frames * CHANNELS` interleaved f32 samples, and — for session windows —
+/// the instrument's remaining ring in frames after this window. `tail` is
+/// `None` for stateless windows (the tone double never rings past its
+/// content) and for session windows answered without an active session;
+/// `Some(u64::MAX)` means the instrument never silences.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RenderReply {
     /// Interleaved stereo samples for the window.
     pub audio: Vec<f32>,
+    /// The instrument's remaining ring after this window (session windows
+    /// only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tail: Option<u64>,
 }
 
 /// A session-mode command from the daemon to the host. The session is the
@@ -132,10 +140,25 @@ mod tests {
     fn a_render_reply_round_trips_on_the_wire() {
         let reply = RenderReply {
             audio: vec![0.0f32, 0.5, -0.5, 0.0],
+            tail: None,
         };
         let text = serde_json::to_string(&reply).unwrap();
+        // A stateless reply omits the tail, staying wire-identical to the
+        // documented shape; it parses back with `tail: None`.
+        assert!(!text.contains("tail"));
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value, serde_json::json!({"audio": [0.0, 0.5, -0.5, 0.0]}));
         let back: RenderReply = serde_json::from_str(&text).unwrap();
         assert_eq!(back, reply);
+
+        // A session reply carries the remaining ring.
+        let session = RenderReply {
+            audio: vec![0.0f32],
+            tail: Some(4800),
+        };
+        let value: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&session).unwrap()).unwrap();
+        assert_eq!(value, serde_json::json!({ "audio": [0.0], "tail": 4800 }));
     }
 
     #[test]

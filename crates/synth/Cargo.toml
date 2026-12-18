@@ -10,6 +10,9 @@ config.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 clack-host = "0.2.0"
+clack-extensions = { version = "0.2.0", features = ["tail", "clack-host"] }
 
 [dev-dependencies]
 test-clap = { path = "../test-clap" }
+test-clap-counter = { path = "../test-clap-counter" }
+test-clap-tail = { path = "../test-clap-tail" }
