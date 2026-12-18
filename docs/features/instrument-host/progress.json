@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-18T03:32Z",
+  "updated": "2026-12-18T13:37Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -110,15 +110,28 @@
       }
     },
     "03": {
-      "status": "todo",
+      "claim": {
+        "owner": "01a28735-0129-73e4-bc2d-d1c9bafb15c9",
+        "checkout": "/home/standup/Projects/carma",
+        "acquired": "2026-12-18T03:32Z"
+      },
+      "status": "in_progress",
+      "next": "verify vkey enhancement on a real terminal (HITL) + write run sheet result after user runs it; then PR",
+      "todo": [
+        "run sheet 08 written (unexecuted): user runs it, records PASS or deferral (epic-7 real-sink quirk)"
+      ],
+      "verification": "workspace cargo test 56 suites green (was 54): equivalence session+window byte==double, session unknown-plugin refusal + first-descriptor default, instrument add/list (3 cli tests), vkey event-type modes (16 unit), synth 22, twin 6, engine 87. fmt + clippy clean. Commit pending (uncommitted).",
+      "branch": "ticket/instrument-host-03",
       "issues": [
         {
           "ref": "#87",
           "url": "https://github.com/standuprey/carma/issues/87",
           "state": "open",
-          "checked": "2026-12-18T02:12Z"
+          "checked": "2026-12-18T03:32Z"
         }
-      ]
+      ],
+      "updated": "2026-12-18T13:37Z",
+      "worktree": "/home/standup/Projects/carma"
     }
   }
 }
