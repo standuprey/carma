@@ -24,15 +24,25 @@ fn scratch(label: &str) -> PathBuf {
 }
 
 /// Writes a project whose `instruments[]` registry points `id` at
-/// `plugin_path` with the given `format`.
-fn write_project(dir: &Path, id: &str, format: &str, plugin_path: &Path) -> PathBuf {
+/// `plugin_path` with the given `format`; `plugin` (the descriptor inside
+/// the library) is added to the entry when present.
+fn write_project(
+    dir: &Path,
+    id: &str,
+    format: &str,
+    plugin_path: &Path,
+    plugin: Option<&str>,
+) -> PathBuf {
     let project = dir.join("project.json");
+    let plugin = plugin
+        .map(|p| format!(", \"plugin\": \"{p}\""))
+        .unwrap_or_default();
     std::fs::write(
         &project,
         format!(
             r#"{{
   "ports": {{ "inputs": [], "outputs": [] }},
-  "instruments": [ {{ "id": "{id}", "format": "{format}", "path": "{}" }} ]
+  "instruments": [ {{ "id": "{id}", "format": "{format}", "path": "{}"{plugin} }} ]
 }}"#,
             plugin_path.display()
         ),
@@ -135,6 +145,14 @@ fn empty_window(position: u64, frames: usize) -> serde_json::Value {
     windows(position, frames, &[])
 }
 
+/// The one merged test-clap library copied to a `.clap` path (the tests
+/// select the voice inside it by the registry's `plugin` field).
+fn copy_library(dir: &Path, name: &str) -> PathBuf {
+    let plugin = dir.join(name);
+    std::fs::copy(plugin_library("test_clap"), &plugin).unwrap();
+    plugin
+}
+
 fn peak(audio: &[serde_json::Value]) -> f32 {
     audio
         .iter()
@@ -144,9 +162,14 @@ fn peak(audio: &[serde_json::Value]) -> f32 {
 #[test]
 fn a_repeated_session_start_reloads_a_fresh_instrument() {
     let dir = scratch("restart");
-    let plugin = dir.join("counter.clap");
-    std::fs::copy(plugin_library("test_clap_counter"), &plugin).unwrap();
-    let config = write_project(&dir, "cnt", "clap", &plugin);
+    let plugin = copy_library(&dir, "counter.clap");
+    let config = write_project(
+        &dir,
+        "cnt",
+        "clap",
+        &plugin,
+        Some("dev.carma.test-clap-counter"),
+    );
     let mut h = host(&config);
 
     // The counter encodes its accumulated note-on count in its loudness: one
@@ -179,9 +202,14 @@ fn a_repeated_session_start_reloads_a_fresh_instrument() {
 #[test]
 fn the_window_reply_carries_the_remaining_ring_and_it_counts_down_to_zero() {
     let dir = scratch("tail");
-    let plugin = dir.join("tail.clap");
-    std::fs::copy(plugin_library("test_clap_tail"), &plugin).unwrap();
-    let config = write_project(&dir, "echo", "clap", &plugin);
+    let plugin = copy_library(&dir, "tail.clap");
+    let config = write_project(
+        &dir,
+        "echo",
+        "clap",
+        &plugin,
+        Some("dev.carma.test-clap-tail"),
+    );
     let mut h = host(&config);
 
     assert_eq!(
@@ -231,12 +259,51 @@ fn the_window_reply_carries_the_remaining_ring_and_it_counts_down_to_zero() {
 }
 
 #[test]
+fn a_registry_plugin_id_the_library_does_not_expose_refuses_the_session() {
+    // A `plugin` name the library cannot satisfy is the same class of
+    // configuration typo as an unknown instrument id: refuse the session
+    // naming the culprit, never silently load another voice.
+    let dir = scratch("plugin-miss");
+    let plugin = copy_library(&dir, "tone.clap");
+    let config = write_project(&dir, "tone", "clap", &plugin, Some("dev.carma.nope"));
+    let mut h = host(&config);
+    let reply = h.send(&start("tone"));
+    assert_eq!(
+        reply,
+        serde_json::json!({ "session": "err", "error": format!("{} exposes no plugin named dev.carma.nope", plugin.display()) })
+    );
+    drop(h);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn an_unnamed_registry_entry_loads_the_library_s_first_descriptor() {
+    // No `plugin` field: the first descriptor of the merged library is the
+    // tone voice (the host's default), not silence and not another voice.
+    let dir = scratch("default");
+    let plugin = copy_library(&dir, "tone.clap");
+    let config = write_project(&dir, "tone", "clap", &plugin, None);
+    let mut h = host(&config);
+    assert_eq!(
+        h.send(&start("tone")),
+        serde_json::json!({ "session": "ok" })
+    );
+    let note = h.send(&note_window());
+    assert!(
+        peak(note["audio"].as_array().unwrap()) > 0.01,
+        "the default descriptor must sound"
+    );
+    drop(h);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn the_host_owns_the_format_vocabulary_and_refuses_a_backendless_format() {
     // The engine's plan accepts any `format` value now; the host is where a
     // format without a backend is refused, so a later VST3 entry needs no
     // engine or wire change to land.
     let dir = scratch("vst3");
-    let config = write_project(&dir, "vst", "vst3", Path::new("plugins/vst.vst3"));
+    let config = write_project(&dir, "vst", "vst3", Path::new("plugins/vst.vst3"), None);
     let mut h = host(&config);
     let reply = h.send(&start("vst"));
     assert_eq!(

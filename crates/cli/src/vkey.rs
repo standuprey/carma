@@ -59,10 +59,14 @@ pub enum KeyAction {
     Help,
 }
 
-/// A key-down or key-up event from the terminal.
+/// A key-down, key-up or auto-repeat event from the terminal. A terminal
+/// that reports keyboard event types (the pushed `REPORT_EVENT_TYPES`
+/// enhancement) distinguishes the three; a dumb terminal only ever reports
+/// `Press`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyKind {
     Press,
+    Repeat,
     Release,
 }
 
@@ -83,6 +87,11 @@ pub struct Vkey {
     pub keymap: Keymap,
     recording: bool,
     held: BTreeMap<char, u8>,
+    /// Whether the terminal has proven it reports distinct press/repeat/
+    /// release events (the pushed `REPORT_EVENT_TYPES` keyboard enhancement
+    /// answered with a `Repeat` or `Release`). Until that proof the vkey
+    /// assumes a dumb terminal and a re-press of a held key closes it.
+    event_types: bool,
 }
 
 impl Keymap {
@@ -185,12 +194,15 @@ fn velocity_for(key: char) -> u8 {
 }
 
 impl Vkey {
-    /// A fresh vkey: default board, not recording, nothing held.
+    /// A fresh vkey: default board, not recording, nothing held, and still
+    /// on the dumb-terminal fallback until a `Repeat`/`Release` proves the
+    /// terminal reports event types.
     pub fn new() -> Self {
         Vkey {
             keymap: Keymap::new(),
             recording: false,
             held: BTreeMap::new(),
+            event_types: false,
         }
     }
 
@@ -200,57 +212,61 @@ impl Vkey {
         self.recording = midi_take_recording;
     }
 
+    /// Switches the vkey to the terminal's proven event-type semantics: only
+    /// after a `Repeat` or `Release` key event arrives does the vkey trust
+    /// the terminal to distinguish press/hold/release (a terminal that
+    /// ignored the enhancement query keeps sending plain presses and stays
+    /// on the re-press-to-close fallback).
+    pub fn set_event_types(&mut self, proven: bool) {
+        self.event_types = proven;
+    }
+
     /// One key event. Mapped presses echo their mapping and (while a midi
     /// take records) send the matching note; unmapped keys change nothing.
-    /// Gate = key hold: a press opens a note and a release closes it; on a
-    /// terminal that reports no releases, a re-press of a held key closes it
-    /// so the gate still follows the elapsed hold.
+    /// Gate = key hold: on a terminal that reports event types, a press
+    /// opens a note, auto-repeat is ignored and a release closes it; on a
+    /// terminal that never reports releases (the dumb-terminal fallback), a
+    /// re-press of a held key closes it so the gate still follows the
+    /// elapsed hold. The close always uses the pitch stored at note-on, so
+    /// an octave shift while a key is held cannot send a note-off for a
+    /// different pitch (the daemon counts that as a stray off and never
+    /// closes the held note, which would drop it from the take).
     pub fn on_key(&mut self, key: char, kind: KeyKind) -> Vec<VkeyEvent> {
         let Some(action) = self.keymap.action_for(key) else {
             return Vec::new();
         };
         match action {
-            KeyAction::Note { pitch } => {
-                match kind {
-                    KeyKind::Press if !self.held.contains_key(&key) => {
-                        self.held.insert(key, pitch);
-                        let velocity = self.keymap.velocity;
-                        let mut events = vec![VkeyEvent::Echo(format!(
-                            "{} pitch {} velocity {}",
-                            Keymap::pitch_name(pitch),
-                            pitch,
-                            velocity
-                        ))];
-                        if self.recording {
-                            events.push(VkeyEvent::NoteOn { pitch, velocity });
-                        }
-                        events
-                    }
-                    // A press of an already-held note key closes it (dumb
-                    // terminals report no releases); a release closes it
-                    // otherwise. The close always uses the pitch stored at
-                    // note-on, so an octave shift while a key is held cannot
-                    // send a note-off for a different pitch (the daemon
-                    // counts that as a stray off and never closes the held
-                    // note, which would drop it from the take). A stray
-                    // release of an unheld key changes nothing.
-                    KeyKind::Press | KeyKind::Release => {
-                        if let Some(held_pitch) = self.held.remove(&key) {
-                            let mut events = vec![VkeyEvent::Echo(format!(
-                                "{} pitch {} off",
-                                Keymap::pitch_name(held_pitch),
-                                held_pitch
-                            ))];
-                            if self.recording {
-                                events.push(VkeyEvent::NoteOff { pitch: held_pitch });
-                            }
-                            events
-                        } else {
-                            Vec::new()
-                        }
-                    }
+            KeyAction::Note { pitch } => match kind {
+                // Auto-repeat of a held key never retriggers or toggles the
+                // note (and, in the fallback, would read as a re-press).
+                KeyKind::Repeat => Vec::new(),
+                // A release closes the note; a stray release of an unheld
+                // key changes nothing.
+                KeyKind::Release => self.close_note(key),
+                // Dumb-terminal fallback: no release ever arrives, so a
+                // re-press of a held key closes it.
+                KeyKind::Press if self.held.contains_key(&key) && !self.event_types => {
+                    self.close_note(key)
                 }
-            }
+                // A press of an already-held key while the terminal reports
+                // event types is a duplicated press (repeats arrive as
+                // `Repeat`): it must not toggle the still-heard note.
+                KeyKind::Press if self.held.contains_key(&key) => Vec::new(),
+                KeyKind::Press => {
+                    self.held.insert(key, pitch);
+                    let velocity = self.keymap.velocity;
+                    let mut events = vec![VkeyEvent::Echo(format!(
+                        "{} pitch {} velocity {}",
+                        Keymap::pitch_name(pitch),
+                        pitch,
+                        velocity
+                    ))];
+                    if self.recording {
+                        events.push(VkeyEvent::NoteOn { pitch, velocity });
+                    }
+                    events
+                }
+            },
             KeyAction::SetVelocity(velocity) => {
                 self.keymap.set_velocity(velocity);
                 vec![VkeyEvent::Echo(format!(
@@ -263,6 +279,25 @@ impl Vkey {
                 vec![VkeyEvent::Echo(format!("octave {}", self.keymap.octave()))]
             }
             KeyAction::Help => vec![VkeyEvent::Echo(self.keymap.help_text())],
+        }
+    }
+
+    /// Closes the held note `key` (if any): echoes the off and, while a midi
+    /// take records, sends the note-off with the pitch stored at note-on.
+    /// Returns nothing for a stray close of an unheld key.
+    fn close_note(&mut self, key: char) -> Vec<VkeyEvent> {
+        if let Some(held_pitch) = self.held.remove(&key) {
+            let mut events = vec![VkeyEvent::Echo(format!(
+                "{} pitch {} off",
+                Keymap::pitch_name(held_pitch),
+                held_pitch
+            ))];
+            if self.recording {
+                events.push(VkeyEvent::NoteOff { pitch: held_pitch });
+            }
+            events
+        } else {
+            Vec::new()
         }
     }
 }
@@ -514,5 +549,75 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn with_event_types_a_repeat_never_toggles_the_held_note() {
+        let mut v = vkey();
+        v.set_event_types(true);
+        v.set_recording(true);
+        let on = v.on_key('a', KeyKind::Press);
+        assert!(
+            on.iter()
+                .any(|e| matches!(e, VkeyEvent::NoteOn { pitch: 60, .. })),
+            "the press opens the note: {on:?}"
+        );
+        // A terminal reporting event types emits auto-repeat as `Repeat`:
+        // ignoring it keeps the note open while the key is held.
+        assert!(
+            v.on_key('a', KeyKind::Repeat).is_empty(),
+            "repeat of a held key must change nothing"
+        );
+        assert!(
+            v.on_key('a', KeyKind::Repeat).is_empty(),
+            "repeated repeats keep the note open"
+        );
+        let off = v.on_key('a', KeyKind::Release);
+        assert_eq!(
+            off,
+            vec![
+                VkeyEvent::Echo("C4 pitch 60 off".into()),
+                VkeyEvent::NoteOff { pitch: 60 },
+            ]
+        );
+    }
+
+    #[test]
+    fn with_event_types_a_press_of_a_held_key_does_not_toggle() {
+        let mut v = vkey();
+        v.set_event_types(true);
+        v.set_recording(true);
+        let _ = v.on_key('a', KeyKind::Press);
+        assert!(
+            v.on_key('a', KeyKind::Press).is_empty(),
+            "a duplicate press (no release in between) must not toggle the note"
+        );
+        // The real release closes it; a fresh press opens a new note.
+        let off = v.on_key('a', KeyKind::Release);
+        assert!(off
+            .iter()
+            .any(|e| matches!(e, VkeyEvent::NoteOff { pitch: 60 })));
+        let again = v.on_key('a', KeyKind::Press);
+        assert!(
+            again
+                .iter()
+                .any(|e| matches!(e, VkeyEvent::NoteOn { pitch: 60, .. })),
+            "a press after the release opens a fresh note"
+        );
+    }
+
+    #[test]
+    fn without_event_types_a_press_of_a_held_key_still_closes_it() {
+        // The dumb-terminal fallback: no releases ever arrive, so a re-press
+        // closes the note (the run-sheet feel check confirms it).
+        let mut v = vkey();
+        v.set_recording(true);
+        let _ = v.on_key('a', KeyKind::Press);
+        let off = v.on_key('a', KeyKind::Press);
+        assert!(
+            off.iter()
+                .any(|e| matches!(e, VkeyEvent::NoteOff { pitch: 60 })),
+            "a fallback re-press must close the held note"
+        );
     }
 }

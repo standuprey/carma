@@ -4520,10 +4520,15 @@ fn write_session_project(
     dir: &Path,
     plugin_path: &Path,
     id: &str,
+    plugin: Option<&str>,
     loop_end_frames: Option<u64>,
     loop_count: &str,
 ) -> PathBuf {
     std::fs::create_dir_all(dir).unwrap();
+    // The registry entry names the descriptor inside the (merged) library.
+    let plugin = plugin
+        .map(|p| format!(", \"plugin\": \"{p}\""))
+        .unwrap_or_default();
     let loops = match loop_end_frames {
         Some(end) => format!(
             r#""playback": {{ "start": {{ "audio": 0 }}, "loops": [ {{ "start": {{ "audio": 0 }}, "end": {{ "audio": {} }}, "repeat_count": "{loop_count}", "enabled": true }} ] }},"#,
@@ -4540,7 +4545,7 @@ fn write_session_project(
   "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ] }},
   "tempo": [ {{ "at": {{ "beats": 0 }}, "bpm": 120 }} ],
   "meter": [ {{ "at": {{ "beats": 0 }}, "numerator": 4, "denominator": 4 }} ],
-  "instruments": [ {{ "id": "{id}", "format": "clap", "path": "{}" }} ],
+  "instruments": [ {{ "id": "{id}", "format": "clap", "path": "{}"{plugin} }} ],
   "tracks": [
     {{
       "id": "trk-1",
@@ -4598,8 +4603,15 @@ fn render_until_audible(engine: &mut CarmaEngine, position: u64, frames: usize) 
 fn a_loop_lap_replays_the_content_through_the_session_without_resetting_state() {
     let dir = std::env::temp_dir().join(format!("carma_lap_{}", std::process::id()));
     let plugin = dir.join("counter.clap");
-    let path = write_session_project(&dir, &plugin, "cnt", Some(48000), "forever");
-    std::fs::copy(plugin_library("test_clap_counter"), &plugin).unwrap();
+    let path = write_session_project(
+        &dir,
+        &plugin,
+        "cnt",
+        Some("dev.carma.test-clap-counter"),
+        Some(48000),
+        "forever",
+    );
+    std::fs::copy(plugin_library("test_clap"), &plugin).unwrap();
     let link = audio_io::MidiLink::bind(&path).expect("bind the midi socket");
     let host = serve_host(&path);
     let plan = CarmaEngine::plan_playback(&path, true, Some(link)).unwrap();
@@ -4633,8 +4645,15 @@ fn a_loop_lap_replays_the_content_through_the_session_without_resetting_state() 
 fn a_move_restart_via_the_transport_reloads_the_session_from_the_target() {
     let dir = std::env::temp_dir().join(format!("carma_mv_{}", std::process::id()));
     let plugin = dir.join("counter.clap");
-    let path = write_session_project(&dir, &plugin, "cnt", None, "forever");
-    std::fs::copy(plugin_library("test_clap_counter"), &plugin).unwrap();
+    let path = write_session_project(
+        &dir,
+        &plugin,
+        "cnt",
+        Some("dev.carma.test-clap-counter"),
+        None,
+        "forever",
+    );
+    std::fs::copy(plugin_library("test_clap"), &plugin).unwrap();
     let link = audio_io::MidiLink::bind(&path).expect("bind the midi socket");
     let host = serve_host(&path);
     let plan = CarmaEngine::plan_playback(&path, true, Some(link.clone())).unwrap();
@@ -4671,8 +4690,15 @@ fn a_move_restart_via_the_transport_reloads_the_session_from_the_target() {
 fn a_line_rings_for_the_reported_tail_and_then_goes_silent() {
     let dir = std::env::temp_dir().join(format!("carma_tr_{}", std::process::id()));
     let plugin = dir.join("tail.clap");
-    let path = write_session_project(&dir, &plugin, "echo", None, "forever");
-    std::fs::copy(plugin_library("test_clap_tail"), &plugin).unwrap();
+    let path = write_session_project(
+        &dir,
+        &plugin,
+        "echo",
+        Some("dev.carma.test-clap-tail"),
+        None,
+        "forever",
+    );
+    std::fs::copy(plugin_library("test_clap"), &plugin).unwrap();
     let link = audio_io::MidiLink::bind(&path).expect("bind the midi socket");
     let host = serve_host(&path);
     let plan = CarmaEngine::plan_playback(&path, true, Some(link.clone())).unwrap();

@@ -39,12 +39,17 @@ pub struct SourceConfig {
 /// track actually references it (an unknown id, a non-`clap` format or a
 /// missing format/path fails before anything starts), never silently picked;
 /// an entry without an id cannot be referenced and is dropped by the
-/// reader, like `sources[]`.
+/// reader, like `sources[]`. `plugin` names the descriptor *inside* the
+/// `.clap` library the host should load when the library exposes several
+/// plugins (a multi-plugin library): absent means the first descriptor,
+/// present-but-unknown refuses the session at the host, never a silent
+/// fallback.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InstrumentConfig {
     pub id: Option<String>,
     pub format: Option<String>,
     pub path: Option<String>,
+    pub plugin: Option<String>,
 }
 
 /// The track surface discriminates content by `type`: `"audio"` (the default,
@@ -217,6 +222,7 @@ impl FileConfig {
                 id: Some(id),
                 format: e.get("format").and_then(Value::as_str).map(str::to_string),
                 path: e.get("path").and_then(Value::as_str).map(str::to_string),
+                plugin: e.get("plugin").and_then(Value::as_str).map(str::to_string),
             })
         })
     }
@@ -644,7 +650,7 @@ mod tests {
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
   "instruments": [
-    { "id": "ivory", "format": "clap", "path": "plugins/ivory.clap" },
+    { "id": "ivory", "format": "clap", "path": "plugins/ivory.clap", "plugin": "dev.carma.test-clap-counter" },
     { "id": "nofmt", "path": "plugins/nofmt.clap" },
     { "id": "nopath", "format": "clap" },
     { "path": "plugins/unreferenced.clap" }
@@ -660,7 +666,8 @@ mod tests {
 
         // An entry without an id cannot be referenced and is dropped; an
         // entry missing format or path stays (the plan validates it when a
-        // track actually references it).
+        // track actually references it). `plugin` (the descriptor inside the
+        // library) is carried when present.
         assert_eq!(
             cfg.instruments(),
             vec![
@@ -668,16 +675,19 @@ mod tests {
                     id: Some("ivory".into()),
                     format: Some("clap".into()),
                     path: Some("plugins/ivory.clap".into()),
+                    plugin: Some("dev.carma.test-clap-counter".into()),
                 },
                 InstrumentConfig {
                     id: Some("nofmt".into()),
                     format: None,
                     path: Some("plugins/nofmt.clap".into()),
+                    plugin: None,
                 },
                 InstrumentConfig {
                     id: Some("nopath".into()),
                     format: Some("clap".into()),
                     path: None,
+                    plugin: None,
                 },
             ]
         );

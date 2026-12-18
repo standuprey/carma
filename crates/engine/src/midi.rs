@@ -794,6 +794,7 @@ mod tests {
             id: Some("ivory".into()),
             format: Some("clap".into()),
             path: Some("plugins/ivory.clap".into()),
+            plugin: None,
         };
         let mut line = MidiLine::new(
             vec![TimedNote {

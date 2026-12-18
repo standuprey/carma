@@ -30,6 +30,8 @@ COMMANDS:
     config get|set              read or write a project JSON value
     import <file>...            convert audio files into media/ and register them
                                 as sources
+    instrument add|list         register an external CLAP library into a project
+                                and list the registered instruments
     daemon                      run the daemon until SIGINT/SIGTERM
     synth                       run the plugin host (foreground)
     vkey                        raw-key terminal client: map keys to notes
@@ -146,6 +148,52 @@ compressed format (mp3, ogg/vorbis, flac, aiff) — into <project>/media/ as a
 48 kHz / 24-bit PCM WAV and appends one sources[] entry per file. An input
 that already is a 48k/24-bit WAV is copied without re-encoding. A corrupt or
 undecodable input fails the whole import and the document stays untouched.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+const INSTRUMENT_HELP: &str = "\
+carma instrument — register external CLAP instruments in a project
+
+USAGE:
+    carma instrument add <library.clap> [--id <id>] [--plugin <id>] [-c <project.json>]
+    carma instrument list [-c <project.json>]
+
+`add` copies the library into <project>/plugins/, prints the plugin
+ids the library exposes, and appends an `instruments[]` entry (id from
+`--id` or the file stem; `format` clap; the project-relative path; `plugin`
+when `--plugin` pinned the descriptor to load, else the first descriptor).
+An id already registered or a `--plugin` the library does not expose is
+refused. `list` prints the registered entries. These commands are direct
+project writes — no daemon needed.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+const INSTRUMENT_ADD_HELP: &str = "\
+carma instrument add <library.clap> [--id <id>] [--plugin <id>] [-c <project.json>]
+
+Copies the library into <project>/plugins/, prints the plugin ids it
+exposes, and appends an `instruments[]` entry: `id` from `--id` (default:
+the file stem), `format` clap, the project-relative `path`, and `plugin`
+when `--plugin` pinned the descriptor to load (absent = the library's first
+descriptor). An id already registered or a `--plugin` the library does not
+expose is refused and nothing is changed.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+const INSTRUMENT_LIST_HELP: &str = "\
+carma instrument list [-c <project.json>]
+
+Prints one line per registered `instruments[]` entry: id, format, path and
+(where set) the pinned plugin descriptor, tab-separated.
 
 OPTIONS:
     -c, --config <file>   project file (default: project.json)
@@ -409,6 +457,9 @@ fn help_for(parts: &[&str]) -> Option<&'static str> {
         ["config", "get"] => Some(CONFIG_GET_HELP),
         ["config", "set"] => Some(CONFIG_SET_HELP),
         ["import"] => Some(IMPORT_HELP),
+        ["instrument"] => Some(INSTRUMENT_HELP),
+        ["instrument", "add"] => Some(INSTRUMENT_ADD_HELP),
+        ["instrument", "list"] => Some(INSTRUMENT_LIST_HELP),
         ["daemon"] => Some(DAEMON_HELP),
         ["synth"] => Some(SYNTH_HELP),
         ["vkey"] => Some(VKEY_HELP),
@@ -511,6 +562,7 @@ fn main() -> ExitCode {
         "metronome" => metronome(args),
         "config" => config(args),
         "import" => import_audio(args),
+        "instrument" => instrument(args),
         "daemon" => daemon(args),
         "synth" => synth(args),
         "vkey" => vkey(args),
@@ -639,13 +691,30 @@ fn vkey(args: impl Iterator<Item = String>) -> ExitCode {
         reader_quit.store(true, std::sync::atomic::Ordering::Release);
     });
 
-    use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
+    use crossterm::event::{
+        Event, KeyCode, KeyEventKind, KeyModifiers, KeyboardEnhancementFlags,
+        PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    };
     if crossterm::terminal::enable_raw_mode().is_err() {
         eprintln!("vkey needs a terminal");
         return ExitCode::FAILURE;
     }
     let mut stdout = std::io::stdout();
     use std::io::Write;
+    // Ask the terminal to report distinct press/repeat/release key events
+    // (the kitty keyboard protocol's event types). Best-effort: a terminal
+    // that ignores the query keeps sending plain presses, and the vkey only
+    // switches to the event-type semantics once a `Repeat`/`Release` event
+    // actually arrives (the proof the terminal distinguished them).
+    let requested_event_types = crossterm::execute!(
+        stdout,
+        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::REPORT_EVENT_TYPES)
+    )
+    .is_ok();
+    let _ = stdout.flush();
+    // Whether the terminal has proven it reports event types (updated below
+    // on the first `Repeat`/`Release`).
+    let mut proven_event_types = false;
     loop {
         if quit.load(std::sync::atomic::Ordering::Acquire) {
             break;
@@ -665,11 +734,20 @@ fn vkey(args: impl Iterator<Item = String>) -> ExitCode {
         if ch == 'c' && key.modifiers.contains(KeyModifiers::CONTROL) {
             break;
         }
+        // A repeat or release event proves the terminal reports event types
+        // (so a later press of an already-held key is a duplicate, not a
+        // dumb-terminal re-press) — switch the model once, for good.
+        if requested_event_types
+            && !proven_event_types
+            && matches!(key.kind, KeyEventKind::Repeat | KeyEventKind::Release)
+        {
+            proven_event_types = true;
+            vkey.lock().unwrap().set_event_types(true);
+        }
         let kind = match key.kind {
             KeyEventKind::Press => vkey::KeyKind::Press,
+            KeyEventKind::Repeat => vkey::KeyKind::Repeat,
             KeyEventKind::Release => vkey::KeyKind::Release,
-            // Auto-repeat of a held key must not retrigger the note.
-            _ => continue,
         };
         let events = vkey.lock().unwrap().on_key(ch, kind);
         for event in events {
@@ -698,6 +776,10 @@ fn vkey(args: impl Iterator<Item = String>) -> ExitCode {
                 }
             }
         }
+    }
+    if requested_event_types {
+        let _ = crossterm::execute!(stdout, PopKeyboardEnhancementFlags);
+        let _ = stdout.flush();
     }
     let _ = crossterm::terminal::disable_raw_mode();
     // The reader thread is not joined: it blocks on the daemon socket with
@@ -828,6 +910,131 @@ fn import_audio(mut args: impl Iterator<Item = String>) -> ExitCode {
         }
         Err(e) => {
             eprintln!("import failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `carma instrument [add|list] [-c <project.json>]`: registers an external
+/// CLAP library into the project's `instruments[]` registry (copying it into
+/// `plugins/` and pinning its descriptor) or lists the registered entries.
+/// Both are direct project writes, like `carma import` — no daemon.
+fn instrument(mut args: impl Iterator<Item = String>) -> ExitCode {
+    let Some(sub) = args.next() else {
+        eprintln!("missing instrument subcommand\n\ntry 'carma instrument --help' for usage");
+        return ExitCode::from(2);
+    };
+    match sub.as_str() {
+        "add" => instrument_add(args),
+        "list" => instrument_list(args),
+        "--help" | "-h" => {
+            println!("{INSTRUMENT_HELP}");
+            ExitCode::SUCCESS
+        }
+        other => {
+            eprintln!(
+                "unknown instrument subcommand: {other}\n\ntry 'carma instrument --help' for usage"
+            );
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// `carma instrument add <library.clap> [--id <id>] [--plugin <id>]`: validates
+/// the project and the library, copies it into `plugins/`, and appends the
+/// registry entry (refusing a duplicate id and an unknown plugin id). Prints
+/// the registered entry plus every descriptor the library exposes.
+fn instrument_add(mut args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma instrument add --help' for usage";
+    let mut config_path = PathBuf::from("project.json");
+    let mut id: Option<String> = None;
+    let mut plugin: Option<String> = None;
+    let mut library: Option<PathBuf> = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-c" | "--config" | "--id" | "--plugin" => match args.next() {
+                Some(v) => {
+                    if arg == "-c" || arg == "--config" {
+                        config_path = PathBuf::from(v);
+                    } else if arg == "--id" {
+                        id = Some(v);
+                    } else {
+                        plugin = Some(v);
+                    }
+                }
+                None => {
+                    eprintln!("missing value for {arg}{HINT}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--help" | "-h" => {
+                println!("{INSTRUMENT_ADD_HELP}");
+                return ExitCode::SUCCESS;
+            }
+            other if other.starts_with('-') => {
+                eprintln!("unknown option: {other}{HINT}");
+                return ExitCode::from(2);
+            }
+            other => {
+                if library.is_some() {
+                    eprintln!("unexpected extra argument: {other}{HINT}");
+                    return ExitCode::from(2);
+                }
+                library = Some(PathBuf::from(other));
+            }
+        }
+    }
+    let Some(library) = library else {
+        eprintln!("instrument add needs a library file{HINT}");
+        return ExitCode::from(2);
+    };
+    match instrument::register(&config_path, &library, id.as_deref(), plugin.as_deref()) {
+        Ok(registered) => {
+            println!(
+                "registered {} format clap path {} plugin {}",
+                registered.id,
+                registered.path,
+                registered.plugin.as_deref().unwrap_or("(first descriptor)")
+            );
+            println!("library exposes:");
+            for (descriptor, name) in &registered.descriptors {
+                println!("  {descriptor}  {name}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("instrument add failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `carma instrument list [-c <project.json>]`: prints one tab-separated line
+/// per registered instrument (id, format, path, plugin or `-`).
+fn instrument_list(args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma instrument list --help' for usage";
+    let config_path = match parse_config_only(args, INSTRUMENT_LIST_HELP, HINT) {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
+    match instrument::list(&config_path) {
+        Ok(entries) => {
+            if entries.is_empty() {
+                println!("(no instruments registered)");
+            }
+            for entry in entries {
+                println!(
+                    "{}\t{}\t{}\t{}",
+                    entry.id.as_deref().unwrap_or(""),
+                    entry.format.as_deref().unwrap_or(""),
+                    entry.path.as_deref().unwrap_or(""),
+                    entry.plugin.as_deref().unwrap_or("-")
+                );
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("instrument list failed: {e}");
             ExitCode::FAILURE
         }
     }

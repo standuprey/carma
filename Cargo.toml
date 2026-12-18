@@ -16,8 +16,7 @@ members = [
     "crates/import",
     "crates/synth",
     "crates/test-clap",
-    "crates/test-clap-counter",
-    "crates/test-clap-tail",
+    "crates/instrument",
 ]
 
 [workspace.package]
@@ -38,6 +37,7 @@ daemon = { path = "crates/daemon" }
 playback = { path = "crates/playback" }
 wav = { path = "crates/wav" }
 import = { path = "crates/import" }
+instrument = { path = "crates/instrument" }
 synth = { path = "crates/synth" }
 rustix = { version = "1", features = ["fs"] }
 serde = { version = "1", features = ["derive"] }
