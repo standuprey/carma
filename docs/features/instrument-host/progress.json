@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-18T13:37Z",
+  "updated": "2026-12-18T13:38Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -110,18 +110,23 @@
       }
     },
     "03": {
-      "claim": {
-        "owner": "01a28735-0129-73e4-bc2d-d1c9bafb15c9",
-        "checkout": "/home/standup/Projects/carma",
-        "acquired": "2026-12-18T03:32Z"
-      },
-      "status": "in_progress",
-      "next": "verify vkey enhancement on a real terminal (HITL) + write run sheet result after user runs it; then PR",
+      "status": "review",
+      "next": "after the user runs run sheet 08: record PASS or the documented deferral, answer /dt-review follow-ups, then /dt-check-merged once PR 91 is merged",
       "todo": [
-        "run sheet 08 written (unexecuted): user runs it, records PASS or deferral (epic-7 real-sink quirk)"
+        "run sheet 08 awaiting the user: register in-repo + external CLAP, hear counter/tail/external through daemon+vkey, record PASS or deferral (epic-7 real-sink quirk), then close"
       ],
-      "verification": "workspace cargo test 56 suites green (was 54): equivalence session+window byte==double, session unknown-plugin refusal + first-descriptor default, instrument add/list (3 cli tests), vkey event-type modes (16 unit), synth 22, twin 6, engine 87. fmt + clippy clean. Commit pending (uncommitted).",
+      "verification": "cargo test --workspace 56 suites green at 2c0667b; fmt + clippy clean. Equivalence: session+window wire byte==in-process double (synth/tests/equivalence.rs); session refusal of unknown plugin id + first-descriptor default (session.rs); instrument add/list cli tests 3/3; vkey event-type modes 16 unit; twin/engine counter+tail fixtures via merged lib descriptors. PR #91 pushed.",
       "branch": "ticket/instrument-host-03",
+      "prs": [
+        {
+          "number": 91,
+          "url": "https://github.com/standuprey/carma/pull/91",
+          "branch": "ticket/instrument-host-03",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-18T13:38Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#87",
@@ -130,7 +135,7 @@
           "checked": "2026-12-18T03:32Z"
         }
       ],
-      "updated": "2026-12-18T13:37Z",
+      "updated": "2026-12-18T13:38Z",
       "worktree": "/home/standup/Projects/carma"
     }
   }
