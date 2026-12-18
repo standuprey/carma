@@ -45,20 +45,48 @@ fn write_instrument_project(dir: &Path, id: &str, plugin_path: &Path) -> PathBuf
     project
 }
 
-/// The compiled test-clap library (workspace member); walks up from the test
-/// binary until the profile's `libtest_clap.so` shows up.
-fn test_clap_library() -> PathBuf {
+/// The compiled plugin library of a `test-clap-*` workspace crate, found by
+/// scanning the whole `target/debug` tree for the newest `lib<name>.so` (cargo
+/// rebuilds dev-dependency cdylibs into `build/<crate>/<hash>/out/`, while a
+/// possibly stale copy sits at `debug/lib<name>.so`).
+fn plugin_library(name: &str) -> PathBuf {
     let exe = std::env::current_exe().expect("test binary path");
-    let mut dir = exe.parent().expect("exe directory").to_path_buf();
-    loop {
-        let candidate = dir.join("libtest_clap.so");
-        if candidate.exists() {
-            return candidate;
-        }
-        if !dir.pop() {
-            panic!("libtest_clap.so not found above {}", exe.display());
+    // Climb to the target root: the directory that directly contains `debug`.
+    let mut debug = exe.parent().expect("exe directory").to_path_buf();
+    while !debug.file_name().is_some_and(|n| n == "debug") {
+        if !debug.pop() {
+            panic!("no target/debug above {}", exe.display());
         }
     }
+    let want = format!("lib{name}.so");
+    let mut best: Option<(PathBuf, std::time::SystemTime)> = None;
+    let mut stack = vec![debug];
+    while let Some(dir) = stack.pop() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                stack.push(path);
+            } else if path.file_name().is_some_and(|n| n == want.as_str()) {
+                if let Ok(meta) = std::fs::metadata(&path) {
+                    let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+                    if best.as_ref().map(|(_, t)| mtime > *t).unwrap_or(true) {
+                        best = Some((path, mtime));
+                    }
+                }
+            }
+        }
+    }
+    best.map(|(p, _)| p)
+        .unwrap_or_else(|| panic!("{want} not found under target/debug"))
+}
+
+/// Convenience for the tone library used by the older scenarios.
+fn test_clap_library() -> PathBuf {
+    plugin_library("test_clap")
 }
 
 /// A controllable host over the bound midi socket: answers every window with
@@ -274,4 +302,134 @@ fn a_dead_host_silences_lines_once_and_a_reconnect_serves_again() {
     host2.join().unwrap();
     drop(link);
     drop(instrument);
+}
+
+/// Feeds the one fixed note-on window the counter scenarios use; every feed
+/// re-fires the note-on, so the counter's observable count grows by one.
+fn counter_render(instrument: &mut Box<dyn Instrument>, position: u64) -> Vec<f32> {
+    let mut out = vec![0.0f32; 4800 * 2];
+    let notes = [TimedNote {
+        pitch: 60,
+        velocity: 100,
+        start: 0,
+        gate: 4800,
+    }];
+    instrument.render(&notes, position, &mut out);
+    out
+}
+
+/// The tail instrument's expected count-1 peak: count 1 of 10 at velocity 100.
+fn count_one_peak() -> f32 {
+    0.1 * 100.0 / 127.0
+}
+
+#[test]
+fn a_move_restart_resets_the_stateful_session_to_a_fresh_instance() {
+    let dir = project("restart");
+    let plugin = dir.join("counter.clap");
+    std::fs::copy(plugin_library("test_clap_counter"), &plugin).unwrap();
+    let config = write_instrument_project(&dir, "cnt", &plugin);
+    let link = MidiLink::bind(&config).expect("bind the midi socket");
+    let host = real_host(&config);
+
+    let mut instrument = midi_instrument(Some(link.clone()), Some("cnt"));
+    // Wait for the host and the first fed note; the counter encodes its
+    // cumulative note-on count in the loudness, so the level reveals the
+    // session state.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let first = loop {
+        let samples = counter_render(&mut instrument, 0);
+        let p = peak(&samples);
+        if p > 0.05 {
+            break p;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the host must answer the counter in time"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(
+        (first - count_one_peak()).abs() < 0.01,
+        "one fed note must sound at the count-1 level, got {first}"
+    );
+    // The same window again counts 2: the session keeps its memory.
+    let second = peak(&counter_render(&mut instrument, 0));
+    assert!(
+        (second - 2.0 * count_one_peak()).abs() < 0.02,
+        "a kept session must count to 2, got {second}"
+    );
+
+    // A move-restart (the engine's jump_playback arming the link) reloads the
+    // instrument: the pass restarts fresh from the count-1 level.
+    link.restart_sessions();
+    let after = peak(&counter_render(&mut instrument, 0));
+    assert!(
+        (after - count_one_peak()).abs() < 0.01,
+        "a restart must reset the count to 1, got {after}"
+    );
+
+    drop(instrument);
+    drop(link);
+    host.join().unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn the_transport_line_reports_the_remaining_ring_and_it_count_down_to_silence() {
+    let dir = project("tail");
+    let plugin = dir.join("tail.clap");
+    std::fs::copy(plugin_library("test_clap_tail"), &plugin).unwrap();
+    let config = write_instrument_project(&dir, "echo", &plugin);
+    let link = MidiLink::bind(&config).expect("bind the midi socket");
+    let host = real_host(&config);
+
+    let mut instrument = midi_instrument(Some(link.clone()), Some("echo"));
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let note = loop {
+        let mut out = vec![0.0f32; 4800 * 2];
+        let notes = [TimedNote {
+            pitch: 60,
+            velocity: 100,
+            start: 0,
+            gate: 4800,
+        }];
+        instrument.render(&notes, 0, &mut out);
+        if peak(&out) > 0.01 {
+            break out;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the host must answer the tail instrument in time"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(peak(&note) > 0.01, "the note must sound");
+    // The echo runs to frame 9599; the note's own window leaves 4799 frames
+    // of ring, reported by the seam exactly.
+    assert_eq!(
+        instrument.remaining_tail(),
+        4799,
+        "the seam must report the remaining ring after the note's window"
+    );
+
+    // Empty windows keep the ring alive: the report shrinks by the processed
+    // frames and the audio is the echo, until 0 — then silence.
+    let mut echo = vec![0.0f32; 2400 * 2];
+    instrument.render(&[], 4800, &mut echo);
+    assert_eq!(instrument.remaining_tail(), 2399);
+    assert!(peak(&echo) > 0.0, "the echo rings");
+    let mut echo = vec![0.0f32; 2400 * 2];
+    instrument.render(&[], 7200, &mut echo);
+    assert_eq!(instrument.remaining_tail(), 0);
+    assert!(peak(&echo) > 0.0, "the echo's last frames ring");
+    let mut quiet = vec![0.0f32; 2400 * 2];
+    instrument.render(&[], 9600, &mut quiet);
+    assert_eq!(instrument.remaining_tail(), 0);
+    assert_eq!(peak(&quiet), 0.0, "the ring is over");
+
+    drop(instrument);
+    drop(link);
+    host.join().unwrap();
+    std::fs::remove_dir_all(&dir).ok();
 }

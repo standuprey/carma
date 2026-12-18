@@ -32,6 +32,13 @@ use synth::{Instrument, TimedNote, ToneInstrument};
 /// flags an `error`, instead of hanging the engine's playback thread.
 const RENDER_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// How long a session-start handshake may take before the transport gives up:
+/// loading a plugin — a heavy instrument especially — is real work that can
+/// take well past the window timeout, and a host still loading is not dead.
+/// The answer is bounded only by the load itself; once the session answers,
+/// the window timeout applies again.
+const SESSION_START_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// The midi socket path for `config` under the ambient runtime base
 /// (`$XDG_RUNTIME_DIR` or `/tmp`), mirroring the control socket: the project
 /// slug plus a `.midi` suffix. The daemon binds it (one per run), the synth
@@ -70,6 +77,12 @@ struct Shared {
     dead: bool,
     current_session: Option<String>,
     announce: Option<String>,
+    /// One-shot restart armed by [`MidiLink::restart_sessions`] (a transport
+    /// `move`): the next session window re-sends its `session start` so the
+    /// host (re)loads the instrument fresh, then the flag clears. Lines
+    /// switching to a *different* instrument already reload via the normal
+    /// selection path, so one consumption restarts every active pass.
+    restart: bool,
 }
 
 /// The daemon side of the midi socket transport. The daemon binds one
@@ -106,14 +119,30 @@ pub struct SynthTwin {
     /// The `instruments[]` id whose plugin session the windows ride on;
     /// `None` for the tone double over the stateless window protocol.
     instrument: Option<Box<str>>,
+    /// The host's remaining-ring report for the last session window this
+    /// line rendered (0 for stateless windows and failed calls), so the
+    /// midi line knows how long to keep drawing past its content.
+    last_tail: u64,
 }
 
 impl Instrument for SynthTwin {
     fn render(&mut self, notes: &[TimedNote], position: u64, out: &mut [f32]) {
-        let _ = match &self.instrument {
-            Some(id) => self.link.render_session(id, notes, position, out),
-            None => self.link.render(notes, position, out),
-        };
+        match &self.instrument {
+            Some(id) => {
+                self.last_tail = self
+                    .link
+                    .render_session(id, notes, position, out)
+                    .unwrap_or(0);
+            }
+            None => {
+                let _ = self.link.render(notes, position, out);
+                self.last_tail = 0;
+            }
+        }
+    }
+
+    fn remaining_tail(&self) -> u64 {
+        self.last_tail
     }
 }
 
@@ -165,6 +194,7 @@ impl MidiLink {
             dead: false,
             current_session: None,
             announce: None,
+            restart: false,
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let accept_shared = Arc::clone(&shared);
@@ -186,9 +216,13 @@ impl MidiLink {
                                 inner.conn = Some((writer, std::io::BufReader::new(conn)));
                                 inner.dead = false;
                                 // A fresh host starts with no session; the
-                                // next line re-selects its instrument.
+                                // next line re-selects its instrument. A
+                                // stale move-restart does not survive a
+                                // reconnection: the new host has no session
+                                // to restart anyway.
                                 inner.current_session = None;
                                 inner.announce = None;
+                                inner.restart = false;
                             }
                             Err(_) => {
                                 inner.conn = None;
@@ -219,6 +253,16 @@ impl MidiLink {
         self.shared.lock().unwrap().announce.take()
     }
 
+    /// Arms a session restart: a transport `move` (the engine's
+    /// [`crate::`][engine] `jump_playback` rebasing the walk). The next
+    /// session window re-sends its `session start`, so the host (re)loads
+    /// the instrument with fresh state and the pass restarts from wherever
+    /// the move landed. Pure-window lines are unaffected: they never hold
+    /// memory to reset.
+    pub fn restart_sessions(&self) {
+        self.shared.lock().unwrap().restart = true;
+    }
+
     /// Renders one window through the synth connection: the frame-stamped
     /// notes and position go out, the rendered window comes back. A dead,
     /// absent or stalled synth answers silence and marks the failure episode
@@ -241,17 +285,25 @@ impl MidiLink {
         let mut inner = self.shared.lock().unwrap();
         if inner.conn.is_none() {
             // No synth: silent window, one announcement per episode.
-            return self.silent(&mut inner, "synth process is absent; midi lines are silent");
+            return self
+                .silent(&mut inner, "synth process is absent; midi lines are silent")
+                .map(|_| ());
         }
         let (writer, reader) = inner.conn.as_mut().expect("conn present");
         match writer.write_all(line.as_bytes()) {
             Ok(()) => {}
-            Err(_) => return self.silent(&mut inner, "synth process died; midi lines are silent"), // died between windows
+            Err(_) => {
+                return self
+                    .silent(&mut inner, "synth process died; midi lines are silent")
+                    .map(|_| ())
+            } // died between windows
         }
         let mut reply = String::new();
         match reader.read_line(&mut reply) {
             Ok(0) | Err(_) => {
-                return self.silent(&mut inner, "synth process died; midi lines are silent")
+                return self
+                    .silent(&mut inner, "synth process died; midi lines are silent")
+                    .map(|_| ())
             } // died or stalled
             Ok(_) => {}
         }
@@ -269,20 +321,23 @@ impl MidiLink {
         Ok(())
     }
 
-    /// Renders one window through a plugin session: if the host's current
-    /// session is not this line's instrument, a session `start` first sets it
-    /// (a host answers `ok`, or the episode dies like a dead host with the
-    /// host's error as the one announcement); then the session window request
-    /// goes out and the rendered audio comes back. Selecting the same
-    /// instrument again is a no-op on the host, so several lines sharing one
-    /// instrument ride one session.
+    /// Renders one window through a plugin session: unless the current
+    /// session already is this line's instrument **and** no restart is armed,
+    /// a session `start` first (re)selects it — selecting the same instrument
+    /// again after a move-restart (re)loads it fresh; a host `err` answer
+    /// dies like a dead host with the refusal as the one announcement. Then
+    /// the session window request goes out, the rendered audio comes back and
+    /// the host's remaining-ring report is returned. A `start` for the same
+    /// instrument by itself used to be a no-op on the host; the move-restart
+    /// requires every `start` to (re)load, so several lines sharing one
+    /// instrument keep riding one session exactly as before.
     pub(crate) fn render_session(
         &self,
         instrument_id: &str,
         notes: &[TimedNote],
         position: u64,
         out: &mut [f32],
-    ) -> Result<(), String> {
+    ) -> Result<u64, String> {
         use std::io::{BufRead, Write};
         let frames = out.len() / CHANNELS;
         let mut line = serde_json::to_string(&synth::wire::SessionCommand::Start {
@@ -295,8 +350,21 @@ impl MidiLink {
         if inner.conn.is_none() {
             return self.silent(&mut inner, "synth process is absent; midi lines are silent");
         }
-        if inner.current_session.as_deref() != Some(instrument_id) {
+        // A move-restart forces a fresh selection even for the currently
+        // loaded instrument; it is consumed by the first session window, and
+        // every other line either switches instruments (which reloads via
+        // the selection path) or shares this instrument's fresh session.
+        let restart = inner.restart;
+        if restart {
+            inner.restart = false;
+        }
+        if inner.current_session.as_deref() != Some(instrument_id) || restart {
             let (writer, reader) = inner.conn.as_mut().expect("conn present");
+            // Loading a plugin is real work, not a stall: a heavy instrument
+            // may take well past the window timeout, and a host still loading
+            // is not dead. The window timeout applies again after the
+            // handshake answers.
+            let _ = writer.set_read_timeout(Some(SESSION_START_TIMEOUT));
             match writer.write_all(line.as_bytes()) {
                 Ok(()) => {}
                 Err(_) => {
@@ -310,6 +378,7 @@ impl MidiLink {
                 }
                 Ok(_) => {}
             }
+            let _ = writer.set_read_timeout(Some(RENDER_TIMEOUT));
             let answer: synth::wire::HostReply = serde_json::from_str(reply.trim())
                 .map_err(|e| format!("the synth sent a malformed session reply: {e}"))?;
             match answer {
@@ -354,8 +423,8 @@ impl MidiLink {
         }
         let value: synth::wire::HostReply = serde_json::from_str(reply.trim())
             .map_err(|e| format!("the synth sent a malformed render reply: {e}"))?;
-        let audio = match value {
-            synth::wire::HostReply::Audio(render) => render.audio,
+        let (audio, tail): (Vec<f32>, u64) = match value {
+            synth::wire::HostReply::Audio(render) => (render.audio, render.tail.unwrap_or(0)),
             synth::wire::HostReply::Session(synth::wire::SessionAnswer::Err { error }) => {
                 // The plugin died mid-window: the episode ends like a dead
                 // host, with the host's own error announced once.
@@ -377,20 +446,21 @@ impl MidiLink {
             ));
         }
         out.copy_from_slice(&audio);
-        Ok(())
+        Ok(tail)
     }
 
     /// The window stays silent; the current connection (if any) is dropped
     /// and the given failure announcement is flagged for the supervisor at
     /// most once per failure episode.
-    fn silent(&self, inner: &mut Shared, message: &str) -> Result<(), String> {
+    fn silent(&self, inner: &mut Shared, message: &str) -> Result<u64, String> {
         inner.conn = None;
         inner.current_session = None;
+        inner.restart = false;
         if !inner.dead {
             inner.dead = true;
             inner.announce = Some(message.to_string());
         }
-        Ok(())
+        Ok(0)
     }
 }
 
@@ -410,6 +480,7 @@ pub fn midi_instrument(
         Some(link) => Box::new(SynthTwin {
             link,
             instrument: instrument.map(Into::into),
+            last_tail: 0,
         }),
         None => Box::new(ToneInstrument::new()),
     }
