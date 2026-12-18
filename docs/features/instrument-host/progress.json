@@ -1,7 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-17T21:36Z",
-  "next": "Gate 3: waiting for my decision (Reviewed the merged PR #89 (a42f618) directly. No blockers; two shoulds (cross-window note retrigger, session-window tone fallback) and nits are optional follow-ups; verdict: merge.)",
+  "updated": "2026-12-18T01:50Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -46,8 +45,7 @@
       }
     },
     "01": {
-      "status": "review",
-      "next": "closed by /dt-check-merged after the fix commit lands",
+      "status": "done",
       "todo": [
         "review fixes applied at 5c4865b (local, unmerged): carried notes no longer retrigger, session window w/o session is silent, max_frames ceiling, test-clap voice phase + 2 regression tests; 409 tests green; verify how the fix commit lands"
       ],
@@ -71,25 +69,45 @@
           "checked": "2026-12-17T21:08Z"
         }
       ],
-      "updated": "2026-12-17T21:36Z",
+      "updated": "2026-12-17T23:54Z",
       "worktree": "/home/standup/Projects/carma",
       "acceptance": {
-        "state": "pending",
-        "at": "2026-12-17T21:19Z",
-        "note": "Reviewed the merged PR #89 (a42f618) directly. No blockers; two shoulds (cross-window note retrigger, session-window tone fallback) and nits are optional follow-ups; verdict: merge."
+        "state": "approved",
+        "forced": true,
+        "at": "2026-12-17T23:54Z",
+        "note": "done"
       },
       "reopened": true
     },
     "02": {
-      "status": "todo",
+      "status": "review",
+      "next": "await review of PR #90; /dt-staging-test if staged; /dt-check-merged after merge",
+      "todo": [
+        "known limitation (PR + ticket): fold-zone plugin clock skew at a loop seam; revisit when a real plugin shows it",
+        "if staged: /dt-staging-test; the HITL run sheet is ticket 03"
+      ],
+      "verification": "cargo test --workspace 54 suites green, fmt + clippy clean. New scenarios: synth reload-on-start + tail countdown + vst3 refused; twin move-restart + seam tail; engine loop-lap keeps count, line rings reported tail, tone byte-equal, pause fade. jump_playback wiring reviewed (flag twin-tested). Takes cut mid-tail by design; take tests green.",
+      "branch": "ticket/instrument-host-02",
+      "prs": [
+        {
+          "number": 90,
+          "url": "https://github.com/standuprey/carma/pull/90",
+          "branch": "ticket/instrument-host-02",
+          "base": "master",
+          "state": "open",
+          "checked": "2026-12-18T01:49Z"
+        }
+      ],
       "issues": [
         {
           "ref": "#86",
           "url": "https://github.com/standuprey/carma/issues/86",
           "state": "open",
-          "checked": "2026-12-17T21:08Z"
+          "checked": "2026-12-17T23:59Z"
         }
-      ]
+      ],
+      "updated": "2026-12-18T01:50Z",
+      "worktree": "/home/standup/Projects/carma"
     },
     "03": {
       "status": "todo",
@@ -98,7 +116,7 @@
           "ref": "#87",
           "url": "https://github.com/standuprey/carma/issues/87",
           "state": "open",
-          "checked": "2026-12-17T21:08Z"
+          "checked": "2026-12-17T23:59Z"
         }
       ]
     }

@@ -16,6 +16,8 @@ members = [
     "crates/import",
     "crates/synth",
     "crates/test-clap",
+    "crates/test-clap-counter",
+    "crates/test-clap-tail",
 ]
 
 [workspace.package]

@@ -1973,8 +1973,11 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
     );
     assert!(matches!(env.message, Message::Ok { .. }), "{env:?}");
     // The worker checks the pause flag once per render window, so an in-flight
-    // window (up to one quantum) can complete after the flag flips; wait for
-    // the position to settle, then assert it stays frozen from there.
+    // window (up to one quantum) can complete after the flag flips — then the
+    // engine's agreed pause fade-out draws 0.05 s (2400 frames at 48 kHz) more
+    // of audio before the session truly freezes. Wait for the position to
+    // settle, then assert it stays frozen from there.
+    let fade_frames: u64 = (0.05 * interfaces::SAMPLE_RATE as f64) as u64;
     let settle_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     let mut settled = status_snapshot(&shared)["position"].as_u64().unwrap();
     loop {
@@ -1990,8 +1993,8 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
         settled = now;
     }
     assert!(
-        settled <= before + interfaces::QUANTUM as u64,
-        "pause must settle within one in-flight window"
+        settled <= before + interfaces::QUANTUM as u64 + fade_frames,
+        "pause must settle after the in-flight window and the fade-out"
     );
     std::thread::sleep(std::time::Duration::from_millis(120));
     let after = status_snapshot(&shared);

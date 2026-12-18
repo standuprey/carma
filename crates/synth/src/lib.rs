@@ -41,6 +41,17 @@ pub trait Instrument: Send {
     /// `[position, position + out.len()/CHANNELS)` that overlap its
     /// `[start, start + gate)` span.
     fn render(&mut self, notes: &[TimedNote], position: u64, out: &mut [f32]);
+
+    /// The instrument's remaining ring, in frames, after its last rendered
+    /// window: how long the midi line must keep drawing audio past its own
+    /// content. Pure-window instruments (the tone double) and sessions that
+    /// have rung out report 0; a session whose instrument never silences
+    /// reports `u64::MAX`. The transport twin reports what the host's plugin
+    /// answered after each session window; every other instrument keeps the
+    /// default 0.
+    fn remaining_tail(&self) -> u64 {
+        0
+    }
 }
 
 /// The MIDI note number of A4; its frequency is 440 Hz by convention.
@@ -106,8 +117,10 @@ pub fn serve_stream(
     let mut reader = BufReader::new(conn.try_clone().map_err(|e| e.to_string())?);
     let mut instrument = ToneInstrument::new();
     // The active plugin session, keyed by the instrument id it was started
-    // for: a `start` for the same id is a no-op, a different id reloads.
-    let mut session: Option<(String, host::ClapSession)> = None;
+    // for. Every `start` (re)loads its entry — a repeated start for the same
+    // id is a restart, not a no-op — so a move-restart from the twin lands on
+    // a genuinely fresh plugin instance.
+    let mut session: Option<(String, Box<dyn host::Session>)> = None;
     loop {
         let mut line = String::new();
         match reader.read_line(&mut line) {
@@ -121,7 +134,12 @@ pub fn serve_stream(
             wire::HostRequest::Stateless(request) => {
                 let mut out = vec![0.0f32; request.frames.saturating_mul(CHANNELS)];
                 instrument.render(&request.notes, request.position, &mut out);
-                wire::HostReply::Audio(wire::RenderReply { audio: out })
+                // The stateless window protocol carries no tail: the tone
+                // double never rings past its content.
+                wire::HostReply::Audio(wire::RenderReply {
+                    audio: out,
+                    tail: None,
+                })
             }
             wire::HostRequest::SessionStart(wire::SessionCommand::Start {
                 instrument: id,
@@ -131,11 +149,10 @@ pub fn serve_stream(
                     wire::HostReply::Session(wire::SessionAnswer::Err {
                         error: format!("unsupported sample rate {sample_rate}"),
                     })
-                } else if session.as_ref().map(|(active, _)| active) == Some(&id) {
-                    // The twin retries the session on reconnect; the already
-                    // active session serves as-is.
-                    wire::HostReply::Session(wire::SessionAnswer::Ok)
                 } else {
+                    // The format factory owns the instrument vocabulary: an
+                    // entry the engine accepted planning resolves here, and a
+                    // format without a backend (e.g. VST3) is refused here.
                     match start_session(config, &id) {
                         Ok(new_session) => {
                             session = Some((id, new_session));
@@ -159,7 +176,10 @@ pub fn serve_stream(
                         window.window.frames,
                         &mut out,
                     ) {
-                        Ok(()) => wire::HostReply::Audio(wire::RenderReply { audio: out }),
+                        Ok(tail) => wire::HostReply::Audio(wire::RenderReply {
+                            audio: out,
+                            tail: Some(tail),
+                        }),
                         Err(error) => {
                             session = None;
                             wire::HostReply::Session(wire::SessionAnswer::Err { error })
@@ -173,7 +193,11 @@ pub fn serve_stream(
                 // a client that skipped the handshake.
                 None => {
                     let out = vec![0.0f32; window.window.frames.saturating_mul(CHANNELS)];
-                    wire::HostReply::Audio(wire::RenderReply { audio: out })
+                    // No session: silence, and no tail to carry.
+                    wire::HostReply::Audio(wire::RenderReply {
+                        audio: out,
+                        tail: None,
+                    })
                 }
             },
         };
@@ -186,9 +210,12 @@ pub fn serve_stream(
 
 /// Loads the plugin the project's `instruments[]` registry names `id`: the
 /// entry's first descriptor becomes the session's instrument. An unknown id,
-/// a non-`clap` entry or a plugin that fails to load is an `Err` naming the
-/// cause — never a silent fallback to the tone double.
-fn start_session(config: &std::path::Path, id: &str) -> Result<host::ClapSession, String> {
+/// an entry whose format has no backend or a plugin that fails to load is an
+/// `Err` naming the cause — never a silent fallback to the tone double. The
+/// dispatch is the host's format factory: `entry.format` picks the [`Session`]
+/// implementation, so a later VST3 backend (or another) lands here as one
+/// more arm, with no engine or wire change.
+fn start_session(config: &std::path::Path, id: &str) -> Result<Box<dyn host::Session>, String> {
     let document = config::FileConfig::open(config)
         .map_err(|e| format!("cannot read the project for instrument {id}: {e}"))?;
     let entry = document
@@ -200,14 +227,16 @@ fn start_session(config: &std::path::Path, id: &str) -> Result<host::ClapSession
         .format
         .as_deref()
         .ok_or_else(|| format!("instrument {id} has no format"))?;
-    if format != "clap" {
-        return Err(format!("instrument {id} uses unsupported format {format}"));
-    }
     let path = entry
         .path
         .as_deref()
         .ok_or_else(|| format!("instrument {id} has no path"))?;
-    host::ClapSession::load(std::path::Path::new(path))
+    match format {
+        "clap" => Ok(Box::new(host::ClapSession::load(std::path::Path::new(
+            path,
+        ))?)),
+        other => Err(format!("instrument {id} uses unsupported format {other}")),
+    }
 }
 
 impl Instrument for ToneInstrument {
