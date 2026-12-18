@@ -1,7 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-18T03:30Z",
-  "next": "Gate 3: waiting for my decision (review: merge — stateful session semantics match ticket; session trait/format seam clean; boundary tests (real CLAP hosts) green; should/nit suggestions optional)",
+  "updated": "2026-12-18T03:32Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -81,11 +80,7 @@
       "reopened": true
     },
     "02": {
-      "status": "review",
-      "next": "/dt-check-merged after PR #90 merge",
-      "todo": [
-        "known limitation: fold-zone plugin clock skew at a loop seam; revisit when a real plugin shows it. if staged: /dt-staging-test; HITL sheet is ticket 03. review fixes applied: refused starts park at the transport; start-handshake timeout set on the reader; doc link fixed; twin test added. reload stall stays as the ticket-approved trade-off."
-      ],
+      "status": "done",
       "verification": "cargo test --workspace 54 suites green, fmt + clippy clean. New scenarios: synth reload-on-start + tail countdown + vst3 refused; twin move-restart + seam tail; engine loop-lap keeps count, line rings reported tail, tone byte-equal, pause fade. jump_playback wiring reviewed (flag twin-tested). Takes cut mid-tail by design; take tests green.",
       "branch": "ticket/instrument-host-02",
       "prs": [
@@ -106,12 +101,12 @@
           "checked": "2026-12-18T02:12Z"
         }
       ],
-      "updated": "2026-12-18T03:30Z",
+      "updated": "2026-12-18T03:32Z",
       "worktree": "/home/standup/Projects/carma",
       "acceptance": {
-        "state": "pending",
-        "at": "2026-12-18T02:17Z",
-        "note": "review: merge — stateful session semantics match ticket; session trait/format seam clean; boundary tests (real CLAP hosts) green; should/nit suggestions optional"
+        "state": "approved",
+        "at": "2026-12-18T03:32Z",
+        "note": "Closed by /dt-check-merged after live merge checks"
       }
     },
     "03": {
