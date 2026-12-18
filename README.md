@@ -110,6 +110,8 @@ carma metronome                   play the click until Ctrl-C
 carma config get|set              read or write a project JSON value
 carma import <file>...            convert audio files into media/ and register
                                   them as sources
+carma instrument add|list         register an external CLAP plugin library into a
+                                  project and list the registered instruments
 carma daemon                      run the daemon until SIGINT/SIGTERM
 carma synth                       run the plugin host (foreground)
 carma vkey                        raw-key terminal client: map keys to notes
@@ -186,6 +188,16 @@ copied without re-encoding. Prints one line per import; a corrupt file fails
 the whole import and leaves the document untouched. Runs in-process, never
 through the daemon.
 
+**`instrument add` / `instrument list`** — register an existing CLAP plugin
+library into the project: `add <library.clap> [--id <id>] [--plugin <id>]`
+copies the library into `<project>/plugins/`, prints the plugin ids the
+library exposes, and appends an `instruments[]` entry (`id` from `--id` or
+the file stem, `format` clap, the project-relative path; `--plugin` pins the
+descriptor to load — without it the library's first descriptor is used). An
+id that is already registered, or a `--plugin` id the library does not
+expose, is refused with nothing written. `list` prints the registered
+entries. Both are direct document writes, no daemon, like `import`.
+
 **`daemon`** — the long-lived engine process. Binds a JSONL control socket at
 `$XDG_RUNTIME_DIR/carma/<slug>.sock` and serves requests until SIGINT/SIGTERM.
 Fails fast on a corrupt project file or when another daemon already holds the
@@ -197,10 +209,13 @@ take/playback) as compact JSON. Fails fast if no daemon is running.
 **`synth`** — the plugin host: binds the midi socket transport (the daemon's
 listener) and answers render windows — frame-stamped note data in, rendered
 stereo audio out. Stateless windows render through the same builtin tone
-voice as the in-process double; session windows render loaded CLAP
-instruments from the project's `instruments[]` registry. The daemon spawns
-it at start (override the command with `CARMA_HOST`), and a hand run
-re-attaches a dead host.
+voice as the in-process double; session windows render registered CLAP
+instruments from the project's `instruments[]` registry. A registry entry's
+`plugin` names the descriptor inside the `.clap` library to load, a missing
+`plugin` loads the library's first descriptor, and a `plugin` the library
+does not expose refuses the session instead of loading a different voice.
+The daemon spawns it at start (override the command with `CARMA_HOST`), and
+a hand run re-attaches a dead host.
 
 **`vkey`** — a raw-key terminal client for the note input path: maps computer
 keys to notes (octave shift keys, velocity, gate = key hold) and sends
@@ -365,6 +380,7 @@ crates/
   engine      facade: plan, route, run a take or playback session
   playback    clip rendering, seamless loop regions
   import      media decoding -> media/ WAVs -> sources[]
+  instrument  register external CLAP libraries -> plugins/ -> instruments[]
   synth       plugin host: midi socket transport, tone voice + CLAP sessions
   wav         standalone WAV framing used by recorder/playback
   protocol    JSONL envelope, request/response types
