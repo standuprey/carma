@@ -1,7 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-17T21:36Z",
-  "next": "Gate 3: waiting for my decision (Reviewed the merged PR #89 (a42f618) directly. No blockers; two shoulds (cross-window note retrigger, session-window tone fallback) and nits are optional follow-ups; verdict: merge.)",
+  "updated": "2026-12-18T01:48Z",
   "gates": {
     "G0": {
       "state": "approved",
@@ -46,8 +45,7 @@
       }
     },
     "01": {
-      "status": "review",
-      "next": "closed by /dt-check-merged after the fix commit lands",
+      "status": "done",
       "todo": [
         "review fixes applied at 5c4865b (local, unmerged): carried notes no longer retrigger, session window w/o session is silent, max_frames ceiling, test-clap voice phase + 2 regression tests; 409 tests green; verify how the fix commit lands"
       ],
@@ -71,25 +69,45 @@
           "checked": "2026-12-17T21:08Z"
         }
       ],
-      "updated": "2026-12-17T21:36Z",
+      "updated": "2026-12-17T23:54Z",
       "worktree": "/home/standup/Projects/carma",
       "acceptance": {
-        "state": "pending",
-        "at": "2026-12-17T21:19Z",
-        "note": "Reviewed the merged PR #89 (a42f618) directly. No blockers; two shoulds (cross-window note retrigger, session-window tone fallback) and nits are optional follow-ups; verdict: merge."
+        "state": "approved",
+        "forced": true,
+        "at": "2026-12-17T23:54Z",
+        "note": "done"
       },
       "reopened": true
     },
     "02": {
-      "status": "todo",
+      "claim": {
+        "owner": "01a28671-93b0-73e4-bc2d-d1c48ffbd86d",
+        "checkout": "/home/standup/Projects/carma",
+        "acquired": "2026-12-17T23:58Z"
+      },
+      "status": "in_progress",
+      "next": "commit the work in logical commits and open the PR; final save with release-claim",
+      "todo": [
+        "interface change: repeated host session start reloads instead of no-op",
+        "interface change: Instrument gains remaining_tail() (default 0); SynthTwin reports the host's tail",
+        "interface change: RenderReply gains optional tail field (stateless windows omit it)",
+        "new test plugin crates: test-clap-counter, test-clap-tail (workspace members)",
+        "60s session-start handshake timeout in the midi link (2s render timeout stays)",
+        "0.05s fade-out on pause in the playback worker (takes untouched)",
+        "daemon pause test updated for the fade advance (crates/daemon/src/tests.rs, test-only)"
+      ],
+      "verification": "cargo test --workspace: 54 suites green, 0 failed (working tree; docs/directions.md edits pre-existing, untouched). New scenarios: synth reload-on-start + tail countdown + vst3 refused; twin move-restart + seam tail; engine loop lap keeps count, tail line chase, tone byte-equal, pause fade; badfmt + daemon pause updated. fmt + clippy --all-targets clean.",
+      "branch": "ticket/instrument-host-02",
       "issues": [
         {
           "ref": "#86",
           "url": "https://github.com/standuprey/carma/issues/86",
           "state": "open",
-          "checked": "2026-12-17T21:08Z"
+          "checked": "2026-12-17T23:59Z"
         }
-      ]
+      ],
+      "updated": "2026-12-18T01:48Z",
+      "worktree": "/home/standup/Projects/carma"
     },
     "03": {
       "status": "todo",
@@ -98,7 +116,7 @@
           "ref": "#87",
           "url": "https://github.com/standuprey/carma/issues/87",
           "state": "open",
-          "checked": "2026-12-17T21:08Z"
+          "checked": "2026-12-17T23:59Z"
         }
       ]
     }
