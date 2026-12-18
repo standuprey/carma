@@ -414,6 +414,6 @@ scripts) able to talk to a running daemon over the socket.
 
 ## Status
 
-Active development toward a headless DAW. See `docs/directions.md` for the
+Active development toward a headless DAW. See `docs/direction.md` for the
 roadmap, `docs/history.md` for closed epics, and the manual run sheets in
 `docs/tests/` for the hardware verification procedures.
