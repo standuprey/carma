@@ -400,6 +400,84 @@ fn count_one_peak() -> f32 {
     0.1 * 100.0 / 127.0
 }
 
+/// Renders one window of a single note (in `out`) through `instrument`,
+/// returning the peak. The gate is open-ended when `gate` is `None`.
+fn render_one(
+    instrument: &mut Box<dyn Instrument>,
+    position: u64,
+    start: u64,
+    gate: Option<u64>,
+    out: &mut [f32],
+) -> f32 {
+    let notes = [TimedNote {
+        pitch: 60,
+        velocity: 100,
+        start,
+        gate: gate.unwrap_or(u64::MAX),
+    }];
+    instrument.render(&notes, position, out);
+    peak(out)
+}
+
+/// A held (never-released) voice leaks across renderers on the same link
+/// unless the pass is restarted: the session reloads the instrument fresh,
+/// exactly the boundary the daemon must draw between a take and a play.
+#[test]
+fn a_stuck_voice_leaks_into_a_new_renderer_until_the_session_restarts() {
+    let dir = project("leak");
+    let plugin = dir.join("tail.clap");
+    std::fs::copy(plugin_library("test_clap"), &plugin).unwrap();
+    let config =
+        write_instrument_project(&dir, "echo", &plugin, Some("dev.carma.test-clap-tail"));
+    let link = MidiLink::bind(&config).expect("bind the midi socket");
+    let host = real_host(&config);
+
+    // Renderer A: a note that never releases (the no-keyup take's pending
+    // note). The voice is granted and stays open in the host session.
+    let mut a = midi_instrument(Some(link.clone()), Some("echo"));
+    let mut out = vec![0.0f32; 4800 * 2];
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while render_one(&mut a, 0, 500, None, &mut out) < 0.01 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the host must answer in time"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(peak(&out) > 0.01, "the stuck note must sound");
+    drop(a);
+
+    // Renderer B on the same link, no restart: the stuck voice rings in the
+    // first empty window — the leak a restartless take-to-play would hear.
+    let mut b = midi_instrument(Some(link.clone()), Some("echo"));
+    let mut probe = vec![0.0f32; 4800 * 2];
+    b.render(&[], 0, &mut probe);
+    assert!(
+        peak(&probe) > 0.0,
+        "without a restart the held voice must leak into the new renderer"
+    );
+    drop(b);
+
+    // After a restart the same probe is silent — the pass boundary cleared
+    // the stuck state.
+    link.restart_sessions();
+    let mut c = midi_instrument(Some(link.clone()), Some("echo"));
+    let mut probe = vec![0.0f32; 4800 * 2];
+    c.render(&[], 0, &mut probe);
+    assert_eq!(peak(&probe), 0.0, "the restart must clear the stuck voice");
+    // And a fresh short note still sounds at its own window.
+    let mut out = vec![0.0f32; 4800 * 2];
+    assert!(
+        render_one(&mut c, 0, 500, Some(4800), &mut out) > 0.01,
+        "a fresh note must sound after the restart"
+    );
+    drop(c);
+
+    drop(link);
+    host.join().unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn a_move_restart_resets_the_stateful_session_to_a_fresh_instance() {
     let dir = project("restart");
@@ -483,26 +561,47 @@ fn the_transport_line_reports_the_remaining_ring_and_it_count_down_to_silence() 
         std::thread::sleep(Duration::from_millis(20));
     };
     assert!(peak(&note) > 0.01, "the note must sound");
-    // The echo runs to frame 9599; the note's own window leaves 4799 frames
-    // of ring, reported by the seam exactly.
+    // With the 1 s echo delay the ring runs to frame 52799; the note's own
+    // window leaves 47999 frames, reported by the seam exactly.
     assert_eq!(
         instrument.remaining_tail(),
-        4799,
+        47999,
         "the seam must report the remaining ring after the note's window"
     );
 
-    // Empty windows keep the ring alive: the report shrinks by the processed
-    // frames and the audio is the echo, until 0 — then silence.
+    // Empty windows after the note stay silent for the whole 1 s delay — the
+    // seam keeps reporting the shrinking ring, but nothing is audible yet.
+    let mut at = 4800u64;
+    while at < 48000 {
+        let mut out = vec![0.0f32; 2400 * 2];
+        instrument.render(&[], at, &mut out);
+        assert_eq!(
+            peak(&out),
+            0.0,
+            "nothing rings before the 1 s echo (at {at})"
+        );
+        assert_eq!(
+            instrument.remaining_tail(),
+            52799u64.saturating_sub(at + 2400),
+            "the reported ring counts down through the silence"
+        );
+        at += 2400;
+    }
+    assert_eq!(at, 48000, "the silent span covers the whole 1 s delay");
+
+    // The echo itself rings [48000, 52799): its head window, its tail window
+    // (the report hits 0 while the last frames are still ringing), then
+    // silence.
     let mut echo = vec![0.0f32; 2400 * 2];
-    instrument.render(&[], 4800, &mut echo);
+    instrument.render(&[], 48000, &mut echo);
     assert_eq!(instrument.remaining_tail(), 2399);
     assert!(peak(&echo) > 0.0, "the echo rings");
     let mut echo = vec![0.0f32; 2400 * 2];
-    instrument.render(&[], 7200, &mut echo);
+    instrument.render(&[], 50400, &mut echo);
     assert_eq!(instrument.remaining_tail(), 0);
     assert!(peak(&echo) > 0.0, "the echo's last frames ring");
     let mut quiet = vec![0.0f32; 2400 * 2];
-    instrument.render(&[], 9600, &mut quiet);
+    instrument.render(&[], 52800, &mut quiet);
     assert_eq!(instrument.remaining_tail(), 0);
     assert_eq!(peak(&quiet), 0.0, "the ring is over");
 

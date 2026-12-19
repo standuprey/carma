@@ -134,7 +134,12 @@ pub(crate) fn window_note_events(
     for note in notes {
         let start = note.start;
         let end = start.saturating_add(note.gate.max(1));
-        if end <= position || start >= window_end {
+        // Strict `<`: a note ending exactly at the window's start must still
+        // release here, at the window head. It is one sample past its last
+        // frame — but skipping it would starve the stateful host of the
+        // note-off entirely when the note completes as the window stream hits
+        // its end (the take monitor's live race), leaving the voice open.
+        if end < position || start >= window_end {
             continue;
         }
         let velocity = (f64::from(note.velocity) / 127.0).clamp(0.0, 1.0);

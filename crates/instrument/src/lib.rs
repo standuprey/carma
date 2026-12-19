@@ -1,8 +1,8 @@
 //! Registering external CLAP instruments into a project's `instruments[]`
-//! registry: `carma instrument add` copies a `.clap` library into the
-//! project's `plugins/` folder, lists the descriptors the library exposes,
-//! and appends a registry entry (`id`, `format: "clap"`, project-relative
-//! `path`, optional `plugin` naming the descriptor to load); `carma
+//! registry: `carma instrument add` copies a `.clap` library into the shared
+//! store `~/.carma/instruments/`, lists the descriptors the library exposes,
+//! and appends a registry entry (`id`, `format: "clap"`, absolute `path`
+//! into the store, optional `plugin` naming the descriptor to load); `carma
 //! instrument list` prints the registered entries. The document write goes
 //! through the same advisory project lock as every other `project.json`
 //! writer, so a concurrent edit never loses the append.
@@ -12,9 +12,10 @@ use std::path::{Path, PathBuf};
 use config::{dedup_id, slugify, with_project_lock, FileConfig, InstrumentConfig};
 use interfaces::{Config, ConfigError};
 
-/// A successfully registered instrument: the id, the stored (project-relative)
-/// path, the pinned descriptor (if any) and every descriptor the library
-/// exposes, so the caller can show the human what they just registered.
+/// A successfully registered instrument: the id, the stored (absolute, into
+/// the shared `~/.carma/instruments/` store) path, the pinned descriptor (if
+/// any) and every descriptor the library exposes, so the caller can show the
+/// human what they just registered.
 pub struct Registered {
     pub id: String,
     pub path: String,
@@ -22,12 +23,13 @@ pub struct Registered {
     pub descriptors: Vec<(String, String)>,
 }
 
-/// Copies `library` into `<project>/plugins/` and appends an `instruments[]`
-/// entry for it. `id` names the entry (default: the library file's stem,
-/// deduped); `plugin` pins the descriptor inside the library, refused when
-/// the library does not expose it (a wrong name would otherwise load a
-/// different voice silently). Validation happens before any document write;
-/// the copy is removed again if the append cannot save.
+/// Copies `library` into the shared store (`~/.carma/instruments/`, override
+/// `$CARMA_DATA_DIR`) and appends an `instruments[]` entry for it. `id`
+/// names the entry (default: the library file's stem, deduped); `plugin`
+/// pins the descriptor inside the library, refused when the library does
+/// not expose it (a wrong name would otherwise load a different voice
+/// silently). Validation happens before any document write; the copy is
+/// removed again if the append cannot save.
 pub fn register(
     config_path: &Path,
     library: &Path,
@@ -62,22 +64,20 @@ pub fn register(
         .ok_or_else(|| format!("no file name in {}", library.display()))?
         .to_string_lossy()
         .into_owned();
-    let project_dir = config_path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let plugins_dir = project_dir.join("plugins");
-    std::fs::create_dir_all(&plugins_dir).map_err(|e| format!("plugins/: {e}"))?;
+    // Libraries live in the shared per-user store, not inside the project:
+    // every project's registry points at the same ~/.carma/instruments.
+    let store_dir = config::instruments_store_dir();
+    std::fs::create_dir_all(&store_dir).map_err(|e| {
+        format!("instruments store {}: {e}", store_dir.display())
+    })?;
     // Copy with import's collision dedupe: a repeated registration of the
     // same library lands as `stem-2.clap`, never clobbering an entry some
     // other instrument (or the user) points at.
-    let target = dedupe_path(&plugins_dir, &format!("{stem}.clap"));
+    let target = dedupe_path(&store_dir, &format!("{stem}.clap"));
     std::fs::copy(library, &target).map_err(|e| format!("copy to {}: {e}", target.display()))?;
-    let stored_path = target
-        .strip_prefix(project_dir)
-        .unwrap_or(&target)
-        .to_string_lossy()
-        .into_owned();
+    // The registry stores the absolute path: the host loads the entry's
+    // `path` verbatim and the entry outlives the project directory.
+    let stored_path = target.to_string_lossy().into_owned();
     let mut registered = Registered {
         id: String::new(),
         path: stored_path,

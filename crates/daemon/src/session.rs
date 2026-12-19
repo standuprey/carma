@@ -89,6 +89,15 @@ pub fn session_record(
             // Notes-only take: no capture port, no WAV — the target's own
             // clips are muted in its bed and pushed notes merge at stop.
             let track_id = track.expect("kind only exists with a track");
+            // Any prior pass left the host sessions mid-air (a played
+            // instrument's voices and clock are still in the plugin): a
+            // fresh take monitor must start from a reloaded instrument, or
+            // the take would carry the previous pass's state (the "restart
+            // the daemon" band-aid). One-shot: the take's first window
+            // re-sends the session start.
+            if let Some(link) = &shared.midi_link {
+                link.restart_sessions();
+            }
             let plan = CarmaEngine::plan_midi_take(
                 &shared.config_path,
                 &track_id,
@@ -378,6 +387,13 @@ pub fn session_play(shared: &ServerState, arm: Option<bool>) -> Result<Value, St
     // unaffected: it continues from the frozen position and leaves the
     // transient playhead untouched.
     let one_shot = shared.playhead.lock().unwrap().take();
+    // A fresh playback is a fresh pass: the host session must reload the
+    // instrument, or voices and the frame clock left by an earlier take or
+    // play leak into this one (all notes ring from the session's old
+    // position). Same one-shot semantics as the take start above.
+    if let Some(link) = &shared.midi_link {
+        link.restart_sessions();
+    }
     let plan = CarmaEngine::plan_playback(
         &shared.config_path,
         shared.fake_mode,

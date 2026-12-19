@@ -21,7 +21,7 @@
 //! - The **counter** (`dev.carma.test-clap-counter`) encodes its cumulative
 //!   note-on count in the output amplitude, so a pass's state is readable
 //!   back from the audio peaks and a move-restart is audible as a reset.
-//! - The **tail** (`dev.carma.test-clap-tail`) repeats each note once 0.1 s
+//! - The **tail** (`dev.carma.test-clap-tail`) repeats each note once 1 s
 //!   later at half gain and reports its remaining ring through the CLAP tail
 //!   extension, so a midi line can be proven to render exactly the reported
 //!   tail past its last note.
@@ -280,18 +280,25 @@ impl Plugin for ToneClap {
 /// One held voice: the note's key, its velocity as gain, the sample
 /// (window-relative) its note-off arrives (after which it stays silent), and
 /// its sine phase at the next block's start.
+/// One held voice: the note's key, its velocity as gain, and its **absolute**
+/// start and release frames (same rule as the tone double and the tail: the
+/// host's note-on carries its offset within the block, so anchoring a voice
+/// to the block start would start every note up to a window early). The
+/// phase is computed per sample from `abs - start`, no drifting state.
 struct CounterVoice {
     pitch: u8,
     gain: f64,
-    off: Option<u32>,
-    phase: f64,
+    start: u64,
+    off: Option<u64>,
 }
 
 /// The audio-thread DSP: the held voices rendered into this block, plus the
-/// cumulative note-on count that scales every voice's loudness.
+/// cumulative note-on count that scales every voice's loudness, and the
+/// absolute processed-frame counter voices and releases count against.
 struct CounterProcessor {
     voices: Vec<CounterVoice>,
     note_ons: usize,
+    frames_processed: u64,
 }
 
 impl CounterProcessor {
@@ -299,6 +306,7 @@ impl CounterProcessor {
         Self {
             voices: Vec::new(),
             note_ons: 0,
+            frames_processed: 0,
         }
     }
 }
@@ -330,16 +338,25 @@ impl<'a> PluginAudioProcessor<'a, (), OutPortMainThread> for CounterProcessor {
                         self.voices.push(CounterVoice {
                             pitch: key as u8,
                             gain: note_on.velocity(),
+                            start: self
+                                .frames_processed
+                                .saturating_add(u64::from(note_on.time())),
                             off: None,
-                            phase: 0.0,
                         });
                     }
                 }
                 CoreEventSpace::NoteOff(note_off) => {
                     if let Match::Specific(key) = note_off.pckn().key {
                         let key = key as u8;
+                        let off_abs = self
+                            .frames_processed
+                            .saturating_add(u64::from(note_off.time()));
                         for voice in self.voices.iter_mut().filter(|v| v.pitch == key) {
-                            voice.off = Some(note_off.time());
+                            // The first off for a pitch closes it; a stray
+                            // duplicate off changes nothing.
+                            if voice.off.is_none() {
+                                voice.off = Some(off_abs);
+                            }
                         }
                     }
                 }
@@ -348,37 +365,35 @@ impl<'a> PluginAudioProcessor<'a, (), OutPortMainThread> for CounterProcessor {
         }
         let rendered = render_port(&mut audio, |mixed| {
             let frames = mixed.len();
+            let block_start = self.frames_processed;
+            let block_end = block_start.saturating_add(frames as u64);
             // The whole instrument's loudness is the (capped) count: one
             // note sounds at 0.1 of its velocity gain, two notes at 0.2, and
             // so on, so a peak measurement reads the state back exactly.
             let loudness = (self.note_ons.min(10) as f64) / 10.0;
-            let block_frames = frames as f64;
             for (i, sample) in mixed.iter_mut().enumerate() {
-                let frame = i as u32;
+                let abs = block_start.saturating_add(i as u64);
                 let mut sum = 0.0f64;
                 for voice in &self.voices {
-                    let released = voice.off.is_some_and(|off| frame >= off);
-                    if released {
+                    // Absolute release: a voice released in an earlier block
+                    // stays silent (the old block-relative `frame >= off`
+                    // test reset the clock every block and could re-sound a
+                    // released voice). The voice sounds from its absolute
+                    // onset, not from the block start.
+                    if voice.off.is_some_and(|off| abs >= off) || abs < voice.start {
                         continue;
                     }
-                    let phase = voice.phase
-                        + std::f64::consts::TAU * frequency(voice.pitch) * i as f64 / SAMPLE_RATE;
+                    let phase = std::f64::consts::TAU
+                        * frequency(voice.pitch)
+                        * (abs.saturating_sub(voice.start)) as f64
+                        / SAMPLE_RATE;
                     sum += loudness * voice.gain * phase.sin();
                 }
                 *sample = sum as f32;
             }
-            // Released voices are done; held ones persist with their phase
-            // advanced, so a sustained note keeps a continuous sine across
-            // windows. The count itself never decays — it is the observable
-            // state.
-            for v in &mut self.voices {
-                if v.off.is_none_or(|off| off >= frames as u32) {
-                    v.phase +=
-                        std::f64::consts::TAU * frequency(v.pitch) * block_frames / SAMPLE_RATE;
-                }
-            }
-            self.voices
-                .retain(|v| v.off.is_none_or(|off| off >= frames as u32));
+            self.frames_processed = block_end;
+            self.voices.retain(|v| v.off.is_none_or(|off| off > block_end));
+            // The count itself never decays — it is the observable state.
         });
         let _ = rendered;
         Ok(ProcessStatus::Continue)
@@ -398,18 +413,23 @@ impl Plugin for CounterClap {
 // The one-tap-delay tail voice.
 // ---------------------------------------------------------------------------
 
-/// The echo delay: 0.1 s at the in-process 48 kHz sample rate.
-const ECHO_OFFSET: u64 = 4800;
+/// The echo delay: 1 s at the in-process 48 kHz sample rate (deliberately
+/// long so the repeated note is unmistakable by ear).
+const ECHO_OFFSET: u64 = 48000;
 
-/// One held voice: the note's key, its velocity as gain, the absolute frame
-/// it started on, the sample (window-relative) its note-off arrives, and its
-/// sine phase at the next block's start.
+/// One held voice: the note's key, its velocity as gain, and its **absolute**
+/// start and release frames. All timing is absolute — the host's note-on
+/// carries its offset within the block, so anchoring a voice to the block
+/// start would start every note up to a window early and (because windows
+/// vary) make a note's rendered length diverge from its true gate. The tone
+/// double already renders from absolute onsets; this voice does the same,
+/// with the phase computed per sample from `abs - start` (no drifting
+/// incremental state).
 struct TailVoice {
     pitch: u8,
     gain: f64,
     start: u64,
-    off: Option<u32>,
-    phase: f64,
+    off: Option<u64>,
 }
 
 /// One scheduled echo: the note repeated once at half gain, sounding on
@@ -443,6 +463,8 @@ impl TailProcessor {
         }
     }
 
+
+
     /// The remaining ring if input stopped now: the frames between the
     /// current processing position and the last scheduled signal end.
     fn remaining(&self) -> u64 {
@@ -473,12 +495,17 @@ impl<'a> PluginAudioProcessor<'a, (), OutPortMainThread> for TailProcessor {
             match space {
                 CoreEventSpace::NoteOn(note_on) => {
                     if let Match::Specific(key) = note_on.pckn().key {
+                        // The note-on's offset within the block sets the
+                        // voice's absolute start; the block start alone would
+                        // drag it up to a window early.
+                        let start = self
+                            .frames_processed
+                            .saturating_add(u64::from(note_on.time()));
                         self.voices.push(TailVoice {
                             pitch: key as u8,
                             gain: note_on.velocity(),
-                            start: self.frames_processed,
+                            start,
                             off: None,
-                            phase: 0.0,
                         });
                     }
                 }
@@ -489,8 +516,14 @@ impl<'a> PluginAudioProcessor<'a, (), OutPortMainThread> for TailProcessor {
                             .frames_processed
                             .saturating_add(u64::from(note_off.time()));
                         for voice in self.voices.iter_mut().filter(|v| v.pitch == key) {
-                            voice.off = Some(note_off.time());
-                            // The note repeats 0.1 s after its own start, for
+                            // The first off for a pitch closes it; a stray
+                            // second off (a duplicated release) must not
+                            // schedule the echo twice.
+                            if voice.off.is_some() {
+                                continue;
+                            }
+                            voice.off = Some(abs);
+                            // The note repeats 1 s after its own start, for
                             // the length it sounded; the last echo frame is
                             // the furthest anything audible reaches.
                             let start = voice.start.saturating_add(ECHO_OFFSET);
@@ -512,18 +545,27 @@ impl<'a> PluginAudioProcessor<'a, (), OutPortMainThread> for TailProcessor {
         let rendered = render_port(&mut audio, |mixed| {
             let frames = mixed.len();
             let block_start = self.frames_processed;
-            let block_frames = frames as f64;
+            let block_end = block_start.saturating_add(frames as u64);
             for (i, sample) in mixed.iter_mut().enumerate() {
-                let frame = i as u32;
-                let abs = block_start.saturating_add(u64::from(frame));
+                let abs = block_start.saturating_add(i as u64);
                 let mut sum = 0.0f64;
                 for voice in &self.voices {
-                    let released = voice.off.is_some_and(|off| frame >= off);
-                    if released {
+                    // Absolute release: a voice released in an earlier block
+                    // stays silent (the old block-relative `frame >= off` test
+                    // reset the clock every block and could re-sound a
+                    // released voice).
+                    if voice.off.is_some_and(|off| abs >= off) {
                         continue;
                     }
-                    let phase = voice.phase
-                        + std::f64::consts::TAU * frequency(voice.pitch) * i as f64 / SAMPLE_RATE;
+                    // The voice sounds from its absolute onset, not from the
+                    // block start.
+                    if abs < voice.start {
+                        continue;
+                    }
+                    let phase = std::f64::consts::TAU
+                        * frequency(voice.pitch)
+                        * (abs.saturating_sub(voice.start)) as f64
+                        / SAMPLE_RATE;
                     sum += voice.gain * phase.sin();
                 }
                 for echo in &self.echoes {
@@ -537,19 +579,12 @@ impl<'a> PluginAudioProcessor<'a, (), OutPortMainThread> for TailProcessor {
                 }
                 *sample = sum as f32;
             }
-            // Advanced phase for held voices; done voices and finished
-            // echoes drop; a released voice leaves its echo behind (its echo
-            // outlives it by the delay).
             self.frames_processed = block_start.saturating_add(frames as u64);
-            for v in &mut self.voices {
-                if v.off.is_none_or(|off| off >= frames as u32) {
-                    v.phase +=
-                        std::f64::consts::TAU * frequency(v.pitch) * block_frames / SAMPLE_RATE;
-                }
-            }
+            // Done voices drop; a released voice leaves its echo behind (its
+            // echo outlives it by the delay). Finished echoes drop; active
+            // and future ones stay.
             self.voices
-                .retain(|v| v.off.is_none_or(|off| off >= frames as u32));
-            // Finished echoes drop; active and future ones stay.
+                .retain(|v| v.off.is_none_or(|off| off > block_end));
             self.echoes
                 .retain(|e| e.start.saturating_add(e.length) > self.frames_processed);
         });

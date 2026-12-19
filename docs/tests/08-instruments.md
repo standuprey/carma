@@ -7,7 +7,7 @@ a human hears over the laptop's onboard speakers. It covers the three voices
 this epic ships or registers: the in-repo test library's **counter**
 (`dev.carma.test-clap-counter` — every note-on raises the instrument's
 loudness by a step, and a move-restart resets it), its **tail**
-(`dev.carma.test-clap-tail` — every note echoes once, 0.1 s later, at half
+(`dev.carma.test-clap-tail` — every note echoes once, 1 s later, at half
 gain, and the daemon keeps rendering the reported ring), and an **external
 open-source CLAP instrument** (e.g. Surge XT) registered into the project
 with `carma instrument add`. The vkey's press-on/press-off release feel (the
@@ -28,11 +28,23 @@ plays fine), never a silent skip.
   least the laptop's onboard speaker output (this machine's Scarlett usually
   not attached; the speaker is `Ryzen HD Audio Controller … Speaker`).
 - An external CLAP instrument **installed system-wide by you** (a package
-  manager install, e.g. Surge XT from the AUR/`surge-xt` package or a
+  manager install, e.g. Surge XT from the `surge-xt` package or a
   distro/Flatpak build), at a path `carma instrument add` can read. The
   in-repo library needs no install: the workspace test build produces it.
-- A project to work in. The checks below assume `~/carma-instr/clap`; the
-  first steps create it.
+
+  Arch note: `pacman -S surge-xt` asks you to pick a provider for the
+  `vst3-host` and `clap-host` **virtual** packages. Those exist so a desktop
+  host lands on any machine that installs plugins — carma is its own CLAP
+  host and neither needs nor uses them, so any choice is fine. Pick a light
+  one (`carla`, `qtractor`) or skip the desktop host entirely:
+
+  ```sh
+  sudo pacman -S surge-xt --assume-installed=vst3-host --assume-installed=clap-host
+  pacman -Ql surge-xt-clap | grep '\.clap$'   # -> /usr/lib/clap/Surge XT.clap (and "Surge XT Effects.clap")
+  ```
+- A project to work in. The checks below assume `~/.carma/projects/instruments`
+  (the default scaffold location; `carma create` with no path creates it);
+  the first steps create it.
 - Four terminals: A the daemon, B the `send`/`config`/`instrument` commands,
   C (nothing — the daemon spawns the host), D the vkey when playing notes.
   All `carma` commands below run from `target/release` and are written
@@ -41,38 +53,44 @@ plays fine), never a silent skip.
 ## Step 0 — scaffold the project and the midi track
 
 ```sh
-carma create ~/carma-instr "Instruments"
-cd ~/carma-instr/clap
+carma create instruments                  # scaffolds ~/.carma/projects/instruments
+cd ~/.carma/projects/instruments
 carma create midi-track      # prints <midi-id>; default octave 4 board
 carma config get tracks      # <midi-id> is tracks[0]
 carma config get ports       # <output-id> = the onboard speaker
 ```
 
+Not a fresh-run sheet: `carma create` refuses a directory that already holds
+a project, so clear a previous run's `~/.carma/projects/instruments` before
+scaffolding again.
+
 ## Step 1 — headless machine check: register the in-repo library's voices
 
-The in-repo library is the workspace's merged three-instrument cdylib. Copy
-it to a `.clap` path and register each voice as its own registry entry —
-this proves `carma instrument add` end-to-end (descriptor selection by
-`--plugin`, default = first descriptor, refusals) before the external
-library enters the picture:
+The in-repo library is the workspace's merged three-instrument cdylib.
+Register each voice as its own registry entry straight from the build
+artifact — no scratch copy needed, `add` copies the library into the shared
+store itself. This proves `carma instrument add` end-to-end (descriptor
+selection by `--plugin`, default = first descriptor, refusals) before the
+external library enters the picture:
 
 ```sh
-cp target/debug/libtest_clap.so ~/carma-instr/test-clap.clap
-carma instrument add ~/carma-instr/test-clap.clap --id clap-tone
-carma instrument add ~/carma-instr/test-clap.clap --id clap-counter --plugin dev.carma.test-clap-counter
-carma instrument add ~/carma-instr/test-clap.clap --id clap-tail --plugin dev.carma.test-clap-tail
+carma instrument add ~/Projects/carma/target/debug/libtest_clap.so --id clap-tone
+carma instrument add ~/Projects/carma/target/debug/libtest_clap.so --id clap-counter --plugin dev.carma.test-clap-counter
+carma instrument add ~/Projects/carma/target/debug/libtest_clap.so --id clap-tail --plugin dev.carma.test-clap-tail
 carma instrument list
 ```
 
 Expected: `add` prints each `registered <id> …` and the library's three
-descriptor ids; `list` shows three entries with `plugins/` paths —
+descriptor ids; `list` shows three entries whose `path` points into
+`~/.carma/instruments/` (`libtest_clap.clap`, `libtest_clap-2.clap`,
+`libtest_clap-3.clap` — the store dedupes repeated registrations by stem) —
 `clap-tone` with no `plugin` (the first descriptor default), the other two
 pinned. Two more scenarios worth exercising now (both are refused, nothing
 written):
 
 ```sh
-carma instrument add ~/carma-instr/test-clap.clap --id clap-tone   # duplicate id refused
-carma instrument add ~/carma-instr/test-clap.clap --plugin dev.carma.nope  # unknown plugin refused
+carma instrument add ~/Projects/carma/target/debug/libtest_clap.so --id clap-tone   # duplicate id refused
+carma instrument add ~/Projects/carma/target/debug/libtest_clap.so --plugin dev.carma.nope  # unknown plugin refused
 ```
 
 ## Step 2 — start the daemon and confirm the host attaches
@@ -92,7 +110,7 @@ human hears the session's memory.
 
 ```sh
 # Terminal B — bind the midi track to the counter entry and start a take
-carma config set tracks[0].channel.instrument clap-counter
+carma config set 'tracks[0].channel.instrument' clap-counter
 carma send record --track <midi-id>
 # Terminal D — the vkey
 carma vkey
@@ -106,17 +124,18 @@ carma vkey
 
 ## Step 4 — the tail voice (the reported ring is audible)
 
-The tail echoes every note once 0.1 s later at half gain, and the daemon
-keeps the line ringing for exactly the reported tail after the last note.
+The tail echoes every note once 1 s later at half gain (deliberately long
+so the repeated note is unmistakable by ear), and the daemon keeps the line
+ringing for exactly the reported tail after the last note.
 
 ```sh
 # Terminal B
-carma config set tracks[0].channel.instrument clap-tail
+carma config set 'tracks[0].channel.instrument' clap-tail
 carma send stop
 carma send record --track <midi-id>
 ```
 
-- Play a note and release quickly → the note sounds, then **the echo 0.1 s
+- Play a note and release quickly → the note sounds, then **the echo 1 s
   later, quieter**.
 - Stop the take mid-ring → the session ends at once (the take boundary cuts
   the ring; that is the transport's contract, not the instrument's): heard as
@@ -125,13 +144,18 @@ carma send record --track <midi-id>
 ## Step 5 — the external open-source CLAP instrument
 
 Register the installed library and pin the instrument descriptor the
-library exposes for the voice you want (Surge XT exposes plug-ins for
-different synthesizer models — `add` prints their ids; pick one and pin it):
+library exposes for the voice you want. Caveat on the naming: Surge XT
+ships **two** libraries in `/usr/lib/clap/` — `Surge XT.clap` (the synth,
+one descriptor) and `Surge XT Effects.clap` — and a single library can
+expose several descriptors (the in-repo test library does). `add` prints
+what each library exposes; pick the library, then pin the descriptor with
+`--plugin` when it has more than one:
 
 ```sh
-carma instrument add /usr/lib/clap/<vendor>/surge-xt.clap --id surge --plugin <surge-plugin-id>
+pacman -Ql surge-xt-clap | grep '\.clap$'   # locate it, then:
+carma instrument add "/usr/lib/clap/Surge XT.clap" --id surge
 carma instrument list
-carma config set tracks[0].channel.instrument surge
+carma config set 'tracks[0].channel.instrument' surge
 carma send record --track <midi-id>   # terminal B
 carma vkey                            # terminal D
 ```
@@ -149,25 +173,3 @@ carma vkey                            # terminal D
   **re-press closes the held note** — the fallback feel, deliberate.
 - Record whether the observed press-on/press-off feel matches a real
   instrument keyboard: discrete attack on press, close on release.
-
-## Result
-
-Run on this machine, real hardware (laptop onboard controller), release
-build. Every check is recorded PASS / FAIL / DEFERRED; a deferral names the
-exact blocking cause (this machine's real carma streams fail at sink creation
-with `pipewire: Creation failed` — `pw-cat` plays fine — the epic-7 Variant B
-quirk), and the sheet is reopened when the environment is fixed. A FAIL or
-unexplained deferral is a bug in the ticket's slice, not a silent skip.
-
-```text
-Check A (instrument add/list end-to-end, refusals):  PASS / FAIL / DEFERRED —
-Check B (counter: count-1 level, steps up, resets on move): PASS / FAIL / DEFERRED —
-Check C (tail: echo 0.1 s at half gain, ring renders past note): PASS / FAIL / DEFERRED —
-Check D (external CLAP instrument plays through daemon+host+vkey): PASS / FAIL / DEFERRED —
-Check E (vkey press-on/press-off feel; repeat never toggles): PASS / FAIL / DEFERRED —
-Check F (dumb-terminal re-press-to-close fallback works): PASS / FAIL / DEFERRED —
-```
-
-Status: (fill on the run — PASS for the checks above on the laptop's onboard
-        audio, or a deferral naming the blocking cause(s); record the
-        outcome in the instrument-host feature progress.)

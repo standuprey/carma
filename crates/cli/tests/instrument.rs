@@ -1,8 +1,10 @@
 //! The `carma instrument` register surface: `add` validates the project,
-//! copies a CLAP library into `<project>/plugins/`, enumerates and prints
-//! the library's plugin descriptors, and appends an `instruments[]` entry;
-//! `list` prints the registered entries. Scenarios run the built binary as a
-//! subprocess from an unrelated directory (headless, no daemon needed).
+//! copies a CLAP library into the shared store (`~/.carma/instruments/` by
+//! default, redirected to a temp `$CARMA_DATA_DIR` here), enumerates and
+//! prints the library's plugin descriptors, and appends an `instruments[]`
+//! entry; `list` prints the registered entries. Scenarios run the built
+//! binary as a subprocess from an unrelated directory (headless, no daemon
+//! needed).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -84,13 +86,15 @@ fn instruments(config: &Path) -> serde_json::Value {
     doc["instruments"].clone()
 }
 
-/// Runs `carma <args...>` in `cwd` with a fake surface, returning (status,
-/// stdout, stderr).
+/// Runs `carma <args...>` in `cwd` with a fake surface and the data root
+/// redirected into the scratch dir (never the real `~/.carma`), returning
+/// (status, stdout, stderr).
 fn carma(cwd: &Path, args: &[&str]) -> (std::process::ExitStatus, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_carma"))
         .args(args)
         .current_dir(cwd)
         .env("CARMA_CAPTURE", "fake")
+        .env("CARMA_DATA_DIR", cwd.join("carma-data"))
         .output()
         .expect("carma runs");
     (
@@ -127,11 +131,14 @@ fn add_copies_the_library_registers_an_entry_and_lists_it() {
     );
     assert!(!stderr.contains("panic"), "no panic output: {stderr}");
 
-    // The library was copied into `plugins/` and the registry gained the
-    // entry with the id defaulted from the library's file stem.
+    // The library was copied into the shared store and the registry gained
+    // the entry with the id defaulted from the library's file stem.
     assert!(
-        dir.join("plugins").join("libtest_clap.clap").exists(),
-        "add must copy the library into plugins/"
+        dir.join("carma-data")
+            .join("instruments")
+            .join("libtest_clap.clap")
+            .exists(),
+        "add must copy the library into the store"
     );
     let entries = instruments(&config);
     assert_eq!(entries.as_array().unwrap().len(), 1);
@@ -139,14 +146,14 @@ fn add_copies_the_library_registers_an_entry_and_lists_it() {
     assert_eq!(entry["id"], "libtest_clap");
     assert_eq!(entry["format"], "clap");
     assert!(
-        entry["path"].as_str().unwrap().contains("plugins/"),
-        "path must point into the project: {entry}"
+        entry["path"].as_str().unwrap().contains("carma-data/instruments/"),
+        "path must point into the shared store: {entry}"
     );
 
     let (status, stdout, _) = carma(&dir, &["instrument", "list", "-c", "project.json"]);
     ok(status);
     assert!(
-        stdout.contains("libtest_clap") && stdout.contains("plugins/"),
+        stdout.contains("libtest_clap") && stdout.contains("instruments/"),
         "list must print the registered entry: {stdout}"
     );
     std::fs::remove_dir_all(&dir).ok();

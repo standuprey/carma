@@ -16,6 +16,13 @@ Working roadmap toward the headless-DAW vision, decided in conversation:
   debt is the boundary: `playback.loops`, `playback.start` and `move` are sample-unit only,
   so a musical object inside a loop drifts on a tempo change while audio clips stay put;
   musical alternatives for those keys are a follow-up, first flagged by midi loops.
+- Data layout, decided in conversation: the data root is `~/.carma` (`$CARMA_DATA_DIR` overrides
+  it, for tests and custom homes). `carma create [<path>] <name>` scaffolds into
+  `~/.carma/projects/<slug>/` with an explicit path still honored; registered instrument
+  libraries are copied into a shared `~/.carma/instruments/` store that every project's
+  `instruments[]` entries point at absolutely (one copy per user, cross-project). The seam:
+  only the config layer (`data` module) and the CLI know these paths — the daemon, host and
+  engine just load what the document says.
 
 Neither approved features nor tickets — the trace for a future planning session, in build order.
 What already ships is noted per epic as "present", so a planning session plans only the delta.

@@ -216,13 +216,13 @@ fn the_window_reply_carries_the_remaining_ring_and_it_counts_down_to_zero() {
         h.send(&start("echo")),
         serde_json::json!({ "session": "ok" })
     );
-    // The note ends at frame 4799; its echo runs to 9599, so after the note's
-    // own window the host reports 4799 frames of ring left (the CLAP tail
-    // extension, exact to the frame).
+    // The note ends at frame 4799; with the 1 s delay its echo runs to
+    // 52799, so after the note's own window the host reports 47999 frames of
+    // ring left (the CLAP tail extension, exact to the frame).
     let note = h.send(&note_window());
     assert_eq!(
         note["tail"].as_u64().unwrap(),
-        4799,
+        47999,
         "the tail report after the note's window must be the remaining echo"
     );
     assert!(
@@ -230,23 +230,44 @@ fn the_window_reply_carries_the_remaining_ring_and_it_counts_down_to_zero() {
         "the note must sound"
     );
 
-    // Empty windows keep the ring alive: the report shrinks by the processed
-    // frames and the audio is the echo, until 0 — then silence.
-    let echo1 = h.send(&empty_window(4800, 2400));
+    // Empty windows after the note stay silent for the whole 1 s delay — the
+    // ring is reported but nothing is audible yet (only the note itself, not
+    // the echo, has played out).
+    let mut at = 4800u64;
+    while at < 48000 {
+        let w = h.send(&empty_window(at, 2400));
+        assert_eq!(
+            peak(w["audio"].as_array().unwrap()),
+            0.0,
+            "nothing rings before the 1 s echo (at {at})"
+        );
+        assert_eq!(
+            w["tail"].as_u64().unwrap(),
+            52799u64.saturating_sub(at + 2400),
+            "the reported ring counts down through the silence"
+        );
+        at += 2400;
+    }
+    assert_eq!(at, 48000, "the silent span covers the whole 1 s delay");
+
+    // The echo itself rings [48000, 52799), at half gain: its head window,
+    // its tail window (the report hits 0 while the last frames are still
+    // ringing), then silence.
+    let echo1 = h.send(&empty_window(48000, 2400));
     assert_eq!(echo1["tail"].as_u64().unwrap(), 2399);
     assert!(
         peak(echo1["audio"].as_array().unwrap()) > 0.0,
         "the echo rings"
     );
 
-    let echo2 = h.send(&empty_window(7200, 2400));
+    let echo2 = h.send(&empty_window(50400, 2400));
     assert_eq!(echo2["tail"].as_u64().unwrap(), 0);
     assert!(
         peak(echo2["audio"].as_array().unwrap()) > 0.0,
         "the echo's last frames ring"
     );
 
-    let quiet = h.send(&empty_window(9600, 2400));
+    let quiet = h.send(&empty_window(52800, 2400));
     assert_eq!(quiet["tail"].as_u64().unwrap(), 0);
     assert_eq!(
         peak(quiet["audio"].as_array().unwrap()),

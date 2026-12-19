@@ -3648,7 +3648,11 @@ fn the_newest_midi_clip_wins_on_top_and_the_older_stays_silent_underneath() {
     .unwrap();
 
     let plan = CarmaEngine::plan_playback(&dir.join("project.json"), true, None).unwrap();
-    assert_eq!(plan.lines.len(), 2, "both takes resolve to lines");
+    // The track's audible notes merge into ONE line: a stateful instrument
+    // is driven by a single window stream, so stacked takes (which the
+    // extent mask already resolves) become one time-ordered note list, not
+    // one interleaved stream per clip.
+    assert_eq!(plan.lines.len(), 1, "the masked takes merge into one line");
     let mut engine = engine_with_lines(plan);
 
     // Beat 0 (frame 0): the older note is covered by the newer take's extent
@@ -4704,13 +4708,13 @@ fn a_line_rings_for_the_reported_tail_and_then_goes_silent() {
     let plan = CarmaEngine::plan_playback(&path, true, Some(link.clone())).unwrap();
     let mut engine = engine_with_lines(plan);
 
-    // The clip's content runs to frame 24000 (the note's gate end); the
-    // echo keeps it ringing to ~28800. The line renders the ring past its
-    // last note, then silence — a take or stop would have cut here instead.
-    // A plugin's clock is its feed, so the test feeds one continuous
-    // 1024-frame window stream from 0 (the way real playback does): the
-    // note-off lands in its window, the echo rings past the content end, and
-    // the final window is silence.
+    // The clip's content runs to frame 24000 (the note's gate end); with the
+    // 1 s echo delay the ring reaches 72000. The line renders the ring past
+    // its last note, then silence — a take or stop would have cut here
+    // instead. A plugin's clock is its feed, so the test feeds one
+    // continuous 1024-frame window stream from 0 (the way real playback
+    // does): the note-off lands in its window, the echo rings past the
+    // content end, and the final window is silence.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
         let p = render_peak(&mut engine, 0, 1024);
@@ -4726,19 +4730,24 @@ fn a_line_rings_for_the_reported_tail_and_then_goes_silent() {
     // Restart the session (a move's signal) so the waiting loop's feeds do
     // not offset the instrument's frame clock, then play the clip linearly.
     link.restart_sessions();
-    for pos in (0u64..30_720).step_by(1024) {
+    for pos in (0u64..73_728).step_by(1024) {
         let p = render_peak(&mut engine, pos, 1024);
         if pos == 24_576 {
-            assert!(
-                p.0 > 0.0,
-                "the ring must cross the clip's end, got {:.4}",
+            assert_eq!(
+                p,
+                (0.0, 0.0),
+                "the 1 s delay leaves a silent gap right past the clip's end, got {:.4}",
                 p.0
             );
         }
-        if pos == 26_624 {
-            assert!(p.0 > 0.0, "the ring must still reach 26624, got {:.4}", p.0);
+        if pos == 48_128 {
+            assert!(
+                p.0 > 0.0,
+                "the 1 s echo must ring at 48128, got {:.4}",
+                p.0
+            );
         }
-        if pos == 29_696 {
+        if pos == 72_704 {
             assert_eq!(p, (0.0, 0.0), "once the tail is spent the line is silent");
         }
     }

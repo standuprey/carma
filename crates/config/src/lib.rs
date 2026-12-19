@@ -8,12 +8,15 @@
 //! one-shot `get_value`/`set_value` commands behind `carma config get|set`),
 //! `path` (strict path parsing, navigation and bounded mutation),
 //! `project` (`carma create` scaffolding: slug, base defaults, populated
-//! ports) and `tracks` (typed readers for the track surface:
-//! sources/tracks/buses/playback and audio-tick position resolution).
+//! ports), `data` (the `~/.carma` data root with its `projects/` and
+//! `instruments/` defaults) and `tracks` (typed readers for the track
+//! surface: sources/tracks/buses/playback and audio-tick position
+//! resolution).
 
 #![forbid(unsafe_code)]
 
 mod automation;
+mod data;
 mod file;
 mod metronome;
 mod midi;
@@ -22,6 +25,7 @@ mod project;
 mod source;
 mod tracks;
 
+pub use data::{data_root, default_projects_dir, instruments_store_dir};
 pub use automation::{
     merge_automation_episode, AutomationConfig, ChannelAutomation, CurvePoint, EpisodeCurve,
     Interpolation,

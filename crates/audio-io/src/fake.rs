@@ -170,6 +170,13 @@ impl OutputSink for FakeOutputSink {
         let frames = buf.len() / self.channels;
         self.recorded.push(buf.to_vec());
         self.frames = self.frames.wrapping_add(frames as u64);
+        if let Ok(path) = std::env::var("CARMA_SINK_FILE") {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+                let bytes: Vec<u8> = buf.iter().flat_map(|s| s.to_le_bytes()).collect();
+                let _ = f.write_all(&bytes);
+            }
+        }
         frames
     }
 

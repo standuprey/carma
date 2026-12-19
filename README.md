@@ -63,6 +63,13 @@ cd ~/Music/good_carma
 carma record
 ```
 
+carma keeps its non-project data under `~/.carma` (`$CARMA_DATA_DIR` moves
+the whole root, useful in tests or a custom home): `carma create` with no
+folder scaffolds into `~/.carma/projects/<slug>/`, and `carma instrument
+add` copies each registered library into the shared store
+`~/.carma/instruments/`, with the project's registry entry pointing at it
+absolutely.
+
 Default capture is the project's first input port at 48 kHz / 24-bit stereo,
 written to `media/take_<timestamp>.wav`. Enable the metronome first if you
 want a click and count-off while recording:
@@ -94,7 +101,8 @@ carma send record --track <midi-track-id>   # notes-only take; merges one clip a
 
 An unbound midi track renders through the built-in tone voice (the in-process
 double). To sound a real instrument, register a CLAP plugin library first and
-point the track at the registry entry:
+point the track at the registry entry (`add` copies the library into the
+`~/.carma/instruments/` store and appends a registry entry):
 
 ```sh
 carma instrument add ~/plug/surge-xt.clap --id surge
@@ -111,7 +119,8 @@ every `carma send <cmd>` — prints that command's own rubrics. `carma help
 
 ```
 carma devices                     list input/output devices as JSON
-carma create <path> <name>        scaffold a new project
+carma create [<path>] <name>      scaffold a new project (default path:
+                                  ~/.carma/projects)
 carma create midi-track           append an empty midi track to a project
 carma create audio-track          append an audio track to a project
 carma record                      record a take inside a project until Ctrl-C
@@ -146,11 +155,12 @@ Shared options:
 `[{"name":"Headphones","direction":"output","hardware_channels":[1,2]}]`. Use it
 to find the input port id you pass to `record -p`.
 
-**`create <path> <name>`** — scaffolds `<path>/<slug>/project.json` with
-populated `ports`, an empty track surface (`sources`/`tracks`), a Master bus
-and the metronome routed to the first output, and a 120 bpm / 4-4 default. The
-project name is slugified: `"Good Carma"` → `good_carma`. Fails if the target
-directory already exists and is non-empty. Prints the created file's path.
+**`create [<path>] <name>`** — scaffolds `<path>/<slug>/project.json` (with an
+explicit `<path>`, or `~/.carma/projects` by default) with populated `ports`,
+an empty track surface (`sources`/`tracks`), a Master bus and the metronome
+routed to the first output, and a 120 bpm / 4-4 default. The project name is
+slugified: `"Good Carma"` → `good_carma`. Fails if the target directory
+already exists and is non-empty. Prints the created file's path.
 
 **`create midi-track`** — appends an empty `"type":"midi"` track to the
 project, wired to the named `--output` bus or the first one. A direct
@@ -199,11 +209,12 @@ through the daemon.
 
 **`instrument add` / `instrument list`** — register an existing CLAP plugin
 library into the project: `add <library.clap> [--id <id>] [--plugin <id>]`
-copies the library into `<project>/plugins/`, prints the plugin ids the
-library exposes, and appends an `instruments[]` entry (`id` from `--id` or
-the file stem, `format` clap, the project-relative path; `--plugin` pins the
-descriptor to load — without it the library's first descriptor is used). An
-id that is already registered, or a `--plugin` id the library does not
+copies the library into the shared store `~/.carma/instruments/`, prints
+the plugin ids the library exposes, and appends an `instruments[]` entry
+(`id` from `--id` or the file stem, `format` clap, the absolute store path;
+`--plugin` pins the descriptor to load — without it the library's first
+descriptor is used). An id that is already registered, or a `--plugin` id
+the library does not
 expose, is refused with nothing written. `list` prints the registered
 entries. Both are direct document writes, no daemon, like `import`.
 
@@ -400,7 +411,7 @@ crates/
   engine      facade: plan, route, run a take or playback session
   playback    clip rendering, seamless loop regions
   import      media decoding -> media/ WAVs -> sources[]
-  instrument  register external CLAP libraries -> plugins/ -> instruments[]
+  instrument  register external CLAP libraries -> ~/.carma/instruments/ -> instruments[]
   synth       plugin host: midi socket transport, tone voice + CLAP sessions
   wav         standalone WAV framing used by recorder/playback
   protocol    JSONL envelope, request/response types

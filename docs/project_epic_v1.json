@@ -2,7 +2,7 @@
   "format": "carma.project",
   "version": { "major": 1, "minor": 0 },
   "name": "Good Carma",
-  "folder": "~/Projects/carma/projects/good_carma",
+  "folder": "~/.carma/projects/good_carma",
   "sample_rate": 48000,
   "ticks_per_second": 48000,
   "subdivisions_per_quarter_note": 64,

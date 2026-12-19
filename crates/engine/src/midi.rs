@@ -348,6 +348,70 @@ impl crate::CarmaEngine {
                 .map(|(_, a)| a);
             let instrument_config = resolve_track_instrument(config, track)?;
             let clips = &track.midi_clips;
+            if sections.is_empty() {
+                // One line per track, not per clip. A stateful instrument is
+                // driven by ONE window stream: several clips (stacked takes)
+                // rendered as N interleaved streams into the same session
+                // feed the plugin two contradictory timelines at once — the
+                // newest-wins masking is computed but the streams still
+                // collide on the session — and a real synth (Surge is the
+                // audible case) scrambles its voices and envelopes from the
+                // garbled discord while pitch survives. The audible content
+                // of a track is a single time-ordered note list, so merge it:
+                // same masking, one line spanning the track's whole extent.
+                let mut notes: Vec<TimedNote> = Vec::new();
+                let mut earliest = u64::MAX;
+                for (ci, clip) in clips.iter().enumerate() {
+                    let newer = &clips[ci + 1..];
+                    let clip_start = grid.frame_of_fractional_beat(clip.position_beats);
+                    earliest = earliest.min(clip_start);
+                    for note in &clip.notes {
+                        let onset = clip.position_beats + note.at_beats;
+                        // A later clip (a newer take) sits on top wherever
+                        // its extent covers an older clip's note onset.
+                        let masked = newer.iter().any(|top| {
+                            let top_end = top.position_beats + clip_extent_beats(top);
+                            onset >= top.position_beats && onset < top_end
+                        });
+                        if masked {
+                            continue;
+                        }
+                        let start = grid.frame_of_fractional_beat(onset);
+                        let end = grid.frame_of_fractional_beat(onset + note.gate_beats);
+                        notes.push(TimedNote {
+                            pitch: note.pitch,
+                            velocity: note.velocity,
+                            start,
+                            gate: end.saturating_sub(start).max(1),
+                        });
+                    }
+                }
+                let earliest = if earliest == u64::MAX { 0 } else { earliest };
+                let content_end = notes
+                    .iter()
+                    .map(|n| n.start.saturating_add(n.gate))
+                    .max()
+                    .unwrap_or(earliest);
+                let line = MidiLine::new(
+                    notes,
+                    earliest,
+                    content_end.saturating_sub(earliest).max(1),
+                    Vec::new(),
+                    audio_io::midi_instrument(
+                        midi_link.clone(),
+                        instrument_config.as_ref().and_then(|c| c.id.as_deref()),
+                    ),
+                    instrument_config.clone(),
+                );
+                midi_recipes.push(TakeClipRecipe {
+                    inner: Box::new(line) as Box<dyn PlaybackSource + Send>,
+                    track: track.clone(),
+                    bus: bus.clone(),
+                    track_auto: track_auto.cloned(),
+                    bus_auto: bus_auto.cloned(),
+                });
+                continue;
+            }
             for (ci, clip) in clips.iter().enumerate() {
                 let newer = &clips[ci + 1..];
                 let clip_start = grid.frame_of_fractional_beat(clip.position_beats);
@@ -477,11 +541,35 @@ const OPEN_GATE: u64 = u64::MAX;
 pub(crate) struct LiveMidiNoteLine {
     state: Arc<Mutex<MidiTakeState>>,
     instrument: Box<dyn Instrument>,
+    /// The instrument's remaining ring after the last rendered window, the
+    /// live twin of [`MidiLine::remaining_tail`]: while the take has no notes
+    /// in the window but the instrument still rings (a stateful voice's tail
+    /// or a scheduled echo), the line must keep feeding it empty windows
+    /// instead of returning — otherwise the monitor cuts a delayed repeat
+    /// (the tail's 1 s echo) and, worse, the session clock stalls against the
+    /// take clock so the next note's onset skews.
+    remaining_tail: u64,
+    /// Completed notes whose off the session has already seen (`(frame,
+    /// pitch)`). The take state is updated by the daemon's socket thread
+    /// while this line renders on the worker, so a note can complete exactly
+    /// as the window stream passes its end: the boundary window would read
+    /// `end <= position`, look inactive and skip the off, leaving the copy
+    /// open in the session forever (an unreleased voice that never echoes and
+    /// piles onto later notes). Tracking the delivered offs lets the line
+    /// hand the completed note to the session one more time — the off event
+    /// then fires at the window head — exactly once, never re-firing a
+    /// carried note's on.
+    delivered_offs: Vec<(u64, u8)>,
 }
 
 impl LiveMidiNoteLine {
     pub(crate) fn new(state: Arc<Mutex<MidiTakeState>>, instrument: Box<dyn Instrument>) -> Self {
-        Self { state, instrument }
+        Self {
+            state,
+            instrument,
+            remaining_tail: 0,
+            delivered_offs: Vec::new(),
+        }
     }
 }
 
@@ -493,43 +581,63 @@ impl PlaybackSource for LiveMidiNoteLine {
             return;
         }
         let window_end = position.saturating_add(frames as u64);
-        let state = self.state.lock().unwrap();
-        if state.notes.is_empty() && state.pending.is_empty() {
-            return;
-        }
-        // Collect the window's overlapping completed notes (the episode is
-        // sorted by onset) plus every pending note whose onset lies before
-        // the window's end, rendered as an open note (fixed sentinel gate, so
-        // the tone is continuous until the off closes it). Both sets sort by
-        // onset afterwards, so the instrument's voice grant (first N by
-        // start) stays deterministic.
         let mut active: Vec<TimedNote> = Vec::new();
-        for n in &state.notes {
-            let end = n.frame.saturating_add(n.gate.max(1));
-            if n.frame < window_end && end > position {
-                active.push(TimedNote {
-                    pitch: n.pitch,
-                    velocity: n.velocity,
-                    start: n.frame,
-                    gate: n.gate,
-                });
+        {
+            let state = self.state.lock().unwrap();
+            // Collect the window's overlapping completed notes (the episode
+            // is sorted by onset) plus every pending note whose onset lies
+            // before the window's end, rendered as an open note (fixed
+            // sentinel gate, so the tone is continuous until the off closes
+            // it). Both sets sort by onset afterwards, so the instrument's
+            // voice grant (first N by start) stays deterministic.
+            for n in &state.notes {
+                let end = n.frame.saturating_add(n.gate.max(1));
+                // Standard overlap (`end > position`) plus the boundary race:
+                // a note that completed as the stream passed its end is still
+                // handed over once, so the session's off event fires instead
+                // of leaving the voice open forever. Marking delivered at the
+                // same moment means the off is never re-fires for a note the
+                // session already released.
+                if n.frame < window_end
+                    && (end > position
+                        || !self.delivered_offs.contains(&(n.frame, n.pitch)))
+                {
+                    active.push(TimedNote {
+                        pitch: n.pitch,
+                        velocity: n.velocity,
+                        start: n.frame,
+                        gate: n.gate,
+                    });
+                    if end <= window_end && !self.delivered_offs.contains(&(n.frame, n.pitch)) {
+                        self.delivered_offs.push((n.frame, n.pitch));
+                    }
+                }
+            }
+            for (pitch, (on_frame, velocity)) in state.pending.iter() {
+                if *on_frame < window_end {
+                    active.push(TimedNote {
+                        pitch: *pitch,
+                        velocity: *velocity,
+                        start: *on_frame,
+                        gate: OPEN_GATE,
+                    });
+                }
             }
         }
-        for (pitch, (on_frame, velocity)) in state.pending.iter() {
-            if *on_frame < window_end {
-                active.push(TimedNote {
-                    pitch: *pitch,
-                    velocity: *velocity,
-                    start: *on_frame,
-                    gate: OPEN_GATE,
-                });
-            }
-        }
-        if active.is_empty() {
+        if active.is_empty() && self.remaining_tail == 0 {
+            // Nothing in the window and nothing left to ring: the monitor is
+            // done until the next pushed note. (The take worker still calls
+            // this line every quantum, so silence windows idle here.)
+            self.remaining_tail = 0;
             return;
         }
         active.sort_by_key(|n| (n.start, n.pitch));
-        self.instrument.render(&active, position, out);
+        // Render through the instrument even when `active` is empty: a
+        // stateful instrument needs the continued (empty) window stream to
+        // ring its scheduled echo out, and the session clock must keep
+        // advancing with the take clock or the next note's onset skews.
+        let tail = render_through(&mut self.instrument, &active, position, out);
+        self.remaining_tail = tail;
     }
 }
 

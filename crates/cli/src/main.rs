@@ -22,7 +22,8 @@ USAGE:
 
 COMMANDS:
     devices                     list input/output devices as JSON
-    create <path> <name>        scaffold a new project
+    create [<path>] <name>      scaffold a new project (default path:
+                                ~/.carma/projects)
     create midi-track           append an empty midi track to a project
     create audio-track          append an audio track to a project
     record                      record a take inside a project until Ctrl-C
@@ -60,12 +61,14 @@ No options.
 ";
 
 const CREATE_HELP: &str = "\
-carma create <path> <name> — scaffold a new project
+carma create [<path>] <name> — scaffold a new project
 
 USAGE:
-    carma create <path> <name>
+    carma create [<path>] <name>
 
 Scaffolds <path>/<slug>/project.json and prints the created file's path.
+<path> defaults to ~/.carma/projects (the whole data root moves with
+$CARMA_DATA_DIR); an explicit path still scaffolds exactly there.
 Track authoring lives under the same command (see below for each):
     carma create midi-track [-c <project.json>] [--output <bus_id>]
     carma create audio-track [--source <source_id>] [--output <bus_id>] [-c <project.json>]
@@ -161,13 +164,14 @@ USAGE:
     carma instrument add <library.clap> [--id <id>] [--plugin <id>] [-c <project.json>]
     carma instrument list [-c <project.json>]
 
-`add` copies the library into <project>/plugins/, prints the plugin
-ids the library exposes, and appends an `instruments[]` entry (id from
-`--id` or the file stem; `format` clap; the project-relative path; `plugin`
-when `--plugin` pinned the descriptor to load, else the first descriptor).
-An id already registered or a `--plugin` the library does not expose is
-refused. `list` prints the registered entries. These commands are direct
-project writes — no daemon needed.
+`add` copies the library into the shared store (~/.carma/instruments/,
+$CARMA_DATA_DIR overrides the root), prints the plugin ids the library
+exposes, and appends an `instruments[]` entry (id from `--id` or the file
+stem; `format` clap; the absolute store path; `plugin` when `--plugin`
+pinned the descriptor to load, else the first descriptor). An id already
+registered or a `--plugin` the library does not expose is refused. `list`
+prints the registered entries. These commands are direct project writes —
+no daemon needed.
 
 OPTIONS:
     -c, --config <file>   project file (default: project.json)
@@ -177,10 +181,11 @@ OPTIONS:
 const INSTRUMENT_ADD_HELP: &str = "\
 carma instrument add <library.clap> [--id <id>] [--plugin <id>] [-c <project.json>]
 
-Copies the library into <project>/plugins/, prints the plugin ids it
+Copies the library into the shared store (~/.carma/instruments/, with
+$CARMA_DATA_DIR overriding the data root), prints the plugin ids it
 exposes, and appends an `instruments[]` entry: `id` from `--id` (default:
-the file stem), `format` clap, the project-relative `path`, and `plugin`
-when `--plugin` pinned the descriptor to load (absent = the library's first
+the file stem), `format` clap, the absolute store `path`, and `plugin` when
+`--plugin` pinned the descriptor to load (absent = the library's first
 descriptor). An id already registered or a `--plugin` the library does not
 expose is refused and nothing is changed.
 
@@ -713,7 +718,12 @@ fn vkey(args: impl Iterator<Item = String>) -> ExitCode {
     .is_ok();
     let _ = stdout.flush();
     // Whether the terminal has proven it reports event types (updated below
-    // on the first `Repeat`/`Release`).
+    // on the first `Repeat`/`Release`). Until then the vkey runs the
+    // dumb-terminal fallback (a re-press closes the held note), so the line
+    // below makes the live mode visible instead of indistinguishable from a
+    // dead feature.
+    println!("\rkeyboard: event types pending (fallback: re-press closes)");
+    let _ = stdout.flush();
     let mut proven_event_types = false;
     loop {
         if quit.load(std::sync::atomic::Ordering::Acquire) {
@@ -743,6 +753,8 @@ fn vkey(args: impl Iterator<Item = String>) -> ExitCode {
         {
             proven_event_types = true;
             vkey.lock().unwrap().set_event_types(true);
+            println!("\rkeyboard: event types");
+            let _ = stdout.flush();
         }
         let kind = match key.kind {
             KeyEventKind::Press => vkey::KeyKind::Press,
@@ -917,8 +929,9 @@ fn import_audio(mut args: impl Iterator<Item = String>) -> ExitCode {
 
 /// `carma instrument [add|list] [-c <project.json>]`: registers an external
 /// CLAP library into the project's `instruments[]` registry (copying it into
-/// `plugins/` and pinning its descriptor) or lists the registered entries.
-/// Both are direct project writes, like `carma import` — no daemon.
+/// the shared `~/.carma/instruments/` store and pinning its descriptor) or
+/// lists the registered entries. Both are direct project writes, like
+/// `carma import` — no daemon.
 fn instrument(mut args: impl Iterator<Item = String>) -> ExitCode {
     let Some(sub) = args.next() else {
         eprintln!("missing instrument subcommand\n\ntry 'carma instrument --help' for usage");
@@ -941,9 +954,10 @@ fn instrument(mut args: impl Iterator<Item = String>) -> ExitCode {
 }
 
 /// `carma instrument add <library.clap> [--id <id>] [--plugin <id>]`: validates
-/// the project and the library, copies it into `plugins/`, and appends the
-/// registry entry (refusing a duplicate id and an unknown plugin id). Prints
-/// the registered entry plus every descriptor the library exposes.
+/// the project and the library, copies it into the shared `~/.carma/instruments/`
+/// store, and appends the registry entry (refusing a duplicate id and an
+/// unknown plugin id). Prints the registered entry plus every descriptor the
+/// library exposes.
 fn instrument_add(mut args: impl Iterator<Item = String>) -> ExitCode {
     const HINT: &str = "\n\ntry 'carma instrument add --help' for usage";
     let mut config_path = PathBuf::from("project.json");
@@ -1573,10 +1587,11 @@ fn devices(mut args: impl Iterator<Item = String>) -> ExitCode {
     }
 }
 
-/// `carma create <path> <name>`: scaffolds `<path>/<slug>/project.json` and
-/// prints the created file's path. `carma create midi-track` and `carma
-/// create audio-track` route to the track authoring commands instead (append
-/// a track to a project).
+/// `carma create [<path>] <name>`: scaffolds `<path>/<slug>/project.json`
+/// (with <path> defaulting to `~/.carma/projects`, the well-known data
+/// root) and prints the created file's path. `carma create midi-track` and
+/// `carma create audio-track` route to the track authoring commands instead
+/// (append a track to a project).
 fn create(mut args: impl Iterator<Item = String>) -> ExitCode {
     const HINT: &str = "\n\ntry 'carma create --help' for usage";
     let first = args.next();
@@ -1590,15 +1605,13 @@ fn create(mut args: impl Iterator<Item = String>) -> ExitCode {
         println!("{CREATE_HELP}");
         return ExitCode::SUCCESS;
     }
-    let base = match first {
-        Some(v) => PathBuf::from(v),
-        None => {
-            eprintln!("missing project path for create{HINT}");
-            return ExitCode::from(2);
-        }
-    };
-    let name = match args.next() {
-        Some(v) => v,
+    // One positional = the project name, scaffolded under the default
+    // projects directory; two = an explicit <path> <name>.
+    let (base, name) = match first {
+        Some(first) => match args.next() {
+            Some(second) => (PathBuf::from(first), second),
+            None => (config::default_projects_dir(), first),
+        },
         None => {
             eprintln!("missing project name for create{HINT}");
             return ExitCode::from(2);
