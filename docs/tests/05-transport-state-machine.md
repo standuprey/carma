@@ -263,18 +263,3 @@ Record pass/fail: `move` is rejected during a take without disturbing it.
   an in-playback `move` restarting instead of jumping, `stop` inside count-off
   leaving a take file, or a `record` during count-off finalizing instead of
   restarting.
-
-## Result
-
-Enter the pass/fail (and any notes) for each check — A, B, C, D1/D2/D3, E —
-below, then record the outcome in the feature progress.
-
-```text
-Check A (pause / play-as-resume):   PASS / FAIL — notes:
-Check B (idle move starts next play): PASS / FAIL — notes:
-Check C (move mid-playback jumps):   PASS / FAIL — notes:
-Check D1 (stop inside count-off):    PASS / FAIL — notes:
-Check D2 (count-off → recording):    PASS / FAIL — notes:
-Check D3 (restart path):             PASS / FAIL — notes:
-Check E (move refused while recording): PASS / FAIL — notes:
-```

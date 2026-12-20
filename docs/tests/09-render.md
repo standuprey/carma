@@ -121,13 +121,3 @@ Listen for:
   MIDI track rendered through the built-in tone double instead of the
   registered `clap-tail` plugin — record that as a failure of the echo check,
   not as an encoding difference.
-
-## Result
-
-```text
-wav (render_check / drums / tail):  PASS / FAIL — notes:
-ogg (render_check / drums / tail):  PASS / FAIL — notes:
-mp3 (render_check / drums / tail):  PASS / FAIL — notes:
-clap-tail echoes audible:           PASS / FAIL — notes:
-metronome click absent in all 9:    PASS / FAIL — notes:
-```

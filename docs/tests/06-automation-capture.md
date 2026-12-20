@@ -443,23 +443,3 @@ The two setup errors most likely to be hit, what they mean, and the fix:
   merge. Genuine silence mid-clip (e.g. quiet at ~frame 1.5M) is the take
   WAV's own audio, not automation — the curve sustains its last value past the
   final move.
-
-## Result
-
-Enter pass/fail (and notes) for each check below, then record the outcome in
-the feature progress.
-
-```text
-Check A (take refusals, input-only WAV, no stop merge):   PASS / FAIL — notes:
-Check B (curve playback, unarmed discard, staged authoring): PASS / FAIL — notes:
-Check C (armed pass capture + merge, move refused):         PASS / FAIL — notes:
-Check D (pause/resume clock alignment):                     PASS / FAIL — notes:
-Check E (mid-take tempo click re-grid, take still refuses): PASS / FAIL — notes:
-
-Status: PENDING — not yet run on hardware. Reason: the human performer was
-not at the machine during ticket 04 (automation feature hardware verification
-is a human-in-the-loop run); the sheet is written and validated against the
-headless tests. Run the steps above at the Scarlett and fill the entries in.
-Any hardware bug found during the run becomes a follow-up ticket, not a
-silent fix inside this one.
-```
