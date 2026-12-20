@@ -1,45 +1,3 @@
-## 2. Project history
-
-The document is the only durable state and every writer (`config set`, `import`, `create *-track`,
-`instrument add`, the take's source+clip write-back, automation/midi merges) rewrites project.json
-atomically under the project lock. Later epics mutate the document more (sampler adds an
-instrument entry, hum-to-midi adds midi clips); versioning is cheap insurance taken before that.
-
-- Every project.json write archives the pre-write version verbatim (the file's existing bytes) into
-  `<project>/history/project_<timestamp>.json` (filesystem-safe `YYYY-MM-DDTHH-MM-SS`), captured
-  inside `FileConfig::save()` under the same project lock as every other writer, before the atomic
-  rename — no file watcher, never a daemon concern, the daemon never writes. `create`'s initial
-  write has no pre-write state and archives nothing.
-- 5 s debounce: a burst of saves within 5 s produces one snapshot — the version before the burst
-  (archive only if the last archive is ≥5 s old). Debounce state survives separate CLI invocations
-  via a marker file in the history folder, not process memory. A same-second filename collision
-  skips identical duplicate bytes and otherwise advances to the next free second; snapshots are
-  never overwritten.
-- Undo/redo and restore: a sidecar `history/state.json` (atomic under the project lock) holds the
-  undo and redo stacks of snapshot filenames; `project.json` carries no pointer. `carma history
-  restore <ts>`, `history undo` and `history redo` flush the unarchived live state to a snapshot
-  first so any swap is reversible, then write the target state. `restore` pushes the pre-restore
-  state onto undo and clears redo; any new document write after an undo clears redo and deletes the
-  redo-branch snapshot files — one linear chain, no tree. Undo granularity is one snapshot (a
-  save burst is one step). `history list` prints a JSON array of timestamps ascending; `restore`
-  prints `restored <ts>`; empty undo/redo and unknown timestamps fail cleanly.
-- Active sessions: before any history state swap, if a daemon is reachable with a `count-off`,
-  `recording`, `playing` or `paused` session, send `stop`; a failed stop aborts without touching
-  project.json, while no daemon or an idle daemon proceeds.
-- Pruning: keep the last `history.limit` snapshots (default 100, a project.json member,
-  `0` = keep all, configurable via `config set history.limit`), read from the document being
-  saved so `config set history.limit N` prunes immediately; missing or invalid values mean 100.
-  `carma create` scaffolds `history.limit` 100. Pruning removes only the oldest snapshots, never
-  the marker or state file.
-- Scale: does not matter — snapshots are small, count-bounded, and single-user lock-serialized.
-- Review and handover: a closing ticket reviews the whole epic (snapshot save path, state sidecar,
-  restore/undo/redo, redo invalidation, daemon stop path) and ships a short manual CLI run sheet
-  `docs/tests/10-project-history.md`; no hardware run sheet or audio device path.
-- Verification: headless automated tests plus the short CLI run sheet; every writer archives the
-  pre-write version, a rapid burst archives once, a restored snapshot byte-equals the archived
-  content, undo/redo round-trip and new-write redo invalidation, pruning and the history CLI
-  surface including the active-session stop path.
-
 ## 3. System audio capture (monitor)
 
 Records whatever plays out of a chosen output — YouTube, Spotify, YouTube Music — on the
@@ -63,9 +21,11 @@ already captures any selected input port, input-only.
 - Deterministic proof, same idea as epic 2's Σ stems ≡ mixdown: play a project to "Fake
   Speakers", record the fake monitor, assert the take WAV equals the fake sink's rendered
   stream byte-exact.
-- HITL run sheet `docs/tests/09-system-capture.md`: browser playing through the Scarlett
+- HITL run sheet `docs/tests/11-system-capture.md`: browser playing through the Scarlett
   sink, `record -p <monitor>`, the WAV is the external audio; a second run with the click
   routed to the same sink shows the WAV contains the click — documented behavior, not a bug.
+- Closing ticket reviews the whole epic for regressions, documents monitor capture and clean
+  routing in the README, and ships the short manual run sheet.
 - Boundaries: no monitoring/headphone return path (the app hears itself through the sink;
   returning the capture is feedback); "capture whatever is playing regardless of sink" (a
   virtual sink following the default) is out of scope; ALSA-direct-to-hardware apps are
