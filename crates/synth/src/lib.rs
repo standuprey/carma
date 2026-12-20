@@ -242,6 +242,130 @@ fn start_session(config: &std::path::Path, id: &str) -> Result<Box<dyn host::Ses
     }
 }
 
+/// Loads a project-registered instrument as a synchronous offline
+/// [`Instrument`]: `None` keeps the deterministic in-process tone double (a
+/// track with no registry reference), while `Some(id)` resolves the project's
+/// `instruments[]` entry through the same format factory the synth host
+/// process serves and runs one stateful session on its own worker thread.
+/// Windows render in arrival order and the plugin's remaining tail report is
+/// carried back, so a tail-emitting plugin rings out past its note content.
+/// Load errors name the unknown entry, unsupported format or activation
+/// failure — never a silent fallback to the tone double.
+pub fn offline_instrument(
+    config: &std::path::Path,
+    instrument: Option<&str>,
+) -> Result<Box<dyn Instrument>, String> {
+    let Some(id) = instrument else {
+        return Ok(Box::new(ToneInstrument::new()));
+    };
+    let (req_tx, req_rx) = std::sync::mpsc::channel::<OfflineRequest>();
+    let (rep_tx, rep_rx) = std::sync::mpsc::channel::<Result<(Vec<f32>, u64), String>>();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    let worker_config = config.to_path_buf();
+    let worker_id = id.to_string();
+    let join = std::thread::Builder::new()
+        .name("carma-offline-instrument".into())
+        .spawn(move || {
+            let mut session = match start_session(&worker_config, &worker_id) {
+                Ok(session) => {
+                    let _ = ready_tx.send(Ok(()));
+                    session
+                }
+                Err(error) => {
+                    let _ = ready_tx.send(Err(error));
+                    return;
+                }
+            };
+            while let Ok(request) = req_rx.recv() {
+                let mut out = vec![0.0f32; request.frames * CHANNELS];
+                let reply = session
+                    .render_window(&request.notes, request.position, request.frames, &mut out)
+                    .map(|tail| (out, tail));
+                if rep_tx.send(reply).is_err() {
+                    break;
+                }
+            }
+        })
+        .map_err(|e| format!("offline instrument thread for {id}: {e}"))?;
+    match ready_rx.recv() {
+        Ok(Ok(())) => Ok(Box::new(OfflineInstrument {
+            tx: Some(req_tx),
+            rx: rep_rx,
+            join: Some(join),
+            last_tail: 0,
+        })),
+        Ok(Err(error)) => {
+            let _ = join.join();
+            Err(error)
+        }
+        Err(_) => {
+            let _ = join.join();
+            Err(format!("offline instrument {id} exited before loading"))
+        }
+    }
+}
+
+/// One window request to the offline instrument's worker thread.
+struct OfflineRequest {
+    notes: Vec<TimedNote>,
+    position: u64,
+    frames: usize,
+}
+
+/// The synchronous [`Instrument`] handle over an offline session thread: the
+/// worker owns the non-Send CLAP instance, while this handle stays `Send` like
+/// every other midi seam instrument. A worker or plugin failure mid-render
+/// yields silence, matching the live transport's dead-host behavior.
+struct OfflineInstrument {
+    tx: Option<std::sync::mpsc::Sender<OfflineRequest>>,
+    rx: std::sync::mpsc::Receiver<Result<(Vec<f32>, u64), String>>,
+    join: Option<std::thread::JoinHandle<()>>,
+    last_tail: u64,
+}
+
+impl Drop for OfflineInstrument {
+    fn drop(&mut self) {
+        self.tx.take();
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
+    }
+}
+
+impl Instrument for OfflineInstrument {
+    fn render(&mut self, notes: &[TimedNote], position: u64, out: &mut [f32]) {
+        let frames = out.len() / CHANNELS;
+        if frames == 0 {
+            self.last_tail = 0;
+            return;
+        }
+        let request = OfflineRequest {
+            notes: notes.to_vec(),
+            position,
+            frames,
+        };
+        let reply = self
+            .tx
+            .as_ref()
+            .and_then(|tx| tx.send(request).ok())
+            .and_then(|_| self.rx.recv().ok());
+        match reply {
+            Some(Ok((audio, tail))) if audio.len() == out.len() => {
+                out.copy_from_slice(&audio);
+                self.last_tail = tail;
+            }
+            _ => {
+                out.fill(0.0);
+                self.last_tail = 0;
+            }
+        }
+    }
+
+    fn remaining_tail(&self) -> u64 {
+        self.last_tail
+    }
+}
+
 impl Instrument for ToneInstrument {
     fn render(&mut self, notes: &[TimedNote], position: u64, out: &mut [f32]) {
         let frames = out.len() / CHANNELS;

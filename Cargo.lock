@@ -987,6 +987,7 @@ dependencies = [
  "playback",
  "recorder",
  "serde_json",
+ "test-clap",
  "wav",
 ]
 

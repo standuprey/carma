@@ -285,6 +285,7 @@ impl crate::CarmaEngine {
         midi_link: Option<Arc<audio_io::MidiLink>>,
         built: playback::BuiltPlayback,
         skip_track: Option<&str>,
+        offline: bool,
     ) -> Result<playback::BuiltPlayback, String> {
         let tracks = config.tracks();
         let has_midi = tracks.iter().any(|t| {
@@ -295,6 +296,18 @@ impl crate::CarmaEngine {
         if !has_midi {
             return Ok(built);
         }
+        // Offline rendering binds a track's registered instrument through the
+        // host's session factory in-process (stateful, tail-reporting); live
+        // paths keep the daemon's transport twin or the fake tone double.
+        let make_instrument = |instrument_config: Option<&config::InstrumentConfig>|
+            -> Result<Box<dyn synth::Instrument>, String> {
+            let id = instrument_config.and_then(|c| c.id.as_deref());
+            if offline {
+                synth::offline_instrument(config_path, id)
+            } else {
+                Ok(audio_io::midi_instrument(midi_link.clone(), id))
+            }
+        };
         // Midi notes bind to frames through the same beat grid as automation
         // curves and the click; a malformed tempo/meter map fails the plan
         // like a click line would.
@@ -397,10 +410,7 @@ impl crate::CarmaEngine {
                     earliest,
                     content_end.saturating_sub(earliest).max(1),
                     Vec::new(),
-                    audio_io::midi_instrument(
-                        midi_link.clone(),
-                        instrument_config.as_ref().and_then(|c| c.id.as_deref()),
-                    ),
+                    make_instrument(instrument_config.as_ref())?,
                     instrument_config.clone(),
                 );
                 midi_recipes.push(TakeClipRecipe {
@@ -458,10 +468,7 @@ impl crate::CarmaEngine {
                     clip_start,
                     clip_length,
                     sections.to_vec(),
-                    audio_io::midi_instrument(
-                        midi_link.clone(),
-                        instrument_config.as_ref().and_then(|c| c.id.as_deref()),
-                    ),
+                    make_instrument(instrument_config.as_ref())?,
                     instrument_config.clone(),
                 );
                 midi_recipes.push(TakeClipRecipe {
