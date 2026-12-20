@@ -10,6 +10,26 @@ grows toward a headless DAW: every module (clock, audio I/O, recorder,
 engine, transport) is a crate behind a trait, and the frontend is a thin
 client over a JSONL socket protocol (see "Listening to daemon events").
 
+## Why this exists
+
+carma is a personal project first. It exists because I wanted a recorder for
+my Focusrite Scarlett Solo that I understand end to end — every line, every
+format, every failure mode — instead of a vast application I rent. It is not
+competing with Ardour or Reaper on features; it is trying to be *mine*:
+small enough to hold in my head, and shaped by how I like to work — from a
+terminal, in text, deterministically.
+
+The engineering intent is "divide and conquer". Modularity is the deliberate
+differentiation: every module (clock, audio I/O, recorder, engine,
+transport, frontend) is an exchangeable crate behind a trait, so no part is
+ever locked in. That modularity is the means; what it buys is the
+properties that actually distinguish carma — headless operation, a document
+as the single source of truth, byte-identical renders, a protocol any
+frontend (including an LLM) can drive. `docs/comparison.md` maps that
+against Ardour, Audacity, BespokeSynth, Carla, Element, Qtractor and Reaper.
+
+Built for one user first; if it serves others, good.
+
 ## Prerequisites
 
 - **Linux.** The project targets Linux only; the CLI uses Unix sockets, and
