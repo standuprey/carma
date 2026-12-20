@@ -35,7 +35,7 @@ What already ships is noted per epic as "present", so a planning session plans o
 
 `carma import` already decodes mp3/ogg/flac/aiff into `media/` as 48 kHz 24-bit WAV and
 registers sources; the engine renders clips into a sink on wall clock, deterministically from
-(document, clock). Nothing offline exists yet. The shape was decided in conversation:
+(document, clock). The shape was decided in conversation:
 
 - `carma render`: stand-alone CLI (no daemon, no device, no socket — it reads project.json
   directly like `carma import`) that renders the timeline non-realtime to files and exits.
@@ -43,14 +43,16 @@ registers sources; the engine renders clips into a sink on wall clock, determini
   holding project.json), one stem file per track with clips by track name, into
   `--output-dir` (default `<project>/render/`), deterministic names, existing files
   overwritten, no timestamps.
-- Bus submix node (a real mixing-model change): today bus gain/pan/mute/automation folds into
-  every clip's line and, being linear, the sums distribute — the current engine already
-  computes "sum tracks, then apply bus" sample-identically. The submix node adds the missing
-  *place*: stems become pre-bus per-track prints (track automation only) so Σ stems ≡ mixdown
-  byte-exact, and non-linear bus processing (plugin inserts and effects) has a node to hang
-  off later. The node reworks the core mix path (playback, take monitor, live `send autom`,
-  replan); the audible change is zero today — the structure is the point — so the hardware
-  run sheets for the touched live paths are re-run.
+- Pre-bus stems: the render driver prints one stem per track with clips, by track name, as
+  pre-bus per-track prints carrying track automation only — the bus's gain/pan/mute are never
+  folded in. The mixdown keeps the live fold (bus gain/pan/automation folds into every clip's
+  line; the sums distribute), so it byte-equals the fake-sink live path at the default/unity
+  bus and reruns are byte-identical. Σ stems ≡ mixdown holds within a concrete numeric bound
+  (f32 summation-order noise, `1e-6` absolute) while the bus processing is linear. When a
+  non-linear bus node (plugin inserts, effects) lands, the mixdown moves through the submix
+  place and the equality intentionally stops holding — the stems stay pre-bus prints. The
+  live mix path (playback, take monitor, live `send autom`, replan) is untouched; the
+  affected live paths are re-verified headless in the run sheet epic, not re-recorded here.
 - Formats: `--format wav|ogg|mp3` (default wav, 48 kHz 24-bit; encoder defaults, no knobs);
   applies to the mixdown and every stem.
 - Range: `--from <bar.beat[.subdiv]|frame>` defaults to `playback.start.audio` else 0;
@@ -62,10 +64,13 @@ registers sources; the engine renders clips into a sink on wall clock, determini
 - MIDI tracks render through the instrument seam (the tone double today); the driver walks
   positions in ascending order, so the stateful plugin host (the instruments epic) drops in behind the
   seam without touching the driver.
-- Deterministic per frame from (document, clock): reruns are byte-identical; the mixdown
-  byte-equals the fake-sink live playback path for the same range; Σ stems ≡ mixdown is
-  asserted with a concrete numeric bound. First headless-DAW feature needing no live device;
-  reproducible in tests; dogfoodable anywhere with no Scarlett attached.
+- Deterministic per frame from (document, clock): reruns are byte-identical per format —
+  including ogg, whose encoder seeds its stream serial from the wall clock: the encode pass
+  rewrites every page's serial to a fixed constant and recomputes the page checksum, so the
+  guarantee is real. The mixdown byte-equals the fake-sink live playback path for the same
+  range; Σ stems ≡ mixdown is asserted with a concrete numeric bound. First headless-DAW
+  feature needing no live device; reproducible in tests; dogfoodable anywhere with no Scarlett
+  attached.
 - Scale: bounded, headless, deterministic; the only growth axis is output file size; write
   errors abort with the take path's cleanup behavior.
 
