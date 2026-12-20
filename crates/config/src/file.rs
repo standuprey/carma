@@ -11,7 +11,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use interfaces::{Config, ConfigError};
 use serde_json::Value;
 
-use crate::history::{archive_pre_write, prune_snapshots, SystemClock, WallClock};
+use crate::history::{
+    archive_pre_write, archived_live_snapshot, prune_snapshots, record_document_write, SystemClock,
+    WallClock,
+};
 use crate::path::{insert, navigate, parse_path};
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -69,17 +72,30 @@ impl FileConfig {
             let _ = std::fs::remove_file(&tmp);
             return Err(ConfigError::Io(e.to_string()));
         }
-        if let Some(pre_write) = pre_write {
-            if let Err(e) = archive_pre_write(&self.path, &pre_write, clock.now_secs()) {
+        let now = clock.now_secs();
+        let archived = match &pre_write {
+            Some(bytes) => (|| match archived_live_snapshot(&self.path, bytes)? {
+                Some(name) => Ok(Some(name)),
+                None => archive_pre_write(&self.path, bytes, now),
+            })(),
+            None => Ok(None),
+        };
+        let archived = match archived {
+            Ok(name) => name,
+            Err(e) => {
                 let _ = std::fs::remove_file(&tmp);
                 return Err(e);
             }
-        }
+        };
         if let Err(e) = std::fs::rename(&tmp, &self.path) {
             let _ = std::fs::remove_file(&tmp);
             return Err(ConfigError::Io(e.to_string()));
         }
-        prune_snapshots(&self.path, &self.doc)
+        prune_snapshots(&self.path, &self.doc)?;
+        if let Some(bytes) = &pre_write {
+            record_document_write(&self.path, bytes, archived)?;
+        }
+        Ok(())
     }
 }
 

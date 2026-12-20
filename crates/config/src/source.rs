@@ -39,6 +39,18 @@ pub fn with_project_lock<T>(
     Ok(out)
 }
 
+/// Runs `f` while holding the exclusive project lock without opening or
+/// saving the document itself, for operations that replace the document's
+/// bytes directly (history swaps) under the same serialization as every
+/// other writer.
+pub(crate) fn with_project_locked<T>(
+    config_path: &Path,
+    f: impl FnOnce() -> Result<T, ConfigError>,
+) -> Result<T, ConfigError> {
+    let _lock = lock_open(config_path)?;
+    f()
+}
+
 /// How long a writer keeps waiting for a contended project write lock before
 /// reporting the acquire as failed. A held lock is normally released in
 /// milliseconds; anything longer is a stuck peer, and a bounded wait keeps the

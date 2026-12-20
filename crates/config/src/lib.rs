@@ -32,6 +32,10 @@ pub use automation::{
 };
 pub use data::{data_root, default_projects_dir, instruments_store_dir};
 pub use file::{get_value, set_value, FileConfig};
+pub use history::{
+    check_redo_history, check_restore_history, check_undo_history, list_history, redo_history,
+    restore_history, undo_history,
+};
 pub use metronome::{MetronomeConfig, ToneConfig};
 pub use midi::{merge_midi_take, MidiTakeNote};
 pub use project::{create_project, slugify, CreateError, PortDirection, PortSpec};
