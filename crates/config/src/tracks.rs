@@ -83,6 +83,21 @@ pub struct MidiClipConfig {
     pub notes: Vec<MidiNote>,
 }
 
+/// A midi clip's printable extent in beats: the declared `length.beats`, or
+/// the furthest note end when the length is absent (an open-ended clip). The
+/// extent is the interval `[position_beats, position_beats + extent)` a
+/// newer take's clip covers on top of older ones.
+pub fn clip_extent_beats(clip: &MidiClipConfig) -> f64 {
+    match clip.length_beats {
+        Some(len) => len,
+        None => clip
+            .notes
+            .iter()
+            .map(|n| n.at_beats + n.gate_beats)
+            .fold(0.0f64, f64::max),
+    }
+}
+
 /// One `clips[]` entry inside an audio track: where on the timeline the content plays
 /// and how much of it. `position_ticks` is always present; the rest may be
 /// absent (an unusable clip is dropped by the reader, never an error).

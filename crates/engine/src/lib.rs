@@ -25,9 +25,12 @@ use interfaces::{
 mod device;
 mod live;
 mod midi;
+mod offline;
 mod plan;
 mod route;
 mod runtime;
+
+pub use offline::OfflineRender;
 
 /// Builds the recorder backing one take (defaults to a real WAV file);
 /// injectable so tests can substitute failing recorders.

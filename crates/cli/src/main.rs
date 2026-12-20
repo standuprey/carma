@@ -28,6 +28,7 @@ COMMANDS:
     create audio-track          append an audio track to a project
     record                      record a take inside a project until Ctrl-C
     metronome                   play the click until Ctrl-C
+    render                      render the timeline non-realtime to files
     config get|set              read or write a project JSON value
     import <file>...            convert audio files into media/ and register them
                                 as sources
@@ -155,6 +156,38 @@ undecodable input fails the whole import and the document stays untouched.
 OPTIONS:
     -c, --config <file>   project file (default: project.json)
     -h, --help            print this help
+";
+
+const RENDER_HELP: &str = "\
+carma render — render the timeline non-realtime to a mixdown WAV
+
+USAGE:
+    carma render [--from <bar.beat[.subdiv]|frame>] [--to <bar.beat[.subdiv]|frame>]
+                 [--bars <bars>] [--output-dir <dir>] [-c <project.json>]
+
+Renders the project's playback timeline non-realtime — no daemon, no device,
+no socket — to a 48 kHz / 24-bit PCM WAV mixdown named after the project
+folder, into --output-dir (default <project>/render/), and exits. Existing
+files are overwritten; the metronome click never enters the output. Reruns
+are byte-identical, and the mixdown byte-equals the fake-sink live playback
+path for the same range. The render is deterministic per frame from
+(document, clock): MIDI tracks render through the instrument seam (the tone
+double today), audio clips and automation as planned.
+
+RANGE:
+    --from <pos>     start: bar.beat[.subdiv] or a frame (default:
+                     playback.start.audio, else 0)
+    --to <pos>       explicit end (exclusive): bar.beat[.subdiv] or a frame
+    --bars <bars>    end: this many whole bars from --from's bar
+    (with neither, the range ends at the natural content end — the max over
+     audio clip ends and midi clip beat-ends via the grid; a forever loop in
+     the range without an explicit end errors, an empty range errors, a
+     clipless project with an explicit range renders silence)
+
+OPTIONS:
+    --output-dir <dir>  output folder (default: <project>/render/)
+    -c, --config <file> project file (default: project.json)
+    -h, --help          print this help
 ";
 
 const INSTRUMENT_HELP: &str = "\
@@ -458,6 +491,7 @@ fn help_for(parts: &[&str]) -> Option<&'static str> {
         ["create", "audio-track"] => Some(CREATE_AUDIO_TRACK_HELP),
         ["record"] => Some(RECORD_HELP),
         ["metronome"] => Some(METRONOME_HELP),
+        ["render"] => Some(RENDER_HELP),
         ["config"] => Some(CONFIG_HELP),
         ["config", "get"] => Some(CONFIG_GET_HELP),
         ["config", "set"] => Some(CONFIG_SET_HELP),
@@ -567,6 +601,7 @@ fn main() -> ExitCode {
         "metronome" => metronome(args),
         "config" => config(args),
         "import" => import_audio(args),
+        "render" => render(args),
         "instrument" => instrument(args),
         "daemon" => daemon(args),
         "synth" => synth(args),
@@ -922,6 +957,91 @@ fn import_audio(mut args: impl Iterator<Item = String>) -> ExitCode {
         }
         Err(e) => {
             eprintln!("import failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `carma render [--from <pos>] [--to <pos>] [--bars <bars>] [--output-dir
+/// <dir>] [-c <project.json>]`: renders the project's playback timeline
+/// non-realtime — no daemon, no device, no socket — to a 48 kHz / 24-bit
+/// PCM WAV mixdown named after the project folder, into `--output-dir`
+/// (default `<project>/render/`), overwriting existing files. Ranges follow
+/// the render crate's contract; a render failure (unresolved position, an
+/// empty or forever-looped range, a plan failure, or a write error, which
+/// cleans up the partial file) exits non-zero with the cause named.
+fn render(mut args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma render --help' for usage";
+    let mut opts = render::RenderOptions::default();
+    let mut config_path = PathBuf::from("project.json");
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--from" => match args.next() {
+                Some(v) => opts.from = Some(v),
+                None => {
+                    eprintln!("missing value for --from{HINT}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--to" => match args.next() {
+                Some(v) => opts.to = Some(v),
+                None => {
+                    eprintln!("missing value for --to{HINT}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--bars" => match args.next() {
+                Some(v) => match v.parse::<u64>() {
+                    Ok(n) if n > 0 => opts.bars = Some(n),
+                    _ => {
+                        eprintln!("bars must be a positive whole number, got {v}{HINT}");
+                        return ExitCode::from(2);
+                    }
+                },
+                None => {
+                    eprintln!("missing value for --bars{HINT}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--output-dir" => match args.next() {
+                Some(v) => opts.output_dir = Some(PathBuf::from(v)),
+                None => {
+                    eprintln!("missing value for --output-dir{HINT}");
+                    return ExitCode::from(2);
+                }
+            },
+            "-c" | "--config" => match args.next() {
+                Some(v) => config_path = PathBuf::from(v),
+                None => {
+                    eprintln!("missing value for {arg}{HINT}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--help" | "-h" => {
+                println!("{RENDER_HELP}");
+                return ExitCode::SUCCESS;
+            }
+            other => {
+                eprintln!("unknown option: {other}{HINT}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    if opts.to.is_some() && opts.bars.is_some() {
+        eprintln!("--to and --bars both set an end; give only one{HINT}");
+        return ExitCode::from(2);
+    }
+    match render::render_offline(&config_path, &opts) {
+        Ok(result) => {
+            println!(
+                "rendered {} ({} frames)",
+                result.mixdown.display(),
+                result.frames
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("render failed: {e}");
             ExitCode::FAILURE
         }
     }

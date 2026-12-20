@@ -232,10 +232,40 @@ instrument and the authoring that records onto tracks — all with no Scarlett:
   #83 (ticket 03) reviewed and awaiting merge with tracking issue #78; `cargo
   test` (workspace) green with fmt + clippy clean per ticket.
 
-## 1. Instruments and plugin host (closed 2026-12-20)
+## 8. Instruments and the plugin host (closed 2026-12-19)
 
-- 00 Instruments registry and per-track instrument binding: workspace cargo test 393 passed 0 failed at abd0ae7 (config 53, engine 80); fmt+clippy clean. Staged-not-live by exclusion (instruments not 
-- 01 Plugin host process and session protocol: cargo test --workspace 407 passed (was 393) at b15d993; fmt+clippy clean. synth: session loads test clap, stateless still tone, refused sess
-- 02 Stateful session semantics: sequential passes, move restart, tails: cargo test --workspace 54 suites green, fmt + clippy clean. New scenarios: synth reload-on-start + tail countdown + vst3 refused; twin move-
-- 03 Tone double as a test CLAP plugin and the real-instrument run sheet: merged
+The instrument layer grows from a stub pair to a host seam: the engine stays voice-free and
+deterministic, and stateful plugin semantics are settled at the seam. (Closed under the old
+single-T2 bookkeeping; the one-T1-per-epic model supersedes it — see `AGENTS.md`.)
 
+- Registry: a document-level `instruments[]` (`{id, format, path}`) with `channel.instrument`
+  references on midi tracks; unknown id, unsupported format or missing path fail at plan time.
+  `instruments` keys are `staged` for live apply (applied at the next plan or `reload`, like
+  `automation`); audio identity is unchanged — referenced instruments render the tone double
+  until a voice is served.
+- Host process: `carma synth` becomes the plugin host, serving the builtin tone voice and
+  loaded CLAP instruments (`clack`) over the midi seam's session mode (notes in ascending
+  order, per-window audio returned, one instrument per line). The daemon spawns and keeps the
+  host; a dead host keeps today's semantics — midi lines silent, one `error` announce,
+  re-attach on the next connection. Fake runs and every existing test keep the in-process
+  double.
+- Stateful semantics: windows process in ascending order, a loop lap replays its content
+  through the instrument again (fixed lap count → deterministic), `send move` restarts the
+  pass from the target with fresh instrument state (pure-window lines keep
+  jump-without-reset), `pause` freezes host processing, and a midi line rings past its last
+  note while the instrument reports its remaining tail. Takes and session `stop` still cut.
+- Tone-as-CLAP: the three test CLAP crates merged into one multi-plugin entry (tone, state
+  counter, tail echo) with host descriptor selection; CI asserts the host-rendered tone
+  byte-matches the in-process double (window and session mode). The natural home for the
+  later sampler instrument.
+- Run sheet `docs/tests/08-instruments.md`: real-audio, human-in-the-loop (counter loudness
+  steps, the tail echo, an external open-source CLAP instrument via `carma instrument add`,
+  vkey release feel). The machine's real-sink quirk (epic 7 Variant B: real carma streams
+  fail at sink creation with `pipewire: Creation failed`) applies to the external-instrument
+  checks; outcomes are recorded in the sheet per its PASS/FAIL/DEFERRED convention.
+- Verification: four tickets 00–03 (00 the registry, 01 the host process and session, 02
+  stateful semantics and tails, 03 the tone-CLAP equivalence and run sheet); PRs #88–#91
+  merged, issues #84/#86/#87 open, #85 closed; `cargo test` (workspace) green with fmt +
+  clippy clean per ticket.
+- Untouched: midi input (`vkey`, notes-only takes) and their document surface; the second
+  in-repo CLAP instrument ships later with the sampler epic.

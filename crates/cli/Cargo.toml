@@ -15,6 +15,7 @@ config = { workspace = true }
 protocol = { workspace = true }
 daemon = { workspace = true }
 import = { workspace = true }
+render = { workspace = true }
 synth = { workspace = true }
 audio-io = { workspace = true }
 instrument = { workspace = true }

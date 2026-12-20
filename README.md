@@ -19,8 +19,7 @@ competing with Ardour or Reaper on features; it is trying to be *mine*:
 small enough to hold in my head, and shaped by how I like to work — from a
 terminal, in text, deterministically.
 
-To me, engineering means "divide and conquer", for the better and for the worth.
-But I still tried to build this with my right brain. Modularity is the deliberate
+The engineering intent is "divide and conquer". Modularity is the deliberate
 differentiation: every module (clock, audio I/O, recorder, engine,
 transport, frontend) is an exchangeable crate behind a trait, so no part is
 ever locked in. That modularity is the means; what it buys is the
