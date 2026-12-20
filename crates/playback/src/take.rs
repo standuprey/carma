@@ -37,6 +37,10 @@ impl FoldedLine {
 }
 
 impl PlaybackSource for FoldedLine {
+    fn remaining_tail(&self) -> u64 {
+        self.inner.remaining_tail()
+    }
+
     fn render(&mut self, position: u64, out: &mut [f32]) {
         let frames = out.len() / CHANNELS;
         let window_end = position.saturating_add(frames as u64);
@@ -78,6 +82,10 @@ impl TakeClickLine {
 }
 
 impl PlaybackSource for TakeClickLine {
+    fn remaining_tail(&self) -> u64 {
+        self.inner.remaining_tail()
+    }
+
     fn render(&mut self, position: u64, out: &mut [f32]) {
         let frames = out.len() / CHANNELS;
         let window_end = position.saturating_add(frames as u64);
@@ -134,6 +142,10 @@ impl TakeClipLine {
 }
 
 impl PlaybackSource for TakeClipLine {
+    fn remaining_tail(&self) -> u64 {
+        self.inner.remaining_tail()
+    }
+
     fn render(&mut self, position: u64, out: &mut [f32]) {
         let frames = out.len() / CHANNELS;
         let window_end = position.saturating_add(frames as u64);

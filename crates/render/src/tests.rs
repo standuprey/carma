@@ -1116,24 +1116,25 @@ fn a_registered_clap_instrument_renders_its_delayed_tail_in_mixdown_and_stem() {
         ),
     )
     .unwrap();
-    let opts = RenderOptions {
-        to: Some("96000".into()),
-        ..RenderOptions::default()
-    };
-    let r = render_offline(&cfg, &opts).unwrap();
-    assert_eq!(r.frames, 96_000);
+    let r = render_offline(&cfg, &RenderOptions::default()).unwrap();
     // 120 bpm: note gate 1 beat = 0..0.5 s (frames 0..24000); clap-tail repeats
-    // it 1 s later at half gain (frames 48000..72000).
+    // it 1 s later at half gain (frames 48000..72000). The natural end extends
+    // past the note content to include the whole delayed echo.
+    assert!(
+        r.frames >= 71_000,
+        "natural end must include the delayed tail, got {} frames",
+        r.frames
+    );
     for path in [&r.mixdown, &r.stems[0]] {
         let samples = decode_wav(path);
-        let peak = |range: std::ops::Range<usize>| -> f32 {
-            samples[range.start * CHANNELS..range.end * CHANNELS]
+        let peak = |start: usize, end: usize| -> f32 {
+            samples[start * CHANNELS..end * CHANNELS]
                 .iter()
                 .map(|s| s.abs())
                 .fold(0.0f32, f32::max)
         };
-        let note = peak(0..24_000);
-        let echo = peak(48_000..72_000);
+        let note = peak(0, 24_000);
+        let echo = peak(48_000, r.frames as usize);
         assert!(
             note > 0.1,
             "{}: note must sound, peak {note}",

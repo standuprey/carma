@@ -138,7 +138,8 @@ pub fn render_offline_with_factory(
         config::FileConfig::open(config_path).map_err(|e| format!("not a project: {e}"))?;
     let base = project_base(config_path)?;
     let from = resolve_from(&config, config_path, opts.from.as_deref())?;
-    let to = match (&opts.to, opts.bars) {
+    let explicit_end = opts.to.is_some() || opts.bars.is_some();
+    let mut to = match (&opts.to, opts.bars) {
         (Some(raw), _) => resolve_position(raw, config_path)?,
         (None, Some(bars)) => resolve_bars_end(config_path, from, bars)?,
         (None, None) => natural_content_end(&config, config_path)?,
@@ -189,7 +190,28 @@ pub fn render_offline_with_factory(
         factory(&mixdown).map_err(|e| format!("cannot open {}: {e}", mixdown.display()))?;
     let mut position = from;
     let mut frames = 0u64;
-    while position < to {
+    loop {
+        if position >= to {
+            if explicit_end {
+                break;
+            }
+            // Without an explicit end, a stateful instrument's reported tail
+            // extends the natural range until its delayed content has played
+            // out (the content end is only where the notes/clips stop).
+            let tail = plan.remaining_tail();
+            if tail == 0 {
+                break;
+            }
+            if tail == u64::MAX {
+                drop(recorder);
+                let _ = std::fs::remove_file(&mixdown);
+                return Err(
+                    "instrument tail never ends; give --to or --bars for an explicit end".into(),
+                );
+            }
+            to = position.saturating_add(tail);
+            continue;
+        }
         let n = (to - position).min(QUANTUM as u64) as usize;
         let window = &mut mix[..n * CHANNELS];
         plan.render_window(position, window);

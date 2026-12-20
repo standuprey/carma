@@ -290,6 +290,10 @@ impl LiveMixLine {
 }
 
 impl PlaybackSource for LiveMixLine {
+    fn remaining_tail(&self) -> u64 {
+        self.inner.remaining_tail()
+    }
+
     fn render(&mut self, position: u64, out: &mut [f32]) {
         self.inner.render(position, out);
         let frames = out.len() / CHANNELS;
@@ -314,6 +318,10 @@ impl PlaybackSource for LiveMixLine {
 }
 
 impl PlaybackSource for AutomationLine {
+    fn remaining_tail(&self) -> u64 {
+        self.inner.remaining_tail()
+    }
+
     fn render(&mut self, position: u64, out: &mut [f32]) {
         self.inner.render(position, out);
         let frames = out.len() / CHANNELS;

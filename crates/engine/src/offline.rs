@@ -59,6 +59,18 @@ impl OfflineRender {
         &self.stems
     }
 
+    /// The longest remaining ring reported by the mixdown lines after the
+    /// last rendered window; 0 when nothing is still sounding. Natural-end
+    /// rendering uses it to keep going until a stateful instrument's tail has
+    /// rung out.
+    pub fn remaining_tail(&self) -> u64 {
+        self.lines
+            .iter()
+            .map(|line| line.remaining_tail())
+            .max()
+            .unwrap_or(0)
+    }
+
     /// Renders `stem`'s pre-bus window `[position, position + out.len() /
     /// CHANNELS)` into `out` (interleaved stereo), folding the plan's loop
     /// sections exactly like [`OfflineRender::render_window`]. The stem

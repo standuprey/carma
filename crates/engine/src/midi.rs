@@ -135,6 +135,10 @@ fn render_through(
 }
 
 impl PlaybackSource for MidiLine {
+    fn remaining_tail(&self) -> u64 {
+        self.remaining_tail
+    }
+
     fn render(&mut self, position: u64, out: &mut [f32]) {
         out.fill(0.0);
         let frames = out.len() / CHANNELS;
@@ -581,6 +585,10 @@ impl LiveMidiNoteLine {
 }
 
 impl PlaybackSource for LiveMidiNoteLine {
+    fn remaining_tail(&self) -> u64 {
+        self.remaining_tail
+    }
+
     fn render(&mut self, position: u64, out: &mut [f32]) {
         out.fill(0.0);
         let frames = out.len() / CHANNELS;
