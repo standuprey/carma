@@ -1,99 +1,41 @@
-# Directions
-
-Working roadmap toward the headless-DAW vision, decided in conversation:
-
-- `carma daemon` owns the engine; `carma send` is transient actions only; `carma config set` is the
-  only persistence path. Document vs episode: project.json holds user intent, the daemon holds the present.
-- Bi-directional JSONL socket (Unix socket, WebSocket later) for any client: py/js/TUI/web.
-- The engine and CLI stay deterministic and LLM-free; AI is purely a frontend concern. A swappable
-  frontend may host an assistant (the prompting epic) that drives the same protocol surface as any client, and the
-  op-language contracts (wav ops, config set, instruments registry) are designed to be LLM-generable —
-  but nothing AI-shaped lives inside carma.
-- Timeline positions carry explicit units, decided in conversation: musical objects (curves,
-  the click, midi notes) reposition in fractional beats resolved per plan and relocate with
-  tempo; sample-locked objects (audio clips, `playback.start`) stay on the tick grid and do
-  not. Not every position becomes fractional beats — audio needs wall-clock anchoring. The
-  debt is the boundary: `playback.loops`, `playback.start` and `move` are sample-unit only,
-  so a musical object inside a loop drifts on a tempo change while audio clips stay put;
-  musical alternatives for those keys are a follow-up, first flagged by midi loops.
-- Data layout, decided in conversation: the data root is `~/.carma` (`$CARMA_DATA_DIR` overrides
-  it, for tests and custom homes). `carma create [<path>] <name>` scaffolds into
-  `~/.carma/projects/<slug>/` with an explicit path still honored; registered instrument
-  libraries are copied into a shared `~/.carma/instruments/` store that every project's
-  `instruments[]` entries point at absolutely (one copy per user, cross-project). The seam:
-  only the config layer (`data` module) and the CLI know these paths — the daemon, host and
-  engine just load what the document says.
-
-One dev-turbo T1 project per epic (decided 2026-12-20): each section ships as its own T1 project
-with its own tickets and PRs, and this file is the ordered roadmap the projects come from;
-`history.md` records closed epics. Start an epic with `/dt-start` (T1), planning its tickets from
-its section here; when it ships, append its decision trace to `history.md` and prune this entry.
-Build in order — dev-turbo does not enforce it across projects, so the roadmap order is the guard.
-What already ships is noted per epic as "present", so a planning session plans only the delta.
-
-## 1. Offline render and stems
-
-`carma import` already decodes mp3/ogg/flac/aiff into `media/` as 48 kHz 24-bit WAV and
-registers sources; the engine renders clips into a sink on wall clock, deterministically from
-(document, clock). The shape was decided in conversation:
-
-- `carma render`: stand-alone CLI (no daemon, no device, no socket — it reads project.json
-  directly like `carma import`) that renders the timeline non-realtime to files and exits.
-- Mixdown + stems in one invocation: the mixdown named after the project folder (the folder
-  holding project.json), one stem file per track with clips by track name, into
-  `--output-dir` (default `<project>/render/`), deterministic names, existing files
-  overwritten, no timestamps.
-- Pre-bus stems: the render driver prints one stem per track with clips, by track name, as
-  pre-bus per-track prints carrying track automation only — the bus's gain/pan/mute are never
-  folded in. The mixdown keeps the live fold (bus gain/pan/automation folds into every clip's
-  line; the sums distribute), so it byte-equals the fake-sink live path at the default/unity
-  bus and reruns are byte-identical. Σ stems ≡ mixdown holds within a concrete numeric bound
-  (f32 summation-order noise, `1e-6` absolute) while the bus processing is linear. When a
-  non-linear bus node (plugin inserts, effects) lands, the mixdown moves through the submix
-  place and the equality intentionally stops holding — the stems stay pre-bus prints. The
-  live mix path (playback, take monitor, live `send autom`, replan) is untouched; the
-  affected live paths are re-verified headless in the run sheet epic, not re-recorded here.
-- Formats: `--format wav|ogg|mp3` (default wav, 48 kHz 24-bit; encoder defaults, no knobs);
-  applies to the mixdown and every stem.
-- Range: `--from <bar.beat[.subdiv]|frame>` defaults to `playback.start.audio` else 0;
-  `--to` or `--bars` optional; with no end, render to the natural content end (max over audio
-  clip ends and midi clip beat-ends resolved via the grid); a forever-loop in the range with
-  no explicit end errors with a hint; an empty range errors; a clipless project with an
-  explicit range renders silence.
-- The metronome click never enters any render output.
-- MIDI tracks render through the instrument seam (the tone double today); the driver walks
-  positions in ascending order, so the stateful plugin host (the instruments epic) drops in behind the
-  seam without touching the driver.
-- Deterministic per frame from (document, clock): reruns are byte-identical per format —
-  including ogg, whose encoder seeds its stream serial from the wall clock: the encode pass
-  rewrites every page's serial to a fixed constant and recomputes the page checksum, so the
-  guarantee is real. The mixdown byte-equals the fake-sink live playback path for the same
-  range; Σ stems ≡ mixdown is asserted with a concrete numeric bound. First headless-DAW
-  feature needing no live device; reproducible in tests; dogfoodable anywhere with no Scarlett
-  attached.
-- Scale: bounded, headless, deterministic; the only growth axis is output file size; write
-  errors abort with the take path's cleanup behavior.
-
 ## 2. Project history
 
-The document is the only durable state and every writer (`config set`, `create`, the take's
-source+clip write-back, automation merge) rewrites project.json atomically under the project
-lock. Later epics mutate the document more (sampler adds an instrument entry, hum-to-midi adds
-midi clips); versioning is cheap insurance taken before that.
+The document is the only durable state and every writer (`config set`, `import`, `create *-track`,
+`instrument add`, the take's source+clip write-back, automation/midi merges) rewrites project.json
+atomically under the project lock. Later epics mutate the document more (sampler adds an
+instrument entry, hum-to-midi adds midi clips); versioning is cheap insurance taken before that.
 
-- Every project.json write archives the pre-write version into
-  `<project>/history/project_<timestamp>.json` (filesystem-safe `YYYY-MM-DDTHH-MM-SS`),
-  captured inside `save()` before the atomic rename, serialized under the same project lock as
-  every other writer — never a daemon concern, the daemon never writes.
-- 5 s debounce: a burst of saves within 5 s produces one snapshot — the version before the
-  burst (archive only if the last archive is ≥5 s old). Debounce state survives separate CLI
-  invocations via a marker file in the history folder, not process memory.
-- `carma history list` and `carma history restore <ts>`; restore goes through the normal save
-  path so the pre-restore version is archived too.
+- Every project.json write archives the pre-write version verbatim (the file's existing bytes) into
+  `<project>/history/project_<timestamp>.json` (filesystem-safe `YYYY-MM-DDTHH-MM-SS`), captured
+  inside `FileConfig::save()` under the same project lock as every other writer, before the atomic
+  rename — no file watcher, never a daemon concern, the daemon never writes. `create`'s initial
+  write has no pre-write state and archives nothing.
+- 5 s debounce: a burst of saves within 5 s produces one snapshot — the version before the burst
+  (archive only if the last archive is ≥5 s old). Debounce state survives separate CLI invocations
+  via a marker file in the history folder, not process memory. A same-second filename collision
+  skips identical duplicate bytes and otherwise advances to the next free second; snapshots are
+  never overwritten.
+- Undo/redo and restore: a sidecar `history/state.json` (atomic under the project lock) holds the
+  undo and redo stacks of snapshot filenames; `project.json` carries no pointer. `carma history
+  restore <ts>`, `history undo` and `history redo` flush the unarchived live state to a snapshot
+  first so any swap is reversible, then write the target state. `restore` pushes the pre-restore
+  state onto undo and clears redo; any new document write after an undo clears redo and deletes the
+  redo-branch snapshot files — one linear chain, no tree. Undo granularity is one snapshot (a
+  save burst is one step). `history list` prints a JSON array of timestamps ascending; `restore`
+  prints `restored <ts>`; empty undo/redo and unknown timestamps fail cleanly.
+- Active sessions: before any history state swap, if a daemon is reachable with a `count-off`,
+  `recording`, `playing` or `paused` session, send `stop`; a failed stop aborts without touching
+  project.json, while no daemon or an idle daemon proceeds.
 - Pruning: keep the last `history.limit` snapshots (default 100, a project.json member,
-  `0` = keep all, configurable via `config set history.limit`).
-- Verification: each writer archives the pre-write version; a rapid burst archives once; a
-  restored snapshot byte-equals the archived content.
+  `0` = keep all, configurable via `config set history.limit`), read from the document being
+  saved so `config set history.limit N` prunes immediately; missing or invalid values mean 100.
+  `carma create` scaffolds `history.limit` 100. Pruning removes only the oldest snapshots, never
+  the marker or state file.
+- Scale: does not matter — snapshots are small, count-bounded, and single-user lock-serialized.
+- Verification: headless automated tests (no hardware run sheet, no audio device path); every
+  writer archives the pre-write version, a rapid burst archives once, a restored snapshot
+  byte-equals the archived content, undo/redo round-trip and new-write redo invalidation, pruning
+  and the history CLI surface including the active-session stop path.
 
 ## 3. System audio capture (monitor)
 

@@ -269,3 +269,24 @@ single-T2 bookkeeping; the one-T1-per-epic model supersedes it — see `AGENTS.m
   clippy clean per ticket.
 - Untouched: midi input (`vkey`, notes-only takes) and their document surface; the second
   in-repo CLAP instrument ships later with the sampler epic.
+
+## 9. Offline render and stems (closed 2026-12-20)
+
+Closed as the first epic of the carma T2 collection (T1 project `render`, PRs #92, #94, #95).
+
+- `carma render`: stand-alone offline render (no daemon, no device, no socket — reads project.json
+  directly) writing the mixdown named after the project folder plus one pre-bus stem per track with
+  clips into `--output-dir` (default `<project>/render/`), deterministic names, overwrites, no
+  timestamps. Bus gain/pan/automation fold only into the mixdown; stems carry track automation only;
+  Σ stems ≡ mixdown within `1e-6` absolute while bus processing is linear.
+- Engine mix path gained the per-bus submix node: playback, take monitor, live `send autom` and replan
+  all route per-track submix → bus apply byte-identically to before (zero audible change).
+- `--format wav|ogg|mp3` (default wav, 48 kHz 24-bit) applies to the mixdown and every stem, fixed
+  encoder defaults (`vorbis` quality 0.6; LAME 48 kHz stereo CBR 128 kbps joint stereo); ogg pages
+  get a fixed stream serial and recomputed checksum so reruns are byte-identical per format.
+- Ranges `--from <bar.beat[.subdiv]|frame>`, `--to`, `--bars`, natural content end including
+  instrument tails, forever-loop-without-end error hint, empty-range error, clipless explicit range
+  renders silence; the metronome click never enters render output; midi renders through the
+  instrument seam with registered CLAP instruments loaded; write errors follow the take cleanup
+  path. `docs/tests/09-render.md` is the manual render sheet; `cargo test --workspace` green, fmt +
+  clippy clean.
