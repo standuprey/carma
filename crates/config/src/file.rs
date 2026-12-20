@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use interfaces::{Config, ConfigError};
 use serde_json::Value;
 
+use crate::history::{archive_pre_write, prune_snapshots, SystemClock, WallClock};
 use crate::path::{insert, navigate, parse_path};
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -34,20 +35,16 @@ impl FileConfig {
             doc,
         })
     }
-}
 
-impl Config for FileConfig {
-    fn get(&self, path: &str) -> Option<&Value> {
-        parse_path(path)
-            .ok()
-            .and_then(|segs| navigate(&self.doc, &segs))
-    }
-
-    fn set(&mut self, path: &str, value: Value) -> Result<(), ConfigError> {
-        insert(&mut self.doc, path, value)
-    }
-
-    fn save(&self) -> Result<(), ConfigError> {
+    /// Persists the document while archiving the verbatim pre-write bytes and
+    /// pruning snapshots to the post-write `history.limit`, using `clock` for
+    /// snapshot timestamps and the debounce window.
+    pub(crate) fn save_with_clock(&self, clock: &dyn WallClock) -> Result<(), ConfigError> {
+        let pre_write = match std::fs::read(&self.path) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(ConfigError::Io(e.to_string())),
+        };
         let text =
             serde_json::to_string_pretty(&self.doc).map_err(|e| ConfigError::Io(e.to_string()))?;
         let dir = self
@@ -62,18 +59,43 @@ impl Config for FileConfig {
             .unwrap_or("project.json");
         let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let tmp = dir.join(format!(".{name}.tmp.{}.{seq}", std::process::id()));
-        let result = (|| -> std::io::Result<()> {
+        let write_tmp = (|| -> std::io::Result<()> {
             let mut file = std::fs::File::create(&tmp)?;
             file.write_all(text.as_bytes())?;
             file.sync_all()?;
-            std::fs::rename(&tmp, &self.path)?;
             Ok(())
         })();
-        if let Err(e) = result {
+        if let Err(e) = write_tmp {
             let _ = std::fs::remove_file(&tmp);
             return Err(ConfigError::Io(e.to_string()));
         }
-        Ok(())
+        if let Some(pre_write) = pre_write {
+            if let Err(e) = archive_pre_write(&self.path, &pre_write, clock.now_secs()) {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(e);
+            }
+        }
+        if let Err(e) = std::fs::rename(&tmp, &self.path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(ConfigError::Io(e.to_string()));
+        }
+        prune_snapshots(&self.path, &self.doc)
+    }
+}
+
+impl Config for FileConfig {
+    fn get(&self, path: &str) -> Option<&Value> {
+        parse_path(path)
+            .ok()
+            .and_then(|segs| navigate(&self.doc, &segs))
+    }
+
+    fn set(&mut self, path: &str, value: Value) -> Result<(), ConfigError> {
+        insert(&mut self.doc, path, value)
+    }
+
+    fn save(&self) -> Result<(), ConfigError> {
+        self.save_with_clock(&SystemClock)
     }
 
     fn root(&self) -> &Value {
@@ -151,20 +173,24 @@ mod tests {
 
     #[test]
     fn set_then_save_round_trips_through_the_file() {
-        let (path, mut cfg) = file_config("set", &serde_json::to_string(&doc()).unwrap());
+        let dir = std::env::temp_dir().join(format!("carma_config_set_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("project.json");
+        std::fs::write(&path, serde_json::to_string(&doc()).unwrap()).unwrap();
+        let mut cfg = FileConfig::open(&path).unwrap();
         cfg.set("tempo[0].bpm", Value::from(100)).unwrap();
         cfg.save().unwrap();
         let reopened = FileConfig::open(&path).unwrap();
         assert_eq!(reopened.get("tempo[0].bpm"), Some(&Value::from(100)));
         // Atomic save must not leave temp files behind next to the document.
-        let parent = path.parent().unwrap();
         let prefix = format!(".{}.tmp.", path.file_name().unwrap().to_str().unwrap());
-        let stray = std::fs::read_dir(parent)
+        let stray = std::fs::read_dir(&dir)
             .unwrap()
             .filter_map(Result::ok)
             .any(|e| e.file_name().to_string_lossy().starts_with(&prefix));
         assert!(!stray, "atomic save left a temp file behind");
-        std::fs::remove_file(&path).ok();
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
