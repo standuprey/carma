@@ -48,8 +48,8 @@ Port ids are project-local and generated at `carma create`, so read them from
 the generated file rather than hard-coding them.
 
 ```sh
-carma create ~/projects "Metronome Check"
-cd ~/projects/metronome_check
+carma create "Metronome Check"
+cd ~/.carma/projects/metronome_check
 cat project.json
 ```
 

@@ -446,6 +446,7 @@ impl CarmaEngine {
                     output_port: None,
                 },
                 Some(target_id),
+                false,
             )
             .map_err(|e| e.to_string())?;
             port = Self::merge_take_port(port, midi.output_port.clone())?;
@@ -583,6 +584,7 @@ impl CarmaEngine {
                 output_port: None,
             },
             Some(track_id),
+            false,
         )
         .map_err(EngineError::Start)?;
         let union = Self::merge_take_port(audio.output_port, midi_built.output_port)
@@ -767,6 +769,7 @@ impl CarmaEngine {
             midi_link.clone(),
             built,
             None,
+            false,
         )
         .map_err(EngineError::Start)?;
         let mut engine = match built.output_port.as_deref() {

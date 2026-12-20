@@ -310,6 +310,7 @@ impl CarmaEngine {
             self.midi_link.clone(),
             built,
             None,
+            false,
         )
         .map_err(|e| format!("replan: {e}"))?;
         let output_port = built.output_port.clone();

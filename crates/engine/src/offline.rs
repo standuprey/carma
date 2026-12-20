@@ -30,8 +30,9 @@ pub struct OfflineStem {
 
 /// A document's playback timeline resolved for non-realtime rendering: the
 /// per-track clip lines (with their automation folds and loop sections) plus
-/// the midi lines through the instrument seam (the in-process tone double,
-/// exactly like a fake-surface live run). Built by
+/// the midi lines through the instrument seam (a track's registered
+/// instrument loads its stateful host session in-process, tail included; an
+/// unbound track keeps the in-process tone double). Built by
 /// [`CarmaEngine::plan_offline`]; rendered with [`OfflineRender::render_window`].
 pub struct OfflineRender {
     lines: Vec<Box<dyn PlaybackSource + Send>>,
@@ -58,6 +59,18 @@ impl OfflineRender {
         &self.stems
     }
 
+    /// The longest remaining ring reported by the mixdown lines after the
+    /// last rendered window; 0 when nothing is still sounding. Natural-end
+    /// rendering uses it to keep going until a stateful instrument's tail has
+    /// rung out.
+    pub fn remaining_tail(&self) -> u64 {
+        self.lines
+            .iter()
+            .map(|line| line.remaining_tail())
+            .max()
+            .unwrap_or(0)
+    }
+
     /// Renders `stem`'s pre-bus window `[position, position + out.len() /
     /// CHANNELS)` into `out` (interleaved stereo), folding the plan's loop
     /// sections exactly like [`OfflineRender::render_window`]. The stem
@@ -79,9 +92,11 @@ impl CarmaEngine {
     /// Plans a project file for deterministic non-realtime rendering: the
     /// playback recipes and lines exactly as [`CarmaEngine::plan_playback`]
     /// would build them, minus the device route and sink. Midi lines render
-    /// through the instrument seam with the in-process tone double (a fake
-    /// run's instrument), and the metronome click is never part of a
-    /// playback plan, so it cannot enter render output.
+    /// through the instrument seam — a track's registered instrument loads its
+    /// stateful host session in-process (so a tail-emitting plugin rings
+    /// out), an unbound track keeps the in-process tone double — and the
+    /// metronome click is never part of a playback plan, so it cannot enter
+    /// render output.
     pub fn plan_offline(config_path: &Path) -> Result<OfflineRender, EngineError> {
         let config = config::FileConfig::open(config_path)
             .map_err(|e| EngineError::Start(format!("not a project: {e}")))?;
@@ -90,17 +105,16 @@ impl CarmaEngine {
         let built = || -> Result<playback::BuiltPlayback, EngineError> {
             let built = playback::build_playback_recipes(&config, base, Some(&sections))
                 .map_err(EngineError::Start)?;
-            Self::merge_midi_recipes(&config, config_path, &sections, None, built, None)
+            Self::merge_midi_recipes(&config, config_path, &sections, None, built, None, true)
                 .map_err(EngineError::Start)
         };
-        // The mixdown lines: the live fold, byte-identical to a fake-surface
-        // run. Stems need independent line instances (each line is consumed
-        // once and its mix wrapper takes ownership), so the stem plan
-        // re-resolves the document through the same `built` closure. Mixdown
-        // and stems therefore agree only while planning stays a pure function
-        // of (document, clock): any stateful instrument host activated here
-        // must be independently activatable per plan until render folds the
-        // stems into the mixdown pass.
+        // The mixdown lines: the live fold, with registered instruments loaded
+        // through their stateful host session. Stems need independent line
+        // instances (each line is consumed once and its mix wrapper takes
+        // ownership), so the stem plan re-resolves the document through the
+        // same `built` closure and activates its own instrument sessions:
+        // mixdown and stems agree because planning stays deterministic for the
+        // same document and clock.
         let (lines, _live) = crate::plan::wrap_playback_live(&config, config_path, built()?)?;
         // Stems (pre-bus per-track prints, track automation only): the same
         // recipes grouped by track and mixed without the bus, so a stem is
