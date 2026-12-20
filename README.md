@@ -148,6 +148,7 @@ carma metronome                   play the click until Ctrl-C
 carma config get|set              read or write a project JSON value
 carma import <file>...            convert audio files into media/ and register
                                   them as sources
+carma render                      render the timeline offline to mixdown + stems
 carma instrument add|list         register an external CLAP plugin library into a
                                   project and list the registered instruments
 carma daemon                      run the daemon until SIGINT/SIGTERM
@@ -226,6 +227,14 @@ registers one `sources[]` entry per file. Inputs already in 48k/24-bit WAV are
 copied without re-encoding. Prints one line per import; a corrupt file fails
 the whole import and leaves the document untouched. Runs in-process, never
 through the daemon.
+
+**`render`** — renders the timeline offline without a daemon, device, or socket: one mixdown named
+after the project folder plus one pre-bus stem per track with clips into `--output-dir` (default
+`<project>/render/`), deterministic names and overwrites. `--format wav|ogg|mp3` (default wav,
+48 kHz 24-bit) applies to every file; `--from`, `--to`, and `--bars` select the range (default:
+from `playback.start` or 0 to the natural content end, including instrument tails). MIDI tracks
+render through the instrument seam with registered CLAP instruments; the metronome click never
+enters render output; reruns are byte-identical per format.
 
 **`instrument add` / `instrument list`** — register an existing CLAP plugin
 library into the project: `add <library.clap> [--id <id>] [--plugin <id>]`

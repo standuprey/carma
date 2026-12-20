@@ -6,17 +6,16 @@
 - we will need to explore some core module (like clock)
 - It will be audio multi channel and may evolve into accepting midi channels but that's not something to worry about now
 - The first deliverable will be a cli to record audio (I am using a focus scarlett solo)
-- Dev-turbo model (decided 2026-12-20, supersedes the single-T2 setup): **one T1 project per epic**.
-  Each epic is its own dev-turbo T1 project at `~/.pi/agent/dt/features/standuprey/carma/<epic-slug>/`
-  (`tickets/`, `progress.json`), branch `ticket/<slug>-<id>`, created with `/dt-start` (T1) +
-  `/dt-approve-plan`. The roadmap is `docs/direction.md`: an ordered list of epics, not a "current
-  epic" pointer — dev-turbo does not read it and never enforces build order across projects, so
-  check it before starting an epic.
-- Closing an epic: T1 has no automatic close. When the epic's last ticket is merged/done, the agent
-  appends the epic's decision trace to `docs/history.md` (append only, never edit earlier entries,
-  and renumber the remaining roadmap) and flips the roadmap to the next epic; the README is updated
+- Dev-turbo model: carma is one T2 collection project at
+  `~/.pi/agent/dt/features/standuprey/carma/carma/` (`feature.json`, `progress.json`, `epics.json`).
+  `epics.json` maps each `docs/direction.md` entry to its own T1 epic project at
+  `~/.pi/agent/dt/features/standuprey/carma/<epic-slug>/` (`tickets/`, `progress.json`), branch
+  `ticket/<slug>-<id>`.
+- Closing an epic: `/dt-next-epic` (or the automatic last-ticket close) archives the roadmap's first
+  epic into `docs/history.md` as implemented, prunes it from `docs/direction.md`, archives its T1
+  project under the T2 folder's `epics/`, promotes the next pending epic and starts its plan with
+  `/dt-start`. `docs/history.md` is append only, never edit earlier entries; the README is updated
   when the epic's close is user-visible.
-- Where the project stands: the active epic's `progress.json` in its feature folder (gate + ticket
-  status, verification). The T2-era `carma` project folder is retired: its ticket 00 (offline render
-  driver) closes via PR #92 and its remaining tickets 01–03 moved to the `render` T1 project.
+- Where the project stands: the T2 board delegates to the current epic's `progress.json`; the
+  roadmap is `docs/direction.md` and closed epics are recorded in `docs/history.md`.
 
