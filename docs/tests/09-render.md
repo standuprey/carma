@@ -52,8 +52,23 @@ carma create midi-track                                         # tracks[1]
 carma config set 'tracks[1].name' Tail
 carma config set 'tracks[1].channel.instrument' clap-tail
 carma config set 'tracks[1].channel.gain' '{"value":0.5}'
-carma config set 'tracks[1].clips[0]' \
-  '{"id":"tail-notes","position":{"beats":0},"content":{"type":"midi","notes":[{"at":{"beats":0},"pitch":60,"velocity":100,"gate":{"beats":1}},{"at":{"beats":4},"pitch":67,"velocity":100,"gate":{"beats":1}},{"at":{"beats":7},"pitch":72,"velocity":100,"gate":{"beats":1}}]}}'
+CLIP=$(cat <<'JSON'
+{
+  "id": "tail-notes",
+  "position": { "beats": 0 },
+  "content": {
+    "type": "midi",
+    "notes": [
+      { "at": { "beats": 0 }, "pitch": 60, "velocity": 100, "gate": { "beats": 1 } },
+      { "at": { "beats": 4 }, "pitch": 67, "velocity": 100, "gate": { "beats": 1 } },
+      { "at": { "beats": 7 }, "pitch": 72, "velocity": 100, "gate": { "beats": 1 } }
+    ]
+  }
+}
+JSON
+)
+carma config set 'tracks[1].clips[0]' "$CLIP"
+carma config get 'tracks[1].clips[0].content.type'   # must print "midi"
 ```
 
 At the scaffold's 120 bpm, the notes sit at 0.0 s, 2.0 s and 3.5 s; each
