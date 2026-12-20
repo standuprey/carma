@@ -6,7 +6,17 @@
 - we will need to explore some core module (like clock)
 - It will be audio multi channel and may evolve into accepting midi channels but that's not something to worry about now
 - The first deliverable will be a cli to record audio (I am using a focus scarlett solo)
-- Roadmap / Upcoming epics: `docs/direction.md` (first entry is the current epic)
-- History of closed epics: `docs/history.md`; the current epic's tickets and progress live outside the repo at `~/.pi/agent/dt/features/standuprey/carma/carma/` (`tickets/`, `progress.json`); closed epics archive under `epics/` there
-- Where the project stands: `carma/progress.json` (gate + ticket status, verification); an epic closes automatically as soon as its last ticket is done — dev-turbo appends its section to `docs/history.md`, prunes it from `docs/direction.md`, archives it and flags a repo README update
+- Dev-turbo model (decided 2026-12-20, supersedes the single-T2 setup): **one T1 project per epic**.
+  Each epic is its own dev-turbo T1 project at `~/.pi/agent/dt/features/standuprey/carma/<epic-slug>/`
+  (`tickets/`, `progress.json`), branch `ticket/<slug>-<id>`, created with `/dt-start` (T1) +
+  `/dt-approve-plan`. The roadmap is `docs/direction.md`: an ordered list of epics, not a "current
+  epic" pointer — dev-turbo does not read it and never enforces build order across projects, so
+  check it before starting an epic.
+- Closing an epic: T1 has no automatic close. When the epic's last ticket is merged/done, the agent
+  appends the epic's decision trace to `docs/history.md` (append only, never edit earlier entries,
+  and renumber the remaining roadmap) and flips the roadmap to the next epic; the README is updated
+  when the epic's close is user-visible.
+- Where the project stands: the active epic's `progress.json` in its feature folder (gate + ticket
+  status, verification). The T2-era `carma` project folder is retired: its ticket 00 (offline render
+  driver) closes via PR #92 and its remaining tickets 01–03 moved to the `render` T1 project.
 
