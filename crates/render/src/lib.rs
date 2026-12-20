@@ -78,12 +78,14 @@ pub fn render_offline_with_factory(
         return Err("empty range: nothing to render".into());
     }
     // A forever loop inside the range without an explicit end has no content
-    // end: error with a hint, never an endless render.
+    // end: error with a hint, never an endless render. Matched by overlap
+    // (a section whose span covers the range, including one that started
+    // before `--from`), never merely by its onset sitting inside the range.
     if opts.to.is_none() && opts.bars.is_none() {
         if let Some(section) = playback::resolve_loops(&config)
             .map_err(|e| format!("loops: {e}"))?
             .into_iter()
-            .find(|s| s.passes.is_none() && s.start >= from && s.start < to)
+            .find(|s| s.passes.is_none() && s.start < to && s.end > from)
         {
             return Err(format!(
                 "loop at {} repeats forever inside the range; give --to or --bars for an explicit end",
@@ -124,9 +126,13 @@ pub fn render_offline_with_factory(
         position += n as u64;
         rendered += n as u64;
     }
-    recorder
-        .finalize()
-        .map_err(|e| format!("render finalize failed: {e}"))?;
+    if let Err(e) = recorder.finalize() {
+        // A finalize failure is a write failure: drop the recorder and remove
+        // the partial file, exactly like a mid-window push error.
+        drop(recorder);
+        let _ = std::fs::remove_file(&mixdown);
+        return Err(format!("render finalize failed: {e}"));
+    }
     Ok(RenderResult {
         mixdown,
         frames: rendered,

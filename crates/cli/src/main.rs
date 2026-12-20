@@ -1027,6 +1027,10 @@ fn render(mut args: impl Iterator<Item = String>) -> ExitCode {
             }
         }
     }
+    if opts.to.is_some() && opts.bars.is_some() {
+        eprintln!("--to and --bars both set an end; give only one{HINT}");
+        return ExitCode::from(2);
+    }
     match render::render_offline(&config_path, &opts) {
         Ok(result) => {
             println!(

@@ -451,6 +451,25 @@ fn a_forever_loop_without_an_explicit_end_errors_with_a_hint_and_an_empty_range_
     .unwrap();
     assert_eq!(ok.frames, 48_000);
 
+    // A forever loop that started BEFORE --from still loops forever inside the
+    // range: positions past the loop's start fold cyclically, so the content
+    // never ends and the same hint must fire (a start-inside-the-section
+    // match, not merely an onset-inside-the-range match).
+    let err3 = render_offline(
+        &cfg,
+        &RenderOptions {
+            from: Some("24000".into()), // inside the [0, 1 s) forever section
+            to: None,
+            bars: None,
+            output_dir: None,
+        },
+    )
+    .unwrap_err();
+    assert!(
+        err3.contains("forever") && err3.contains("--to") && err3.contains("--bars"),
+        "must error with a hint even when the loop started before --from, got: {err3}"
+    );
+
     // Empty range: --to at or before the start errors.
     let err2 = render_offline(
         &cfg,
@@ -530,6 +549,49 @@ fn a_write_error_aborts_and_removes_the_partial_file() {
         !mixdown.exists(),
         "the partial file must be removed on abort"
     );
+}
+
+#[test]
+fn a_finalize_error_aborts_and_removes_the_partial_file() {
+    let cfg = defaults();
+    let project_dir = cfg.parent().unwrap();
+    let mixdown = project_dir.join("render").join(format!(
+        "{}.wav",
+        project_dir.file_name().unwrap().to_string_lossy()
+    ));
+    std::fs::create_dir_all(project_dir.join("render")).unwrap();
+    let factory: RecorderFactory = Box::new(move |path| {
+        let r = recorder::WavRecorder::open(path, interfaces::SAMPLE_RATE, CHANNELS as u16)?;
+        Ok(Box::new(FinalizeFailRecorder { inner: Box::new(r) }) as Box<dyn Recorder + Send>)
+    });
+    let err = render_offline_with_factory(&cfg, &RenderOptions::default(), factory).unwrap_err();
+    assert!(
+        err.contains("finalize"),
+        "must surface the finalize failure, got: {err}"
+    );
+    assert!(
+        !mixdown.exists(),
+        "the partial file must be removed on a finalize failure"
+    );
+}
+
+/// A recorder wrapper that forwards everything but fails `finalize` with a
+/// fixed error — models a header-patch failure after all body writes landed,
+/// so the render must remove the partial file exactly like a push error.
+struct FinalizeFailRecorder {
+    inner: Box<dyn Recorder + Send>,
+}
+
+impl Recorder for FinalizeFailRecorder {
+    fn push(&mut self, buf: &[f32]) -> Result<(), RecorderError> {
+        self.inner.push(buf)
+    }
+    fn finalize(&mut self) -> Result<(), RecorderError> {
+        Err(RecorderError::Io("header patch write failed".into()))
+    }
+    fn frames_written(&self) -> u64 {
+        self.inner.frames_written()
+    }
 }
 
 /// A writer that accepts `budget` bytes then fails with `err` on the next
