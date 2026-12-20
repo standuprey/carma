@@ -231,3 +231,11 @@ instrument and the authoring that records onto tracks — all with no Scarlett:
   the synth+vkey, 03 the authoring and run sheet); PRs #79–#82 merged, PR
   #83 (ticket 03) reviewed and awaiting merge with tracking issue #78; `cargo
   test` (workspace) green with fmt + clippy clean per ticket.
+
+## 1. Instruments and plugin host (closed 2026-12-20)
+
+- 00 Instruments registry and per-track instrument binding: workspace cargo test 393 passed 0 failed at abd0ae7 (config 53, engine 80); fmt+clippy clean. Staged-not-live by exclusion (instruments not 
+- 01 Plugin host process and session protocol: cargo test --workspace 407 passed (was 393) at b15d993; fmt+clippy clean. synth: session loads test clap, stateless still tone, refused sess
+- 02 Stateful session semantics: sequential passes, move restart, tails: cargo test --workspace 54 suites green, fmt + clippy clean. New scenarios: synth reload-on-start + tail countdown + vst3 refused; twin move-
+- 03 Tone double as a test CLAP plugin and the real-instrument run sheet: merged
+

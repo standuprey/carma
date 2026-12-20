@@ -1,67 +1,3 @@
-# Directions
-
-Working roadmap toward the headless-DAW vision, decided in conversation:
-
-- `carma daemon` owns the engine; `carma send` is transient actions only; `carma config set` is the
-  only persistence path. Document vs episode: project.json holds user intent, the daemon holds the present.
-- Bi-directional JSONL socket (Unix socket, WebSocket later) for any client: py/js/TUI/web.
-- The engine and CLI stay deterministic and LLM-free; AI is purely a frontend concern. A swappable
-  frontend may host an assistant (epic 8) that drives the same protocol surface as any client, and the
-  op-language contracts (wav ops, config set, instruments registry) are designed to be LLM-generable —
-  but nothing AI-shaped lives inside carma.
-- Timeline positions carry explicit units, decided in conversation: musical objects (curves,
-  the click, midi notes) reposition in fractional beats resolved per plan and relocate with
-  tempo; sample-locked objects (audio clips, `playback.start`) stay on the tick grid and do
-  not. Not every position becomes fractional beats — audio needs wall-clock anchoring. The
-  debt is the boundary: `playback.loops`, `playback.start` and `move` are sample-unit only,
-  so a musical object inside a loop drifts on a tempo change while audio clips stay put;
-  musical alternatives for those keys are a follow-up, first flagged by midi loops.
-- Data layout, decided in conversation: the data root is `~/.carma` (`$CARMA_DATA_DIR` overrides
-  it, for tests and custom homes). `carma create [<path>] <name>` scaffolds into
-  `~/.carma/projects/<slug>/` with an explicit path still honored; registered instrument
-  libraries are copied into a shared `~/.carma/instruments/` store that every project's
-  `instruments[]` entries point at absolutely (one copy per user, cross-project). The seam:
-  only the config layer (`data` module) and the CLI know these paths — the daemon, host and
-  engine just load what the document says.
-
-Neither approved features nor tickets — the trace for a future planning session, in build order.
-What already ships is noted per epic as "present", so a planning session plans only the delta.
-Closed epics: `history.md`.
-
-## 1. Instruments and plugin host (new)
-
-The instrument layer today is a stub pair, unproven by any musical product: the in-process
-`ToneInstrument` (the "tone double", a sine beeper — the deterministic headless voice) and the
-`carma synth` process serving the same voice over the midi socket's window-server protocol
-(`{position, frames, notes}` → window audio). The seam contract is a pure function of (notes,
-window position); that purity is what makes loop folding and `move` jumps render any window on
-demand, and offline rendering deterministic.
-
-Reference for a real instrument layer: standard plugin formats. CLAP (MIT, modern C ABI, Rust
-host bindings `clack`) is the recommended target; LV2 is the established Linux standard with
-the largest free instrument library but a cruftier C API and heavier hosting; VST3 has the
-largest commercial library but Steinberg licensing friction; AU is macOS-only. Decided in
-conversation: nothing is committed yet — the epic opens with a decision spike comparing the
-three on licensing, Rust hosting maturity and offline/state semantics.
-
-The contract friction is the design content: plugins are stateful and event-streamed (tails,
-LFOs, delay lines), not pure window functions. A stateful host forces sequential rendering —
-offline render is one linear pass like a DAW export, a loop replays its content through the
-plugin per lap (deterministic, fixed lap count), and a live `move` into the middle of a
-stateful pass must restart or be refused (a documented limitation). The seam survives as the
-engine-facing boundary; midi lines drive a host session instead of calling a pure function.
-
-Planned shape (confirmed by the spike and the plan):
-
-- Decision spike first: CLAP vs LV2 vs VST3 host for a headless Linux engine.
-- Host seam: the plugin host (in-process, or a process like today's synth) behind the
-  audio/midi seam; midi lines onto it; live and offline determinism semantics settled.
-- Tail handling: a stateful instrument rings past its last note; the seam must answer how much
-  tail remains (offline render later needs it), and loops must ring across their seam.
-- The tone double is retracted behind the host as the built-in test instrument; a later epic
-  (the sampler, epic 6) builds the second in-repo CLAP instrument.
-- Midi input is untouched: `vkey`, notes-only takes and their document surface stay as is.
-
 ## 2. Offline render and stems
 
 `carma import` already decodes mp3/ogg/flac/aiff into `media/` as 48 kHz 24-bit WAV and
@@ -100,7 +36,7 @@ registers sources; the engine renders clips into a sink on wall clock, determini
 - Scale: bounded, headless, deterministic; the only growth axis is output file size; write
   errors abort with the take path's cleanup behavior.
 
-## 3. Project history (new)
+## 3. Project history
 
 The document is the only durable state and every writer (`config set`, `create`, the take's
 source+clip write-back, automation merge) rewrites project.json atomically under the project
@@ -138,7 +74,7 @@ Remaining:
 
 Epic 8's prompting assistant is a mode of this frontend, not a new binary.
 
-## 5. carma wav: waveform editor (new)
+## 5. carma wav: waveform editor
 
 A stand-alone CLI (no daemon, no device — like `carma import` and `carma render`) for waveform
 editing, and the document that defines the LLM contract.
@@ -162,7 +98,7 @@ editing, and the document that defines the LLM contract.
 - The ops.json document is the LLM contract: designed to be generated by a model, verified by
   rerun byte-identity, and epic 8's assistant shells out to it. Nothing AI-shaped inside the tool.
 
-## 6. carma sampler (new)
+## 6. carma sampler
 
 Slices a wav into individual sounds and maps them onto a playable instrument — built as the
 second in-repo CLAP instrument, not a native voice.
@@ -180,7 +116,7 @@ second in-repo CLAP instrument, not a native voice.
 - Output: slice boundaries + the instrument entry; sliced audio may be written to `media/` as
   sources so the wav editor can further process them.
 
-## 7. Hum to midi (new)
+## 7. Hum to midi
 
 - Offline analysis only, monophonic input (a hum): a recorded take or wav in the project is
   analyzed into note events and lands as a midi clip on a target track. No live analysis.
@@ -188,7 +124,7 @@ second in-repo CLAP instrument, not a native voice.
 - Reuses the midi clip surface (closed epic 7) and the pitch DSP groundwork from the wav epic.
 - Non-quantized editing and polyphony are explicitly out of scope.
 
-## 8. prompting: the frontend assistant (new)
+## 8. prompting: the frontend assistant
 
 - A mode of epic 4's frontend, not a new binary: reads project state, you prompt an action, it
   runs through the same protocol/CLI surface the UI uses.
@@ -203,9 +139,8 @@ second in-repo CLAP instrument, not a native voice.
 The container epic for small items as they surface; points may move into earlier epics when a
 natural home appears. Currently:
 
-- vkey release refinement: gate = key hold exists, but dumb terminals fall back to re-press-to-close;
-  make release detection robust and verify the observed press-on/press-off feel.
 - `config set` schema validation: typed checks before the write (e.g. `tempo[0].bpm` must be a
   positive number, track shapes valid) instead of blind JSON-path writes.
 - Live waveform event during recording: the daemon streams partial take frames or a probe event
   so a frontend can draw the wave as it records.
+- Live gain to allow building vu meters in the frontend
