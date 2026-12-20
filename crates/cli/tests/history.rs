@@ -129,6 +129,7 @@ fn socket_path(dir: &Path) -> PathBuf {
 enum FakeReply {
     Ok(&'static str),
     Err(&'static str),
+    Hang,
 }
 
 /// Binds a fake control socket that answers `status` and, when the status says
@@ -176,6 +177,12 @@ fn fake_daemon(
                                 FakeReply::Err(error) => format!(
                                     r#"{{"v":1,"type":"err","id":"{id}","error":"{error}"}}"#
                                 ),
+                                FakeReply::Hang => {
+                                    // Keep the connection open past the CLI's
+                                    // stop timeout without answering.
+                                    std::thread::sleep(Duration::from_millis(2500));
+                                    continue;
+                                }
                             }
                         }
                         other => format!(
@@ -450,6 +457,46 @@ fn failed_stop_aborts_without_touching_project_json() {
         std::fs::read(dir.join("project.json")).unwrap(),
         before,
         "project.json must stay byte-identical after an aborted stop"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn timed_out_stop_aborts_without_touching_project_json() {
+    let dir = scratch("stop_timeout");
+    write_project(&dir, "S0");
+    set_name(&dir, "S1");
+    let s0_ts = list(&dir)[0].clone();
+    let before = std::fs::read(dir.join("project.json")).unwrap();
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let bytes_at_stop = Arc::new(Mutex::new(None));
+    let server = fake_daemon(
+        &dir,
+        "recording",
+        FakeReply::Hang,
+        Arc::clone(&commands),
+        Arc::clone(&bytes_at_stop),
+    );
+
+    let out = carma(&dir, &["history", "restore", &s0_ts]);
+    assert!(
+        !out.status.success(),
+        "a timed-out stop must abort the swap"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("history restore failed"),
+        "stderr must explain the failed stop: {stderr}"
+    );
+    server.join().unwrap();
+    assert_eq!(
+        *commands.lock().unwrap(),
+        vec!["status".to_string(), "stop".to_string()]
+    );
+    assert_eq!(
+        std::fs::read(dir.join("project.json")).unwrap(),
+        before,
+        "project.json must stay byte-identical after a timed-out stop"
     );
     std::fs::remove_dir_all(&dir).ok();
 }
