@@ -30,6 +30,8 @@ COMMANDS:
     metronome                   play the click until Ctrl-C
     render                      render the timeline non-realtime to files
     config get|set              read or write a project JSON value
+    history list|restore|undo|redo
+                                inspect or move through project snapshots
     import <file>...            convert audio files into media/ and register them
                                 as sources
     instrument add|list         register an external CLAP library into a project
@@ -484,6 +486,83 @@ OPTIONS:
     -h, --help            print this help
 ";
 
+const HISTORY_HELP: &str = "\
+carma history — inspect or move through project snapshots
+
+USAGE:
+    carma history list [--config <file>]
+    carma history restore <timestamp> [--config <file>]
+    carma history undo [--config <file>]
+    carma history redo [--config <file>]
+
+Snapshots live under <project>/history/ with filesystem-safe UTC timestamps
+(YYYY-MM-DDTHH-MM-SS). `restore`, `undo` and `redo` flush any unarchived live
+state first and stop an active daemon session before swapping `project.json`.
+
+Run `carma history <subcommand> --help` for the details.
+";
+
+const HISTORY_LIST_HELP: &str = "\
+carma history list — print snapshot timestamps as a JSON array
+
+USAGE:
+    carma history list [--config <file>]
+
+Prints snapshot timestamps in ascending order as a JSON array (`[]` when the
+project has no history). No daemon is required.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+const HISTORY_RESTORE_HELP: &str = "\
+carma history restore — swap the project to a snapshot
+
+USAGE:
+    carma history restore <timestamp> [--config <file>]
+
+Flushes the unarchived live project to a snapshot, then writes the chosen
+snapshot byte-for-byte and prints `restored <timestamp>`. The pre-restore
+state becomes the single undo target; redo is cleared and its snapshot files
+are deleted. An active daemon session is stopped before the swap; a failed or
+timed-out stop aborts without touching project.json.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+const HISTORY_UNDO_HELP: &str = "\
+carma history undo — move one snapshot back
+
+USAGE:
+    carma history undo [--config <file>]
+
+Flushes the live project, writes the previous snapshot byte-for-byte, pushes
+the flushed state onto redo and prints `restored <timestamp>`. Fails when
+nothing is left to undo. Stops an active daemon session first.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+const HISTORY_REDO_HELP: &str = "\
+carma history redo — move one snapshot forward
+
+USAGE:
+    carma history redo [--config <file>]
+
+Flushes the live project, writes the next undone snapshot byte-for-byte,
+pushes the flushed state onto undo and prints `restored <timestamp>`. Fails
+when nothing is left to redo. Stops an active daemon session first.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
 /// Resolves `carma help [<cmd> [<sub>]]` to a help page, mirroring the parse
 /// tree of the `--help`/`-h` dispatch inside every command.
 fn help_for(parts: &[&str]) -> Option<&'static str> {
@@ -499,6 +578,11 @@ fn help_for(parts: &[&str]) -> Option<&'static str> {
         ["config"] => Some(CONFIG_HELP),
         ["config", "get"] => Some(CONFIG_GET_HELP),
         ["config", "set"] => Some(CONFIG_SET_HELP),
+        ["history"] => Some(HISTORY_HELP),
+        ["history", "list"] => Some(HISTORY_LIST_HELP),
+        ["history", "restore"] => Some(HISTORY_RESTORE_HELP),
+        ["history", "undo"] => Some(HISTORY_UNDO_HELP),
+        ["history", "redo"] => Some(HISTORY_REDO_HELP),
         ["import"] => Some(IMPORT_HELP),
         ["instrument"] => Some(INSTRUMENT_HELP),
         ["instrument", "add"] => Some(INSTRUMENT_ADD_HELP),
@@ -604,6 +688,7 @@ fn main() -> ExitCode {
         "record" => record(args),
         "metronome" => metronome(args),
         "config" => config(args),
+        "history" => history(args),
         "import" => import_audio(args),
         "render" => render(args),
         "instrument" => instrument(args),
@@ -1672,12 +1757,36 @@ fn send_cmd(
     config_path: &std::path::Path,
     request: protocol::Message,
 ) -> Result<serde_json::Value, String> {
+    let socket = daemon::socket_path(config_path).map_err(|e| e.to_string())?;
+    match request_daemon(config_path, request, None)? {
+        Some(result) => Ok(result),
+        None => Err(format!("no carma daemon on {}", socket.display())),
+    }
+}
+
+/// Sends one request over the project's control socket. `Ok(None)` means no
+/// daemon was reachable; a reachable peer is bounded by `timeout` when given.
+fn request_daemon(
+    config_path: &std::path::Path,
+    request: protocol::Message,
+    timeout: Option<std::time::Duration>,
+) -> Result<Option<serde_json::Value>, String> {
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixStream;
 
     let socket = daemon::socket_path(config_path).map_err(|e| e.to_string())?;
-    let mut stream = UnixStream::connect(&socket)
-        .map_err(|_| format!("no carma daemon on {}", socket.display()))?;
+    let mut stream = match UnixStream::connect(&socket) {
+        Ok(s) => s,
+        Err(_) => return Ok(None),
+    };
+    if let Some(timeout) = timeout {
+        stream
+            .set_read_timeout(Some(timeout))
+            .map_err(|e| format!("set socket timeout: {e}"))?;
+        stream
+            .set_write_timeout(Some(timeout))
+            .map_err(|e| format!("set socket timeout: {e}"))?;
+    }
     let protocol::Message::Request { id, .. } = &request else {
         return Err("internal: send_cmd expects a request message".into());
     };
@@ -1698,9 +1807,177 @@ fn send_cmd(
         ));
     }
     match envelope.message {
-        protocol::Message::Ok { id: rid, result } if rid == id => Ok(result),
+        protocol::Message::Ok { id: rid, result } if rid == id => Ok(Some(result)),
         protocol::Message::Err { error, .. } => Err(error),
         _ => Err("daemon sent an unexpected response".to_string()),
+    }
+}
+
+/// Dispatches `carma history list|restore|undo|redo`, sharing the `-c/--config`
+/// override (default `./project.json`).
+fn history(mut args: impl Iterator<Item = String>) -> ExitCode {
+    let Some(sub) = args.next() else {
+        eprintln!("missing history subcommand (list|restore|undo|redo)\n\ntry 'carma history --help' for usage");
+        return ExitCode::from(2);
+    };
+    match sub.as_str() {
+        "list" => history_list(args),
+        "restore" => history_restore(args),
+        "undo" => history_move(args, true),
+        "redo" => history_move(args, false),
+        "--help" | "-h" => {
+            println!("{HISTORY_HELP}");
+            ExitCode::SUCCESS
+        }
+        other => {
+            eprintln!(
+                "unknown history subcommand: {other}\n\ntry 'carma history --help' for usage"
+            );
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn history_list(args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma history list --help' for usage";
+    let (file, positionals) = match split_config_args(args, HISTORY_LIST_HELP, HINT) {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
+    if let Some(extra) = positionals.first() {
+        eprintln!("unexpected extra argument: {extra}{HINT}");
+        return ExitCode::from(2);
+    }
+    match config::list_history(&file) {
+        Ok(timestamps) => match serde_json::to_string(&timestamps) {
+            Ok(text) => {
+                println!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("history list failed: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Err(e) => {
+            eprintln!("history list failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn history_restore(args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma history restore --help' for usage";
+    let (file, positionals) = match split_config_args(args, HISTORY_RESTORE_HELP, HINT) {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
+    let mut positionals = positionals.into_iter();
+    let Some(ts) = positionals.next() else {
+        eprintln!("missing timestamp for history restore{HINT}");
+        return ExitCode::from(2);
+    };
+    if let Some(extra) = positionals.next() {
+        eprintln!("unexpected extra argument: {extra}{HINT}");
+        return ExitCode::from(2);
+    }
+    if let Err(e) = config::check_restore_history(&file, &ts) {
+        eprintln!("history restore failed: {e}");
+        return ExitCode::FAILURE;
+    }
+    if let Err(e) = ensure_daemon_stopped(&file) {
+        eprintln!("history restore failed: {e}");
+        return ExitCode::FAILURE;
+    }
+    match config::restore_history(&file, &ts) {
+        Ok(ts) => {
+            println!("restored {ts}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("history restore failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn history_move(args: impl Iterator<Item = String>, undo: bool) -> ExitCode {
+    let (help, hint, cmd) = if undo {
+        (
+            HISTORY_UNDO_HELP,
+            "\n\ntry 'carma history undo --help' for usage",
+            "undo",
+        )
+    } else {
+        (
+            HISTORY_REDO_HELP,
+            "\n\ntry 'carma history redo --help' for usage",
+            "redo",
+        )
+    };
+    let (file, positionals) = match split_config_args(args, help, hint) {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
+    if let Some(extra) = positionals.first() {
+        eprintln!("unexpected extra argument: {extra}{hint}");
+        return ExitCode::from(2);
+    }
+    let preflight = if undo {
+        config::check_undo_history(&file)
+    } else {
+        config::check_redo_history(&file)
+    };
+    if let Err(e) = preflight {
+        eprintln!("history {cmd} failed: {e}");
+        return ExitCode::FAILURE;
+    }
+    if let Err(e) = ensure_daemon_stopped(&file) {
+        eprintln!("history {cmd} failed: {e}");
+        return ExitCode::FAILURE;
+    }
+    let applied = if undo {
+        config::undo_history(&file)
+    } else {
+        config::redo_history(&file)
+    };
+    match applied {
+        Ok(ts) => {
+            println!("restored {ts}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("history {cmd} failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+const HISTORY_DAEMON_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Stops an active daemon session before a history swap. No daemon or an idle
+/// daemon proceeds; a failed, malformed or timed-out status/stop aborts.
+fn ensure_daemon_stopped(config_path: &std::path::Path) -> Result<(), String> {
+    let status = match request_daemon(config_path, request("status"), Some(HISTORY_DAEMON_TIMEOUT))?
+    {
+        Some(status) => status,
+        None => return Ok(()),
+    };
+    let state = status
+        .get("state")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    match state {
+        "idle" => Ok(()),
+        "count-off" | "recording" | "playing" | "paused" => {
+            match request_daemon(config_path, request("stop"), Some(HISTORY_DAEMON_TIMEOUT))? {
+                Some(_) => Ok(()),
+                None => Err("daemon closed before stopping the active session".into()),
+            }
+        }
+        other => Err(format!(
+            "daemon reported unknown state {other:?}; refusing to swap"
+        )),
     }
 }
 
