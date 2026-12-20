@@ -49,8 +49,8 @@ Port ids are project-local and generated at `carma create`, so read them from
 the generated file rather than hard-coding them.
 
 ```sh
-carma create ~/carma-automation "Automation"
-cd ~/carma-automation/automation
+carma create "Automation"
+cd ~/.carma/projects/automation
 cat project.json
 ```
 

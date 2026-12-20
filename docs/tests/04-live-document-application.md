@@ -45,9 +45,9 @@ both — the swap still exercises the code path, just between identical
 devices).
 
 ```sh
-carma create ~/carma-live-apply "Live Apply"
-carma config set 'ports.outputs[1]' '{"id":"out-alt","name":"<a real output description/id>","direction":"output","hardware_channels":[1,2]}' -c ~/carma-live-apply/live_apply/project.json
-carma config get 'ports.outputs[0].id' -c ~/carma-live-apply/live_apply/project.json
+carma create "Live Apply"
+carma config set 'ports.outputs[1]' '{"id":"out-alt","name":"<a real output description/id>","direction":"output","hardware_channels":[1,2]}' -c ~/.carma/projects/live_apply/project.json
+carma config get 'ports.outputs[0].id' -c ~/.carma/projects/live_apply/project.json
 ```
 
 Expected: two `ports.outputs` entries with distinct ids. Record the first id
@@ -62,10 +62,10 @@ into one clip on this track, so both the take and the playback session produce
 audio with no manual wiring:
 
 ```sh
-carma config set 'buses[0].channel.output.port' <out-main> -c ~/carma-live-apply/live_apply/project.json
-carma config set metronome.enabled true -c ~/carma-live-apply/live_apply/project.json
-carma config set 'metronome.output.port' <out-main> -c ~/carma-live-apply/live_apply/project.json
-carma create audio-track -c ~/carma-live-apply/live_apply/project.json
+carma config set 'buses[0].channel.output.port' <out-main> -c ~/.carma/projects/live_apply/project.json
+carma config set metronome.enabled true -c ~/.carma/projects/live_apply/project.json
+carma config set 'metronome.output.port' <out-main> -c ~/.carma/projects/live_apply/project.json
+carma create audio-track -c ~/.carma/projects/live_apply/project.json
 ```
 
 Note `<audio-id>`: the track id `create audio-track` prints (wired to the
@@ -76,14 +76,14 @@ first bus, the Master — currently `<out-main>`).
 From `target/release`, terminal A starts the daemon:
 
 ```sh
-carma daemon -c ~/carma-live-apply/live_apply/project.json
+carma daemon -c ~/.carma/projects/live_apply/project.json
 ```
 
 From terminal B, record the take onto the track (the audio take needs no
 `-p`: it captures the first input port):
 
 ```sh
-carma send record --track <audio-id> -c ~/carma-live-apply/live_apply/project.json
+carma send record --track <audio-id> -c ~/.carma/projects/live_apply/project.json
 ```
 
 Wait for the count-off to end (the take is recording) and then, while it is
@@ -91,7 +91,7 @@ recording, change the tempo:
 
 ```sh
 # in terminal B, in a separate command
-carma config set 'tempo[0].bpm' 96 -c ~/carma-live-apply/live_apply/project.json
+carma config set 'tempo[0].bpm' 96 -c ~/.carma/projects/live_apply/project.json
 ```
 
 Expected: the click re-grids from the change point — the very next beat lands
@@ -102,7 +102,7 @@ unaffected; the change only re-times the click you hear.
 Stop the take and confirm it finalizes:
 
 ```sh
-carma send stop -c ~/carma-live-apply/live_apply/project.json
+carma send stop -c ~/.carma/projects/live_apply/project.json
 ```
 
 Expected: the take finalizes (`written_frames` > 0) and, because it recorded
@@ -118,14 +118,14 @@ From terminal B, start a playback session (it now carries the take's clip
 from Step 3):
 
 ```sh
-carma send play -c ~/carma-live-apply/live_apply/project.json
+carma send play -c ~/.carma/projects/live_apply/project.json
 ```
 
 Let it play a few seconds, then, while it plays, re-route the Master bus to the
 second port:
 
 ```sh
-carma config set 'buses[0].channel.output.port' <out-alt> -c ~/carma-live-apply/live_apply/project.json
+carma config set 'buses[0].channel.output.port' <out-alt> -c ~/.carma/projects/live_apply/project.json
 ```
 
 Expected: the change takes effect at a quantum boundary with **no gap and no
@@ -135,7 +135,7 @@ swap in step with the content on headphones. A separate `carma send stop`
 still lands cleanly:
 
 ```sh
-carma send stop -c ~/carma-live-apply/live_apply/project.json
+carma send stop -c ~/.carma/projects/live_apply/project.json
 ```
 
 Note: the take's capture input is unaffected by any of this — it was chosen by
@@ -154,8 +154,8 @@ nothing. So after Step 3's stop the track already exists and plays; read the
 auto-written document back and confirm:
 
 ```sh
-carma config get sources -c ~/carma-live-apply/live_apply/project.json
-carma config get 'tracks[0]' -c ~/carma-live-apply/live_apply/project.json
+carma config get sources -c ~/.carma/projects/live_apply/project.json
+carma config get 'tracks[0]' -c ~/.carma/projects/live_apply/project.json
 ```
 
 Expected: one `sources[]` entry with `id` `take_<timestamp>` (the slugified
@@ -170,8 +170,8 @@ scaffold's 1-bar count-off).
 Play the recorded take back as a plain clip:
 
 ```sh
-carma send play -c ~/carma-live-apply/live_apply/project.json
-carma send stop -c ~/carma-live-apply/live_apply/project.json
+carma send play -c ~/.carma/projects/live_apply/project.json
+carma send stop -c ~/.carma/projects/live_apply/project.json
 ```
 
 Expected: `send play` plays the recorded guitar take back through the current

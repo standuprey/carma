@@ -23,7 +23,7 @@ from inside `target/release` (the built binary) and are written as `carma`.
   onboard controller provides them (`Ryzen HD Audio Controller Internal
   Stereo Microphone` / `Digital Microphone` in, `Speaker` out) — no Scarlett
   needed.
-- A project to work in. The checks below assume `~/carma-midi/midi`; the
+- A project to work in. The checks below assume `~/.carma/projects/midi`; the
   first steps create it.
 
 ## Step 0 — scaffold a project
@@ -31,8 +31,8 @@ from inside `target/release` (the built binary) and are written as `carma`.
 The run uses a real `carma create` scaffold (no env hooks):
 
 ```sh
-carma create ~/carma-midi "Midi"
-cd ~/carma-midi/midi
+carma create "Midi"
+cd ~/.carma/projects/midi
 carma config set metronome.enabled true
 ```
 

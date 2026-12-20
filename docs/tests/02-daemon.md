@@ -47,8 +47,8 @@ Port ids are project-local and generated at `carma create`, so read them from
 the project with `config get` rather than hard-coding them.
 
 ```sh
-carma create ~/carma-verify "Daemon Check"
-carma config get ports.inputs --config ~/carma-verify/daemon_check/project.json
+carma create "Daemon Check"
+carma config get ports.inputs --config ~/.carma/projects/daemon_check/project.json
 ```
 
 A fresh create lists every discovered input (the onboard microphones come
@@ -67,9 +67,9 @@ the onboard speaker), so route it to the headphones. From `target/release`,
 using the absolute project file:
 
 ```sh
-carma config set metronome.enabled true --config ~/carma-verify/daemon_check/project.json
-carma config set metronome.output.port <headphone_output_id> --config ~/carma-verify/daemon_check/project.json
-carma config set 'tempo[0].bpm' 120.0 --config ~/carma-verify/daemon_check/project.json
+carma config set metronome.enabled true --config ~/.carma/projects/daemon_check/project.json
+carma config set metronome.output.port <headphone_output_id> --config ~/.carma/projects/daemon_check/project.json
+carma config set 'tempo[0].bpm' 120.0 --config ~/.carma/projects/daemon_check/project.json
 ```
 
 `config set` takes JSON when the value parses and a bare string otherwise, so
@@ -81,7 +81,7 @@ already scaffolds 120 bpm.
 Double-check the route:
 
 ```sh
-carma config get metronome --config ~/carma-verify/daemon_check/project.json
+carma config get metronome --config ~/.carma/projects/daemon_check/project.json
 ```
 
 Expected: `enabled` is `true` and `output.port` is the headphones id from
@@ -94,13 +94,13 @@ Start the daemon in its own terminal A (it runs until Ctrl-C). From the repo's
 `target/release`, pointed at the project:
 
 ```sh
-carma daemon -c ~/carma-verify/daemon_check/project.json
+carma daemon -c ~/.carma/projects/daemon_check/project.json
 ```
 
 From terminal B (in `target/release`), the project's status snapshot:
 
 ```sh
-carma status -c ~/carma-verify/daemon_check/project.json
+carma status -c ~/.carma/projects/daemon_check/project.json
 ```
 
 Expected:
@@ -120,7 +120,7 @@ the Scarlett Inst/Line input with `-p` (the project may list other inputs
 first):
 
 ```sh
-carma send record -p "<inst_line_input_id>" -c ~/carma-verify/daemon_check/project.json
+carma send record -p "<inst_line_input_id>" -c ~/.carma/projects/daemon_check/project.json
 ```
 
 Expected:
@@ -130,7 +130,7 @@ Expected:
 - Playing starts after the count-off. Sample the live position a few times:
 
   ```sh
-  carma send status -c ~/carma-verify/daemon_check/project.json
+  carma send status -c ~/.carma/projects/daemon_check/project.json
   ```
 
   Expected, a few seconds apart: `"state":"recording"` with `"position"`
@@ -140,12 +140,12 @@ Expected:
 At the 5-second mark, stop the take:
 
 ```sh
-carma send stop -c ~/carma-verify/daemon_check/project.json
+carma send stop -c ~/.carma/projects/daemon_check/project.json
 ```
 
 Expected: `{"written_frames": <n>}` with `n ≈ 240000` (5 s × 48000 Hz;
 accept the milliseconds of human Ctrl-time), written to
-`~/carma-verify/daemon_check/media/take_<timestamp>.wav`. A
+`~/.carma/projects/daemon_check/media/take_<timestamp>.wav`. A
 `{"state":"idle","position":...}` snapshot follows a stop.
 
 ## Step 5 — the WAV is the guitar only, no click
@@ -155,7 +155,7 @@ accept the milliseconds of human Ctrl-time), written to
    ```sh
    ffprobe -v error -show_entries format=duration \
      -of default=noprint_wrappers=1:nokey=1 \
-     ~/carma-verify/daemon_check/media/take_*.wav
+     ~/.carma/projects/daemon_check/media/take_*.wav
    ```
 
    Expected: duration ≈ 5 s — the take starts after the count-off, so the
@@ -164,7 +164,7 @@ accept the milliseconds of human Ctrl-time), written to
 2. Confirm the recorded channel carries real signal, not silence:
 
    ```sh
-   ffmpeg -i ~/carma-verify/daemon_check/media/take_*.wav -af astats -f null - 2>&1 \
+   ffmpeg -i ~/.carma/projects/daemon_check/media/take_*.wav -af astats -f null - 2>&1 \
      | grep -E "Channel:|Peak level|RMS level"
    ```
 
@@ -175,7 +175,7 @@ accept the milliseconds of human Ctrl-time), written to
 3. Play the WAV back through the headphones:
 
    ```sh
-   ffplay ~/carma-verify/daemon_check/media/take_*.wav
+   ffplay ~/.carma/projects/daemon_check/media/take_*.wav
    ```
 
    Expected: the guitar take with no metronome click.
@@ -185,9 +185,9 @@ accept the milliseconds of human Ctrl-time), written to
 Stop the daemon in terminal A with Ctrl-C, then from terminal B:
 
 ```sh
-carma send record -c ~/carma-verify/daemon_check/project.json
-carma status -c ~/carma-verify/daemon_check/project.json
-carma send stop -c ~/carma-verify/daemon_check/project.json
+carma send record -c ~/.carma/projects/daemon_check/project.json
+carma status -c ~/.carma/projects/daemon_check/project.json
+carma send stop -c ~/.carma/projects/daemon_check/project.json
 ```
 
 Expected: every command exits non-zero with a clear message:

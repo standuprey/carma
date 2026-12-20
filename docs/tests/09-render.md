@@ -31,12 +31,16 @@ cause — never a silent skip.
 
 All `carma` commands below are the built binary (run from
 `target/release` or with it on `PATH`). `REPO` is the repo checkout; the
-loop fixture is `$REPO/docs/tests/fixtures/drums44.wav`.
+loop fixture is `$REPO/docs/tests/fixtures/drums44.wav`. The projects are
+scaffolded into the default location, `~/.carma/projects/<slug>`; the
+scratch output folders live under `/tmp/carma-render-check`. This is a
+fresh-run sheet: clear this sheet's previous test projects before
+scaffolding again.
 
 ```sh
 REPO=~/Projects/carma
 WORK=/tmp/carma-render-check
-rm -rf "$WORK"
+rm -rf "$WORK" ~/.carma/projects/render_check ~/.carma/projects/clipless
 ```
 
 ## Scenario 1 — scaffold a project and render mixdown + stems
@@ -47,8 +51,8 @@ scale: 24-bit PCM clamps the mixdown, while the stems sum pre-bus, so a
 clipped mixdown would break the Σ check even though the driver is correct.
 
 ```sh
-carma create "$WORK" "Render Check"
-P="$WORK/render_check"
+carma create "Render Check"
+P="$HOME/.carma/projects/render_check"
 C="$P/project.json"
 
 carma import "$REPO/docs/tests/fixtures/drums44.wav" -c "$C"
@@ -80,10 +84,10 @@ carma render -c "$C"
 Expected:
 
 ```text
-rendered /tmp/carma-render-check/render_check/render/render_check.wav (192000 frames)
-stem /tmp/carma-render-check/render_check/render/drums.wav
-stem /tmp/carma-render-check/render_check/render/snare.wav
-stem /tmp/carma-render-check/render_check/render/keys.wav
+rendered ~/.carma/projects/render_check/render/render_check.wav (192000 frames)
+stem ~/.carma/projects/render_check/render/drums.wav
+stem ~/.carma/projects/render_check/render/snare.wav
+stem ~/.carma/projects/render_check/render/keys.wav
 ```
 
 - Output defaults to `<project>/render/` (the folder holding `project.json`);
@@ -286,8 +290,8 @@ A clipless project with an explicit range renders silence; with no range it
 is an empty-range error:
 
 ```sh
-carma create "$WORK" "Clipless"
-CL="$WORK/clipless/project.json"
+carma create "Clipless"
+CL="$HOME/.carma/projects/clipless/project.json"
 carma render -c "$CL" --from 0 --to 48000 --output-dir "$WORK/clipless"
 python3 - "$WORK/clipless/clipless.wav" <<'PY'
 import subprocess, numpy as np, sys
@@ -362,8 +366,10 @@ daemon live-path mechanics with real PipeWire.
 
 ## Result (this machine, 2026-12-20)
 
-Release build, real project at `/tmp/carma-render-check`, headless (no
-Scarlett needed, no daemon/device/socket for render):
+Release build, project scaffolded in the default location at
+`~/.carma/projects/render_check` (and `~/.carma/projects/clipless` for the
+clipless scenario), scratch outputs under `/tmp/carma-render-check/work`,
+headless (no Scarlett needed, no daemon/device/socket for render):
 
 ```text
 Scenario 1 (default render: naming, 192000 frames, 24-bit/48k/2ch):  PASS
