@@ -151,6 +151,7 @@ fn build_document(folder: &Path, devices: &[PortSpec]) -> Value {
             "channel": { "output": { "port": first_output_id } }
         }],
         "playback": { "start": { "audio": 0 }, "loops": [] },
+        "history": { "limit": 100 },
         "metronome": {
             "enabled": false,
             "count_off_bars": 1,

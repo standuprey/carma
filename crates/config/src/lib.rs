@@ -18,6 +18,7 @@
 mod automation;
 mod data;
 mod file;
+mod history;
 mod metronome;
 mod midi;
 mod path;

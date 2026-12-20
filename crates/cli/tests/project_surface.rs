@@ -111,6 +111,7 @@ fn create_good_carma_scaffolds_populated_project() {
     assert_eq!(project["tempo"][0]["bpm"], 120.0);
     assert_eq!(project["meter"][0]["numerator"], 4);
     assert_eq!(project["meter"][0]["denominator"], 4);
+    assert_eq!(project["history"]["limit"], 100);
     assert_eq!(project["folder"], proj_dir.to_string_lossy().as_ref());
 
     let inputs = project["ports"]["inputs"].as_array().expect("ports.inputs");
@@ -181,6 +182,60 @@ fn create_fails_into_non_empty_dir_and_succeeds_into_absent() {
     );
 
     std::fs::remove_dir_all(&base).ok();
+}
+
+#[test]
+fn config_set_archives_and_debounces_snapshots_across_invocations() {
+    let dir = scratch("cfghist");
+    let file = dir.join("project.json");
+    let original = b"{\"name\":\"S0\",\"history\":{\"limit\":100}}\n";
+    std::fs::write(&file, original).unwrap();
+    let history = dir.join("history");
+    let snapshots = || -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(&history)
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .filter_map(|e| e.file_name().into_string().ok())
+                    .filter(|n| n.starts_with("project_") && n.ends_with(".json"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    };
+
+    let set = carma(&dir, &["config", "set", "name", "S1"]);
+    assert!(set.status.success(), "first config set must exit 0");
+    let first = snapshots();
+    assert_eq!(first.len(), 1, "first invocation archives S0");
+    assert_eq!(std::fs::read(history.join(&first[0])).unwrap(), original);
+
+    let set = carma(&dir, &["config", "set", "name", "S2"]);
+    assert!(set.status.success(), "second config set must exit 0");
+    let s2 = std::fs::read(&file).unwrap();
+    assert_eq!(
+        snapshots(),
+        first,
+        "second invocation inside 5 s is debounced"
+    );
+
+    // Age the persisted marker as if the 5 s window had passed.
+    let marker = history.join(".last_archive");
+    let last: i64 = std::fs::read_to_string(&marker)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    std::fs::write(&marker, (last - 6).to_string()).unwrap();
+    let set = carma(&dir, &["config", "set", "name", "S3"]);
+    assert!(set.status.success(), "third config set must exit 0");
+    let third = snapshots();
+    assert_eq!(third.len(), 2, "save after the window archives again");
+    let newer = third.iter().find(|n| !first.contains(n)).unwrap();
+    assert_eq!(std::fs::read(history.join(newer)).unwrap(), s2);
+
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
