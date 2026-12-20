@@ -6,7 +6,7 @@ Working roadmap toward the headless-DAW vision, decided in conversation:
   only persistence path. Document vs episode: project.json holds user intent, the daemon holds the present.
 - Bi-directional JSONL socket (Unix socket, WebSocket later) for any client: py/js/TUI/web.
 - The engine and CLI stay deterministic and LLM-free; AI is purely a frontend concern. A swappable
-  frontend may host an assistant (epic 8) that drives the same protocol surface as any client, and the
+  frontend may host an assistant (the prompting epic) that drives the same protocol surface as any client, and the
   op-language contracts (wav ops, config set, instruments registry) are designed to be LLM-generable —
   but nothing AI-shaped lives inside carma.
 - Timeline positions carry explicit units, decided in conversation: musical objects (curves,
@@ -24,45 +24,14 @@ Working roadmap toward the headless-DAW vision, decided in conversation:
   only the config layer (`data` module) and the CLI know these paths — the daemon, host and
   engine just load what the document says.
 
-Neither approved features nor tickets — the trace for a future planning session, in build order.
+One dev-turbo T1 project per epic (decided 2026-12-20): each section ships as its own T1 project
+with its own tickets and PRs, and this file is the ordered roadmap the projects come from;
+`history.md` records closed epics. Start an epic with `/dt-start` (T1), planning its tickets from
+its section here; when it ships, append its decision trace to `history.md` and prune this entry.
+Build in order — dev-turbo does not enforce it across projects, so the roadmap order is the guard.
 What already ships is noted per epic as "present", so a planning session plans only the delta.
-Closed epics: `history.md`.
 
-## 1. Instruments and plugin host (new)
-
-The instrument layer today is a stub pair, unproven by any musical product: the in-process
-`ToneInstrument` (the "tone double", a sine beeper — the deterministic headless voice) and the
-`carma synth` process serving the same voice over the midi socket's window-server protocol
-(`{position, frames, notes}` → window audio). The seam contract is a pure function of (notes,
-window position); that purity is what makes loop folding and `move` jumps render any window on
-demand, and offline rendering deterministic.
-
-Reference for a real instrument layer: standard plugin formats. CLAP (MIT, modern C ABI, Rust
-host bindings `clack`) is the recommended target; LV2 is the established Linux standard with
-the largest free instrument library but a cruftier C API and heavier hosting; VST3 has the
-largest commercial library but Steinberg licensing friction; AU is macOS-only. Decided in
-conversation: nothing is committed yet — the epic opens with a decision spike comparing the
-three on licensing, Rust hosting maturity and offline/state semantics.
-
-The contract friction is the design content: plugins are stateful and event-streamed (tails,
-LFOs, delay lines), not pure window functions. A stateful host forces sequential rendering —
-offline render is one linear pass like a DAW export, a loop replays its content through the
-plugin per lap (deterministic, fixed lap count), and a live `move` into the middle of a
-stateful pass must restart or be refused (a documented limitation). The seam survives as the
-engine-facing boundary; midi lines drive a host session instead of calling a pure function.
-
-Planned shape (confirmed by the spike and the plan):
-
-- Decision spike first: CLAP vs LV2 vs VST3 host for a headless Linux engine.
-- Host seam: the plugin host (in-process, or a process like today's synth) behind the
-  audio/midi seam; midi lines onto it; live and offline determinism semantics settled.
-- Tail handling: a stateful instrument rings past its last note; the seam must answer how much
-  tail remains (offline render later needs it), and loops must ring across their seam.
-- The tone double is retracted behind the host as the built-in test instrument; a later epic
-  (the sampler, epic 6) builds the second in-repo CLAP instrument.
-- Midi input is untouched: `vkey`, notes-only takes and their document surface stay as is.
-
-## 2. Offline render and stems
+## 1. Offline render and stems
 
 `carma import` already decodes mp3/ogg/flac/aiff into `media/` as 48 kHz 24-bit WAV and
 registers sources; the engine renders clips into a sink on wall clock, deterministically from
@@ -91,7 +60,7 @@ registers sources; the engine renders clips into a sink on wall clock, determini
   explicit range renders silence.
 - The metronome click never enters any render output.
 - MIDI tracks render through the instrument seam (the tone double today); the driver walks
-  positions in ascending order, so the stateful plugin host of epic 1 drops in behind the
+  positions in ascending order, so the stateful plugin host (the instruments epic) drops in behind the
   seam without touching the driver.
 - Deterministic per frame from (document, clock): reruns are byte-identical; the mixdown
   byte-equals the fake-sink live playback path for the same range; Σ stems ≡ mixdown is
@@ -100,7 +69,7 @@ registers sources; the engine renders clips into a sink on wall clock, determini
 - Scale: bounded, headless, deterministic; the only growth axis is output file size; write
   errors abort with the take path's cleanup behavior.
 
-## 3. Project history (new)
+## 2. Project history
 
 The document is the only durable state and every writer (`config set`, `create`, the take's
 source+clip write-back, automation merge) rewrites project.json atomically under the project
@@ -121,7 +90,7 @@ midi clips); versioning is cheap insurance taken before that.
 - Verification: each writer archives the pre-write version; a rapid burst archives once; a
   restored snapshot byte-equals the archived content.
 
-## 4. Frontend proof and protocol hardening
+## 3. Frontend proof and protocol hardening
 
 The CLI is the only frontend. The protocol shell is in place: versioned v1 JSONL envelope
 (`{v, id, type, cmd}`), `subscribe` with known event names (`state`, `position`, `error`,
@@ -136,9 +105,9 @@ Remaining:
   strings), one doc entry per message, the JSONL readline pattern as reference py/js snippets.
 - Acceptance gate: record a real take with the Scarlett through daemon + a non-CLI frontend, daily.
 
-Epic 8's prompting assistant is a mode of this frontend, not a new binary.
+The prompting epic's assistant is a mode of this frontend, not a new binary.
 
-## 5. carma wav: waveform editor (new)
+## 4. carma wav: waveform editor
 
 A stand-alone CLI (no daemon, no device — like `carma import` and `carma render`) for waveform
 editing, and the document that defines the LLM contract.
@@ -160,15 +129,15 @@ editing, and the document that defines the LLM contract.
   high-level ops (pitch-shift, time-stretch, mix) carry the perception, the LLM composes
   them and confirms by ear on the rerun.
 - The ops.json document is the LLM contract: designed to be generated by a model, verified by
-  rerun byte-identity, and epic 8's assistant shells out to it. Nothing AI-shaped inside the tool.
+  rerun byte-identity, and the prompting epic's assistant shells out to it. Nothing AI-shaped inside the tool.
 
-## 6. carma sampler (new)
+## 5. carma sampler
 
 Slices a wav into individual sounds and maps them onto a playable instrument — built as the
 second in-repo CLAP instrument, not a native voice.
 
-- The sampler is a CLAP instrument on the same `clack` bindings as epic 1's tone-clap test,
-  registered through the epic-1 registry (`instruments[]`, `channel.instrument`) like any
+- The sampler is a CLAP instrument on the same `clack` bindings as the instruments epic's tone-clap test,
+  registered through the `instruments[]` registry (`instruments[]`, `channel.instrument`) like any
   plugin: no parallel native path, it drops into the host seam, and it's LLM-addressable
   through the document.
 - Slicing authoring: automatic transient detection proposes slice points; the user moves and
@@ -180,17 +149,17 @@ second in-repo CLAP instrument, not a native voice.
 - Output: slice boundaries + the instrument entry; sliced audio may be written to `media/` as
   sources so the wav editor can further process them.
 
-## 7. Hum to midi (new)
+## 6. Hum to midi
 
 - Offline analysis only, monophonic input (a hum): a recorded take or wav in the project is
   analyzed into note events and lands as a midi clip on a target track. No live analysis.
 - Notes are quantized before they land — this epic eats the "midi track quantization" misc item.
-- Reuses the midi clip surface (closed epic 7) and the pitch DSP groundwork from the wav epic.
+- Reuses the midi clip surface (history epic 7, MIDI tracks and virtual keyboard) and the pitch DSP groundwork from the wav epic.
 - Non-quantized editing and polyphony are explicitly out of scope.
 
-## 8. prompting: the frontend assistant (new)
+## 7. prompting: the frontend assistant
 
-- A mode of epic 4's frontend, not a new binary: reads project state, you prompt an action, it
+- A mode of the frontend-proof epic's frontend, not a new binary: reads project state, you prompt an action, it
   runs through the same protocol/CLI surface the UI uses.
 - Two modes: `/execute <prompt>` attempts the action directly and asks a clarifying question
   when the intent is ambiguous; otherwise a conversational propose → confirm → run loop. No
@@ -198,10 +167,10 @@ second in-repo CLAP instrument, not a native voice.
 - The tool surface it drives are the deterministic contracts built earlier: `config set`, wav
   apply, `note`/`autom`, `create`, `render` — no daemon changes, no engine AI.
 
-## 9. Misc backlog (last, rolling)
+## 8. Misc backlog (rolling)
 
-The container epic for small items as they surface; points may move into earlier epics when a
-natural home appears. Currently:
+No project of its own: items ship as their own small T0/T1s, or move into a natural home in an
+earlier epic when one appears. Currently:
 
 - vkey release refinement: gate = key hold exists, but dumb terminals fall back to re-press-to-close;
   make release detection robust and verify the observed press-on/press-off feel.
