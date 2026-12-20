@@ -1,0 +1,17 @@
+[package]
+name = "render"
+version.workspace = true
+edition.workspace = true
+description = "offline non-realtime render: the playback timeline to a 48 kHz 24-bit PCM WAV mixdown, deterministically from (document, clock)"
+
+[dependencies]
+interfaces.workspace = true
+config.workspace = true
+engine.workspace = true
+recorder.workspace = true
+metronome.workspace = true
+playback.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+wav.workspace = true

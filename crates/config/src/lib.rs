@@ -25,11 +25,11 @@ mod project;
 mod source;
 mod tracks;
 
-pub use data::{data_root, default_projects_dir, instruments_store_dir};
 pub use automation::{
     merge_automation_episode, AutomationConfig, ChannelAutomation, CurvePoint, EpisodeCurve,
     Interpolation,
 };
+pub use data::{data_root, default_projects_dir, instruments_store_dir};
 pub use file::{get_value, set_value, FileConfig};
 pub use metronome::{MetronomeConfig, ToneConfig};
 pub use midi::{merge_midi_take, MidiTakeNote};
@@ -39,6 +39,6 @@ pub use source::{
     append_take_source_and_audio_clip, dedup_id, with_project_lock, TakeSource,
 };
 pub use tracks::{
-    BusConfig, ClipConfig, DocTiming, InstrumentConfig, LoopConfig, MidiClipConfig, MidiNote,
-    PlaybackConfig, SourceConfig, TrackConfig, TrackKind,
+    clip_extent_beats, BusConfig, ClipConfig, DocTiming, InstrumentConfig, LoopConfig,
+    MidiClipConfig, MidiNote, PlaybackConfig, SourceConfig, TrackConfig, TrackKind,
 };

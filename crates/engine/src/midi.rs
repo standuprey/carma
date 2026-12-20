@@ -370,7 +370,7 @@ impl crate::CarmaEngine {
                         // A later clip (a newer take) sits on top wherever
                         // its extent covers an older clip's note onset.
                         let masked = newer.iter().any(|top| {
-                            let top_end = top.position_beats + clip_extent_beats(top);
+                            let top_end = top.position_beats + config::clip_extent_beats(top);
                             onset >= top.position_beats && onset < top_end
                         });
                         if masked {
@@ -424,7 +424,7 @@ impl crate::CarmaEngine {
                     .filter(|note| {
                         let onset = clip.position_beats + note.at_beats;
                         !newer.iter().any(|top| {
-                            let top_end = top.position_beats + clip_extent_beats(top);
+                            let top_end = top.position_beats + config::clip_extent_beats(top);
                             onset >= top.position_beats && onset < top_end
                         })
                     })
@@ -599,8 +599,7 @@ impl PlaybackSource for LiveMidiNoteLine {
                 // same moment means the off is never re-fires for a note the
                 // session already released.
                 if n.frame < window_end
-                    && (end > position
-                        || !self.delivered_offs.contains(&(n.frame, n.pitch)))
+                    && (end > position || !self.delivered_offs.contains(&(n.frame, n.pitch)))
                 {
                     active.push(TimedNote {
                         pitch: n.pitch,
@@ -638,21 +637,6 @@ impl PlaybackSource for LiveMidiNoteLine {
         // advancing with the take clock or the next note's onset skews.
         let tail = render_through(&mut self.instrument, &active, position, out);
         self.remaining_tail = tail;
-    }
-}
-
-/// The clip's printable extent in beats: the declared `length.beats`, or the
-/// furthest note end when the length is absent (an open-ended clip). The
-/// extent is the interval `[position_beats, position_beats + extent)` a
-/// newer take's clip covers on top of older ones.
-fn clip_extent_beats(clip: &config::MidiClipConfig) -> f64 {
-    match clip.length_beats {
-        Some(len) => len,
-        None => clip
-            .notes
-            .iter()
-            .map(|n| n.at_beats + n.gate_beats)
-            .fold(0.0f64, f64::max),
     }
 }
 
