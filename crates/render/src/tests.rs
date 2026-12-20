@@ -1036,6 +1036,123 @@ fn a_write_error_cleans_up_per_format() {
     }
 }
 
+/// The compiled test-clap library, found by walking up from this test binary
+/// to the profile (the workspace builds the dev-dependency cdylib there).
+fn test_clap_library() -> PathBuf {
+    let exe = std::env::current_exe().expect("test binary path");
+    let mut dir = exe.parent().expect("exe directory").to_path_buf();
+    let mut best: Option<(PathBuf, std::time::SystemTime)> = None;
+    loop {
+        let candidate = dir.join("libtest_clap.so");
+        if candidate.exists() {
+            if let Ok(mtime) = std::fs::metadata(&candidate).and_then(|m| m.modified()) {
+                if best.as_ref().is_none_or(|(_, b)| mtime > *b) {
+                    best = Some((candidate, mtime));
+                }
+            }
+        }
+        if let Ok(entries) = std::fs::read_dir(dir.join("build")) {
+            for entry in entries.flatten() {
+                if entry.path().ends_with("test-clap")
+                    || entry.path().file_name().is_some_and(|n| n == "test-clap")
+                {
+                    if let Ok(hashes) = std::fs::read_dir(entry.path()) {
+                        for hash in hashes.flatten() {
+                            let out = hash.path().join("out").join("libtest_clap.so");
+                            if out.exists() {
+                                if let Ok(mtime) =
+                                    std::fs::metadata(&out).and_then(|m| m.modified())
+                                {
+                                    if best.as_ref().is_none_or(|(_, b)| mtime > *b) {
+                                        best = Some((out, mtime));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !dir.pop() {
+            break;
+        }
+    }
+    best.map(|(c, _)| c)
+        .unwrap_or_else(|| panic!("libtest_clap.so not found above {}", exe.display()))
+}
+
+#[test]
+fn a_registered_clap_instrument_renders_its_delayed_tail_in_mixdown_and_stem() {
+    let dir = temp("claptail");
+    let plugin = dir.join("tail.clap");
+    std::fs::copy(test_clap_library(), &plugin).unwrap();
+    let cfg = dir.join("project.json");
+    std::fs::write(
+        &cfg,
+        format!(
+            r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "subdivisions_per_quarter_note": 960,
+  "tempo": [{{ "bpm": 120 }}],
+  "meter": [{{ "numerator": 4 }}],
+  "ports": {{ "outputs": [ {{ "id": "out-1", "name": "fake-headphones" }} ] }},
+  "instruments": [ {{ "id": "clap-tail", "format": "clap", "path": "{}", "plugin": "dev.carma.test-clap-tail" }} ],
+  "sources": [],
+  "tracks": [
+    {{
+      "id": "trk-tail",
+      "name": "Tail",
+      "type": "midi",
+      "channel": {{ "instrument": "clap-tail", "output": {{ "bus": "bus-master" }} }},
+      "clips": [
+        {{ "id": "mc-1", "position": {{ "beats": 0 }}, "content": {{ "type": "midi", "notes": [ {{ "at": {{ "beats": 0 }}, "pitch": 60, "velocity": 100, "gate": {{ "beats": 1 }} }} ] }} }}
+      ]
+    }}
+  ],
+  "buses": [ {{ "id": "bus-master", "name": "Master", "channel": {{ "output": {{ "port": "out-1" }} }} }} ]
+}}"#,
+            plugin.display()
+        ),
+    )
+    .unwrap();
+    let r = render_offline(&cfg, &RenderOptions::default()).unwrap();
+    // 120 bpm: note gate 1 beat = 0..0.5 s (frames 0..24000); clap-tail repeats
+    // it 1 s later at half gain (frames 48000..72000). The natural end extends
+    // past the note content to include the whole delayed echo.
+    assert!(
+        r.frames >= 71_000,
+        "natural end must include the delayed tail, got {} frames",
+        r.frames
+    );
+    for path in [&r.mixdown, &r.stems[0]] {
+        let samples = decode_wav(path);
+        let peak = |start: usize, end: usize| -> f32 {
+            samples[start * CHANNELS..end * CHANNELS]
+                .iter()
+                .map(|s| s.abs())
+                .fold(0.0f32, f32::max)
+        };
+        let note = peak(0, 24_000);
+        let echo = peak(48_000, r.frames as usize);
+        assert!(
+            note > 0.1,
+            "{}: note must sound, peak {note}",
+            path.display()
+        );
+        assert!(
+            echo > 0.05,
+            "{}: delayed tail must sound at 1 s, peak {echo}",
+            path.display()
+        );
+        assert!(
+            (echo - note * 0.5).abs() < 0.05,
+            "{}: echo must land at half gain ({echo} vs note {note})",
+            path.display()
+        );
+    }
+}
+
 /// A writer that fails every write but lets the file exist, modeling a disk
 /// that fills mid-finalize.
 struct FailThenFlush {

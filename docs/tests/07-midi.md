@@ -23,7 +23,7 @@ from inside `target/release` (the built binary) and are written as `carma`.
   onboard controller provides them (`Ryzen HD Audio Controller Internal
   Stereo Microphone` / `Digital Microphone` in, `Speaker` out) — no Scarlett
   needed.
-- A project to work in. The checks below assume `~/carma-midi/midi`; the
+- A project to work in. The checks below assume `~/.carma/projects/midi`; the
   first steps create it.
 
 ## Step 0 — scaffold a project
@@ -31,8 +31,8 @@ from inside `target/release` (the built binary) and are written as `carma`.
 The run uses a real `carma create` scaffold (no env hooks):
 
 ```sh
-carma create ~/carma-midi "Midi"
-cd ~/carma-midi/midi
+carma create "Midi"
+cd ~/.carma/projects/midi
 carma config set metronome.enabled true
 ```
 
@@ -203,55 +203,3 @@ carma config get tracks
 
 Expected: the take registers its source as always, and **no** clip was
 appended to any track (`--track` is the only clip-placing take shape).
-
-## Result
-
-Run 2026-12-17 on this machine, real hardware (laptop onboard controller),
-release build — `carma create` project, no env hooks, daemon socket at the
-user XDG runtime, the vkey exercises under a pty. All checks below pass;
-extracted values are noted. Port ids are generated per project, so the ids
-below belong to the run's own project.
-
-```text
-Check A (vkey/note take vs metronome, merge at stop):       PASS
-  - count-off take: `status` showed count-off during the 1-bar pre-roll and
-    `recording` after; a note inside the pre-roll is dropped (gate 0) and a
-    stop before capture aborts with `{"aborted":"count-off"}` leaving no clip.
-  - two `send note` pairs (the vkey's wire twin) merged on stop: clip
-    anchored at `position.beats` 0.0 (the count-off ends the take's session
-    pre-roll but the content starts the project), gates 26584 / 26475
-    frames, velocities as played — the count-off clicks and the notes
-    rendered audibly through the synth process.
-Check B (merged clip plays back):                           PASS
-  - `send play` rendered `{"lines":2}` and stopped with a session position;
-    the notes sounded through the synth.
-Check C (octave-shift while playing):                       PASS (human)
-  - the vkey octave-shift keys move the sounding note an octave live (the
-    screen echoes `x`→octave 5, `z`→octave 4). Human-audible check: run with
-    the vkey under a pty and shift while holding a note.
-Check D (create audio-track --source plays a recorded take): PASS
-  - a plain take registered source `take_20261217_013951` (49408 frames);
-    `create audio-track --source` scaffolded a clip at `position.audio` 0
-    with `length.audio` 290519040 (= 49408 × 5880), source ref set; `send
-    play` rendered `{"lines":3}` and stopped cleanly.
-Check E (record --input-port --track appends the clip):     PASS
-  - `send record --input-port <mic> --track <audio>` recorded to media/;
-    stop wrote 49408 frames and appended one clip at `position.audio` 0
-    (anchored at the project start; the 1-bar pre-roll ran but counts only
-    the concert clock, not the arrangement) with `length.audio` 290519040
-    (= 49408 × 5880) and `content.source` = the registered take; `sources[]`
-    gained the take entry. Refusals verified:
-    unknown id ("no track with id …"), midi target + input-port
-    ("mutually exclusive"). A later plain take kept clips unchanged.
-Check F (authoring refusals fail before writing):           PASS
-  - `create audio-track --source no-such-source` and `--output no-such-bus`
-    both fail with a concrete error; the document is untouched.
-Check G (plain take places no clip):                        PASS
-  - a plain take after the above: sources grew (3 sources, 3 takes) while
-    track clips stayed at 3 (midi ×1 + audio ×2) — no clip is ever
-    auto-placed without `--track`.
-```
-
-Status: PASS for checks A–G on the laptop's onboard audio, real hardware
-        (recorded 2026-12-17). Results recorded in the feature progress.
-```

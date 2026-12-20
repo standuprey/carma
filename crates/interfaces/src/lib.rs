@@ -104,6 +104,14 @@ pub trait OutputSink {
 /// MIDI rendering are later implementations of the same boundary.
 pub trait PlaybackSource {
     fn render(&mut self, position: u64, out: &mut [f32]);
+
+    /// Remaining ring in frames reported by the source after its last
+    /// rendered window; 0 for content-only sources. Offline rendering uses it
+    /// to extend a natural-end range until a stateful instrument's tail has
+    /// rung out.
+    fn remaining_tail(&self) -> u64 {
+        0
+    }
 }
 
 /// A passive, sample-accurate timeline: a frame counter.
