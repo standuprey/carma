@@ -213,7 +213,10 @@ pub fn render_offline_with_factory(
     // `-2`, `-3`… suffixes like the take/import naming, keeping names
     // deterministic per file.
     let mut stems = Vec::new();
-    let mut used_slugs: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // Seed with the mixdown's file stem so a track named like the project
+    // folder cannot overwrite the mixdown with its stem.
+    let mut used_slugs: std::collections::HashSet<String> =
+        std::collections::HashSet::from([folder.clone()]);
     let stem_count = plan.stems().len();
     for i in 0..stem_count {
         let base = stem_slug(&plan.stems()[i].name);

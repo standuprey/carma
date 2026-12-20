@@ -710,7 +710,7 @@ fn midi_tracks_render_through_the_seam_with_the_tone_double() {
     );
 }
 
-// ---- ticket 01: formats + stems ----
+// ---- formats and pre-bus stems ----
 
 /// A two-track project with a non-unity bus: two constant sources at
 /// different values, one track at unity gain and one at 0.5 with a track pan,
@@ -843,6 +843,55 @@ fn stems_land_named_after_their_tracks() {
 }
 
 #[test]
+fn a_track_named_like_the_project_folder_does_not_overwrite_the_mixdown() {
+    // Project folder is the temp dir's own name; name a track to slugify to
+    // exactly that folder so mixdown and stem would collide without seeding
+    // the slug set with the mixdown stem.
+    let dir = temp("slugcollide");
+    let folder = dir.file_name().unwrap().to_string_lossy().into_owned();
+    let src = constant_wav(&dir, "src.wav", 48_000, 0.25);
+    let cfg = dir.join("project.json");
+    let doc = format!(
+        r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {{ "outputs": [ {{ "id": "out-1", "name": "fake-headphones" }} ] }},
+  "sources": [ {{ "id": "src-1", "path": "{}" }} ],
+  "tracks": [
+    {{
+      "id": "trk-1",
+      "name": "{folder}",
+      "channel": {{ "output": {{ "bus": "bus-master" }} }},
+      "clips": [
+        {{ "id": "clip-1", "position": {{ "audio": 0 }}, "length": {{ "audio": 282240000 }}, "content": {{ "type": "audio", "source": "src-1", "offset": 0 }} }}
+      ]
+    }}
+  ],
+  "buses": [ {{ "id": "bus-master", "name": "Master", "channel": {{ "gain": {{ "value": 0.5 }}, "output": {{ "port": "out-1" }} }} }} ]
+}}"#,
+        src.display()
+    );
+    std::fs::write(&cfg, doc).unwrap();
+    let r = render_offline(&cfg, &wav_opts(&temp("slug_out"))).unwrap();
+    assert_eq!(r.stems.len(), 1);
+    assert_ne!(r.mixdown, r.stems[0], "stem must not collide with mixdown");
+    // The mixdown keeps the bus-applied content (gain 0.5), the pre-bus stem
+    // the plain track gain.
+    let mix = decode_wav(&r.mixdown);
+    let stem = decode_wav(&r.stems[0]);
+    assert!(
+        (mix[0] - 0.125).abs() <= TOL,
+        "mixdown must be intact: {}",
+        mix[0]
+    );
+    assert!(
+        (stem[0] - 0.25).abs() <= TOL,
+        "stem must be pre-bus: {}",
+        stem[0]
+    );
+}
+
+#[test]
 fn rerun_is_byte_identical_per_format() {
     let cfg = two_track_fixture(1.0);
     for fmt in [RenderFormat::Wav, RenderFormat::Ogg, RenderFormat::Mp3] {
@@ -901,7 +950,7 @@ fn stems_sum_with_the_bus_apply_to_the_mixdown_within_a_numeric_bound() {
     let stem_a = decode_wav(&r.stems[0]);
     let stem_b = decode_wav(&r.stems[1]);
     // Rebuild expected = bus_apply(Σ stems): bus gain 0.5, pan 0 → (0.5, 0.5).
-    let bound = 2e-6_f32;
+    let bound = 1e-6_f32;
     for i in 0..mixdown.len() {
         let sum = 0.5 * (stem_a[i] + stem_b[i]);
         assert!(
@@ -939,10 +988,10 @@ fn stems_carry_track_automation_only_not_the_bus() {
 }
 
 #[test]
-fn a_finalize_write_error_cleans_up_per_format() {
-    // ogg/mp3 encoders buffer windows and write once at finalize, so a write
-    // failure surfaces there and the render driver must remove the partial
-    // file exactly like the wav path.
+fn a_write_error_cleans_up_per_format() {
+    // ogg/mp3 encoders stream pages/frames as windows arrive, so a write
+    // failure surfaces during push (or finalize) and the render driver must
+    // remove the partial file exactly like the wav path.
     let cfg = two_track_fixture(1.0);
     for fmt in [RenderFormat::Ogg, RenderFormat::Mp3] {
         let project_dir = cfg.parent().unwrap();
@@ -955,14 +1004,13 @@ fn a_finalize_write_error_cleans_up_per_format() {
         std::fs::create_dir_all(&render_dir).unwrap();
         // The factory creates the real output file (so a partial exists) but
         // hands the encoder a writer that fails on the first byte, exactly
-        // like a disk that fills mid-finalize. The encoder buffers windows and
-        // writes once at finalize, so the failure surfaces there and the
-        // render driver must remove the partial file like the wav path.
+        // like a disk that fills mid-render, and the render driver must
+        // remove the partial file like the wav path.
         let factory: RecorderFactory = Box::new(move |path| {
             let file = std::fs::File::create(path).map_err(|e| RecorderError::Io(e.to_string()))?;
             let rec: Box<dyn Recorder + Send> = match fmt {
                 RenderFormat::Ogg => {
-                    Box::new(encode::OggRecorder::from_writer(FailThenFlush { file }))
+                    Box::new(encode::OggRecorder::from_writer(FailThenFlush { file })?)
                 }
                 RenderFormat::Mp3 => {
                     Box::new(encode::Mp3Recorder::from_writer(FailThenFlush { file })?)

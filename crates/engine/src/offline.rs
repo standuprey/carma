@@ -94,10 +94,13 @@ impl CarmaEngine {
                 .map_err(EngineError::Start)
         };
         // The mixdown lines: the live fold, byte-identical to a fake-surface
-        // run. The stems come from a second pass over the same (document,
-        // clock) — recipes are built once per plan and each line instance is
-        // consumed exactly once, so the stem plan re-resolves the document;
-        // it is a pure function of (document, clock), so both plans agree.
+        // run. Stems need independent line instances (each line is consumed
+        // once and its mix wrapper takes ownership), so the stem plan
+        // re-resolves the document through the same `built` closure. Mixdown
+        // and stems therefore agree only while planning stays a pure function
+        // of (document, clock): any stateful instrument host activated here
+        // must be independently activatable per plan until render folds the
+        // stems into the mixdown pass.
         let (lines, _live) = crate::plan::wrap_playback_live(&config, config_path, built()?)?;
         // Stems (pre-bus per-track prints, track automation only): the same
         // recipes grouped by track and mixed without the bus, so a stem is

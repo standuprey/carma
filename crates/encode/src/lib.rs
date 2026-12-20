@@ -28,21 +28,25 @@ const OGG_SERIAL: u32 = 0x4341_524d;
 const I16_SCALE: f64 = 32_767.0;
 
 /// The Ogg page CRC table (polynomial 0x04c11db7), generated like libogg's:
-/// `t[byte]` is what one input byte adds to a running remainder.
-fn crc_table() -> [u32; 256] {
-    let mut t = [0u32; 256];
-    for i in 0..256u32 {
-        let mut r = i << 24;
-        for _ in 0..8 {
-            r = if r & 0x8000_0000 != 0 {
-                (r << 1) ^ 0x04c1_1db7
-            } else {
-                r << 1
-            };
+/// `t[byte]` is what one input byte adds to a running remainder. Built once
+/// per process; every streamed page reuses it.
+fn crc_table() -> &'static [u32; 256] {
+    static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut t = [0u32; 256];
+        for i in 0..256u32 {
+            let mut r = i << 24;
+            for _ in 0..8 {
+                r = if r & 0x8000_0000 != 0 {
+                    (r << 1) ^ 0x04c1_1db7
+                } else {
+                    r << 1
+                };
+            }
+            t[i as usize] = r;
         }
-        t[i as usize] = r;
-    }
-    t
+        t
+    })
 }
 
 /// The CRC-32 libogg uses for page checksums: polynomial 0x04c11db7, no
@@ -58,37 +62,123 @@ fn ogg_crc(page: &[u8]) -> u32 {
     crc
 }
 
-/// Rewrites every page's serial field to `serial` and recomputes each page's
-/// checksum, in place. Walks pages by header (27 bytes) + segment table +
-/// summed segment lengths.
-fn fix_ogg_serial(data: &mut [u8], serial: u32) {
+/// Rewrites one complete Ogg page's serial field to `serial` and recomputes
+/// its checksum, in place.
+fn fix_ogg_page(page: &mut [u8], serial: u32) {
+    page[14..18].copy_from_slice(&serial.to_le_bytes());
+    page[22..26].copy_from_slice(&0u32.to_le_bytes());
+    let crc = ogg_crc(page);
+    page[22..26].copy_from_slice(&crc.to_le_bytes());
+}
+
+/// Appends encoder output to `pending`, fixes the serial and checksum of every
+/// complete page now available, writes those pages straight to `writer`, and
+/// keeps only any trailing partial page. Memory stays bounded by one page.
+fn write_ogg_pages(
+    writer: &mut dyn Write,
+    pending: &mut Vec<u8>,
+    bytes: &[u8],
+) -> Result<(), RecorderError> {
+    pending.extend_from_slice(bytes);
     let mut pos = 0usize;
-    while pos + 27 <= data.len() && &data[pos..pos + 4] == b"OggS" {
-        data[pos + 14..pos + 18].copy_from_slice(&serial.to_le_bytes());
-        let nsegs = data[pos + 26] as usize;
+    while pos + 27 <= pending.len() && &pending[pos..pos + 4] == b"OggS" {
+        let nsegs = pending[pos + 26] as usize;
         let seg_end = pos + 27 + nsegs;
-        if seg_end > data.len() {
+        if seg_end > pending.len() {
             break;
         }
-        let body: usize = data[pos + 27..seg_end].iter().map(|&s| s as usize).sum();
+        let body: usize = pending[pos + 27..seg_end].iter().map(|&s| s as usize).sum();
         let end = seg_end + body;
-        if end > data.len() {
+        if end > pending.len() {
             break;
         }
-        data[pos + 22..pos + 26].copy_from_slice(&0u32.to_le_bytes());
-        let crc = ogg_crc(&data[pos..end]);
-        data[pos + 22..pos + 26].copy_from_slice(&crc.to_le_bytes());
+        let page = &mut pending[pos..end];
+        fix_ogg_page(page, OGG_SERIAL);
+        writer.write_all(page).map_err(map_io_err)?;
         pos = end;
+    }
+    if pos > 0 {
+        pending.drain(..pos);
+    }
+    Ok(())
+}
+
+/// A message to the ogg encoder thread: encode and write one PCM window, or
+/// flush the stream and close it, with a synchronous ack carrying the result.
+enum OggMsg {
+    Push(
+        Vec<i16>,
+        std::sync::mpsc::SyncSender<Result<(), RecorderError>>,
+    ),
+    Finish(std::sync::mpsc::SyncSender<Result<(), RecorderError>>),
+}
+
+/// Runs the vorbis encoder on its own thread (the C handle is not `Send`, and
+/// sending one PCM window at a time with an ack keeps the recorder `Send` and
+/// memory bounded while pages still stream straight to the file).
+fn ogg_worker(
+    mut writer: Box<dyn Write + Send>,
+    init_tx: std::sync::mpsc::SyncSender<Result<(), RecorderError>>,
+    rx: std::sync::mpsc::Receiver<OggMsg>,
+) {
+    let mut encoder = match vorbis::Encoder::new(
+        2,
+        u64::from(interfaces::SAMPLE_RATE),
+        vorbis::VorbisQuality::Quality,
+    ) {
+        Ok(e) => {
+            let _ = init_tx.send(Ok(()));
+            e
+        }
+        Err(e) => {
+            let _ = init_tx.send(Err(RecorderError::Io(format!("vorbis init failed: {e:?}"))));
+            return;
+        }
+    };
+    let mut pending: Vec<u8> = Vec::new();
+    while let Ok(msg) = rx.recv() {
+        match msg {
+            OggMsg::Push(pcm, ack) => {
+                let res = encoder
+                    .encode(&pcm)
+                    .map_err(|e| RecorderError::Io(format!("vorbis encode failed: {e:?}")))
+                    .and_then(|bytes| write_ogg_pages(writer.as_mut(), &mut pending, &bytes));
+                let failed = res.is_err();
+                let _ = ack.send(res);
+                if failed {
+                    break;
+                }
+            }
+            OggMsg::Finish(ack) => {
+                let res = encoder
+                    .flush()
+                    .map_err(|e| RecorderError::Io(format!("vorbis flush failed: {e:?}")))
+                    .and_then(|tail| {
+                        write_ogg_pages(writer.as_mut(), &mut pending, &tail)?;
+                        if !pending.is_empty() {
+                            return Err(RecorderError::Io(format!(
+                                "vorbis flush ended mid-page ({} trailing bytes)",
+                                pending.len()
+                            )));
+                        }
+                        writer.flush().map_err(map_io_err)
+                    });
+                let _ = ack.send(res);
+                break;
+            }
+        }
     }
 }
 
-/// An ogg/vorbis recorder. Buffers interleaved f32 windows as i16 (vorbis
-/// input), encodes on `finalize`, then fixes the serial and writes the file.
-/// A write failure surfaces as a `Recorder` error so the render driver
-/// removes the partial file exactly like the take path.
+/// An ogg/vorbis recorder. Encodes each interleaved f32 window as it arrives
+/// and writes every complete page immediately (rewriting the encoder's
+/// time-seeded serial and recomputing the page checksum), so memory stays
+/// bounded by one page regardless of render length. A write failure surfaces
+/// as a `Recorder` error so the render driver removes the partial file
+/// exactly like the take path.
 pub struct OggRecorder {
-    writer: Option<Box<dyn Write + Send>>,
-    samples: Vec<i16>,
+    sender: Option<std::sync::mpsc::SyncSender<OggMsg>>,
+    worker: Option<std::thread::JoinHandle<()>>,
     pushed_frames: u64,
     finalized: bool,
 }
@@ -96,7 +186,7 @@ pub struct OggRecorder {
 impl Debug for OggRecorder {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OggRecorder")
-            .field("samples", &self.samples.len())
+            .field("closed", &self.sender.is_none())
             .field("finalized", &self.finalized)
             .finish()
     }
@@ -106,17 +196,27 @@ impl OggRecorder {
     /// Opens the target file for ogg output.
     pub fn open(path: &Path) -> Result<Self, RecorderError> {
         let file = File::create(path).map_err(|e| RecorderError::Io(e.to_string()))?;
-        Ok(Self::from_writer(file))
+        Self::from_writer(io::BufWriter::new(file))
     }
 
     /// Opens over an arbitrary writer so tests can inject failing writers.
-    pub fn from_writer<W: Write + Send + 'static>(writer: W) -> Self {
-        Self {
-            writer: Some(Box::new(writer)),
-            samples: Vec::new(),
+    pub fn from_writer<W: Write + Send + 'static>(writer: W) -> Result<Self, RecorderError> {
+        let (init_tx, init_rx) = std::sync::mpsc::sync_channel(1);
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let worker = std::thread::spawn(move || ogg_worker(Box::new(writer), init_tx, rx));
+        let init = init_rx
+            .recv()
+            .unwrap_or_else(|_| Err(RecorderError::Io("vorbis worker exited".into())));
+        if let Err(e) = init {
+            let _ = worker.join();
+            return Err(e);
+        }
+        Ok(Self {
+            sender: Some(tx),
+            worker: Some(worker),
             pushed_frames: 0,
             finalized: false,
-        }
+        })
     }
 }
 
@@ -128,10 +228,21 @@ impl Recorder for OggRecorder {
         if !buf.len().is_multiple_of(2) {
             return Err(RecorderError::Misaligned);
         }
-        self.samples.extend(
-            buf.iter()
-                .map(|&s| (f64::from(s).clamp(-1.0, 1.0) * I16_SCALE).floor() as i16),
-        );
+        let pcm: Vec<i16> = buf
+            .iter()
+            .map(|&s| (f64::from(s).clamp(-1.0, 1.0) * I16_SCALE).floor() as i16)
+            .collect();
+        let (ack_tx, ack_rx) = std::sync::mpsc::sync_channel(1);
+        let sender = self
+            .sender
+            .as_ref()
+            .ok_or_else(|| RecorderError::Io("encoder already closed".into()))?;
+        sender
+            .send(OggMsg::Push(pcm, ack_tx))
+            .map_err(|_| RecorderError::Io("vorbis worker stopped".into()))?;
+        ack_rx
+            .recv()
+            .map_err(|_| RecorderError::Io("vorbis worker stopped".into()))??;
         self.pushed_frames += (buf.len() / 2) as u64;
         Ok(())
     }
@@ -140,31 +251,22 @@ impl Recorder for OggRecorder {
         if self.finalized {
             return Err(RecorderError::AlreadyFinalized);
         }
-        // Encode the whole buffer through one encoder instance (the C helper
-        // is stateful per stream), then fix the time-seeded serial and write.
-        let samples = std::mem::take(&mut self.samples);
-        let mut enc = vorbis::Encoder::new(
-            2,
-            u64::from(interfaces::SAMPLE_RATE),
-            vorbis::VorbisQuality::Quality,
-        )
-        .map_err(|e| RecorderError::Io(format!("vorbis init failed: {e:?}")))?;
-        let mut out: Vec<u8> = Vec::new();
-        for chunk in samples.chunks(4096) {
-            let bytes = enc
-                .encode(&chunk.to_vec())
-                .map_err(|e| RecorderError::Io(format!("vorbis encode failed: {e:?}")))?;
-            out.extend_from_slice(&bytes);
+        let res = match self.sender.take() {
+            Some(sender) => {
+                let (ack_tx, ack_rx) = std::sync::mpsc::sync_channel(1);
+                match sender.send(OggMsg::Finish(ack_tx)) {
+                    Ok(()) => ack_rx
+                        .recv()
+                        .unwrap_or_else(|_| Err(RecorderError::Io("vorbis worker stopped".into()))),
+                    Err(_) => Err(RecorderError::Io("vorbis worker stopped".into())),
+                }
+            }
+            None => Err(RecorderError::Io("encoder already closed".into())),
+        };
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
         }
-        out.extend(
-            enc.flush()
-                .map_err(|e| RecorderError::Io(format!("vorbis flush failed: {e:?}")))?,
-        );
-        fix_ogg_serial(&mut out, OGG_SERIAL);
-        if let Some(w) = self.writer.as_mut() {
-            w.write_all(&out).map_err(map_io_err)?;
-            w.flush().map_err(map_io_err)?;
-        }
+        res?;
         self.finalized = true;
         Ok(())
     }
@@ -174,21 +276,33 @@ impl Recorder for OggRecorder {
     }
 }
 
-/// An mp3 (LAME) recorder. Feeds interleaved f32 windows, writes the encoded
-/// stream on `finalize`.
+/// An mp3 (LAME) recorder. Encodes and writes each interleaved f32 window as
+/// it arrives, then flushes the tail on `finalize`, keeping memory bounded per
+/// window instead of buffering the whole stream.
 pub struct Mp3Recorder {
     writer: Option<Box<dyn Write + Send>>,
     encoder: Option<mp3lame_encoder::Encoder>,
-    out: Vec<u8>,
+    scratch: Vec<u8>,
+    pushed_frames: u64,
     finalized: bool,
 }
 
 impl Debug for Mp3Recorder {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Mp3Recorder")
-            .field("out_bytes", &self.out.len())
+            .field("scratch_bytes", &self.scratch.len())
             .field("finalized", &self.finalized)
             .finish()
+    }
+}
+
+/// Reserves at least `needed` spare bytes in `v`; `encode_to_vec` and
+/// `flush_to_vec` write into `spare_capacity_mut()` and panic-free crash if
+/// the spare capacity is too small.
+fn ensure_spare(v: &mut Vec<u8>, needed: usize) {
+    let spare = v.capacity() - v.len();
+    if spare < needed {
+        v.reserve(needed - spare);
     }
 }
 
@@ -196,7 +310,7 @@ impl Mp3Recorder {
     /// Opens the target file for mp3 output.
     pub fn open(path: &Path) -> Result<Self, RecorderError> {
         let file = File::create(path).map_err(|e| RecorderError::Io(e.to_string()))?;
-        Self::from_writer(file)
+        Self::from_writer(io::BufWriter::new(file))
     }
 
     /// Opens over an arbitrary writer so tests can inject failing writers.
@@ -226,7 +340,8 @@ impl Mp3Recorder {
         Ok(Self {
             writer: Some(Box::new(writer)),
             encoder: Some(encoder),
-            out: Vec::new(),
+            scratch: Vec::new(),
+            pushed_frames: 0,
             finalized: false,
         })
     }
@@ -240,16 +355,18 @@ impl Recorder for Mp3Recorder {
         if !buf.len().is_multiple_of(2) {
             return Err(RecorderError::Misaligned);
         }
-        if self.out.capacity() - self.out.len() < buf.len() * 5 / 4 + 7200 {
-            self.out
-                .reserve(buf.len() * 5 / 4 + 7200 - (self.out.capacity() - self.out.len()));
-        }
+        self.scratch.clear();
+        ensure_spare(&mut self.scratch, buf.len() * 5 / 4 + 7200);
         let enc = self
             .encoder
             .as_mut()
             .ok_or_else(|| RecorderError::Io("encoder already finalized".into()))?;
-        enc.encode_to_vec(mp3lame_encoder::InterleavedPcm(buf), &mut self.out)
+        enc.encode_to_vec(mp3lame_encoder::InterleavedPcm(buf), &mut self.scratch)
             .map_err(|e| RecorderError::Io(format!("LAME encode failed: {e}")))?;
+        if let Some(w) = self.writer.as_mut() {
+            w.write_all(&self.scratch).map_err(map_io_err)?;
+        }
+        self.pushed_frames += (buf.len() / 2) as u64;
         Ok(())
     }
 
@@ -258,16 +375,15 @@ impl Recorder for Mp3Recorder {
             return Err(RecorderError::AlreadyFinalized);
         }
         if let Some(mut enc) = self.encoder.take() {
-            // LAME flush needs a real output bound; 7200 bytes minimum.
-            if self.out.capacity() - self.out.len() < 7200 {
-                self.out
-                    .reserve(7200 - (self.out.capacity() - self.out.len()));
-            }
-            enc.flush_to_vec::<mp3lame_encoder::FlushNoGap>(&mut self.out)
+            self.scratch.clear();
+            ensure_spare(&mut self.scratch, 7200);
+            enc.flush_to_vec::<mp3lame_encoder::FlushNoGap>(&mut self.scratch)
                 .map_err(|e| RecorderError::Io(format!("LAME flush failed: {e}")))?;
+            if let Some(w) = self.writer.as_mut() {
+                w.write_all(&self.scratch).map_err(map_io_err)?;
+            }
         }
         if let Some(w) = self.writer.as_mut() {
-            w.write_all(&self.out).map_err(map_io_err)?;
             w.flush().map_err(map_io_err)?;
         }
         self.finalized = true;
@@ -275,7 +391,7 @@ impl Recorder for Mp3Recorder {
     }
 
     fn frames_written(&self) -> u64 {
-        0 // LAME does not report accepted frame counts.
+        self.pushed_frames
     }
 }
 
@@ -304,7 +420,7 @@ mod tests {
 
     fn encoded_ogg(frames: usize) -> Vec<u8> {
         let buf = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let mut r = OggRecorder::from_writer(SharedBuf(Arc::clone(&buf)));
+        let mut r = OggRecorder::from_writer(SharedBuf(Arc::clone(&buf))).unwrap();
         let samples = stereo_sine(frames);
         r.push(&samples).unwrap();
         r.finalize().unwrap();
@@ -391,18 +507,18 @@ mod tests {
                 Ok(())
             }
         }
-        let mut r = OggRecorder::from_writer(FailAfter(16));
-        r.push(&stereo_sine(48_000)).unwrap();
-        assert!(r.finalize().is_err(), "a short writer must fail finalize");
+        let mut r = OggRecorder::from_writer(FailAfter(16)).unwrap();
+        let res = r.push(&stereo_sine(48_000)).and_then(|_| r.finalize());
+        assert!(res.is_err(), "a short writer must surface an error");
 
         let mut m = Mp3Recorder::from_writer(FailAfter(16)).unwrap();
-        m.push(&stereo_sine(48_000)).unwrap();
-        assert!(m.finalize().is_err(), "a short writer must fail finalize");
+        let res = m.push(&stereo_sine(48_000)).and_then(|_| m.finalize());
+        assert!(res.is_err(), "a short writer must surface an error");
     }
 
     #[test]
     fn finalize_refuses_twice() {
-        let mut r = OggRecorder::from_writer(Vec::new());
+        let mut r = OggRecorder::from_writer(Vec::new()).unwrap();
         r.finalize().unwrap();
         assert!(matches!(r.finalize(), Err(RecorderError::AlreadyFinalized)));
         let mut m = Mp3Recorder::from_writer(Vec::new()).unwrap();
