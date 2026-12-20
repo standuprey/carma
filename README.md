@@ -234,7 +234,8 @@ unarchived live state first, write the target bytes verbatim, and print
 `restored <ts>`; new writes clear redo and delete its snapshot branch. An
 active daemon session (`count-off`, `recording`, `playing`, `paused`) is
 stopped before a swap; a failed or timed-out stop aborts without touching
-`project.json`.
+`project.json`. See `docs/tests/10-project-history.md` for a short manual
+walkthrough.
 
 **`import <file>...`** — decodes MP3, OGG/Vorbis, FLAC, AIFF, and WAV at any
 supported rate, converts them to 48 kHz / 24-bit PCM WAV under `media/`, and
