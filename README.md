@@ -146,6 +146,8 @@ carma create audio-track          append an audio track to a project
 carma record                      record a take inside a project until Ctrl-C
 carma metronome                   play the click until Ctrl-C
 carma config get|set              read or write a project JSON value
+carma history list|restore|undo|redo
+                                  inspect or move through project snapshots
 carma import <file>...            convert audio files into media/ and register
                                   them as sources
 carma render                      render the timeline offline to mixdown + stems
@@ -179,9 +181,10 @@ to find the input port id you pass to `record -p`.
 **`create [<path>] <name>`** — scaffolds `<path>/<slug>/project.json` (with an
 explicit `<path>`, or `~/.carma/projects` by default) with populated `ports`,
 an empty track surface (`sources`/`tracks`), a Master bus and the metronome
-routed to the first output, and a 120 bpm / 4-4 default. The project name is
-slugified: `"Good Carma"` → `good_carma`. Fails if the target directory
-already exists and is non-empty. Prints the created file's path.
+routed to the first output, a 120 bpm / 4-4 default, and `history.limit` 100.
+The project name is slugified: `"Good Carma"` → `good_carma`. Fails if the
+target directory already exists and is non-empty. Prints the created file's
+path.
 
 **`create midi-track`** — appends an empty `"type":"midi"` track to the
 project, wired to the named `--output` bus or the first one. A direct
@@ -205,7 +208,8 @@ without recording, until Ctrl-C or `--bars`.
 
 **`config get` / `config set`** — read and write the project JSON by
 dot+index path (`tempo[0].bpm`, `meter[0].numerator`,
-`metronome.output.port`). A value that parses as JSON is stored as-is; any
+`metronome.output.port`, `history.limit`). A value that parses as JSON is
+stored as-is; any
 other text is stored as a string, so plain ids need no quotes (write `"my id"`
 for strings with spaces). Malformed paths, unclosed brackets, and absurd
 indexes are rejected without touching the file. After a write the CLI notifies
@@ -220,6 +224,17 @@ take's capture input stays the one its `send record -p` chose; it is never a
 `config set` live target. `playback.start` is acknowledged but only seeds a
 future `send play`, and `metronome` keys are acknowledged but not applied
 live. No daemon is not an error.
+
+**`history list|restore|undo|redo`** — inspect and move through the project's
+snapshot timeline under `<project>/history/` (`project_<UTC timestamp>.json`,
+`history.limit` default 100 with `0` keeping all). Every project write archives
+the pre-write document, debounced to one snapshot per 5 s burst; `list` prints
+timestamps ascending as a JSON array. `restore <ts>`, `undo` and `redo` flush
+unarchived live state first, write the target bytes verbatim, and print
+`restored <ts>`; new writes clear redo and delete its snapshot branch. An
+active daemon session (`count-off`, `recording`, `playing`, `paused`) is
+stopped before a swap; a failed or timed-out stop aborts without touching
+`project.json`.
 
 **`import <file>...`** — decodes MP3, OGG/Vorbis, FLAC, AIFF, and WAV at any
 supported rate, converts them to 48 kHz / 24-bit PCM WAV under `media/`, and

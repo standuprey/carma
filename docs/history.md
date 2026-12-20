@@ -290,3 +290,9 @@ Closed as the first epic of the carma T2 collection (T1 project `render`, PRs #9
   instrument seam with registered CLAP instruments loaded; write errors follow the take cleanup
   path. `docs/tests/09-render.md` is the manual render sheet; `cargo test --workspace` green, fmt +
   clippy clean.
+
+## 10. Project history (closed 2026-12-20)
+
+- 00 Archive pre-write project snapshots on save: at 6b56a4c: cargo test (workspace) passed; cargo test -p config passed (unit + 6 history scenarios); cargo test -p cli --test project_surface passed (7 scenarios incl.
+- 01 Add history list, restore, undo and redo commands: at b86fdf7: cargo test (workspace), config unit+history, cli history (9 scenarios incl. real fake-capture daemon stop) and clippy -D warnings for config+cli passed; rustfmt --check on touched files passed (workspace fmt has pre-existing audio-io diffs)
+
