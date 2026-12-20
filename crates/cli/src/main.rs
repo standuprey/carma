@@ -159,20 +159,23 @@ OPTIONS:
 ";
 
 const RENDER_HELP: &str = "\
-carma render — render the timeline non-realtime to a mixdown WAV
+carma render — render the timeline non-realtime to files
 
 USAGE:
     carma render [--from <bar.beat[.subdiv]|frame>] [--to <bar.beat[.subdiv]|frame>]
-                 [--bars <bars>] [--output-dir <dir>] [-c <project.json>]
+                 [--bars <bars>] [--format wav|ogg|mp3] [--output-dir <dir>] [-c <project.json>]
 
 Renders the project's playback timeline non-realtime — no daemon, no device,
-no socket — to a 48 kHz / 24-bit PCM WAV mixdown named after the project
-folder, into --output-dir (default <project>/render/), and exits. Existing
-files are overwritten; the metronome click never enters the output. Reruns
-are byte-identical, and the mixdown byte-equals the fake-sink live playback
-path for the same range. The render is deterministic per frame from
-(document, clock): MIDI tracks render through the instrument seam (the tone
-double today), audio clips and automation as planned.
+no socket — to a mixdown named after the project folder plus one pre-bus
+stem per track with clips (by track name), into --output-dir (default
+<project>/render/), and exits. The format applies to the mixdown and every
+stem: wav is 48 kHz / 24-bit PCM, ogg and mp3 use fixed encoder defaults (no
+knobs). Existing files are overwritten; the metronome click never enters
+any output. Reruns are byte-identical per format, and the wav mixdown
+byte-equals the fake-sink live playback path for the same range. The render
+is deterministic per frame from (document, clock): MIDI tracks render
+through the instrument seam (the tone double today), audio clips and
+automation as planned.
 
 RANGE:
     --from <pos>     start: bar.beat[.subdiv] or a frame (default:
@@ -185,6 +188,7 @@ RANGE:
      clipless project with an explicit range renders silence)
 
 OPTIONS:
+    --format <fmt>      output format: wav (default), ogg or mp3
     --output-dir <dir>  output folder (default: <project>/render/)
     -c, --config <file> project file (default: project.json)
     -h, --help          print this help
@@ -1010,6 +1014,19 @@ fn render(mut args: impl Iterator<Item = String>) -> ExitCode {
                     return ExitCode::from(2);
                 }
             },
+            "--format" => match args.next() {
+                Some(v) => match render::RenderFormat::parse(&v) {
+                    Ok(f) => opts.format = f,
+                    Err(_) => {
+                        eprintln!("{v}: unknown --format value{HINT}");
+                        return ExitCode::from(2);
+                    }
+                },
+                None => {
+                    eprintln!("missing value for --format{HINT}");
+                    return ExitCode::from(2);
+                }
+            },
             "-c" | "--config" => match args.next() {
                 Some(v) => config_path = PathBuf::from(v),
                 None => {
@@ -1038,6 +1055,9 @@ fn render(mut args: impl Iterator<Item = String>) -> ExitCode {
                 result.mixdown.display(),
                 result.frames
             );
+            for stem in &result.stems {
+                println!("stem {}", stem.display());
+            }
             ExitCode::SUCCESS
         }
         Err(e) => {

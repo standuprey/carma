@@ -1,10 +1,15 @@
-//! Offline non-realtime rendering: the playback timeline to a 48 kHz 24-bit
-//! WAV mixdown, deterministically from (document, clock). Stands alone —
+//! Offline non-realtime rendering: the playback timeline to files in one
+//! chosen format (wav 48 kHz 24-bit, ogg/vorbis or mp3 — encoder defaults,
+//! no knobs), deterministically from (document, clock). Stands alone —
 //! reads `project.json` directly like `import`, needs no daemon, device or
 //! socket — and reuses the engine's live plan machinery
 //! ([`engine::CarmaEngine::plan_offline`]), so the mixdown byte-equals the
 //! fake-sink live playback path for the same range and reruns are
-//! byte-identical.
+//! byte-identical per format. One invocation writes the mixdown and one
+//! pre-bus stem per track with clips; Σ stems ≡ mixdown holds within float
+//! summation-order noise while the bus processing is linear (a future
+//! non-linear bus node intentionally breaks the equality — the stems stay
+//! pre-bus prints, the mixdown moves through the submix place).
 
 #![forbid(unsafe_code)]
 
@@ -17,8 +22,41 @@ use interfaces::{Recorder, RecorderError, CHANNELS, QUANTUM, SAMPLE_RATE};
 pub type RecorderFactory =
     Box<dyn Fn(&Path) -> Result<Box<dyn Recorder + Send>, RecorderError> + Send>;
 
+/// The output format of one render invocation, applied to the mixdown and
+/// every stem. Fixed encoder defaults, no knobs: wav is the native 48 kHz
+/// 24-bit path; ogg and mp3 use the `encode` crate's fixed-default encoders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderFormat {
+    Wav,
+    Ogg,
+    Mp3,
+}
+
+impl RenderFormat {
+    /// Parses a `--format` value; anything else is an error naming the flag.
+    pub fn parse(raw: &str) -> Result<RenderFormat, String> {
+        match raw.to_ascii_lowercase().as_str() {
+            "wav" => Ok(RenderFormat::Wav),
+            "ogg" => Ok(RenderFormat::Ogg),
+            "mp3" => Ok(RenderFormat::Mp3),
+            other => Err(format!(
+                "unknown --format value: {other} (expected wav, ogg or mp3)"
+            )),
+        }
+    }
+
+    /// The file extension of the format.
+    pub fn ext(&self) -> &'static str {
+        match self {
+            RenderFormat::Wav => "wav",
+            RenderFormat::Ogg => "ogg",
+            RenderFormat::Mp3 => "mp3",
+        }
+    }
+}
+
 /// One `carma render` invocation's options.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct RenderOptions {
     /// `--from <bar.beat[.subdiv]|frame>`; default `playback.start.audio` else 0.
     pub from: Option<String>,
@@ -28,38 +66,69 @@ pub struct RenderOptions {
     pub bars: Option<u64>,
     /// `--output-dir`; default `<project>/render/` (the folder holding project.json).
     pub output_dir: Option<PathBuf>,
+    /// `--format wav|ogg|mp3`; default wav.
+    pub format: RenderFormat,
+}
+
+impl Default for RenderOptions {
+    fn default() -> Self {
+        Self {
+            from: None,
+            to: None,
+            bars: None,
+            output_dir: None,
+            format: RenderFormat::Wav,
+        }
+    }
 }
 
 /// What a successful render produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderResult {
-    /// The mixdown path written (the project folder name + `.wav`).
+    /// The mixdown path written (the project folder name + the format's ext).
     pub mixdown: PathBuf,
+    /// The pre-bus stems written (one per track with clips, by track name).
+    pub stems: Vec<PathBuf>,
     /// Total frames rendered in the range.
     pub frames: u64,
 }
 
-/// Renders `config_path`'s playback timeline to a 48 kHz 24-bit WAV mixdown
-/// and returns where it landed. Deterministic per frame from (document,
-/// clock): an identical invocation produces byte-identical output.
+/// Renders `config_path`'s playback timeline to files in `opts.format` and
+/// returns where they landed: the mixdown named after the project folder
+/// plus one pre-bus stem per track with clips (by track name), all in
+/// `--output-dir` (default `<project>/render/`), deterministic names, existing
+/// files overwritten. Deterministic per frame from (document, clock): an
+/// identical invocation produces byte-identical output per format.
 ///
 /// Errors before anything starts name the failure (an unresolved musical
 /// position, an empty or forever-looped range, a plan failure); a write
 /// error mid-render aborts the pass and removes the partial file, exactly
 /// like the take path's cleanup.
 pub fn render_offline(config_path: &Path, opts: &RenderOptions) -> Result<RenderResult, String> {
+    let format = opts.format;
     render_offline_with_factory(
         config_path,
         opts,
-        Box::new(|path| {
-            let r = recorder::WavRecorder::open(path, SAMPLE_RATE, CHANNELS as u16)?;
-            Ok(Box::new(r) as Box<dyn Recorder + Send>)
+        Box::new(move |path| match format {
+            RenderFormat::Wav => {
+                let r = recorder::WavRecorder::open(path, SAMPLE_RATE, CHANNELS as u16)?;
+                Ok(Box::new(r) as Box<dyn Recorder + Send>)
+            }
+            RenderFormat::Ogg => {
+                let r = encode::OggRecorder::open(path)?;
+                Ok(Box::new(r) as Box<dyn Recorder + Send>)
+            }
+            RenderFormat::Mp3 => {
+                let r = encode::Mp3Recorder::open(path)?;
+                Ok(Box::new(r) as Box<dyn Recorder + Send>)
+            }
         }),
     )
 }
 
 /// [`render_offline`] with an injectable recorder factory, so tests can model
-/// write failures; the partial-file cleanup is identical either way.
+/// write failures; the partial-file cleanup is identical either way. The
+/// factory opens the mixdown; stems reuse it with their own path.
 pub fn render_offline_with_factory(
     config_path: &Path,
     opts: &RenderOptions,
@@ -105,15 +174,21 @@ pub fn render_offline_with_factory(
         .map(|n| n.to_string_lossy().into_owned())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "project".to_string());
-    let mixdown = output_dir.join(format!("{folder}.wav"));
+    let ext = opts.format.ext();
+    let mixdown = output_dir.join(format!("{folder}.{ext}"));
 
+    // One window buffer shared by every output file; each output is a full
+    // pass over the range (a render of N tracks costs N+1 passes, bounded by
+    // the same `to` frame every time).
+    let mut mix = vec![0.0f32; QUANTUM as usize * CHANNELS];
+
+    // Mixdown pass.
     let mut plan =
         engine::CarmaEngine::plan_offline(config_path).map_err(|e| format!("render: {e}"))?;
     let mut recorder =
         factory(&mixdown).map_err(|e| format!("cannot open {}: {e}", mixdown.display()))?;
-    let mut mix = vec![0.0f32; QUANTUM as usize * CHANNELS];
     let mut position = from;
-    let mut rendered = 0u64;
+    let mut frames = 0u64;
     while position < to {
         let n = (to - position).min(QUANTUM as u64) as usize;
         let window = &mut mix[..n * CHANNELS];
@@ -124,19 +199,72 @@ pub fn render_offline_with_factory(
             return Err(format!("render write failed at frame {position}: {e}"));
         }
         position += n as u64;
-        rendered += n as u64;
+        frames += n as u64;
     }
     if let Err(e) = recorder.finalize() {
-        // A finalize failure is a write failure: drop the recorder and remove
-        // the partial file, exactly like a mid-window push error.
         drop(recorder);
         let _ = std::fs::remove_file(&mixdown);
         return Err(format!("render finalize failed: {e}"));
     }
+    let rendered = frames;
+
+    // Stem passes: one per track with clips, each a fresh pass over the same
+    // range rendering only that track's pre-bus lines. Slug collisions get
+    // `-2`, `-3`… suffixes like the take/import naming, keeping names
+    // deterministic per file.
+    let mut stems = Vec::new();
+    // Seed with the mixdown's file stem so a track named like the project
+    // folder cannot overwrite the mixdown with its stem.
+    let mut used_slugs: std::collections::HashSet<String> =
+        std::collections::HashSet::from([folder.clone()]);
+    let stem_count = plan.stems().len();
+    for i in 0..stem_count {
+        let base = stem_slug(&plan.stems()[i].name);
+        let mut slug = base.clone();
+        let mut n = 2usize;
+        while !used_slugs.insert(slug.clone()) {
+            slug = format!("{base}-{n}");
+            n += 1;
+        }
+        let path = output_dir.join(format!("{slug}.{ext}"));
+        let mut recorder =
+            factory(&path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+        let mut position = from;
+        while position < to {
+            let n = (to - position).min(QUANTUM as u64) as usize;
+            let window = &mut mix[..n * CHANNELS];
+            plan.render_stem_window(i, position, window);
+            if let Err(e) = recorder.push(window) {
+                drop(recorder);
+                let _ = std::fs::remove_file(&path);
+                return Err(format!("render write failed at frame {position}: {e}"));
+            }
+            position += n as u64;
+        }
+        if let Err(e) = recorder.finalize() {
+            drop(recorder);
+            let _ = std::fs::remove_file(&path);
+            return Err(format!("render finalize failed: {e}"));
+        }
+        stems.push(path);
+    }
+
     Ok(RenderResult {
         mixdown,
+        stems,
         frames: rendered,
     })
+}
+
+/// Slugifies a track name into a deterministic stem file stem (`config::slugify`
+/// semantics), falling back to `track` for an empty result.
+fn stem_slug(name: &str) -> String {
+    let s = config::slugify(name);
+    if s.is_empty() {
+        "track".into()
+    } else {
+        s
+    }
 }
 
 /// The folder holding `project.json` (the render's named output home).

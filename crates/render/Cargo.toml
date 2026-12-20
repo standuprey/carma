@@ -11,6 +11,7 @@ engine.workspace = true
 recorder.workspace = true
 metronome.workspace = true
 playback.workspace = true
+encode.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

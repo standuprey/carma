@@ -14,6 +14,7 @@ members = [
     "crates/playback",
     "crates/wav",
     "crates/import",
+    "crates/encode",
     "crates/render",
     "crates/synth",
     "crates/test-clap",
@@ -38,6 +39,7 @@ daemon = { path = "crates/daemon" }
 playback = { path = "crates/playback" }
 wav = { path = "crates/wav" }
 import = { path = "crates/import" }
+encode = { path = "crates/encode" }
 render = { path = "crates/render" }
 instrument = { path = "crates/instrument" }
 synth = { path = "crates/synth" }

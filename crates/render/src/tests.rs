@@ -4,8 +4,11 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{render_offline, render_offline_with_factory, RecorderFactory, RenderOptions};
+use super::{
+    render_offline, render_offline_with_factory, RecorderFactory, RenderFormat, RenderOptions,
+};
 use interfaces::{Recorder, RecorderError, CHANNELS};
+use std::io::Write;
 
 /// One 24-bit LSB (plus one for f32 rounding): the decoded mixdown's max
 /// distance from the exact scaled source value.
@@ -280,6 +283,7 @@ fn explicit_from_before_a_deferred_clip_renders_the_tone_only_inside() {
             to: None,
             bars: None,
             output_dir: None,
+            format: RenderFormat::Wav,
         },
     )
     .unwrap();
@@ -362,6 +366,7 @@ fn musical_and_frame_ranges_resolve() {
             to: None,
             bars: None,
             output_dir: None,
+            format: RenderFormat::Wav,
         },
     )
     .unwrap();
@@ -376,6 +381,7 @@ fn musical_and_frame_ranges_resolve() {
             to: Some("48000".into()),
             bars: None,
             output_dir: None,
+            format: RenderFormat::Wav,
         },
     )
     .unwrap();
@@ -390,6 +396,7 @@ fn musical_and_frame_ranges_resolve() {
             to: None,
             bars: Some(2),
             output_dir: None,
+            format: RenderFormat::Wav,
         },
     )
     .unwrap();
@@ -446,6 +453,7 @@ fn a_forever_loop_without_an_explicit_end_errors_with_a_hint_and_an_empty_range_
             to: Some("48000".into()),
             bars: None,
             output_dir: None,
+            format: RenderFormat::Wav,
         },
     )
     .unwrap();
@@ -462,6 +470,7 @@ fn a_forever_loop_without_an_explicit_end_errors_with_a_hint_and_an_empty_range_
             to: None,
             bars: None,
             output_dir: None,
+            format: RenderFormat::Wav,
         },
     )
     .unwrap_err();
@@ -478,6 +487,7 @@ fn a_forever_loop_without_an_explicit_end_errors_with_a_hint_and_an_empty_range_
             to: Some("24000".into()),
             bars: None,
             output_dir: None,
+            format: RenderFormat::Wav,
         },
     )
     .unwrap_err();
@@ -507,6 +517,7 @@ fn a_clipless_project_with_an_explicit_range_renders_silence() {
             to: Some("48000".into()),
             bars: None,
             output_dir: None,
+            format: RenderFormat::Wav,
         },
     )
     .unwrap();
@@ -697,4 +708,348 @@ fn midi_tracks_render_through_the_seam_with_the_tone_double() {
         samples.iter().any(|&s| s != 0.0),
         "the tone double must sound in the rendered midi"
     );
+}
+
+// ---- formats and pre-bus stems ----
+
+/// A two-track project with a non-unity bus: two constant sources at
+/// different values, one track at unity gain and one at 0.5 with a track pan,
+/// Master bus at gain 0.5. `bus_gain` lets a test vary the bus to prove stems
+/// carry track automation only.
+fn two_track_fixture(bus_gain: f32) -> PathBuf {
+    let dir = temp("twotrack");
+    let src_a = constant_wav(&dir, "src-a.wav", 48_000, 0.25);
+    let src_b = constant_wav(&dir, "src-b.wav", 48_000, -0.5);
+    let doc = format!(
+        r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {{ "outputs": [ {{ "id": "out-1", "name": "fake-headphones" }} ] }},
+  "sources": [
+    {{ "id": "src-a", "path": "{}" }},
+    {{ "id": "src-b", "path": "{}" }}
+  ],
+  "tracks": [
+    {{
+      "id": "trk-a",
+      "name": "Kick",
+      "channel": {{ "output": {{ "bus": "bus-master" }} }},
+      "clips": [
+        {{
+          "id": "clip-a",
+          "position": {{ "audio": 0 }},
+          "length": {{ "audio": 282240000 }},
+          "content": {{ "type": "audio", "source": "src-a", "offset": 0 }}
+        }}
+      ]
+    }},
+    {{
+      "id": "trk-b",
+      "name": "Snare",
+      "channel": {{ "gain": {{ "value": 0.5 }}, "pan": {{ "value": -0.5 }}, "output": {{ "bus": "bus-master" }} }},
+      "clips": [
+        {{
+          "id": "clip-b",
+          "position": {{ "audio": 0 }},
+          "length": {{ "audio": 282240000 }},
+          "content": {{ "type": "audio", "source": "src-b", "offset": 0 }}
+        }}
+      ]
+    }}
+  ],
+  "buses": [
+    {{ "id": "bus-master", "name": "Master", "channel": {{ "gain": {{ "value": {bus_gain} }}, "output": {{ "port": "out-1" }} }} }}
+  ]
+}}"#,
+        src_a.display(),
+        src_b.display()
+    );
+    let cfg = dir.join("project.json");
+    std::fs::write(&cfg, doc).unwrap();
+    cfg
+}
+
+fn wav_opts(output_dir: &Path) -> RenderOptions {
+    RenderOptions {
+        from: None,
+        to: Some("48000".into()),
+        bars: None,
+        output_dir: Some(output_dir.to_path_buf()),
+        format: RenderFormat::Wav,
+    }
+}
+
+#[test]
+fn format_flag_accepts_wav_ogg_mp3_and_unknown_values_error_naming_the_flag() {
+    assert_eq!(RenderFormat::parse("wav").unwrap(), RenderFormat::Wav);
+    assert_eq!(RenderFormat::parse("OGG").unwrap(), RenderFormat::Ogg);
+    assert_eq!(RenderFormat::parse("mp3").unwrap(), RenderFormat::Mp3);
+    let err = RenderFormat::parse("aiff").unwrap_err();
+    assert!(err.contains("--format"), "must name the flag: {err}");
+    let err = RenderFormat::parse("flac").unwrap_err();
+    assert!(err.contains("--format"), "must name the flag: {err}");
+}
+
+#[test]
+fn format_applies_to_the_mixdown_and_every_stem_with_the_same_extension() {
+    let cfg = two_track_fixture(1.0);
+    let out = temp("fmt_out");
+    for fmt in [RenderFormat::Wav, RenderFormat::Ogg, RenderFormat::Mp3] {
+        let opts = RenderOptions {
+            from: None,
+            to: Some("48000".into()),
+            bars: None,
+            output_dir: Some(out.join(fmt.ext()).to_path_buf()),
+            format: fmt,
+        };
+        let r = render_offline(&cfg, &opts).unwrap();
+        let ext = fmt.ext();
+        assert!(
+            r.mixdown.to_string_lossy().ends_with(ext),
+            "mixdown must end .{ext}: {}",
+            r.mixdown.display()
+        );
+        assert_eq!(r.stems.len(), 2, "two tracks with clips → two stems");
+        for stem in &r.stems {
+            assert!(
+                stem.to_string_lossy().ends_with(ext),
+                "stem must end .{ext}: {}",
+                stem.display()
+            );
+            assert!(
+                std::fs::metadata(stem).unwrap().len() > 0,
+                "stem must be non-empty: {}",
+                stem.display()
+            );
+        }
+        assert!(
+            std::fs::metadata(&r.mixdown).unwrap().len() > 0,
+            "mixdown must be non-empty"
+        );
+    }
+}
+
+#[test]
+fn stems_land_named_after_their_tracks() {
+    let cfg = two_track_fixture(1.0);
+    let out = temp("stem_names");
+    let r = render_offline(&cfg, &wav_opts(&out)).unwrap();
+    let names: Vec<String> = r
+        .stems
+        .iter()
+        .map(|p| p.file_stem().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, vec!["kick".to_string(), "snare".to_string()]);
+}
+
+#[test]
+fn a_track_named_like_the_project_folder_does_not_overwrite_the_mixdown() {
+    // Project folder is the temp dir's own name; name a track to slugify to
+    // exactly that folder so mixdown and stem would collide without seeding
+    // the slug set with the mixdown stem.
+    let dir = temp("slugcollide");
+    let folder = dir.file_name().unwrap().to_string_lossy().into_owned();
+    let src = constant_wav(&dir, "src.wav", 48_000, 0.25);
+    let cfg = dir.join("project.json");
+    let doc = format!(
+        r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {{ "outputs": [ {{ "id": "out-1", "name": "fake-headphones" }} ] }},
+  "sources": [ {{ "id": "src-1", "path": "{}" }} ],
+  "tracks": [
+    {{
+      "id": "trk-1",
+      "name": "{folder}",
+      "channel": {{ "output": {{ "bus": "bus-master" }} }},
+      "clips": [
+        {{ "id": "clip-1", "position": {{ "audio": 0 }}, "length": {{ "audio": 282240000 }}, "content": {{ "type": "audio", "source": "src-1", "offset": 0 }} }}
+      ]
+    }}
+  ],
+  "buses": [ {{ "id": "bus-master", "name": "Master", "channel": {{ "gain": {{ "value": 0.5 }}, "output": {{ "port": "out-1" }} }} }} ]
+}}"#,
+        src.display()
+    );
+    std::fs::write(&cfg, doc).unwrap();
+    let r = render_offline(&cfg, &wav_opts(&temp("slug_out"))).unwrap();
+    assert_eq!(r.stems.len(), 1);
+    assert_ne!(r.mixdown, r.stems[0], "stem must not collide with mixdown");
+    // The mixdown keeps the bus-applied content (gain 0.5), the pre-bus stem
+    // the plain track gain.
+    let mix = decode_wav(&r.mixdown);
+    let stem = decode_wav(&r.stems[0]);
+    assert!(
+        (mix[0] - 0.125).abs() <= TOL,
+        "mixdown must be intact: {}",
+        mix[0]
+    );
+    assert!(
+        (stem[0] - 0.25).abs() <= TOL,
+        "stem must be pre-bus: {}",
+        stem[0]
+    );
+}
+
+#[test]
+fn rerun_is_byte_identical_per_format() {
+    let cfg = two_track_fixture(1.0);
+    for fmt in [RenderFormat::Wav, RenderFormat::Ogg, RenderFormat::Mp3] {
+        let a = render_offline(
+            &cfg,
+            &RenderOptions {
+                to: Some("48000".into()),
+                format: fmt,
+                ..RenderOptions::default()
+            },
+        )
+        .unwrap();
+        // ogg: wait across a wall-clock second so the vendored encoder's
+        // time-seeded serial would differ if the determinism fix were absent.
+        if fmt == RenderFormat::Ogg {
+            std::thread::sleep(std::time::Duration::from_millis(1100));
+        }
+        let b = render_offline(
+            &cfg,
+            &RenderOptions {
+                to: Some("48000".into()),
+                format: fmt,
+                ..RenderOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read(&a.mixdown).unwrap(),
+            std::fs::read(&b.mixdown).unwrap(),
+            "{fmt:?} mixdown must rerun byte-identical"
+        );
+        assert_eq!(a.stems.len(), b.stems.len());
+        for (sa, sb) in a.stems.iter().zip(b.stems.iter()) {
+            assert_eq!(
+                std::fs::read(sa).unwrap(),
+                std::fs::read(sb).unwrap(),
+                "{fmt:?} stem must rerun byte-identical: {}",
+                sa.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn stems_sum_with_the_bus_apply_to_the_mixdown_within_a_numeric_bound() {
+    // A non-unity bus (0.5) with two tracks at different gains and a pan:
+    // Σ stems (pre-bus, track automation only) then the bus applied must
+    // equal the folded mixdown within f32 summation-order noise. The bound is
+    // absolute at full scale — the fold distributes the linear bus exactly in
+    // real math, so the distance is only rounding.
+    let cfg = two_track_fixture(0.5);
+    let out = temp("sum_eq");
+    let r = render_offline(&cfg, &wav_opts(&out)).unwrap();
+    assert_eq!(r.stems.len(), 2);
+    let mixdown = decode_wav(&r.mixdown);
+    let stem_a = decode_wav(&r.stems[0]);
+    let stem_b = decode_wav(&r.stems[1]);
+    // Rebuild expected = bus_apply(Σ stems): bus gain 0.5, pan 0 → (0.5, 0.5).
+    let bound = 1e-6_f32;
+    for i in 0..mixdown.len() {
+        let sum = 0.5 * (stem_a[i] + stem_b[i]);
+        assert!(
+            (mixdown[i] - sum).abs() <= bound,
+            "sample {i}: mixdown {} vs bus-applied stem sum {sum}",
+            mixdown[i]
+        );
+    }
+}
+
+#[test]
+fn stems_carry_track_automation_only_not_the_bus() {
+    // Changing only the bus gain must not change the stems (pre-bus prints);
+    // it must change the mixdown (which folds the bus).
+    let cfg_a = two_track_fixture(1.0);
+    let cfg_b = two_track_fixture(0.25);
+    let out_a = temp("bus1");
+    let out_b = temp("bus2");
+    let ra = render_offline(&cfg_a, &wav_opts(&out_a)).unwrap();
+    let rb = render_offline(&cfg_b, &wav_opts(&out_b)).unwrap();
+    assert_eq!(ra.stems.len(), rb.stems.len());
+    for (sa, sb) in ra.stems.iter().zip(rb.stems.iter()) {
+        assert_eq!(
+            std::fs::read(sa).unwrap(),
+            std::fs::read(sb).unwrap(),
+            "stem {} must be bus-independent",
+            sa.display()
+        );
+    }
+    assert_ne!(
+        std::fs::read(&ra.mixdown).unwrap(),
+        std::fs::read(&rb.mixdown).unwrap(),
+        "the mixdown folds the bus, so it must change with bus gain"
+    );
+}
+
+#[test]
+fn a_write_error_cleans_up_per_format() {
+    // ogg/mp3 encoders stream pages/frames as windows arrive, so a write
+    // failure surfaces during push (or finalize) and the render driver must
+    // remove the partial file exactly like the wav path.
+    let cfg = two_track_fixture(1.0);
+    for fmt in [RenderFormat::Ogg, RenderFormat::Mp3] {
+        let project_dir = cfg.parent().unwrap();
+        let render_dir = project_dir.join("render");
+        let mixdown = render_dir.join(format!(
+            "{}.{}",
+            project_dir.file_name().unwrap().to_string_lossy(),
+            fmt.ext()
+        ));
+        std::fs::create_dir_all(&render_dir).unwrap();
+        // The factory creates the real output file (so a partial exists) but
+        // hands the encoder a writer that fails on the first byte, exactly
+        // like a disk that fills mid-render, and the render driver must
+        // remove the partial file like the wav path.
+        let factory: RecorderFactory = Box::new(move |path| {
+            let file = std::fs::File::create(path).map_err(|e| RecorderError::Io(e.to_string()))?;
+            let rec: Box<dyn Recorder + Send> = match fmt {
+                RenderFormat::Ogg => {
+                    Box::new(encode::OggRecorder::from_writer(FailThenFlush { file })?)
+                }
+                RenderFormat::Mp3 => {
+                    Box::new(encode::Mp3Recorder::from_writer(FailThenFlush { file })?)
+                }
+                RenderFormat::Wav => unreachable!(),
+            };
+            Ok(rec)
+        });
+        let opts = RenderOptions {
+            to: Some("48000".into()),
+            format: fmt,
+            ..RenderOptions::default()
+        };
+        let err = render_offline_with_factory(&cfg, &opts, factory).unwrap_err();
+        assert!(
+            err.contains("write failed") || err.contains("finalize"),
+            "must surface the write failure, got: {err}"
+        );
+        assert!(
+            !mixdown.exists(),
+            "the {fmt:?} partial file must be removed on a finalize failure"
+        );
+    }
+}
+
+/// A writer that fails every write but lets the file exist, modeling a disk
+/// that fills mid-finalize.
+struct FailThenFlush {
+    file: std::fs::File,
+}
+
+impl Write for FailThenFlush {
+    fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::StorageFull,
+            "no space left on device",
+        ))
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
 }

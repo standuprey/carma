@@ -210,6 +210,36 @@ impl ChannelMix {
         )
     }
 
+    /// Builds the pre-bus mix for one track: the track's gain and pan, each
+    /// either the static channel value or a bound automation curve, with the
+    /// bus at unity. Stems are pre-bus per-track prints, so they carry track
+    /// automation only — bus gain/pan/mute are never folded in. A track mute
+    /// stays a hard zero. `grid` binds any present curves to the sample grid
+    /// (see [`ChannelMix::from_automation`]).
+    pub fn from_track_automation(
+        track: &TrackConfig,
+        track_auto: Option<&ChannelAutomation>,
+        grid: Option<&ClickLine>,
+    ) -> Result<ChannelMix, String> {
+        let param = |static_value: f64, points: &[CurvePoint], grid: Option<&ClickLine>| {
+            Ok(MixParam {
+                static_value,
+                curve: match grid {
+                    Some(line) if !points.is_empty() => Some(Curve::from_points(points, line)?),
+                    _ => None,
+                },
+            }) as Result<MixParam, String>
+        };
+        let track_auto = track_auto.cloned().unwrap_or_default();
+        Ok(ChannelMix {
+            muted: track.mute.unwrap_or(false),
+            track_gain: param(track.gain.unwrap_or(1.0), &track_auto.gain, grid)?,
+            track_pan: param(track.pan.unwrap_or(0.0), &track_auto.pan, grid)?,
+            bus_gain: param(1.0, &[], None)?,
+            bus_pan: param(0.0, &[], None)?,
+        })
+    }
+
     /// Whether every parameter is static (no curve): the gains are constant,
     /// so the line can scale once per window instead of per frame.
     pub fn is_static(&self) -> bool {

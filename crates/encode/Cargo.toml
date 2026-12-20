@@ -1,0 +1,13 @@
+[package]
+name = "encode"
+version.workspace = true
+edition.workspace = true
+description = "compressed-format encoding for offline render: ogg (vorbis) and mp3 captures, deterministic per fixed encoder defaults"
+
+[dependencies]
+interfaces.workspace = true
+vorbis = "0.1.0"
+mp3lame-encoder = "0.3.0"
+
+[dev-dependencies]
+symphonia = { version = "0.6", default-features = false, features = ["mp3", "ogg", "vorbis", "pcm"] }
