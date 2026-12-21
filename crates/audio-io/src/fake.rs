@@ -2,12 +2,12 @@
 
 use std::time::{Duration, Instant};
 
-use crate::{Device, Direction};
+use crate::{Device, DeviceKind, Direction};
 use interfaces::{AudioSource, OutputSink, CHANNELS, SAMPLE_RATE};
 
 /// A small, deterministic device surface for `carma devices` / `carma create`
-/// when driven by the `CARMA_DEVICES=fake` test hook: two inputs and two
-/// outputs with stable names, directions and channel indices, so command-boundary
+/// when driven by the `CARMA_DEVICES=fake` test hook: three inputs (one monitor)
+/// and two outputs with stable names, directions and channel indices, so command-boundary
 /// scenarios assert the JSON shape without a PipeWire daemon.
 pub fn fake_devices() -> Vec<Device> {
     vec![
@@ -17,6 +17,7 @@ pub fn fake_devices() -> Vec<Device> {
             key: "fake-input-1".into(),
             description: "Fake Input 1".into(),
             direction: Direction::Input,
+            kind: DeviceKind::Hardware,
             hardware_channels: vec![2],
         },
         Device {
@@ -25,6 +26,16 @@ pub fn fake_devices() -> Vec<Device> {
             key: "fake-input-2".into(),
             description: "Fake Input 2".into(),
             direction: Direction::Input,
+            kind: DeviceKind::Hardware,
+            hardware_channels: vec![1, 2],
+        },
+        Device {
+            id: 5,
+            name: "fake-monitor".into(),
+            key: "fake-monitor".into(),
+            description: "system: Fake Speakers (monitor)".into(),
+            direction: Direction::Input,
+            kind: DeviceKind::Monitor,
             hardware_channels: vec![1, 2],
         },
         Device {
@@ -33,6 +44,7 @@ pub fn fake_devices() -> Vec<Device> {
             key: "fake-headphones".into(),
             description: "Fake Headphones".into(),
             direction: Direction::Output,
+            kind: DeviceKind::Hardware,
             hardware_channels: vec![1, 2],
         },
         // A second output stands in for an alternate monitor/interface pair,
@@ -44,6 +56,7 @@ pub fn fake_devices() -> Vec<Device> {
             key: "fake-speakers".into(),
             description: "Fake Speakers".into(),
             direction: Direction::Output,
+            kind: DeviceKind::Hardware,
             hardware_channels: vec![1, 2],
         },
     ]
@@ -172,7 +185,11 @@ impl OutputSink for FakeOutputSink {
         self.frames = self.frames.wrapping_add(frames as u64);
         if let Ok(path) = std::env::var("CARMA_SINK_FILE") {
             use std::io::Write;
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+            {
                 let bytes: Vec<u8> = buf.iter().flat_map(|s| s.to_le_bytes()).collect();
                 let _ = f.write_all(&bytes);
             }
@@ -188,6 +205,32 @@ impl OutputSink for FakeOutputSink {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fake_surface_includes_speakers_monitor_between_inputs_and_outputs() {
+        let devices = fake_devices();
+        let names: Vec<&str> = devices.iter().map(|d| d.description.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "Fake Input 1",
+                "Fake Input 2",
+                "system: Fake Speakers (monitor)",
+                "Fake Headphones",
+                "Fake Speakers",
+            ]
+        );
+        let monitor = &devices[2];
+        assert_eq!(monitor.direction, Direction::Input);
+        assert_eq!(monitor.kind, DeviceKind::Monitor);
+        assert_eq!(monitor.hardware_channels, vec![1, 2]);
+        for device in devices
+            .iter()
+            .filter(|d| d.description != "system: Fake Speakers (monitor)")
+        {
+            assert_eq!(device.kind, DeviceKind::Hardware);
+        }
+    }
 
     #[test]
     fn records_every_block_it_plays() {

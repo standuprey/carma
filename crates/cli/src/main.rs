@@ -57,8 +57,9 @@ carma devices — list input/output devices as JSON
 USAGE:
     carma devices
 
-Lists every hardware input/output the engine sees as one JSON array, e.g.
-[{\"name\":\"Headphones\",\"direction\":\"output\",\"hardware_channels\":[1,2]}].
+Lists every hardware input/output and system monitor port the engine sees as
+one JSON array, e.g.
+[{\"name\":\"Headphones\",\"direction\":\"output\",\"kind\":\"hardware\",\"hardware_channels\":[1,2]}].
 
 No options.
 ";

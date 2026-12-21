@@ -79,6 +79,48 @@ fn devices_emits_input_and_output_json_without_id() {
 }
 
 #[test]
+fn devices_lists_fake_monitor_and_create_scaffolds_it_as_input() {
+    let dir = scratch("monitor");
+    let out = carma(&dir, &["devices"]);
+    assert!(out.status.success(), "devices must exit 0");
+    let list = json(&out);
+    assert_eq!(
+        list,
+        serde_json::json!([
+            {"name":"Fake Input 1","direction":"input","kind":"hardware","hardware_channels":[2]},
+            {"name":"Fake Input 2","direction":"input","kind":"hardware","hardware_channels":[1,2]},
+            {"name":"system: Fake Speakers (monitor)","direction":"input","kind":"monitor","hardware_channels":[1,2]},
+            {"name":"Fake Headphones","direction":"output","kind":"hardware","hardware_channels":[1,2]},
+            {"name":"Fake Speakers","direction":"output","kind":"hardware","hardware_channels":[1,2]}
+        ])
+    );
+
+    let base = scratch("monitor_create");
+    let out = carma(&base, &["create", base.to_str().unwrap(), "Monitor Check"]);
+    assert!(out.status.success(), "create must exit 0");
+    let project: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(base.join("monitor_check/project.json")).unwrap(),
+    )
+    .unwrap();
+    let inputs = project["ports"]["inputs"].as_array().expect("ports.inputs");
+    assert_eq!(inputs.len(), 3, "monitors scaffold into ports.inputs");
+    let monitor = inputs
+        .iter()
+        .find(|p| p["name"] == "system: Fake Speakers (monitor)")
+        .expect("monitor input port");
+    assert_eq!(monitor["direction"], "input");
+    assert_eq!(monitor["hardware_channels"], serde_json::json!([1, 2]));
+    assert!(project["ports"]["outputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|p| p["name"] != "system: Fake Speakers (monitor)"));
+
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::remove_dir_all(&base).ok();
+}
+
+#[test]
 fn create_good_carma_scaffolds_populated_project() {
     let base = scratch("create");
     let out = carma(&base, &["create", base.to_str().unwrap(), "Good Carma"]);
