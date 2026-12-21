@@ -147,6 +147,24 @@ impl CarmaEngine {
         Self::with_source_sink(source, Box::new(FakeOutputSink::new()))
     }
 
+    /// Builds a fake capture engine whose source taps the selected output
+    /// device's fake sink stream (a monitor input) and whose sink writes the
+    /// rendered take bed to the same per-plan surface. When both name the same
+    /// output device the monitor reads exactly the frames the sink rendered;
+    /// when they differ the monitor reads silence (nothing plays to its sink).
+    pub fn fake_monitor_record(
+        monitor: &audio_io::Device,
+        output: Option<&audio_io::Device>,
+    ) -> Self {
+        let surface = audio_io::FakeSurface::new();
+        let source: Box<dyn AudioSource + Send> = Box::new(surface.monitor_source_for(monitor));
+        let sink: Box<dyn OutputSink + Send> = match output {
+            Some(device) => Box::new(surface.output_sink_for(device)),
+            None => Box::new(FakeOutputSink::new()),
+        };
+        Self::with_source_sink(source, sink)
+    }
+
     /// Builds a playback-only engine over the given sink (the standalone
     /// metronome never opens a capture source or a recorder): a silent fake
     /// source is parked in place and unused.
@@ -197,6 +215,7 @@ impl CarmaEngine {
             plan_source: None,
             wired_output_port: None,
             fake: false,
+            fake_monitor: false,
             midi_link: None,
             playback_live: None,
             notes_only: false,

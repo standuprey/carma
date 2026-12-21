@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 
 use interfaces::{
     AudioSource, Clock, Engine, EngineError, EngineStatus, OutputSink, PlaybackSource, Recorder,
-    RecorderError, CHANNELS, QUANTUM,
+    RecorderError, CHANNELS, QUANTUM, SAMPLE_RATE,
 };
 
 mod device;
@@ -114,6 +114,12 @@ pub struct CarmaEngine {
     /// [`CarmaEngine::replan_session`] rebuilds the same kind of sink
     /// (`FakeOutputSink` vs `PipeWireOutputSink`) the plan-time route opened.
     pub(crate) fake: bool,
+    /// Whether the take captures a fake monitor source backed by the same
+    /// per-plan sink stream. The record worker renders and plays each block
+    /// before reading that source, so the shared fake stream already holds
+    /// the block the monitor reads (a hardware/monitor capture keeps the
+    /// normal read-before-render order).
+    pub(crate) fake_monitor: bool,
     /// The midi transport link of a real run: when present, midi lines render
     /// through the `carma synth` process over the audio/midi seam instead of
     /// the in-process tone double. Set by the plans that received it from the
@@ -260,6 +266,7 @@ impl Engine for CarmaEngine {
         let sink = Arc::clone(&self.sink);
         let capture_flag = Arc::clone(&self.capture_started);
         let recording_offset = self.recording_offset;
+        let fake_monitor = self.fake_monitor;
 
         let handle = std::thread::spawn(move || {
             let mut buf = vec![0.0f32; QUANTUM as usize * CHANNELS];
@@ -269,19 +276,46 @@ impl Engine for CarmaEngine {
             // passed; until then input is drained so the source keeps flowing
             // and the click still plays to the sink, but nothing enters the WAV.
             let mut capture_started = recording_offset == 0;
+            let paced_start = std::time::Instant::now();
+            let mut paced_frames = 0u64;
             loop {
                 if stop.load(Ordering::Acquire) {
                     break;
                 }
-                let n = source.lock().unwrap().read(&mut buf);
-                if n == 0 {
-                    // Paced source: no frames due yet; retry shortly.
-                    continue;
-                }
-                let n_us = n as usize;
-                let t0 = clock.lock().unwrap().now();
-                let t1 = t0.saturating_add(n as u64);
-                clock.lock().unwrap().advance(n as u64);
+                let (n_us, t0) = if fake_monitor {
+                    // Wall-clock pace the fake monitor take, render/play the
+                    // take bed into the shared fake sink stream first, then
+                    // read the same block from the monitor tap.
+                    let target = (paced_start.elapsed().as_secs_f64() * SAMPLE_RATE as f64) as u64;
+                    if target <= paced_frames {
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                        continue;
+                    }
+                    let n_us = (target - paced_frames).min(QUANTUM as u64) as usize;
+                    let t0 = clock.lock().unwrap().now();
+                    let mut lines = playback.lock().unwrap();
+                    if !lines.is_empty() {
+                        let (mix, scratch) =
+                            (&mut mix[..n_us * CHANNELS], &mut scratch[..n_us * CHANNELS]);
+                        runtime::render_lines_window(&mut lines, &[], t0, mix, scratch);
+                        sink.lock().unwrap().play(mix);
+                    }
+                    drop(lines);
+                    let got = source.lock().unwrap().read(&mut buf[..n_us * CHANNELS]);
+                    debug_assert_eq!(got, n_us, "fake monitor tap must fill the block");
+                    paced_frames = paced_frames.wrapping_add(n_us as u64);
+                    (n_us, t0)
+                } else {
+                    let n = source.lock().unwrap().read(&mut buf);
+                    if n == 0 {
+                        // Paced source: no frames due yet; retry shortly.
+                        continue;
+                    }
+                    (n as usize, clock.lock().unwrap().now())
+                };
+                let n = n_us as u64;
+                let t1 = t0.saturating_add(n);
+                clock.lock().unwrap().advance(n);
                 let capture_skip = if capture_started {
                     Some(0usize)
                 } else if t1 > recording_offset {
@@ -322,17 +356,20 @@ impl Engine for CarmaEngine {
                 // metronome click + clip bed); the live capture never reaches
                 // the output — the performer uses the device's direct
                 // monitoring for zero-latency pass-through. The click never
-                // enters the recorder.
-                let mut lines = playback.lock().unwrap();
-                if !lines.is_empty() {
-                    let (mix, scratch) =
-                        (&mut mix[..n_us * CHANNELS], &mut scratch[..n_us * CHANNELS]);
-                    runtime::render_lines_window(&mut lines, &[], t0, mix, scratch);
-                    // Play under the same lock pair `replan_session` uses
-                    // (playback then sink): a live sink swap serializes against
-                    // in-flight windows, so the take's last rendered window
-                    // drains to the current sink before the swap.
-                    sink.lock().unwrap().play(mix);
+                // enters the recorder. A fake monitor take already played this
+                // window above so its shared sink stream fed the monitor read.
+                if !fake_monitor {
+                    let mut lines = playback.lock().unwrap();
+                    if !lines.is_empty() {
+                        let (mix, scratch) =
+                            (&mut mix[..n_us * CHANNELS], &mut scratch[..n_us * CHANNELS]);
+                        runtime::render_lines_window(&mut lines, &[], t0, mix, scratch);
+                        // Play under the same lock pair `replan_session` uses
+                        // (playback then sink): a live sink swap serializes against
+                        // in-flight windows, so the take's last rendered window
+                        // drains to the current sink before the swap.
+                        sink.lock().unwrap().play(mix);
+                    }
                 }
             }
         });

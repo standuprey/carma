@@ -4741,11 +4741,7 @@ fn a_line_rings_for_the_reported_tail_and_then_goes_silent() {
             );
         }
         if pos == 48_128 {
-            assert!(
-                p.0 > 0.0,
-                "the 1 s echo must ring at 48128, got {:.4}",
-                p.0
-            );
+            assert!(p.0 > 0.0, "the 1 s echo must ring at 48128, got {:.4}", p.0);
         }
         if pos == 72_704 {
             assert_eq!(p, (0.0, 0.0), "once the tail is spent the line is silent");
@@ -4891,4 +4887,95 @@ fn pause_fades_the_sound_out_before_the_session_freezes() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     engine.stop_playback();
+}
+
+#[test]
+fn fake_monitor_take_records_the_fake_speakers_rendered_stream() {
+    let dir = std::env::temp_dir().join(format!("carma_monitorcap_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_constant_wav(&dir.join("media/tone.wav"), 48_000, 0.25);
+    std::fs::write(
+        dir.join("project.json"),
+        format!(
+            r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {{
+    "inputs": [ {{ "id": "in-mon", "name": "system: Fake Speakers (monitor)", "hardware_channels": [1, 2] }} ],
+    "outputs": [
+      {{ "id": "out-spk", "name": "Fake Speakers", "hardware_channels": [1, 2] }},
+      {{ "id": "out-hp", "name": "Fake Headphones", "hardware_channels": [1, 2] }}
+    ]
+  }},
+  "sources": [ {{ "id": "src-1", "path": "media/tone.wav" }} ],
+  "tracks": [
+    {{
+      "id": "trk-1",
+      "channel": {{ "gain": {{ "value": 0.5 }}, "output": {{ "bus": "bus-master" }} }},
+      "clips": [
+        {{
+          "id": "clip-1",
+          "position": {{ "audio": {} }},
+          "length": {{ "audio": {} }},
+          "content": {{ "type": "audio", "source": "src-1", "offset": 0 }}
+        }}
+      ]
+    }}
+  ],
+  "buses": [
+    {{ "id": "bus-master", "name": "Master", "channel": {{ "output": {{ "port": "out-spk" }} }} }}
+  ]
+}}"#,
+            ticks(0),
+            ticks(48_000)
+        ),
+    )
+    .unwrap();
+
+    let project = dir.join("project.json");
+    let path = dir.join("take.wav");
+    let plan = CarmaEngine::plan_record(&project, Some("in-mon"), Some(&path), true)
+        .unwrap_or_else(|e| panic!("monitor take must plan: {e}"));
+    let mut engine = plan.engine;
+    engine.start(&path).unwrap();
+    let target = 6_000u64;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while engine.status().written_frames < target {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "monitor take stalled at {} frames",
+            engine.status().written_frames
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    engine.stop().unwrap();
+
+    let wav = read_wav_samples(&path);
+    assert!(!wav.is_empty(), "monitor take must record frames");
+    let frames = wav.len() / CHANNELS;
+
+    // Render the same known project's clip stream offline: the fake monitor
+    // take must equal what the fake sink rendered.
+    let config = config::FileConfig::open(&project).unwrap();
+    let mut built = playback::build_lines(&config, &dir, None).unwrap();
+    let mut expected = vec![0.0f32; frames * CHANNELS];
+    let mut scratch = vec![0.0f32; frames * CHANNELS];
+    crate::runtime::render_lines_window(&mut built.lines, &[], 0, &mut expected, &mut scratch);
+
+    assert_eq!(wav.len(), expected.len());
+    let tol = 2.0 / 8_388_607.0;
+    for (i, (&got, &want)) in wav.iter().zip(expected.iter()).enumerate() {
+        assert!(
+            (got - want).abs() <= tol,
+            "sample {i} differs from the fake sink stream: {got} vs {want}"
+        );
+    }
+    assert!(
+        expected.iter().any(|s| (s - 0.125).abs() < 1e-6),
+        "the project clip must actually reach Fake Speakers"
+    );
+
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_dir_all(&dir);
 }
