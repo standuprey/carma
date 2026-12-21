@@ -137,12 +137,20 @@ impl FakeSinkStream {
             return;
         };
         let retained_frames = (self.samples.len() / CHANNELS) as u64;
-        let drop_frames = min.saturating_sub(self.base_frame).min(retained_frames) as usize;
-        if drop_frames == 0 {
-            return;
+        let end_frame = self.base_frame + retained_frames;
+        let drop_to = min.min(end_frame);
+        let drop_frames = drop_to.saturating_sub(self.base_frame) as usize;
+        if drop_frames > 0 {
+            self.samples.drain(..drop_frames * CHANNELS);
+            self.base_frame += drop_frames as u64;
         }
-        self.samples.drain(..drop_frames * CHANNELS);
-        self.base_frame += drop_frames as u64;
+        // Readers past the written end have consumed only silence; retire that
+        // unwritten region too so later playback lands at the readers' cursor
+        // instead of behind a zero-filled gap accumulated from frame 0.
+        if min > end_frame {
+            self.samples.clear();
+            self.base_frame = min;
+        }
     }
 }
 
@@ -464,6 +472,37 @@ mod tests {
         for i in 0..written {
             assert_eq!(head[i * 2], head[i * 2 + 1]);
         }
+    }
+
+    #[test]
+    fn fake_surface_advances_past_silence_before_playback() {
+        let devices = fake_devices();
+        let monitor = devices
+            .iter()
+            .find(|d| d.kind == DeviceKind::Monitor)
+            .unwrap();
+        let speakers = devices
+            .iter()
+            .find(|d| d.description == "Fake Speakers")
+            .unwrap();
+        let surface = FakeSurface::new();
+        let mut tap = surface.monitor_source_for(monitor);
+        let mut silence = vec![1.0f32; 1_000 * 2];
+        assert_eq!(tap.read(&mut silence), 1_000);
+        assert!(silence.iter().all(|&s| s == 0.0));
+
+        let mut sink = surface.output_sink_for_at(speakers, 1_000);
+        let block = vec![0.25f32; 4 * 2];
+        sink.play(&block);
+        assert_eq!(
+            surface.played_samples("Fake Speakers").len(),
+            block.len(),
+            "silence before playback must not be retained as a padded gap"
+        );
+
+        let mut got = vec![0.0f32; 4 * 2];
+        assert_eq!(tap.read(&mut got), 4);
+        assert_eq!(got, block);
     }
 
     #[test]
