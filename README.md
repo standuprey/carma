@@ -315,6 +315,12 @@ jumps there), `stop` (end the current take or playback), `status`, and
 `reload` (force a full re-read of `project.json` after manual edits). All
 fail fast without a daemon.
 
+**`completions <zsh|bash|fish>`** — prints the shell completion script for the
+named shell (default from `$SHELL`): commands, subcommands (`create`, `send`,
+`config`, `history`, `completions`) and per-command options. Static scripts —
+regenerate (or re-`carmab` and re-source) after command changes. Dynamic
+values (track/source/port ids) are not completed.
+
 ### Recording system audio (monitor capture)
 
 Every output sink PipeWire exposes also has a **monitor** capture port. It
