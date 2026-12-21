@@ -41,8 +41,8 @@ impl CarmaEngine {
     }
 
     /// The input/output device surface as JSON values, ready for the CLI to
-    /// print: `[{name, direction, hardware_channels}]` with no routing id.
-    /// The friendly description is used as `name`, matching the confirmed
+    /// print: `[{name, direction, kind, hardware_channels}]` with no routing
+    /// id. The friendly description is used as `name`, matching the confirmed
     /// `carma devices` output.
     pub fn devices_json() -> Result<Vec<Value>, EngineError> {
         let list = Self::list_devices()?;
@@ -54,6 +54,10 @@ impl CarmaEngine {
                     "direction": match d.direction {
                         audio_io::Direction::Input => "input",
                         audio_io::Direction::Output => "output",
+                    },
+                    "kind": match d.kind {
+                        audio_io::DeviceKind::Hardware => "hardware",
+                        audio_io::DeviceKind::Monitor => "monitor",
                     },
                     "hardware_channels": d.hardware_channels,
                 })

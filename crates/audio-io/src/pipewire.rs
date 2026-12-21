@@ -194,6 +194,46 @@ pub enum Direction {
     Output,
 }
 
+/// Whether an enumerated node is ordinary hardware or an output sink's monitor
+/// source (which captures everything routed to that sink).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceKind {
+    Hardware,
+    Monitor,
+}
+
+/// Classifies a PipeWire node's direction and kind and derives its display
+/// description. Sink monitor sources keep [`Direction::Input`] (they are
+/// capture ports) but get [`DeviceKind::Monitor`] and the
+/// `system: <sink> (monitor)` name, taking the sink from the
+/// `Monitor of <sink>` description when present or the `.monitor` node-name
+/// suffix otherwise. Ordinary sources and sinks keep their description.
+fn classify_node(
+    media_class: &str,
+    name: &str,
+    description: &str,
+) -> (Direction, DeviceKind, String) {
+    let direction = match media_class {
+        "Audio/Sink" => Direction::Output,
+        _ => Direction::Input,
+    };
+    let is_monitor = direction == Direction::Input
+        && (name.ends_with(".monitor") || description.starts_with("Monitor of "));
+    if !is_monitor {
+        return (direction, DeviceKind::Hardware, description.to_string());
+    }
+    let sink = description
+        .strip_prefix("Monitor of ")
+        .filter(|s| !s.is_empty())
+        .or_else(|| name.strip_suffix(".monitor").filter(|s| !s.is_empty()))
+        .unwrap_or(description);
+    (
+        Direction::Input,
+        DeviceKind::Monitor,
+        format!("system: {sink} (monitor)"),
+    )
+}
+
 /// An enumerated device node on the PipeWire graph.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Device {
@@ -211,6 +251,8 @@ pub struct Device {
     pub description: String,
     /// Whether this node captures input or plays back output.
     pub direction: Direction,
+    /// Ordinary hardware device or an output sink's monitor capture port.
+    pub kind: DeviceKind,
     /// Hardware channel indices the node exposes (1-based, e.g. stereo is
     /// `[1, 2]`). Derived from the negotiated channel positions; unresolvable
     /// nodes fall back to `1..=count`.
@@ -513,11 +555,8 @@ impl PipeWireSession {
                             .to_string();
                         let media_class =
                             props.get(*pw::keys::MEDIA_CLASS).unwrap_or("").to_string();
-                        let direction = if media_class == "Audio/Sink" {
-                            Direction::Output
-                        } else {
-                            Direction::Input
-                        };
+                        let (direction, kind, description) =
+                            classify_node(&media_class, &name, &description);
                         let count =
                             channels_from_format(props.get(*pw::keys::FORMAT_DSP).unwrap_or(""));
                         // Stable hot-swap identity: object.path when present
@@ -530,6 +569,7 @@ impl PipeWireSession {
                             key,
                             description,
                             direction,
+                            kind,
                             // Best-effort channel positions from the
                             // `audio.position` prop (e.g. "FL FR"); fall back
                             // to `1..=count` when unresolvable.
@@ -1164,6 +1204,38 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn classifies_monitor_sources_and_names_them_from_the_sink() {
+        let (dir, kind, name) = classify_node(
+            "Audio/Source",
+            "alsa_output.pci-0000_00_1f.3.analog-stereo.monitor",
+            "Monitor of Built-in Audio Analog Stereo",
+        );
+        assert_eq!(dir, Direction::Input);
+        assert_eq!(kind, DeviceKind::Monitor);
+        assert_eq!(name, "system: Built-in Audio Analog Stereo (monitor)");
+
+        // Without a "Monitor of" description the sink comes from the node name.
+        let (_, kind, name) = classify_node(
+            "Audio/Source",
+            "alsa_output.usb.monitor",
+            "alsa_output.usb.monitor",
+        );
+        assert_eq!(kind, DeviceKind::Monitor);
+        assert_eq!(name, "system: alsa_output.usb (monitor)");
+
+        // Ordinary sources and sinks keep their metadata.
+        let (dir, kind, name) =
+            classify_node("Audio/Source", "alsa_input.usb", "Scarlett Solo USB");
+        assert_eq!(dir, Direction::Input);
+        assert_eq!(kind, DeviceKind::Hardware);
+        assert_eq!(name, "Scarlett Solo USB");
+        let (dir, kind, name) = classify_node("Audio/Sink", "alsa_output.usb", "Scarlett Solo USB");
+        assert_eq!(dir, Direction::Output);
+        assert_eq!(kind, DeviceKind::Hardware);
+        assert_eq!(name, "Scarlett Solo USB");
     }
 
     #[test]
