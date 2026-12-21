@@ -1,5 +1,7 @@
 //! A paced, deterministic capture source: a 1 kHz sine, stereo, float32.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::{Device, DeviceKind, Direction};
@@ -64,6 +66,153 @@ pub fn fake_devices() -> Vec<Device> {
 
 const HZ: f64 = 1000.0;
 
+/// Timeline of interleaved stereo frames played to one fake output device.
+/// Sinks append each rendered block; a monitor source of that device reads the
+/// same timeline by frame index, silence where nothing was played.
+#[derive(Debug, Default)]
+struct FakeSinkStream {
+    /// Absolute frame index of the first retained frame in `samples`.
+    base_frame: u64,
+    samples: Vec<f32>,
+    /// Next absolute frame each registered monitor reader will consume.
+    readers: Vec<u64>,
+}
+
+impl FakeSinkStream {
+    fn push_at(&mut self, frame: u64, buf: &[f32]) {
+        if frame < self.base_frame {
+            let skip = ((self.base_frame - frame) as usize).saturating_mul(CHANNELS);
+            if skip >= buf.len() {
+                return;
+            }
+            self.push_at(self.base_frame, &buf[skip..]);
+            return;
+        }
+        let end_frame = self.base_frame + (self.samples.len() / CHANNELS) as u64;
+        if frame > end_frame {
+            let gap = ((frame - end_frame) as usize).saturating_mul(CHANNELS);
+            self.samples.resize(self.samples.len() + gap, 0.0);
+        }
+        self.samples.extend_from_slice(buf);
+    }
+
+    fn add_reader(&mut self) -> usize {
+        self.readers.push(self.base_frame);
+        self.readers.len() - 1
+    }
+
+    /// Fills `out` with the frames starting at `frame`, padding silence past
+    /// the written end of the timeline, and prunes frames every reader has
+    /// already consumed so a long fake take does not grow without bound.
+    fn read_at(&mut self, reader: usize, frame: u64, out: &mut [f32]) -> usize {
+        let frames = out.len() / CHANNELS;
+        let base = self.base_frame;
+        for f in 0..frames {
+            let src_frame = frame + f as u64;
+            let dst = f * CHANNELS;
+            if src_frame >= base {
+                let src = ((src_frame - base) as usize) * CHANNELS;
+                if src + CHANNELS <= self.samples.len() {
+                    out[dst] = self.samples[src];
+                    out[dst + 1] = self.samples[src + 1];
+                } else {
+                    out[dst] = 0.0;
+                    out[dst + 1] = 0.0;
+                }
+            } else {
+                out[dst] = 0.0;
+                out[dst + 1] = 0.0;
+            }
+        }
+        let next = frame.wrapping_add(frames as u64);
+        if let Some(cursor) = self.readers.get_mut(reader) {
+            *cursor = next;
+        }
+        self.prune();
+        frames
+    }
+
+    fn prune(&mut self) {
+        let Some(&min) = self.readers.iter().min() else {
+            return;
+        };
+        let retained_frames = (self.samples.len() / CHANNELS) as u64;
+        let drop_frames = min.saturating_sub(self.base_frame).min(retained_frames) as usize;
+        if drop_frames == 0 {
+            return;
+        }
+        self.samples.drain(..drop_frames * CHANNELS);
+        self.base_frame += drop_frames as u64;
+    }
+}
+
+/// A per-plan fake device surface: output sinks and monitor sources share one
+/// stream per output device description (`Fake Speakers`, `Fake Headphones`),
+/// so a monitor of Fake Speakers captures exactly what was rendered to it.
+#[derive(Debug, Default)]
+pub struct FakeSurface {
+    streams: Mutex<HashMap<String, Arc<Mutex<FakeSinkStream>>>>,
+}
+
+impl FakeSurface {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn stream(&self, device: &str) -> Arc<Mutex<FakeSinkStream>> {
+        self.streams
+            .lock()
+            .unwrap()
+            .entry(device.to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(FakeSinkStream::default())))
+            .clone()
+    }
+
+    /// A fake output sink writing the rendered stream for `device` (its
+    /// friendly description, e.g. `Fake Speakers`).
+    pub fn output_sink_for(&self, device: &Device) -> FakeOutputSink {
+        self.output_sink_for_at(device, 0)
+    }
+
+    /// A fake output sink that starts writing `device`'s timeline at absolute
+    /// frame `start_frame`, padding silence for any gap so a live sink swap
+    /// back onto a monitored device keeps the monitor's frame alignment.
+    pub fn output_sink_for_at(&self, device: &Device, start_frame: u64) -> FakeOutputSink {
+        FakeOutputSink {
+            channels: CHANNELS,
+            recorded: Vec::new(),
+            frames: 0,
+            stream: Some(self.stream(&device.description)),
+            stream_offset: start_frame,
+        }
+    }
+
+    /// A fake monitor capture source for the sink named by the monitor device
+    /// description (`system: <sink> (monitor)`).
+    pub fn monitor_source_for(&self, monitor: &Device) -> FakeAudioSource {
+        let sink = monitor
+            .description
+            .strip_prefix("system: ")
+            .and_then(|s| s.strip_suffix(" (monitor)"))
+            .unwrap_or(&monitor.description);
+        let stream = self.stream(sink);
+        let reader = stream.lock().unwrap().add_reader();
+        FakeAudioSource {
+            channels: CHANNELS,
+            phase: 0.0,
+            started: Instant::now(),
+            emitted: 0,
+            mono: false,
+            monitor: Some((stream, reader)),
+        }
+    }
+
+    /// Snapshot of the raw interleaved frames rendered to `device` so far.
+    pub fn played_samples(&self, device: &str) -> Vec<f32> {
+        self.stream(device).lock().unwrap().samples.clone()
+    }
+}
+
 /// The fake capture port. It paces its output to wall clock so the pipeline
 /// observes realistic timing (≈`SAMPLE_RATE` frames/second) instead of
 /// draining as fast as the CPU allows, which is what makes the recorded
@@ -77,6 +226,10 @@ pub struct FakeAudioSource {
     /// When true, the mono signal is laid on the left channel with the right
     /// channel silent, standing in for a one-channel hardware input port.
     mono: bool,
+    /// When set, the source taps this fake sink stream (a monitor capture)
+    /// through its registered reader slot instead of synthesizing the 1 kHz
+    /// sine.
+    monitor: Option<(Arc<Mutex<FakeSinkStream>>, usize)>,
 }
 
 impl Default for FakeAudioSource {
@@ -93,6 +246,7 @@ impl FakeAudioSource {
             started: Instant::now(),
             emitted: 0,
             mono: false,
+            monitor: None,
         }
     }
 
@@ -117,6 +271,12 @@ impl AudioSource for FakeAudioSource {
     }
 
     fn read(&mut self, out: &mut [f32]) -> usize {
+        if let Some((stream, reader)) = &self.monitor {
+            let frames = out.len() / self.channels;
+            let n = stream.lock().unwrap().read_at(*reader, self.emitted, out);
+            self.emitted += n as u64;
+            return n.min(frames);
+        }
         let max = out.len() / self.channels;
         let elapsed = self.started.elapsed();
         let target = (elapsed.as_secs_f64() * SAMPLE_RATE as f64) as u64;
@@ -147,6 +307,10 @@ pub struct FakeOutputSink {
     channels: usize,
     recorded: Vec<Vec<f32>>,
     frames: u64,
+    /// Shared fake sink stream when the sink belongs to a [`FakeSurface`].
+    stream: Option<Arc<Mutex<FakeSinkStream>>>,
+    /// Absolute timeline frame this sink's first played block lands on.
+    stream_offset: u64,
 }
 
 impl Default for FakeOutputSink {
@@ -161,6 +325,8 @@ impl FakeOutputSink {
             channels: CHANNELS,
             recorded: Vec::new(),
             frames: 0,
+            stream: None,
+            stream_offset: 0,
         }
     }
 
@@ -181,6 +347,12 @@ impl OutputSink for FakeOutputSink {
 
     fn play(&mut self, buf: &[f32]) -> usize {
         let frames = buf.len() / self.channels;
+        if let Some(stream) = &self.stream {
+            stream
+                .lock()
+                .unwrap()
+                .push_at(self.stream_offset + self.frames, buf);
+        }
         self.recorded.push(buf.to_vec());
         self.frames = self.frames.wrapping_add(frames as u64);
         if let Ok(path) = std::env::var("CARMA_SINK_FILE") {
@@ -292,5 +464,45 @@ mod tests {
         for i in 0..written {
             assert_eq!(head[i * 2], head[i * 2 + 1]);
         }
+    }
+
+    #[test]
+    fn fake_surface_monitor_reads_the_speakers_stream_and_silence_elsewhere() {
+        let devices = fake_devices();
+        let monitor = devices
+            .iter()
+            .find(|d| d.kind == DeviceKind::Monitor)
+            .unwrap();
+        let speakers = devices
+            .iter()
+            .find(|d| d.description == "Fake Speakers")
+            .unwrap();
+        let headphones = devices
+            .iter()
+            .find(|d| d.description == "Fake Headphones")
+            .unwrap();
+        let surface = FakeSurface::new();
+        let mut sink = surface.output_sink_for(speakers);
+        let block = vec![0.125f32; 4 * 2];
+        sink.play(&block);
+        // A different output device has its own stream.
+        surface.output_sink_for(headphones).play(&[0.75f32; 2 * 2]);
+
+        assert_eq!(surface.played_samples("Fake Speakers"), block);
+
+        let mut tap = surface.monitor_source_for(monitor);
+        let mut got = vec![0.0f32; 4 * 2];
+        assert_eq!(tap.read(&mut got), 4);
+        assert_eq!(got, block);
+        let mut after = vec![1.0f32; 3 * 2];
+        assert_eq!(tap.read(&mut after), 3);
+        assert!(
+            after.iter().all(|&s| s == 0.0),
+            "past the stream is silence"
+        );
+        assert!(
+            surface.played_samples("Fake Speakers").is_empty(),
+            "consumed frames are pruned"
+        );
     }
 }

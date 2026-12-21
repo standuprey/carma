@@ -369,7 +369,13 @@ impl CarmaEngine {
         let dev = Self::resolve_clip_output_route(config, port_id, self.fake)
             .map_err(|e| e.to_string())?;
         let sink: Box<dyn interfaces::OutputSink + Send> = if self.fake {
-            Box::new(audio_io::FakeOutputSink::new())
+            match &self.fake_surface {
+                Some(surface) => {
+                    let start = self.clock.lock().unwrap().now();
+                    Box::new(surface.output_sink_for_at(&dev, start))
+                }
+                None => Box::new(audio_io::FakeOutputSink::new()),
+            }
         } else {
             Box::new(audio_io::PipeWireOutputSink::new(&dev).map_err(|e| format!("pipewire: {e}"))?)
         };

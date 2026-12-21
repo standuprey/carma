@@ -319,8 +319,13 @@ impl CarmaEngine {
             None
         };
 
+        let fake_monitor = fake && input_dev.kind == audio_io::DeviceKind::Monitor;
         let mut engine = if fake {
-            Self::fake_record(input_channels == 1)
+            if fake_monitor {
+                Self::fake_monitor_record(&input_dev, output_dev.as_ref())
+            } else {
+                Self::fake_record(input_channels == 1)
+            }
         } else {
             Self::for_ports_with_channels(input_dev, &input_hw_channels, output_dev)?
         };
