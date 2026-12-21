@@ -59,7 +59,8 @@ USAGE:
 
 Lists every hardware input/output and system monitor port the engine sees as
 one JSON array, e.g.
-[{\"name\":\"Headphones\",\"direction\":\"output\",\"kind\":\"hardware\",\"hardware_channels\":[1,2]}].
+[{\"name\":\"Headphones\",\"direction\":\"output\",\"kind\":\"hardware\",\"hardware_channels\":[1,2]},
+{\"name\":\"system: Headphones (monitor)\",\"direction\":\"input\",\"kind\":\"monitor\",\"hardware_channels\":[1,2]}].
 
 No options.
 ";
