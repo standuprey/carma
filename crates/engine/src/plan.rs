@@ -330,7 +330,6 @@ impl CarmaEngine {
             Self::for_ports_with_channels(input_dev, &input_hw_channels, output_dev)?
         };
         engine.fake = fake;
-        engine.fake_monitor = fake_monitor;
         engine.plan_source = Some((config_path.to_path_buf(), SessionMode::Take));
         // A record-into-track take remembers its target so the stop path
         // (daemon) can append the take's clip and a live re-plan can mute the

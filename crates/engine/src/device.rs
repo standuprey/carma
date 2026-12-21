@@ -156,13 +156,16 @@ impl CarmaEngine {
         monitor: &audio_io::Device,
         output: Option<&audio_io::Device>,
     ) -> Self {
-        let surface = audio_io::FakeSurface::new();
+        let surface = Arc::new(audio_io::FakeSurface::new());
         let source: Box<dyn AudioSource + Send> = Box::new(surface.monitor_source_for(monitor));
         let sink: Box<dyn OutputSink + Send> = match output {
             Some(device) => Box::new(surface.output_sink_for(device)),
             None => Box::new(FakeOutputSink::new()),
         };
-        Self::with_source_sink(source, sink)
+        let mut engine = Self::with_source_sink(source, sink);
+        engine.fake_monitor = true;
+        engine.fake_surface = Some(surface);
+        engine
     }
 
     /// Builds a playback-only engine over the given sink (the standalone
@@ -216,6 +219,7 @@ impl CarmaEngine {
             wired_output_port: None,
             fake: false,
             fake_monitor: false,
+            fake_surface: None,
             midi_link: None,
             playback_live: None,
             notes_only: false,

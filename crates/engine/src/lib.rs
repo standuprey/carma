@@ -120,6 +120,10 @@ pub struct CarmaEngine {
     /// the block the monitor reads (a hardware/monitor capture keeps the
     /// normal read-before-render order).
     pub(crate) fake_monitor: bool,
+    /// The shared fake device surface of a fake monitor take. Kept on the
+    /// engine so a live sink swap rebuilds its sink against the same surface
+    /// the monitor source reads instead of opening an unshared sink.
+    pub(crate) fake_surface: Option<Arc<audio_io::FakeSurface>>,
     /// The midi transport link of a real run: when present, midi lines render
     /// through the `carma synth` process over the audio/midi seam instead of
     /// the in-process tone double. Set by the plans that received it from the
@@ -272,6 +276,21 @@ impl Engine for CarmaEngine {
             let mut buf = vec![0.0f32; QUANTUM as usize * CHANNELS];
             let mut mix = vec![0.0f32; QUANTUM as usize * CHANNELS];
             let mut scratch = vec![0.0f32; QUANTUM as usize * CHANNELS];
+            // Render one playback window and play it to the current sink under
+            // the same lock pair `replan_session` uses (playback then sink): a
+            // live sink swap serializes against in-flight windows, so the
+            // take's last rendered window drains to the current sink before
+            // the swap. Shared by the read-first and fake-monitor play-first
+            // orders.
+            let play_window = |n_us: usize, t0: u64, mix: &mut [f32], scratch: &mut [f32]| {
+                let mut lines = playback.lock().unwrap();
+                if !lines.is_empty() {
+                    let (mix, scratch) =
+                        (&mut mix[..n_us * CHANNELS], &mut scratch[..n_us * CHANNELS]);
+                    runtime::render_lines_window(&mut lines, &[], t0, mix, scratch);
+                    sink.lock().unwrap().play(mix);
+                }
+            };
             // Recording begins once the count-off pre-roll (offset_frames) has
             // passed; until then input is drained so the source keeps flowing
             // and the click still plays to the sink, but nothing enters the WAV.
@@ -293,14 +312,7 @@ impl Engine for CarmaEngine {
                     }
                     let n_us = (target - paced_frames).min(QUANTUM as u64) as usize;
                     let t0 = clock.lock().unwrap().now();
-                    let mut lines = playback.lock().unwrap();
-                    if !lines.is_empty() {
-                        let (mix, scratch) =
-                            (&mut mix[..n_us * CHANNELS], &mut scratch[..n_us * CHANNELS]);
-                        runtime::render_lines_window(&mut lines, &[], t0, mix, scratch);
-                        sink.lock().unwrap().play(mix);
-                    }
-                    drop(lines);
+                    play_window(n_us, t0, &mut mix, &mut scratch);
                     let got = source.lock().unwrap().read(&mut buf[..n_us * CHANNELS]);
                     debug_assert_eq!(got, n_us, "fake monitor tap must fill the block");
                     paced_frames = paced_frames.wrapping_add(n_us as u64);
@@ -359,17 +371,7 @@ impl Engine for CarmaEngine {
                 // enters the recorder. A fake monitor take already played this
                 // window above so its shared sink stream fed the monitor read.
                 if !fake_monitor {
-                    let mut lines = playback.lock().unwrap();
-                    if !lines.is_empty() {
-                        let (mix, scratch) =
-                            (&mut mix[..n_us * CHANNELS], &mut scratch[..n_us * CHANNELS]);
-                        runtime::render_lines_window(&mut lines, &[], t0, mix, scratch);
-                        // Play under the same lock pair `replan_session` uses
-                        // (playback then sink): a live sink swap serializes against
-                        // in-flight windows, so the take's last rendered window
-                        // drains to the current sink before the swap.
-                        sink.lock().unwrap().play(mix);
-                    }
+                    play_window(n_us, t0, &mut mix, &mut scratch);
                 }
             }
         });

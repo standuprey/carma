@@ -4979,3 +4979,89 @@ fn fake_monitor_take_records_the_fake_speakers_rendered_stream() {
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn fake_monitor_take_keeps_capturing_after_a_live_route_swap_back() {
+    let dir = std::env::temp_dir().join(format!("carma_monitorreplan_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_constant_wav(&dir.join("media/tone.wav"), 48_000, 0.25);
+    let project = dir.join("project.json");
+    let write_project = |out_port: &str| {
+        std::fs::write(
+            &project,
+            format!(
+                r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {{
+    "inputs": [ {{ "id": "in-mon", "name": "system: Fake Speakers (monitor)", "hardware_channels": [1, 2] }} ],
+    "outputs": [
+      {{ "id": "out-spk", "name": "Fake Speakers", "hardware_channels": [1, 2] }},
+      {{ "id": "out-hp", "name": "Fake Headphones", "hardware_channels": [1, 2] }}
+    ]
+  }},
+  "sources": [ {{ "id": "src-1", "path": "media/tone.wav" }} ],
+  "tracks": [
+    {{
+      "id": "trk-1",
+      "channel": {{ "gain": {{ "value": 0.5 }}, "output": {{ "bus": "bus-master" }} }},
+      "clips": [
+        {{
+          "id": "clip-1",
+          "position": {{ "audio": 0 }},
+          "length": {{ "audio": {} }},
+          "content": {{ "type": "audio", "source": "src-1", "offset": 0 }}
+        }}
+      ]
+    }}
+  ],
+  "buses": [
+    {{ "id": "bus-master", "name": "Master", "channel": {{ "output": {{ "port": "{out_port}" }} }} }}
+  ]
+}}"#,
+                ticks(48_000)
+            ),
+        )
+        .unwrap();
+    };
+    write_project("out-hp");
+    let path = dir.join("take.wav");
+    let plan = CarmaEngine::plan_record(&project, Some("in-mon"), Some(&path), true)
+        .unwrap_or_else(|e| panic!("monitor take must plan: {e}"));
+    let mut engine = plan.engine;
+    engine.start(&path).unwrap();
+    let wait_for = |engine: &CarmaEngine, target: u64| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while engine.status().written_frames < target {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "monitor take stalled at {} frames",
+                engine.status().written_frames
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    wait_for(&engine, 2_400);
+    write_project("out-spk");
+    engine.replan_session().unwrap();
+    wait_for(&engine, 8_400);
+    engine.stop().unwrap();
+
+    let wav = read_wav_samples(&path);
+    let frames = wav.len() / CHANNELS;
+    let heard_after_swap = wav[4_000 * CHANNELS..]
+        .iter()
+        .any(|s| (s - 0.125).abs() < 1e-3);
+    assert!(
+        heard_after_swap,
+        "swap back onto Fake Speakers must be captured again"
+    );
+    assert!(
+        frames >= 8_400,
+        "take wrote all frames across the replan: {frames}"
+    );
+
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_dir_all(&dir);
+}
