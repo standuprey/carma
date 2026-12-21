@@ -98,12 +98,3 @@ carma send stop
 kill -INT "$DAEMON"
 wait "$DAEMON" 2>/dev/null || true
 ```
-
-## Checklist
-
-- [ ] PASS / [ ] FAIL / [ ] DEFERRED — empty history lists `[]`, empty undo/redo fail cleanly.
-- [ ] PASS / [ ] FAIL / [ ] DEFERRED — debounced save archives once; later save adds a snapshot listed ascending.
-- [ ] PASS / [ ] FAIL / [ ] DEFERRED — restore, undo and redo print `restored <ts>` and write snapshot bytes verbatim.
-- [ ] PASS / [ ] FAIL / [ ] DEFERRED — a new write after undo deletes the redo-branch snapshot and `redo` fails.
-- [ ] PASS / [ ] FAIL / [ ] DEFERRED — unknown/malformed timestamps fail without changing `project.json`.
-- [ ] PASS / [ ] FAIL / [ ] DEFERRED — active daemon take is stopped before the swap; unresponsive daemon aborts untouched.
