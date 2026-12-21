@@ -175,13 +175,16 @@ Shared options:
 ### Commands
 
 **`devices`** — prints the device surface as a JSON array, e.g.
-`[{"name":"Headphones","direction":"output","hardware_channels":[1,2]}]`. Use it
-to find the input port id you pass to `record -p`.
+`[{"name":"Headphones","direction":"output","kind":"hardware","hardware_channels":[1,2]},
+{"name":"system: Headphones (monitor)","direction":"input","kind":"monitor","hardware_channels":[1,2]}]`.
+Use it to find the input port id you pass to `record -p`.
 
 **`create [<path>] <name>`** — scaffolds `<path>/<slug>/project.json` (with an
 explicit `<path>`, or `~/.carma/projects` by default) with populated `ports`,
 an empty track surface (`sources`/`tracks`), a Master bus and the metronome
 routed to the first output, a 120 bpm / 4-4 default, and `history.limit` 100.
+Monitor ports scaffold into `ports.inputs` alongside the hardware inputs (see
+*Recording system audio* below).
 The project name is slugified: `"Good Carma"` → `good_carma`. Fails if the
 target directory already exists and is non-empty. Prints the created file's
 path.
@@ -311,6 +314,42 @@ position — idle: the next play starts there; playing: the live session
 jumps there), `stop` (end the current take or playback), `status`, and
 `reload` (force a full re-read of `project.json` after manual edits). All
 fail fast without a daemon.
+
+### Recording system audio (monitor capture)
+
+Every output sink PipeWire exposes also has a **monitor** capture port. It
+appears in `carma devices` and in a scaffolded project's `ports.inputs` as a
+separate kind: named `system: <sink> (monitor)`, direction `input`,
+`kind: "monitor"`. Select it like any capture port and the take records
+whatever plays out of that sink — browser, desktop audio, other apps:
+
+```sh
+carma devices                                          # find the monitor port id
+carma record -p <monitor-port-id> -o external.wav      # CLI
+```
+
+Or on a running daemon: `carma send record -p <monitor-port-id>` (or
+`--input-port <id>` in the spelled-out form).
+
+A monitor hears **everything routed to that sink** — that is the point, and
+it includes carma's own output when it shares the sink. Two consequences:
+
+- A take whose click (metronome, count-off) and any clip playback route to
+  the monitored sink mixes them into the WAV alongside the external audio.
+  That is documented behavior, not a bug: the sink monitor captures the sink.
+- For a clean recording of external audio only, keep carma's sound **off**
+  the monitored sink: route the project's outputs (buses, the metronome
+  output) to a different sink — e.g. the interface's other output pair — or
+  run a clipless take (`metronome.enabled: false`) whose click is routed to
+  another port, and the monitor WAV holds only the external audio.
+
+There is **no monitoring return path**: the capture never feeds back into an
+output. The performer hears the recording device directly (your interface's
+zero-latency pass-through), not through the app — a capture routed to an
+output would be an open feedback loop, so the app never builds one.
+
+A short manual check lives in
+[docs/tests/11-system-capture.md](docs/tests/11-system-capture.md).
 
 ### Listening to daemon events
 

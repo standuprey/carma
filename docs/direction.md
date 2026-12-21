@@ -21,7 +21,7 @@ already captures any selected input port, input-only.
 - Deterministic proof, same idea as epic 2's Σ stems ≡ mixdown: play a project to "Fake
   Speakers", record the fake monitor, assert the take WAV equals the fake sink's rendered
   stream byte-exact.
-- HITL run sheet `docs/tests/11-system-capture.md`: browser playing through the Scarlett
+- HITL run sheet [docs/tests/11-system-capture.md](docs/tests/11-system-capture.md): browser playing through the Scarlett
   sink, `record -p <monitor>`, the WAV is the external audio; a second run with the click
   routed to the same sink shows the WAV contains the click — documented behavior, not a bug.
 - Closing ticket reviews the whole epic for regressions, documents monitor capture and clean
