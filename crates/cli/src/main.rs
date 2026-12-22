@@ -1652,7 +1652,7 @@ fn status(args: impl Iterator<Item = String>) -> ExitCode {
 
 /// `carma send <cmd> [-c <project.json>]`: thin client forwarding one command
 /// to the running daemon and printing the response's `result`. `record` starts
-/// a take (first input port, default `media/` destination), `play` starts a
+/// a take (first declared input alias, default `media/` destination), `play` starts a
 /// clip-playback session (or resumes a paused one), `pause` freezes the
 /// running playback session, `stop` ends whatever is active; all fail fast
 /// without a daemon or on an `err` response.

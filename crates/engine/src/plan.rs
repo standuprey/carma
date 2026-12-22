@@ -119,7 +119,7 @@ impl CarmaEngine {
 
     /// Resolves a `carma record` take inside a project: loads the project file,
     /// selects the capture source (`-p` input alias, output alias for its sink
-    /// monitor, or the first input), derives the output
+    /// monitor, or the first `ports.inputs` alias), derives the output
     /// path (`-o` override or `<project_dir>/media/take_<timestamp>.wav`, the
     /// `media/` folder created on demand) and, when the metronome is enabled,
     /// builds a click line (strict and fail-fast on malformed tempo/meter/
@@ -331,10 +331,10 @@ impl CarmaEngine {
         // (daemon) can append the take's clip and a live re-plan can mute the
         // same track's clips in the rebuilt bed.
         engine.audio_take_target = track_target.map(str::to_string);
-        // The port id the take's single output sink resolves to: the clip route
-        // when clips exist (the metronome rides that sink), else the metronome
-        // port for a clipless take. A live re-plan swaps the sink when the
-        // rebuilt doc routes clips to a different port.
+        // The output alias the take's single output sink resolves to: the clip
+        // route when clips exist (the metronome rides that sink), else the
+        // metronome alias for a clipless take. A live re-plan swaps the sink
+        // when the rebuilt doc routes clips to a different alias.
         engine.wired_output_port = clip_port.clone().or_else(|| {
             metronome_enabled.then(|| {
                 config

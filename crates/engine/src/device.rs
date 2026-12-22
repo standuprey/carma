@@ -115,7 +115,8 @@ impl CarmaEngine {
     }
 
     /// Builds a capture engine for a project take, mapping the configured
-    /// 1-based `hardware_channels` from `ports.inputs[]` on the capture stream.
+    /// 1-based `hardware_channels` from the resolved catalog binding on the
+    /// capture stream.
     pub fn for_ports_with_channels(
         input: Device,
         hardware_channels: &[u32],
