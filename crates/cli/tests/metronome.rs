@@ -24,10 +24,10 @@ fn project_metronome(dir: &Path, output_port_id: &str, enabled: bool) {
             r#"{{
   "ports": {{
     "inputs": [
-      {{"id": "in-stereo", "name": "Fake Input 2", "direction": "input", "hardware_channels": [1, 2]}}
+      {{ "alias": "in-stereo" }}
     ],
     "outputs": [
-      {{"id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2]}}
+      {{ "alias": "out-main" }}
     ]
   }},
   "metronome": {{
@@ -47,6 +47,7 @@ fn project_metronome(dir: &Path, output_port_id: &str, enabled: bool) {
 
 #[test]
 fn metronome_without_project_fails_fast() {
+    ensure_catalog();
     let dir = scratch("noproj");
     let out = carma(&dir, &["metronome"]);
     assert!(
@@ -63,6 +64,7 @@ fn metronome_without_project_fails_fast() {
 
 #[test]
 fn metronome_bars_plays_clicks_and_exits() {
+    ensure_catalog();
     let dir = scratch("bars");
     project_metronome(&dir, "out-main", true);
     let started = Instant::now();
@@ -84,6 +86,7 @@ fn metronome_bars_plays_clicks_and_exits() {
 
 #[test]
 fn metronome_plays_even_when_the_project_disables_it() {
+    ensure_catalog();
     let dir = scratch("disabled");
     // `metronome.enabled:false` must not silence the standalone command: it is
     // a route check, so it still clicks (with the built-in tone fallback).
@@ -103,6 +106,7 @@ fn metronome_plays_even_when_the_project_disables_it() {
 
 #[test]
 fn unresolved_metronome_output_port_fails_fast() {
+    ensure_catalog();
     let dir = scratch("badout");
     project_metronome(&dir, "ghost-out", true);
     let started = Instant::now();
@@ -125,6 +129,7 @@ fn unresolved_metronome_output_port_fails_fast() {
 
 #[test]
 fn metronome_rejects_bad_bpm_and_bars() {
+    ensure_catalog();
     let dir = scratch("badargs");
     project_metronome(&dir, "out-main", true);
     for args in [
@@ -139,6 +144,7 @@ fn metronome_rejects_bad_bpm_and_bars() {
 
 #[test]
 fn sigint_stops_metronome_promptly() {
+    ensure_catalog();
     let dir = scratch("sigint");
     project_metronome(&dir, "out-main", true);
     let child = Command::new(env!("CARGO_BIN_EXE_carma"))
@@ -174,3 +180,21 @@ fn carma(dir: &Path, args: &[&str]) -> Output {
         .output()
         .expect("carma must run")
 }
+
+/// Shared fake-device binding catalog for command-boundary tests; sets the
+/// data root once so child processes resolve aliases without a PipeWire daemon.
+fn ensure_catalog() {
+    use std::sync::OnceLock;
+    static READY: OnceLock<()> = OnceLock::new();
+    READY.get_or_init(|| {
+        let dir =
+            std::env::temp_dir().join(format!("carma_cli_data_{}_{}", std::process::id(), LABEL));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("devices/ports.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, CATALOG_JSON).unwrap();
+        std::env::set_var("CARMA_DATA_DIR", &dir);
+    });
+}
+const CATALOG_JSON: &str = r#"{"inputs":{"in-1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mono":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]},"in-stereo":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mon":{"device_key":"fake-monitor","device":"system: Fake Speakers (monitor)","channels":[1,2]},"in1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]}},"outputs":{"out-main":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-1":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-a":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-b":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-hp":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-other":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-spk":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#;
+const LABEL: &str = "metronome";

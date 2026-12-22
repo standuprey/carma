@@ -78,7 +78,7 @@ fn write_project(path: &Path) {
   "ticks_per_second": 282240000,
   "ports": {
     "inputs": [],
-    "outputs": [ { "id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2] } ]
+    "outputs": [ { "alias": "out-main" } ]
   },
   "sources": [],
   "tracks": [
@@ -113,6 +113,7 @@ fn sources_of(config: &Path) -> serde_json::Value {
 
 #[test]
 fn import_converts_mixed_formats_into_media_and_registers_sources() {
+    ensure_catalog();
     let dir = scratch("mixed");
     let config = dir.join("project.json");
     write_project(&config);
@@ -207,6 +208,7 @@ fn import_converts_mixed_formats_into_media_and_registers_sources() {
 
 #[test]
 fn import_copies_an_already_48k_24bit_wav_without_reencoding() {
+    ensure_catalog();
     let dir = scratch("copy");
     std::fs::create_dir_all(dir.join("proj")).unwrap();
     let config = dir.join("proj/project.json");
@@ -255,6 +257,7 @@ fn import_copies_an_already_48k_24bit_wav_without_reencoding() {
 
 #[test]
 fn import_dedupes_colliding_names_and_protects_media_originals() {
+    ensure_catalog();
     let dir = scratch("names");
     std::fs::create_dir_all(dir.join("proj")).unwrap();
     let config = dir.join("proj/project.json");
@@ -337,6 +340,7 @@ fn import_dedupes_colliding_names_and_protects_media_originals() {
 
 #[test]
 fn import_a_corrupt_input_fails_and_leaves_the_document_untouched() {
+    ensure_catalog();
     let dir = scratch("corrupt");
     std::fs::create_dir_all(dir.join("proj")).unwrap();
     let config = dir.join("proj/project.json");
@@ -380,6 +384,7 @@ fn import_a_corrupt_input_fails_and_leaves_the_document_untouched() {
 
 #[test]
 fn import_without_files_is_a_usage_error() {
+    ensure_catalog();
     let dir = scratch("usage");
     std::fs::create_dir_all(dir.join("proj")).unwrap();
     write_project(&dir.join("proj/project.json"));
@@ -460,3 +465,21 @@ fn wait_exit(child: &mut Child) {
         }
     }
 }
+
+/// Shared fake-device binding catalog for command-boundary tests; sets the
+/// data root once so child processes resolve aliases without a PipeWire daemon.
+fn ensure_catalog() {
+    use std::sync::OnceLock;
+    static READY: OnceLock<()> = OnceLock::new();
+    READY.get_or_init(|| {
+        let dir =
+            std::env::temp_dir().join(format!("carma_cli_data_{}_{}", std::process::id(), LABEL));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("devices/ports.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, CATALOG_JSON).unwrap();
+        std::env::set_var("CARMA_DATA_DIR", &dir);
+    });
+}
+const CATALOG_JSON: &str = r#"{"inputs":{"in-1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mono":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]},"in-stereo":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mon":{"device_key":"fake-monitor","device":"system: Fake Speakers (monitor)","channels":[1,2]},"in1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]}},"outputs":{"out-main":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-1":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-a":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-b":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-hp":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-other":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-spk":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#;
+const LABEL: &str = "import";

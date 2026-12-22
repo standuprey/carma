@@ -23,8 +23,8 @@ fn write_midi_project(dir: &Path) {
         dir.join("project.json"),
         r#"{
   "ports": {
-    "inputs": [ { "id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2] } ],
-    "outputs": [ { "id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2] } ]
+    "inputs": [ { "alias": "in-1" } ],
+    "outputs": [ { "alias": "out-main" } ]
   },
   "tempo": [ { "at": { "beats": 0 }, "bpm": 120 } ],
   "meter": [ { "at": { "beats": 0 }, "numerator": 4, "denominator": 4 } ],
@@ -130,6 +130,7 @@ fn expect_fail(dir: &Path, runtime: &Path, args: &[&str]) -> String {
 
 #[test]
 fn a_notes_take_records_pushed_notes_and_merges_them_at_stop() {
+    ensure_catalog();
     let dir = scratch("ok");
     let runtime = scratch("rt");
     write_midi_project(&dir);
@@ -199,6 +200,7 @@ fn a_notes_take_records_pushed_notes_and_merges_them_at_stop() {
 
 #[test]
 fn note_and_record_track_refuse_usage_errors_and_an_idle_daemon() {
+    ensure_catalog();
     let dir = scratch("refuse");
     let runtime = scratch("rt2");
     write_midi_project(&dir);
@@ -231,3 +233,21 @@ fn note_and_record_track_refuse_usage_errors_and_an_idle_daemon() {
     std::fs::remove_dir_all(&dir).ok();
     std::fs::remove_dir_all(&runtime).ok();
 }
+
+/// Shared fake-device binding catalog for command-boundary tests; sets the
+/// data root once so child processes resolve aliases without a PipeWire daemon.
+fn ensure_catalog() {
+    use std::sync::OnceLock;
+    static READY: OnceLock<()> = OnceLock::new();
+    READY.get_or_init(|| {
+        let dir =
+            std::env::temp_dir().join(format!("carma_cli_data_{}_{}", std::process::id(), LABEL));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("devices/ports.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, CATALOG_JSON).unwrap();
+        std::env::set_var("CARMA_DATA_DIR", &dir);
+    });
+}
+const CATALOG_JSON: &str = r#"{"inputs":{"in-1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mono":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]},"in-stereo":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mon":{"device_key":"fake-monitor","device":"system: Fake Speakers (monitor)","channels":[1,2]},"in1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]}},"outputs":{"out-main":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-1":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-a":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-b":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-hp":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-other":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-spk":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#;
+const LABEL: &str = "note_take";

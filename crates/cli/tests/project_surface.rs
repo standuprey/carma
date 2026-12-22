@@ -79,7 +79,7 @@ fn devices_emits_input_and_output_json_without_id() {
 }
 
 #[test]
-fn devices_lists_fake_monitor_and_create_scaffolds_it_as_input() {
+fn devices_lists_fake_monitor_and_create_ignores_devices() {
     let dir = scratch("monitor");
     let out = carma(&dir, &["devices"]);
     assert!(out.status.success(), "devices must exit 0");
@@ -102,26 +102,17 @@ fn devices_lists_fake_monitor_and_create_scaffolds_it_as_input() {
         &std::fs::read_to_string(base.join("monitor_check/project.json")).unwrap(),
     )
     .unwrap();
-    let inputs = project["ports"]["inputs"].as_array().expect("ports.inputs");
-    assert_eq!(inputs.len(), 3, "monitors scaffold into ports.inputs");
-    let monitor = inputs
-        .iter()
-        .find(|p| p["name"] == "system: Fake Speakers (monitor)")
-        .expect("monitor input port");
-    assert_eq!(monitor["direction"], "input");
-    assert_eq!(monitor["hardware_channels"], serde_json::json!([1, 2]));
-    assert!(project["ports"]["outputs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|p| p["name"] != "system: Fake Speakers (monitor)"));
+    assert_eq!(
+        project["ports"],
+        serde_json::json!({"inputs": [{"alias": "in"}], "outputs": [{"alias": "out"}]})
+    );
 
     std::fs::remove_dir_all(&dir).ok();
     std::fs::remove_dir_all(&base).ok();
 }
 
 #[test]
-fn create_good_carma_scaffolds_populated_project() {
+fn create_good_carma_scaffolds_alias_ports() {
     let base = scratch("create");
     let out = carma(&base, &["create", base.to_str().unwrap(), "Good Carma"]);
     assert!(out.status.success(), "create must exit 0");
@@ -156,37 +147,14 @@ fn create_good_carma_scaffolds_populated_project() {
     assert_eq!(project["history"]["limit"], 100);
     assert_eq!(project["folder"], proj_dir.to_string_lossy().as_ref());
 
-    let inputs = project["ports"]["inputs"].as_array().expect("ports.inputs");
-    let outputs = project["ports"]["outputs"]
-        .as_array()
-        .expect("ports.outputs");
-    assert!(!inputs.is_empty(), "fake devices must populate inputs");
-    assert!(!outputs.is_empty(), "fake devices must populate outputs");
+    assert_eq!(
+        project["ports"],
+        serde_json::json!({"inputs": [{"alias": "in"}], "outputs": [{"alias": "out"}]})
+    );
 
-    // Every port carries a generated id and the device surface fields.
-    for port in inputs.iter().chain(outputs.iter()) {
-        assert!(
-            port["id"].as_str().is_some_and(|s| !s.is_empty()),
-            "port must have a generated id"
-        );
-        assert!(port["name"].as_str().is_some(), "port must have a name");
-        assert!(
-            port["hardware_channels"].as_array().is_some(),
-            "port must carry hardware_channels"
-        );
-    }
-    for port in inputs {
-        assert_eq!(port["direction"], "input");
-    }
-    for port in outputs {
-        assert_eq!(port["direction"], "output");
-    }
-
-    // The metronome and the Master bus both route to the first output port's
-    // generated id.
-    let first_out = outputs[0]["id"].as_str().unwrap();
-    assert_eq!(project["metronome"]["output"]["port"], first_out);
-    assert_eq!(project["buses"][0]["channel"]["output"]["port"], first_out);
+    // The metronome and the Master bus both route to the default `out` alias.
+    assert_eq!(project["metronome"]["output"]["port"], "out");
+    assert_eq!(project["buses"][0]["channel"]["output"]["port"], "out");
 
     std::fs::remove_dir_all(&base).ok();
 }
@@ -416,4 +384,34 @@ fn completions_cover_every_command_and_subcommand() {
     );
 
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn create_aliases_without_devices_or_catalog() {
+    let base = scratch("create_nodev");
+    let data = base.join("no-data");
+    let out = Command::new(env!("CARGO_BIN_EXE_carma"))
+        .args(["create", base.to_str().unwrap(), "Portable"])
+        .current_dir(&base)
+        .env_remove("CARMA_DEVICES")
+        .env_remove("CARMA_CAPTURE")
+        .env("CARMA_DATA_DIR", &data)
+        .output()
+        .expect("carma must run");
+    assert!(
+        out.status.success(),
+        "create must not enumerate devices: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let project: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(base.join("portable/project.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        project["ports"],
+        serde_json::json!({"inputs": [{"alias": "in"}], "outputs": [{"alias": "out"}]})
+    );
+    assert_eq!(project["metronome"]["output"]["port"], "out");
+    assert_eq!(project["buses"][0]["channel"]["output"]["port"], "out");
+    assert!(!data.join("devices/ports.json").exists());
+    let _ = std::fs::remove_dir_all(&base);
 }

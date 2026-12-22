@@ -1,4 +1,22 @@
 use super::*;
+
+/// Shared fake-device binding catalog for plan-time tests; sets the data root
+/// once so every plan resolves aliases against the fake device surface.
+fn ensure_catalog() {
+    use std::sync::OnceLock;
+    static READY: OnceLock<()> = OnceLock::new();
+    READY.get_or_init(|| {
+        let dir =
+            std::env::temp_dir().join(format!("carma_test_data_{}_{}", std::process::id(), LABEL));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("devices/ports.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, CATALOG_JSON).unwrap();
+        std::env::set_var("CARMA_DATA_DIR", &dir);
+    });
+}
+const CATALOG_JSON: &str = r#"{"inputs":{"in-1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mono":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]},"in-stereo":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mon":{"device_key":"fake-monitor","device":"system: Fake Speakers (monitor)","channels":[1,2]},"in1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]}},"outputs":{"out-main":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-1":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-a":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-b":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-hp":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-other":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-spk":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#;
+const LABEL: &str = "engine";
 use std::sync::mpsc;
 
 use audio_io::FakeAudioSource;
@@ -8,6 +26,7 @@ use recorder::{read_wav_header, testing::FailAfterWriter, WavRecorder};
 
 #[test]
 fn records_a_valid_stereo_48k_wav_matching_duration() {
+    ensure_catalog();
     let path = std::env::temp_dir().join(format!("carma_e2e_{}.wav", std::process::id()));
     let mut engine = CarmaEngine::new();
     engine.start(&path).unwrap();
@@ -52,6 +71,7 @@ fn records_a_valid_stereo_48k_wav_matching_duration() {
 
 #[test]
 fn session_frames_counts_the_count_off_pre_roll() {
+    ensure_catalog();
     let path = std::env::temp_dir().join(format!("carma_session_{}.wav", std::process::id()));
     let mut engine = CarmaEngine::new();
     // A 0.5 s count-off pre-roll (half of the real-time 1 s pacing below).
@@ -92,6 +112,7 @@ fn session_frames_counts_the_count_off_pre_roll() {
 
 #[test]
 fn capture_started_flips_when_the_take_reaches_its_offset() {
+    ensure_catalog();
     let path = std::env::temp_dir().join(format!("carma_capflag_{}.wav", std::process::id()));
     let mut engine = CarmaEngine::new();
     // A 0.5 s count-off pre-roll (half of the real-time 1 s pacing below).
@@ -142,6 +163,7 @@ fn capture_started_flips_when_the_take_reaches_its_offset() {
 
 #[test]
 fn a_take_without_count_off_starts_with_capture_flagged() {
+    ensure_catalog();
     let path = std::env::temp_dir().join(format!("carma_capzero_{}.wav", std::process::id()));
     let mut engine = CarmaEngine::new();
     engine.start(&path).unwrap();
@@ -155,6 +177,7 @@ fn a_take_without_count_off_starts_with_capture_flagged() {
 
 #[test]
 fn abort_take_during_pre_roll_leaves_no_wav_and_clears_the_engine() {
+    ensure_catalog();
     let path = std::env::temp_dir().join(format!("carma_abort_{}.wav", std::process::id()));
     let mut engine = CarmaEngine::new();
     // A long pre-roll so the abort lands well inside it.
@@ -196,6 +219,7 @@ fn abort_take_during_pre_roll_leaves_no_wav_and_clears_the_engine() {
 
 #[test]
 fn disk_full_yields_partial_wav_and_surfaces_error() {
+    ensure_catalog();
     let path = std::env::temp_dir().join(format!("carma_diskfull_{}.wav", std::process::id()));
     // Room for 300 stereo frames (300 * 2 channels * 3 bytes) of body.
     let budget = 300 * 2 * 3;
@@ -243,6 +267,7 @@ fn disk_full_yields_partial_wav_and_surfaces_error() {
 
 #[test]
 fn take_ending_on_disk_full_stops_without_a_signal() {
+    ensure_catalog();
     let path = std::env::temp_dir().join(format!("carma_autostop_{}.wav", std::process::id()));
     let budget = 300 * 2 * 3;
     let mut engine = CarmaEngine::with_recorder_factory(Box::new(move |path| {
@@ -282,6 +307,7 @@ fn take_ending_on_disk_full_stops_without_a_signal() {
 
 #[test]
 fn sigint_finalizes_valid_sample_accurate_wav() {
+    ensure_catalog();
     use std::process::Command;
     use std::time::{Duration, Instant};
 
@@ -319,6 +345,7 @@ fn sigint_finalizes_valid_sample_accurate_wav() {
 
 #[test]
 fn renders_one_metronome_beat_through_the_sink() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_beat_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("project.json");
@@ -451,6 +478,7 @@ fn read_wav_samples(path: &Path) -> Vec<f32> {
 
 #[test]
 fn record_worker_renders_clicks_to_the_sink_but_never_into_the_wav() {
+    ensure_catalog();
     use metronome::{ClickLine, ClickLineConfig, ClickTone};
 
     // 240 bpm → 12000-frame beat period; the take covers 4 beats.
@@ -531,6 +559,7 @@ fn record_worker_renders_clicks_to_the_sink_but_never_into_the_wav() {
 
 #[test]
 fn count_off_pre_roll_delays_recording_but_click_plays_through() {
+    ensure_catalog();
     use metronome::{ClickLine, ClickLineConfig, ClickTone};
 
     // 120 bpm → 24000-frame period. Two bars of source; one bar (4 beats)
@@ -605,6 +634,7 @@ fn count_off_pre_roll_delays_recording_but_click_plays_through() {
 
 #[test]
 fn take_mix_clip_starts_after_the_count_off_pre_roll() {
+    ensure_catalog();
     // The take-mix wiring a `plan_record` produces: the click line (with a
     // count-off) and a clip wrapped in [`playback::TakeClipLine`] by the
     // count-off offset, so the clip's first frame lands on the take's first
@@ -700,6 +730,7 @@ fn take_mix_clip_starts_after_the_count_off_pre_roll() {
 
 #[test]
 fn take_mix_loops_the_bed_and_click_inside_the_loop_section() {
+    ensure_catalog();
     // The take-mix wiring a `plan_record` produces when the document has an
     // enabled `playback.loops` region: every clip rides a
     // [`playback::TakeClipLine`] so the bed wraps at the loop's seam instead
@@ -772,12 +803,13 @@ fn take_mix_loops_the_bed_and_click_inside_the_loop_section() {
 
 #[test]
 fn standalone_metronome_renders_n_bars_to_the_sink_then_stops() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_mtr_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("project.json");
     std::fs::write(
             &file,
-            r#"{"ports":{"outputs":[{"id":"out-main","name":"Fake Headphones"}]},"metronome":{"output":{"port":"out-main"}},"tempo":[{"bpm":480}],"meter":[{"numerator":4}]}"#,
+            r#"{"ports":{"outputs":[{ "alias": "out-main" }]},"metronome":{"output":{"port":"out-main"}},"tempo":[{"bpm":480}],"meter":[{"numerator":4}]}"#,
         )
         .unwrap();
 
@@ -798,12 +830,13 @@ fn standalone_metronome_renders_n_bars_to_the_sink_then_stops() {
 
 #[test]
 fn standalone_metronome_follows_a_tempo_change() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_mtrmap_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("project.json");
     std::fs::write(
             &file,
-            r#"{"ports":{"outputs":[{"id":"out-main","name":"Fake Headphones"}]},"metronome":{"output":{"port":"out-main"}},"tempo":[{"at":{"beats":0},"bpm":480},{"at":{"beats":2},"bpm":960}],"meter":[{"at":{"beats":0},"numerator":4}]}"#,
+            r#"{"ports":{"outputs":[{ "alias": "out-main" }]},"metronome":{"output":{"port":"out-main"}},"tempo":[{"at":{"beats":0},"bpm":480},{"at":{"beats":2},"bpm":960}],"meter":[{"at":{"beats":0},"numerator":4}]}"#,
         )
         .unwrap();
 
@@ -859,7 +892,7 @@ fn write_clip_project(dir: &Path, source: &str, start_frames: u64, length_frames
                 r#"{{
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
-  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ] }},
+  "ports": {{ "outputs": [ {{ "alias": "out-main" }} ] }},
   "sources": [ {{ "id": "src-1", "path": "{source}" }} ],
   "tracks": [
     {{
@@ -888,6 +921,7 @@ fn write_clip_project(dir: &Path, source: &str, start_frames: u64, length_frames
 
 #[test]
 fn playback_plan_runs_the_clip_session_into_the_sink() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_planplay_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     write_constant_wav(&dir.join("media/tone.wav"), 48_000, 0.25);
@@ -930,6 +964,7 @@ fn playback_plan_runs_the_clip_session_into_the_sink() {
 
 #[test]
 fn playback_mixes_clip_content_at_gain_with_silence_before_position() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_playcontent_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     // A constant 0.25 clip: at position 1 s (48000 frames), 0.5 s long,
@@ -983,6 +1018,7 @@ fn playback_mixes_clip_content_at_gain_with_silence_before_position() {
 
 #[test]
 fn pause_freezes_the_session_clock_and_resume_continues_it() {
+    ensure_catalog();
     // A bare engine with zero lines: the clock still advances (a silent,
     // legal playback session), which is enough to observe pause/resume.
     let records = Arc::new(Mutex::new(Vec::new()));
@@ -1066,6 +1102,7 @@ fn pause_freezes_the_session_clock_and_resume_continues_it() {
 
 #[test]
 fn stop_while_paused_leaves_the_next_session_unpaused() {
+    ensure_catalog();
     // `paused` is only meaningful while a worker is alive: a session stopped
     // from a paused state must not leak the flag into the next run on the
     // same engine.
@@ -1106,8 +1143,8 @@ fn write_move_project(dir: &std::path::Path) {
         dir.join("project.json"),
         r#"{
   "ports": {
-    "inputs": [ {"id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2]} ],
-    "outputs": [ {"id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2]} ]
+    "inputs": [ { "alias": "in-1" } ],
+    "outputs": [ { "alias": "out-main" } ]
   },
   "metronome": { "enabled": false },
   "tempo": [ {"bpm": 480} ],
@@ -1119,6 +1156,7 @@ fn write_move_project(dir: &std::path::Path) {
 
 #[test]
 fn parse_move_position_accepts_absolute_frames_and_musical_positions() {
+    ensure_catalog();
     use crate::plan::MovePosition;
     assert_eq!(
         CarmaEngine::parse_move_position("100000").unwrap(),
@@ -1152,6 +1190,7 @@ fn parse_move_position_accepts_absolute_frames_and_musical_positions() {
 
 #[test]
 fn resolve_move_resolves_a_musical_position_to_its_sample_frame() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_move_res_%{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -1186,6 +1225,7 @@ fn resolve_move_resolves_a_musical_position_to_its_sample_frame() {
 
 #[test]
 fn jump_playback_rebases_the_live_session_to_the_moved_frame() {
+    ensure_catalog();
     let records = Arc::new(Mutex::new(Vec::new()));
     let mut engine = CarmaEngine::with_parts(
         Box::new(FakeAudioSource::new()),
@@ -1231,6 +1271,7 @@ fn jump_playback_rebases_the_live_session_to_the_moved_frame() {
 
 #[test]
 fn jump_playback_errors_when_no_session_is_playing() {
+    ensure_catalog();
     let records = Arc::new(Mutex::new(Vec::new()));
     let engine = CarmaEngine::with_parts(
         Box::new(FakeAudioSource::new()),
@@ -1242,6 +1283,7 @@ fn jump_playback_errors_when_no_session_is_playing() {
 
 #[test]
 fn jump_playback_folds_a_looped_session_from_the_moved_frame() {
+    ensure_catalog();
     let records = Arc::new(Mutex::new(Vec::new()));
     let mut engine = CarmaEngine::with_parts(
         Box::new(FakeAudioSource::new()),
@@ -1286,6 +1328,7 @@ fn jump_playback_folds_a_looped_session_from_the_moved_frame() {
 
 #[test]
 fn take_mixes_click_and_clip_into_the_sink_but_the_wav_stays_pure_input() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_takemixpure_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     write_constant_wav(&dir.join("media/tone.wav"), 48_000, 0.25);
@@ -1296,8 +1339,8 @@ fn take_mixes_click_and_clip_into_the_sink_but_the_wav_stays_pure_input() {
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
   "ports": {{
-    "inputs": [ {{ "id": "in-mono", "name": "Fake Input 1" }} ],
-    "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ]
+    "inputs": [ {{ "alias": "in-mono" }} ],
+    "outputs": [ {{ "alias": "out-main" }} ]
   }},
   "metronome": {{
     "enabled": true,
@@ -1419,6 +1462,7 @@ fn take_mixes_click_and_clip_into_the_sink_but_the_wav_stays_pure_input() {
 
 #[test]
 fn plan_record_fails_fast_when_a_clip_source_is_missing() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_planmiss_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     write_clip_project(&dir, "media/missing.wav", 0, 48_000, 1.0);
@@ -1426,15 +1470,16 @@ fn plan_record_fails_fast_when_a_clip_source_is_missing() {
     // surface's; the missing clip source must fail the take before any
     // input port or route check matters.
     std::fs::write(
-            dir.join("project.json"),
-            std::fs::read_to_string(dir.join("project.json")).unwrap()
-                .replacen(
-                    "\"ports\": { \"outputs\":",
-                    "\"ports\": { \"inputs\": [ { \"id\": \"in-mono\", \"name\": \"Fake Input 1\" } ], \"outputs\":",
-                    1,
-                ),
-        )
-        .unwrap();
+        dir.join("project.json"),
+        std::fs::read_to_string(dir.join("project.json"))
+            .unwrap()
+            .replacen(
+                "\"ports\": { \"outputs\":",
+                "\"ports\": { \"inputs\": [ { \"alias\": \"in-mono\" } ], \"outputs\":",
+                1,
+            ),
+    )
+    .unwrap();
 
     let err = match CarmaEngine::plan_record(&dir.join("project.json"), None, None, true) {
         Ok(_) => panic!("planning must fail on a missing clip source"),
@@ -1454,6 +1499,7 @@ fn plan_record_fails_fast_when_a_clip_source_is_missing() {
 
 #[test]
 fn plan_record_take_sink_follows_the_clip_route_when_clips_exist() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_planport_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     write_constant_wav(&dir.join("media/tone.wav"), 48_000, 0.25);
@@ -1463,10 +1509,10 @@ fn plan_record_take_sink_follows_the_clip_route_when_clips_exist() {
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
   "ports": {
-    "inputs": [ { "id": "in-mono", "name": "Fake Input 1" } ],
+    "inputs": [ { "alias": "in-mono" } ],
     "outputs": [
-      { "id": "out-main", "name": "Fake Headphones" },
-      { "id": "out-other", "name": "Fake Speakers" }
+      { "alias": "out-main" },
+      { "alias": "out-other" }
     ]
   },
   "metronome": {
@@ -1523,12 +1569,13 @@ fn plan_record_take_sink_follows_the_clip_route_when_clips_exist() {
 
 #[test]
 fn standalone_metronome_bpm_override_forces_a_steady_tempo() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_mtrbpm_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("project.json");
     std::fs::write(
             &file,
-            r#"{"ports":{"outputs":[{"id":"out-main","name":"Fake Headphones"}]},"metronome":{"output":{"port":"out-main"}},"tempo":[{"at":{"beats":0},"bpm":480},{"at":{"beats":2},"bpm":960}],"meter":[{"at":{"beats":0},"numerator":4}]}"#,
+            r#"{"ports":{"outputs":[{ "alias": "out-main" }]},"metronome":{"output":{"port":"out-main"}},"tempo":[{"at":{"beats":0},"bpm":480},{"at":{"beats":2},"bpm":960}],"meter":[{"at":{"beats":0},"numerator":4}]}"#,
         )
         .unwrap();
 
@@ -1587,7 +1634,7 @@ fn write_clip_project_loops(
                 r#"{{
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
-  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ] }},
+  "ports": {{ "outputs": [ {{ "alias": "out-main" }} ] }},
   "sources": [ {{ "id": "src-1", "path": "{source}" }} ],
   "tracks": [
     {{
@@ -1629,6 +1676,7 @@ fn loop_entry(start_frames: u64, end_frames: u64, count: &str, enabled: bool) ->
 
 #[test]
 fn playback_forever_loop_cycles_the_region_exactly_with_no_drift_or_gap() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_loopfill_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     // A 0.125 s region filled by one clip; source is a per-frame ramp so
@@ -1726,6 +1774,7 @@ fn playback_forever_loop_cycles_the_region_exactly_with_no_drift_or_gap() {
 
 #[test]
 fn playback_crossing_clip_stays_continuous_across_the_wrap() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_loopx_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     // Region [0, 24000); clip at 23000 for 6000 frames crosses the end:
@@ -1792,6 +1841,7 @@ fn playback_crossing_clip_stays_continuous_across_the_wrap() {
 
 #[test]
 fn playback_clip_starting_before_a_section_stays_continuous_across_the_wrap() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_loopbefore_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     // A section [1000, 6000) forever. The clip starts at 0 (before the
@@ -1871,6 +1921,7 @@ fn playback_clip_starting_before_a_section_stays_continuous_across_the_wrap() {
 
 #[test]
 fn playback_integer_repeat_count_continues_linearly_after_the_section() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_loopn_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     // Region [0, 2400) for 3 total passes = 7200 frames, then linear.
@@ -1917,6 +1968,7 @@ fn playback_integer_repeat_count_continues_linearly_after_the_section() {
 
 #[test]
 fn playback_two_sections_in_document_order_continue_linearly_after() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_loopsecs_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     // Section A [0, 1200) for 2 passes then B [1200, 2400) for 3 passes:
@@ -1959,6 +2011,7 @@ fn playback_two_sections_in_document_order_continue_linearly_after() {
 
 #[test]
 fn a_take_ignores_loop_regions_and_renders_clips_linearly() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_looptake_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     write_pattern_wav(&dir.join("media/tone.wav"), 6000, 6000, 1.0);
@@ -1969,8 +2022,8 @@ fn a_take_ignores_loop_regions_and_renders_clips_linearly() {
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
   "ports": {{
-    "inputs": [ {{ "id": "in-mono", "name": "Fake Input 1", "hardware_channels": [2] }} ],
-    "outputs": [ {{ "id": "out-main", "name": "Fake Headphones", "hardware_channels": [2] }} ]
+    "inputs": [ {{ "alias": "in-mono" }} ],
+    "outputs": [ {{ "alias": "out-main" }} ]
   }},
   "sources": [ {{ "id": "src-1", "path": "media/tone.wav" }} ],
   "tracks": [
@@ -2042,6 +2095,7 @@ fn a_take_ignores_loop_regions_and_renders_clips_linearly() {
 
 #[test]
 fn count_off_splits_straddling_block_with_sample_accuracy() {
+    ensure_catalog();
     // recording_offset = 1500 is NOT a multiple of QUANTUM (1024): block 1
     // covers [1024, 2048), straddling 1500. Capture must start at exact frame
     // 1500 (548 frames from that block + remaining blocks), not skip to 2048.
@@ -2074,6 +2128,7 @@ fn count_off_splits_straddling_block_with_sample_accuracy() {
 
 #[test]
 fn plan_playback_honors_playback_start_position() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_pbstart_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     write_constant_wav(&dir.join("media/tone.wav"), 96_000, 0.5);
@@ -2083,7 +2138,7 @@ fn plan_playback_honors_playback_start_position() {
             r#"{{
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
-  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ] }},
+  "ports": {{ "outputs": [ {{ "alias": "out-main" }} ] }},
   "sources": [ {{ "id": "src-1", "path": "media/tone.wav" }} ],
   "tracks": [{{
     "id": "trk-1",
@@ -2118,6 +2173,7 @@ fn plan_playback_honors_playback_start_position() {
 
 #[test]
 fn render_quantum_renders_deterministically_through_shared_mixer() {
+    ensure_catalog();
     struct DcLine(f32);
     impl interfaces::PlaybackSource for DcLine {
         fn render(&mut self, _position: u64, out: &mut [f32]) {
@@ -2155,13 +2211,14 @@ fn click_onsets(stream: &[f32], eps: f32) -> Vec<u64> {
 
 #[test]
 fn plan_record_click_line_rebases_live_from_a_new_tempo_map() {
+    ensure_catalog();
     use interfaces::{MeterChange, TempoChange};
     let dir = std::env::temp_dir().join(format!("carma_liveapply_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("project.json");
     std::fs::write(
         &file,
-        r#"{"ports":{"inputs":[{"id":"in-1","name":"Fake Input 2","hardware_channels":[1,2]}],"outputs":[{"id":"out-main","name":"Fake Headphones"}]},"metronome":{"enabled":true,"count_off_bars":0,"first_beat":{"frequency_hz":880,"gain":0.8},"other_beats":{"frequency_hz":440,"gain":0.6},"output":{"port":"out-main"}},"tempo":[{"bpm":120}],"meter":[{"numerator":4}]}"#,
+        r#"{"ports":{"inputs":[{ "alias": "in-1" }],"outputs":[{ "alias": "out-main" }]},"metronome":{"enabled":true,"count_off_bars":0,"first_beat":{"frequency_hz":880,"gain":0.8},"other_beats":{"frequency_hz":440,"gain":0.6},"output":{"port":"out-main"}},"tempo":[{"bpm":120}],"meter":[{"numerator":4}]}"#,
     )
     .unwrap();
 
@@ -2214,6 +2271,7 @@ fn plan_record_click_line_rebases_live_from_a_new_tempo_map() {
 
 #[test]
 fn live_tempo_apply_is_a_noop_without_a_click_line_but_errors_on_a_bad_map() {
+    ensure_catalog();
     use interfaces::{MeterChange, TempoChange};
     // A playback session has no metronome line: live apply is a silent no-op.
     let mut engine = CarmaEngine::new();
@@ -2282,7 +2340,7 @@ fn write_replan_project(dir: &Path, track_gain: f64, loop_end: u64) {
                 r#"{{
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
-  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }}, {{ "id": "out-other", "name": "Fake Speakers" }} ] }},
+  "ports": {{ "outputs": [ {{ "alias": "out-main" }}, {{ "alias": "out-other" }} ] }},
   "sources": [ {{ "id": "src-1", "path": "media/tone.wav" }} ],
   "tracks": [
     {{
@@ -2326,6 +2384,7 @@ fn drop_clip_b(doc: &str) -> String {
 
 #[test]
 fn playback_replan_removed_clip_stops_at_the_boundary_and_others_continue() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_replan_rm_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     write_constant_wav(&dir.join("media/tone.wav"), 96_000, 0.25);
@@ -2372,6 +2431,7 @@ fn playback_replan_removed_clip_stops_at_the_boundary_and_others_continue() {
 
 #[test]
 fn take_replan_swaps_the_click_and_clip_bed_from_an_edited_loop() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_replan_take_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     write_constant_wav(&dir.join("media/tone.wav"), 96_000, 0.25);
@@ -2383,8 +2443,8 @@ fn take_replan_swaps_the_click_and_clip_bed_from_an_edited_loop() {
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
   "ports": {{
-    "inputs": [ {{ "id": "in-1", "name": "Fake Input 2", "hardware_channels": [1, 2] }} ],
-    "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ]
+    "inputs": [ {{ "alias": "in-1" }} ],
+    "outputs": [ {{ "alias": "out-main" }} ]
   }},
   "metronome": {{ "enabled": true, "count_off_bars": 0, "first_beat": {{ "frequency_hz": 880, "gain": 0.8 }}, "other_beats": {{ "frequency_hz": 440, "gain": 0.6 }}, "output": {{ "port": "out-main" }} }},
   "tempo": [ {{ "bpm": 120.0 }} ],
@@ -2452,6 +2512,7 @@ fn take_replan_swaps_the_click_and_clip_bed_from_an_edited_loop() {
 
 #[test]
 fn playback_replan_grows_the_loop_end_into_the_new_region() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_replan_loop_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     write_constant_wav(&dir.join("media/tone.wav"), 96_000, 0.25);
@@ -2493,6 +2554,7 @@ fn playback_replan_grows_the_loop_end_into_the_new_region() {
 }
 #[test]
 fn playback_replan_a_gain_change_is_audible_within_one_quantum() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_replan_gain_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     write_constant_wav(&dir.join("media/tone.wav"), 96_000, 0.25);
@@ -2528,6 +2590,7 @@ fn playback_replan_a_gain_change_is_audible_within_one_quantum() {
 
 #[test]
 fn playback_replan_drains_then_swaps_the_sink_on_a_route_change() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_replan_route_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     write_constant_wav(&dir.join("media/tone.wav"), 96_000, 0.25);
@@ -2594,6 +2657,7 @@ fn playback_replan_drains_then_swaps_the_sink_on_a_route_change() {
 
 #[test]
 fn playback_replan_fails_on_an_unresolvable_route_leaving_the_old_plan() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_replan_route_bad_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     write_constant_wav(&dir.join("media/tone.wav"), 96_000, 0.25);
@@ -2662,7 +2726,7 @@ fn write_automation_project(
             r#"{{
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
-  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ] }},
+  "ports": {{ "outputs": [ {{ "alias": "out-main" }} ] }},
   "tempo": [{{ "at": {{ "beats": 0 }}, "bpm": {bpm} }}],
   "meter": [{{ "at": {{ "beats": 0 }}, "numerator": 4 }}],
   "sources": [ {{ "id": "src-1", "path": "media/tone.wav" }} ],
@@ -2692,6 +2756,7 @@ fn write_automation_project(
 
 #[test]
 fn playback_automation_linear_gain_curve_renders_at_beat_frames() {
+    ensure_catalog();
     // 120 bpm 4/4: beat 0 at frame 0, beat 4 at frame 96000. A linear gain
     // curve 0.5 -> 1.0 over beats 0..4 replaces the track's gain in the
     // offline render: exactly 0.5 at beat 0, 1.0 at beat 4, interpolated
@@ -2749,6 +2814,7 @@ fn playback_automation_linear_gain_curve_renders_at_beat_frames() {
 
 #[test]
 fn playback_automation_hold_curve_jumps_at_the_second_point() {
+    ensure_catalog();
     // A hold pair (no `intp` on the second point) keeps the first value
     // through the segment and jumps exactly at the second point's frame:
     // 0.25 up to beat 2 (48000), 1.0 from that frame on.
@@ -2799,6 +2865,7 @@ fn playback_automation_hold_curve_jumps_at_the_second_point() {
 
 #[test]
 fn playback_automation_replaces_static_gain_and_leaves_uncovered_tracks_static() {
+    ensure_catalog();
     // The `automation` member covers trk-1's gain while trk-1 also keeps a
     // static channel.gain of 2.0: the flat 0.5 curve replaces it (no double
     // application), so the rendered value is 0.5, never 2.0 x 0.5. The
@@ -2812,7 +2879,7 @@ fn playback_automation_replaces_static_gain_and_leaves_uncovered_tracks_static()
         r#"{
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
-  "ports": { "outputs": [ { "id": "out-main", "name": "Fake Headphones" } ] },
+  "ports": { "outputs": [ { "alias": "out-main" } ] },
   "tempo": [ { "at": { "beats": 0 }, "bpm": 120.0 } ],
   "meter": [ { "at": { "beats": 0 }, "numerator": 4 } ],
   "sources": [ { "id": "src-1", "path": "media/tone.wav" } ],
@@ -2876,6 +2943,7 @@ fn playback_automation_replaces_static_gain_and_leaves_uncovered_tracks_static()
 
 #[test]
 fn playback_automation_bus_gain_curve_scales_the_mixed_output() {
+    ensure_catalog();
     // A bus gain curve 0.5 -> 1.0 (linear) over beats 0..4 scales the mix of
     // the track routed to the bus: with unit track gain, the rendered output
     // is 0.5 at beat 0, 0.75 at beat 2 and 1.0 at beat 4.
@@ -2887,7 +2955,7 @@ fn playback_automation_bus_gain_curve_scales_the_mixed_output() {
         r#"{
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
-  "ports": { "outputs": [ { "id": "out-main", "name": "Fake Headphones" } ] },
+  "ports": { "outputs": [ { "alias": "out-main" } ] },
   "tempo": [ { "at": { "beats": 0 }, "bpm": 120.0 } ],
   "meter": [ { "at": { "beats": 0 }, "numerator": 4 } ],
   "sources": [ { "id": "src-1", "path": "media/tone.wav" } ],
@@ -2944,6 +3012,7 @@ fn playback_automation_bus_gain_curve_scales_the_mixed_output() {
 
 #[test]
 fn playback_automation_pan_curve_moves_stereo_balance() {
+    ensure_catalog();
     // A track pan curve from hard left (-1) at beat 0 to hard right (+1) at
     // beat 4 moves the stereo balance across the beat span: (L, R) =
     // (1, 0) -> (1, 0.5) -> (1, 1) -> (0.5, 1) -> (0, 1).
@@ -3004,6 +3073,7 @@ fn playback_automation_pan_curve_moves_stereo_balance() {
 
 #[test]
 fn playback_automation_tempo_replan_relocates_the_curve_with_the_grid() {
+    ensure_catalog();
     // The beat-4 point binds through the same metronome frame math that
     // places the click: at 120 bpm it lands on frame 96000. Editing
     // tempo[0] to 100 bpm and re-planning re-binds it to 4 x 48000 x 60 / 100
@@ -3067,6 +3137,7 @@ fn playback_automation_tempo_replan_relocates_the_curve_with_the_grid() {
 
 #[test]
 fn take_monitor_mix_applies_automation_curves() {
+    ensure_catalog();
     // A `plan_record` take with the metronome disabled wires a clip-only
     // monitor bed; the same offline render path (render_quantum over the
     // planned take) carries the curve values: 0.5 at beat 0, 1.0 at beat 4.
@@ -3081,8 +3152,8 @@ fn take_monitor_mix_applies_automation_curves() {
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
   "ports": {
-    "inputs": [ { "id": "in-mono", "name": "Fake Input 1", "hardware_channels": [1] } ],
-    "outputs": [ { "id": "out-main", "name": "Fake Headphones" } ]
+    "inputs": [ { "alias": "in-mono" } ],
+    "outputs": [ { "alias": "out-main" } ]
   },
   "tempo": [ { "at": { "beats": 0 }, "bpm": 120.0 } ],
   "meter": [ { "at": { "beats": 0 }, "numerator": 4 } ],
@@ -3140,6 +3211,7 @@ fn take_monitor_mix_applies_automation_curves() {
 
 #[test]
 fn playback_automation_follows_a_looped_section() {
+    ensure_catalog();
     // A forever loop [0, 24000) cycles the session; the automation line
     // receives the same folded position as the clip content, so the curve
     // re-triggers with the loop: a linear 0 -> 1 sweep over the beat reads
@@ -3153,7 +3225,7 @@ fn playback_automation_follows_a_looped_section() {
             r#"{{
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
-  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ] }},
+  "ports": {{ "outputs": [ {{ "alias": "out-main" }} ] }},
   "tempo": [{{ "at": {{ "beats": 0 }}, "bpm": 120.0 }}],
   "meter": [{{ "at": {{ "beats": 0 }}, "numerator": 4 }}],
   "sources": [ {{ "id": "src-1", "path": "media/tone.wav" }} ],
@@ -3220,7 +3292,7 @@ fn write_live_capture_project(dir: &Path) {
         r#"{
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
-  "ports": { "inputs": [ { "id": "in-mono", "name": "Fake Input 1", "hardware_channels": [1] } ], "outputs": [ { "id": "out-main", "name": "Fake Headphones" } ] },
+  "ports": { "inputs": [ { "alias": "in-mono" } ], "outputs": [ { "alias": "out-main" } ] },
   "tempo": [ { "at": { "beats": 0 }, "bpm": 120.0 } ],
   "meter": [ { "at": { "beats": 0 }, "numerator": 4 } ],
   "sources": [ { "id": "src-1", "path": "media/tone.wav" } ],
@@ -3248,6 +3320,7 @@ fn write_live_capture_project(dir: &Path) {
 
 #[test]
 fn take_plan_wires_no_automation_capture() {
+    ensure_catalog();
     // Takes never capture automation: a take plan wires no live capture
     // session, so the episode is always empty regardless of the bed's document
     // curves. (The daemon refuses `send autom` during a take; the engine has no
@@ -3277,6 +3350,7 @@ fn take_plan_wires_no_automation_capture() {
 
 #[test]
 fn playback_live_automation_applies_at_the_next_quantum_and_gathers_an_episode() {
+    ensure_catalog();
     // `send autom` during a playback session needs no take: the value is
     // swapped into the line's mix at the next quantum, and the move is
     // remembered for an armed stop's merge (the daemon decides whether to
@@ -3349,7 +3423,7 @@ fn write_midi_project(
             r#"{{
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
-  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ] }},
+  "ports": {{ "outputs": [ {{ "alias": "out-main" }} ] }},
   "tempo": [ {{ "at": {{ "beats": 0 }}, "bpm": {bpm} }} ],
   "meter": [ {{ "at": {{ "beats": 0 }}, "numerator": 4, "denominator": 4 }} ],
   "sources": [],
@@ -3403,6 +3477,7 @@ fn render_peak(engine: &mut CarmaEngine, position: u64, frames: usize) -> (f32, 
 
 #[test]
 fn midi_clip_renders_tone_for_exactly_its_gate() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_midi_gate_{}", std::process::id()));
     // 120 bpm → 24000-frame beats; note at beat 0 with a 0.5-beat gate
     // (12000 frames) → tone from frame 0 through 11999, silence from 12000.
@@ -3445,7 +3520,7 @@ fn write_instrument_project(dir: &Path, instruments_json: &str, ref_id: Option<&
             r#"{{
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
-  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ] }},
+  "ports": {{ "outputs": [ {{ "alias": "out-main" }} ] }},
   "tempo": [ {{ "at": {{ "beats": 0 }}, "bpm": 120.0 }} ],
   "meter": [ {{ "at": {{ "beats": 0 }}, "numerator": 4, "denominator": 4 }} ],
   "instruments": {instruments_json},
@@ -3476,6 +3551,7 @@ fn write_instrument_project(dir: &Path, instruments_json: &str, ref_id: Option<&
 
 #[test]
 fn a_valid_reference_resolves_to_its_registry_entry_and_none_without_one() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_inst_res_{}", std::process::id()));
     write_instrument_project(
         &dir,
@@ -3522,6 +3598,7 @@ fn a_valid_reference_resolves_to_its_registry_entry_and_none_without_one() {
 
 #[test]
 fn a_referenced_instrument_plans_and_renders_like_the_tone_double() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_inst_ok_{}", std::process::id()));
     write_instrument_project(
         &dir,
@@ -3545,6 +3622,7 @@ fn a_referenced_instrument_plans_and_renders_like_the_tone_double() {
 
 #[test]
 fn an_unknown_instrument_reference_fails_the_plan_before_start() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_inst_miss_{}", std::process::id()));
     write_instrument_project(
         &dir,
@@ -3564,6 +3642,7 @@ fn an_unknown_instrument_reference_fails_the_plan_before_start() {
 
 #[test]
 fn an_instrument_without_a_loadable_path_fails_the_plan_but_the_format_is_the_hosts() {
+    ensure_catalog();
     // The engine checks the reference resolves; the format vocabulary is the
     // host's (a `vst3` entry — or one without a format at all — plans, and
     // the host's session factory refuses what has no backend). Only an entry
@@ -3608,6 +3687,7 @@ fn an_instrument_without_a_loadable_path_fails_the_plan_but_the_format_is_the_ho
 
 #[test]
 fn the_newest_midi_clip_wins_on_top_and_the_older_stays_silent_underneath() {
+    ensure_catalog();
     // Two overlapping takes on one midi track, apart from anything the take
     // bed does: an older clip (first in the array) with notes at beats 0, 2
     // and 6, and a newer take on top with one note at beat 1. The newer clip
@@ -3618,7 +3698,7 @@ fn the_newest_midi_clip_wins_on_top_and_the_older_stays_silent_underneath() {
     std::fs::write(
         dir.join("project.json"),
         r#"{
-  "ports": { "outputs": [ { "id": "out-main", "name": "Fake Headphones" } ] },
+  "ports": { "outputs": [ { "alias": "out-main" } ] },
   "tempo": [ { "at": { "beats": 0 }, "bpm": 120 } ],
   "meter": [ { "at": { "beats": 0 }, "numerator": 4, "denominator": 4 } ],
   "sources": [],
@@ -3678,6 +3758,7 @@ fn the_newest_midi_clip_wins_on_top_and_the_older_stays_silent_underneath() {
 
 #[test]
 fn midi_velocity_gain_mute_and_pan_scale_the_tone() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_midi_scales_{}", std::process::id()));
     let vel100 = r#"[{"at":{"beats":0.0},"pitch":60,"velocity":100,"gate":{"beats":1.0}}]"#;
     let vel50 = r#"[{"at":{"beats":0.0},"pitch":60,"velocity":50,"gate":{"beats":1.0}}]"#;
@@ -3746,6 +3827,7 @@ fn midi_velocity_gain_mute_and_pan_scale_the_tone() {
 
 #[test]
 fn tempo_change_relocates_midi_notes_with_the_grid() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_midi_tempo_{}", std::process::id()));
     // 480 bpm → 6000-frame beats; the note sits at beat 2 = frame 12000.
     write_midi_project(
@@ -3778,6 +3860,7 @@ fn tempo_change_relocates_midi_notes_with_the_grid() {
 
 #[test]
 fn malformed_midi_clips_are_dropped_not_plan_errors() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_midi_malformed_{}", std::process::id()));
     // Every note is malformed (pitch > 127, zero gate, missing gate): the
     // reader drops them all, the clip stays, playback renders silence.
@@ -3805,6 +3888,7 @@ fn malformed_midi_clips_are_dropped_not_plan_errors() {
 
 #[test]
 fn midi_and_audio_clips_must_share_one_output_port() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_midi_route_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     write_constant_wav(&dir.join("media/tone.wav"), 48_000, 0.25);
@@ -3814,8 +3898,8 @@ fn midi_and_audio_clips_must_share_one_output_port() {
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
   "ports": { "outputs": [
-    { "id": "out-a", "name": "Fake Headphones" },
-    { "id": "out-b", "name": "Fake Speakers" }
+    { "alias": "out-a" },
+    { "alias": "out-b" }
   ] },
   "tempo": [ { "at": { "beats": 0 }, "bpm": 120 } ],
   "meter": [ { "at": { "beats": 0 }, "numerator": 4, "denominator": 4 } ],
@@ -3852,6 +3936,7 @@ fn midi_and_audio_clips_must_share_one_output_port() {
 
 #[test]
 fn midi_notes_wrap_inside_a_looping_section() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_midi_loop_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     // 120 bpm → 24 000-frame beats; a 4-beat forever loop section [0, 96 000).
@@ -3864,7 +3949,7 @@ fn midi_notes_wrap_inside_a_looping_section() {
         r#"{
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
-  "ports": { "outputs": [ { "id": "out-main", "name": "Fake Headphones" } ] },
+  "ports": { "outputs": [ { "alias": "out-main" } ] },
   "tempo": [ { "at": { "beats": 0 }, "bpm": 120 } ],
   "meter": [ { "at": { "beats": 0 }, "numerator": 4, "denominator": 4 } ],
   "tracks": [
@@ -3943,7 +4028,7 @@ fn write_midi_take_project(dir: &Path, count_off_bars: u64) {
             r#"{{
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
-  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ] }},
+  "ports": {{ "outputs": [ {{ "alias": "out-main" }} ] }},
   "tempo": [ {{ "at": {{ "beats": 0 }}, "bpm": 120 }} ],
   "meter": [ {{ "at": {{ "beats": 0 }}, "numerator": 4, "denominator": 4 }} ],
   "metronome": {{ "enabled": true, "count_off_bars": {count_off_bars},
@@ -3993,6 +4078,7 @@ fn write_midi_take_project(dir: &Path, count_off_bars: u64) {
 
 #[test]
 fn plan_midi_take_fails_fast_when_the_target_is_unknown_or_not_midi() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_mt_unknown_{}", std::process::id()));
     write_midi_take_project(&dir, 0);
     let file = dir.join("project.json");
@@ -4010,7 +4096,7 @@ fn plan_midi_take_fails_fast_when_the_target_is_unknown_or_not_midi() {
     std::fs::write(
         dir.join("project.json"),
         r#"{
-  "ports": { "outputs": [ { "id": "out-1", "name": "Fake" } ] },
+  "ports": { "outputs": [ { "alias": "out-1" } ] },
   "tracks": [ { "id": "trk-a", "clips": [] } ],
   "buses": [ { "id": "bus-1", "channel": { "output": { "port": "out-1" } } } ]
 }"#,
@@ -4026,12 +4112,13 @@ fn plan_midi_take_fails_fast_when_the_target_is_unknown_or_not_midi() {
 
 #[test]
 fn a_midi_take_target_with_an_unknown_instrument_fails_before_start() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_mt_inst_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("project.json"),
         r#"{
-  "ports": { "outputs": [ { "id": "out-1", "name": "Fake" } ] },
+  "ports": { "outputs": [ { "alias": "out-1" } ] },
   "tempo": [ { "at": { "beats": 0 }, "bpm": 120.0 } ],
   "meter": [ { "at": { "beats": 0 }, "numerator": 4, "denominator": 4 } ],
   "instruments": [ { "id": "ivory", "format": "clap", "path": "pivory.clap" } ],
@@ -4056,6 +4143,7 @@ fn a_midi_take_target_with_an_unknown_instrument_fails_before_start() {
 
 #[test]
 fn notes_take_bed_mutes_the_target_keeps_others_and_sounds_pushed_notes() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_mt_bed_{}", std::process::id()));
     // Metronome off (no pre-roll): clip musical positions are session frames.
     write_midi_take_project(&dir, 0);
@@ -4145,6 +4233,7 @@ fn notes_take_bed_mutes_the_target_keeps_others_and_sounds_pushed_notes() {
 
 #[test]
 fn the_count_off_clicks_use_the_deeper_default_tone() {
+    ensure_catalog();
     // The run-sheet fixture (metronome enabled, one bar of count-off, no
     // `count_off` sub-block): the click line a midi/audio take builds must
     // sound its count-in clicks at the deeper default, so the count-off is
@@ -4184,6 +4273,7 @@ fn the_count_off_clicks_use_the_deeper_default_tone() {
 
 #[test]
 fn notes_inside_the_pre_roll_are_dropped_and_merge_resolves_session_beats() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_mt_pre_{}", std::process::id()));
     // 2 bars of 4/4 at 120 bpm: an 8-beat (192 000-frame) pre-roll, so the
     // take starts at session beat 8 and frames 8.0/8.5/10.0 merge at offsets
@@ -4258,6 +4348,7 @@ fn notes_inside_the_pre_roll_are_dropped_and_merge_resolves_session_beats() {
 
 #[test]
 fn a_notes_take_writes_no_wav_and_drops_the_missing_pending_pair() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_mt_nowav_{}", std::process::id()));
     write_midi_take_project(&dir, 0);
     let text = std::fs::read_to_string(dir.join("project.json")).unwrap();
@@ -4309,8 +4400,8 @@ fn write_audio_take_project(dir: &Path, count_off_bars: u64) {
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
   "ports": {{
-    "inputs": [ {{"id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2]}} ],
-    "outputs": [ {{"id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2]}} ]
+    "inputs": [ {{ "alias": "in-1" }} ],
+    "outputs": [ {{ "alias": "out-main" }} ]
   }},
   "metronome": {{ "enabled": {metronome_enabled}, "count_off_bars": {count_off_bars},
     "first_beat": {{"frequency_hz": 880, "gain": 0.8}},
@@ -4361,6 +4452,7 @@ fn write_audio_take_project(dir: &Path, count_off_bars: u64) {
 
 #[test]
 fn plan_record_into_track_fails_fast_when_the_target_is_unknown_or_midi() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_at_unknown_{}", std::process::id()));
     write_audio_take_project(&dir, 0);
     let file = dir.join("project.json");
@@ -4379,8 +4471,8 @@ fn plan_record_into_track_fails_fast_when_the_target_is_unknown_or_midi() {
     std::fs::write(
         &file,
         r#"{
-  "ports": { "inputs": [ { "id": "in-1", "name": "Fake Input 1" } ],
-             "outputs": [ { "id": "out-1", "name": "Fake" } ] },
+  "ports": { "inputs": [ { "alias": "in-1" } ],
+             "outputs": [ { "alias": "out-1" } ] },
   "tracks": [ { "id": "trk-m", "type": "midi", "clips": [] } ],
   "buses": [ { "id": "bus-1", "channel": { "output": { "port": "out-1" } } } ]
 }"#,
@@ -4400,6 +4492,7 @@ fn plan_record_into_track_fails_fast_when_the_target_is_unknown_or_midi() {
 
 #[test]
 fn record_into_audio_track_mutes_the_target_track_keeps_others_and_replans() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_at_bed_{}", std::process::id()));
     write_audio_take_project(&dir, 0); // metronome off: no count-off delay
 
@@ -4444,6 +4537,7 @@ fn record_into_audio_track_mutes_the_target_track_keeps_others_and_replans() {
 
 #[test]
 fn record_into_audio_track_uses_the_count_off_end_as_the_take_pole() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_at_start_{}", std::process::id()));
     // 1 bar of 4/4 at 120 bpm: a 96 000-frame pre-roll. The engine reports
     // the count-off end as the take's recording offset.
@@ -4546,7 +4640,7 @@ fn write_session_project(
             r#"{{
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
-  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }} ] }},
+  "ports": {{ "outputs": [ {{ "alias": "out-main" }} ] }},
   "tempo": [ {{ "at": {{ "beats": 0 }}, "bpm": 120 }} ],
   "meter": [ {{ "at": {{ "beats": 0 }}, "numerator": 4, "denominator": 4 }} ],
   "instruments": [ {{ "id": "{id}", "format": "clap", "path": "{}"{plugin} }} ],
@@ -4605,6 +4699,7 @@ fn render_until_audible(engine: &mut CarmaEngine, position: u64, frames: usize) 
 
 #[test]
 fn a_loop_lap_replays_the_content_through_the_session_without_resetting_state() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_lap_{}", std::process::id()));
     let plugin = dir.join("counter.clap");
     let path = write_session_project(
@@ -4647,6 +4742,7 @@ fn a_loop_lap_replays_the_content_through_the_session_without_resetting_state() 
 
 #[test]
 fn a_move_restart_via_the_transport_reloads_the_session_from_the_target() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_mv_{}", std::process::id()));
     let plugin = dir.join("counter.clap");
     let path = write_session_project(
@@ -4692,6 +4788,7 @@ fn a_move_restart_via_the_transport_reloads_the_session_from_the_target() {
 
 #[test]
 fn a_line_rings_for_the_reported_tail_and_then_goes_silent() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_tr_{}", std::process::id()));
     let plugin = dir.join("tail.clap");
     let path = write_session_project(
@@ -4756,6 +4853,7 @@ fn a_line_rings_for_the_reported_tail_and_then_goes_silent() {
 
 #[test]
 fn the_tone_double_renders_identical_bytes_under_moves_and_loop_folds() {
+    ensure_catalog();
     // A fake session (no link, no host): the tone double is position-
     // addressable — a move that lands back on the same content, and a loop
     // lap folding its walk position back into the section, must reproduce the
@@ -4768,7 +4866,7 @@ fn the_tone_double_renders_identical_bytes_under_moves_and_loop_folds() {
         r#"{
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
-  "ports": { "outputs": [ { "id": "out-main", "name": "Fake Headphones" } ] },
+  "ports": { "outputs": [ { "alias": "out-main" } ] },
   "tempo": [ { "at": { "beats": 0 }, "bpm": 120 } ],
   "meter": [ { "at": { "beats": 0 }, "numerator": 4, "denominator": 4 } ],
   "tracks": [
@@ -4818,6 +4916,7 @@ impl PlaybackSource for LoudLine {
 
 #[test]
 fn pause_fades_the_sound_out_before_the_session_freezes() {
+    ensure_catalog();
     let records = Arc::new(Mutex::new(Vec::new()));
     let mut engine = CarmaEngine::with_parts(
         Box::new(FakeAudioSource::new()),
@@ -4891,6 +4990,7 @@ fn pause_fades_the_sound_out_before_the_session_freezes() {
 
 #[test]
 fn fake_monitor_take_records_the_fake_speakers_rendered_stream() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_monitorcap_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -4902,10 +5002,10 @@ fn fake_monitor_take_records_the_fake_speakers_rendered_stream() {
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
   "ports": {{
-    "inputs": [ {{ "id": "in-mon", "name": "system: Fake Speakers (monitor)", "hardware_channels": [1, 2] }} ],
+    "inputs": [ {{ "alias": "in-mon" }} ],
     "outputs": [
-      {{ "id": "out-spk", "name": "Fake Speakers", "hardware_channels": [1, 2] }},
-      {{ "id": "out-hp", "name": "Fake Headphones", "hardware_channels": [1, 2] }}
+      {{ "alias": "out-spk" }},
+      {{ "alias": "out-hp" }}
     ]
   }},
   "sources": [ {{ "id": "src-1", "path": "media/tone.wav" }} ],
@@ -4982,6 +5082,7 @@ fn fake_monitor_take_records_the_fake_speakers_rendered_stream() {
 
 #[test]
 fn fake_monitor_take_keeps_capturing_after_a_live_route_swap_back() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_monitorreplan_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -4995,10 +5096,10 @@ fn fake_monitor_take_keeps_capturing_after_a_live_route_swap_back() {
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
   "ports": {{
-    "inputs": [ {{ "id": "in-mon", "name": "system: Fake Speakers (monitor)", "hardware_channels": [1, 2] }} ],
+    "inputs": [ {{ "alias": "in-mon" }} ],
     "outputs": [
-      {{ "id": "out-spk", "name": "Fake Speakers", "hardware_channels": [1, 2] }},
-      {{ "id": "out-hp", "name": "Fake Headphones", "hardware_channels": [1, 2] }}
+      {{ "alias": "out-spk" }},
+      {{ "alias": "out-hp" }}
     ]
   }},
   "sources": [ {{ "id": "src-1", "path": "media/tone.wav" }} ],
@@ -5064,4 +5165,185 @@ fn fake_monitor_take_keeps_capturing_after_a_live_route_swap_back() {
 
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// --- Portable device ports and bindings: alias plans against the catalog ---
+
+fn parse_catalog(text: &str) -> config::PortCatalog {
+    config::PortCatalog::parse(text).unwrap()
+}
+
+fn plan_err<T>(result: Result<T, EngineError>) -> String {
+    match result {
+        Ok(_) => panic!("planning must fail"),
+        Err(e) => e.to_string(),
+    }
+}
+
+fn write_alias_playback_project(dir: &Path) {
+    write_constant_wav(&dir.join("media/tone.wav"), 48_000, 0.25);
+    std::fs::write(
+        dir.join("project.json"),
+        r#"{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {
+    "inputs": [ { "alias": "in" } ],
+    "outputs": [ { "alias": "out-main" }, { "alias": "stale" } ]
+  },
+  "metronome": { "enabled": false, "output": { "port": "out-main" } },
+  "tempo": [ { "bpm": 120 } ],
+  "meter": [ { "numerator": 4 } ],
+  "sources": [ { "id": "src-1", "path": "media/tone.wav" } ],
+  "tracks": [
+    {
+      "id": "trk-1",
+      "channel": { "gain": { "value": 1.0 }, "output": { "bus": "bus-master" } },
+      "clips": [
+        {
+          "id": "clip-1",
+          "position": { "audio": 0 },
+          "length": { "audio": 282240000 },
+          "content": { "type": "audio", "source": "src-1", "offset": 0 }
+        }
+      ]
+    }
+  ],
+  "buses": [
+    { "id": "bus-master", "name": "Master", "channel": { "output": { "port": "out-main" } } }
+  ]
+}"#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn alias_plan_matches_device_key_and_ignores_display_description() {
+    ensure_catalog();
+    let dir = std::env::temp_dir().join(format!("carma_alias_key_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_alias_playback_project(&dir);
+    let catalog = parse_catalog(
+        r#"{"inputs":{"in":{"device_key":"fake-input-2","device":"Totally Renamed Input","channels":[1,2]}},
+            "outputs":{"out-main":{"device_key":"fake-headphones","device":"Totally Renamed Output","channels":[1,2]}}}"#,
+    );
+    let playback =
+        CarmaEngine::plan_playback_with_catalog(&dir.join("project.json"), true, None, &catalog)
+            .unwrap();
+    assert_eq!(
+        playback.engine.wired_output_port().as_deref(),
+        Some("out-main")
+    );
+
+    let take = CarmaEngine::plan_record_with_catalog(
+        &dir.join("project.json"),
+        Some("in"),
+        None,
+        true,
+        &catalog,
+    )
+    .unwrap();
+    assert_eq!(take.input_port_name, "in");
+    assert_eq!(take.engine.wired_output_port().as_deref(), Some("out-main"));
+
+    CarmaEngine::plan_metronome_with_catalog(&dir.join("project.json"), None, true, &catalog)
+        .unwrap();
+
+    // Offline render never reads the catalog and ignores the unused stale alias.
+    assert!(CarmaEngine::plan_offline(&dir.join("project.json")).is_ok());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn alias_plan_errors_name_alias_route_and_live_candidates() {
+    ensure_catalog();
+    let dir = std::env::temp_dir().join(format!("carma_alias_err_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_alias_playback_project(&dir);
+    let project = dir.join("project.json");
+
+    // Missing catalog binding.
+    let empty = parse_catalog(r#"{"inputs":{},"outputs":{}}"#);
+    let err = plan_err(CarmaEngine::plan_playback_with_catalog(
+        &project, true, None, &empty,
+    ));
+    assert!(
+        err.contains("missing binding for output alias \"out-main\""),
+        "{err}"
+    );
+    let err = plan_err(CarmaEngine::plan_metronome_with_catalog(
+        &project, None, true, &empty,
+    ));
+    assert!(
+        err.contains("metronome output port") && err.contains("out-main"),
+        "{err}"
+    );
+    assert!(
+        err.contains("fake-headphones") && err.contains("Fake Headphones"),
+        "{err}"
+    );
+    assert!(err.contains("fake-speakers"), "{err}");
+
+    // Stale key: the display description names a live device, but matching is
+    // by key only and never falls back to the description.
+    let stale = parse_catalog(
+        r#"{"inputs":{},"outputs":{"out-main":{"device_key":"fake-missing","device":"Fake Headphones","channels":[1,2]}}}"#,
+    );
+    let err = plan_err(CarmaEngine::plan_playback_with_catalog(
+        &project, true, None, &stale,
+    ));
+    assert!(err.contains("missing device key \"fake-missing\""), "{err}");
+    assert!(
+        err.contains("out-main") && err.contains("clip output port"),
+        "{err}"
+    );
+    assert!(
+        err.contains("fake-headphones") && err.contains("fake-speakers"),
+        "{err}"
+    );
+
+    // Referenced channel subset absent from the live device.
+    let bad_channel = parse_catalog(
+        r#"{"inputs":{},"outputs":{"out-main":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[3]}}}"#,
+    );
+    let err = plan_err(CarmaEngine::plan_playback_with_catalog(
+        &project,
+        true,
+        None,
+        &bad_channel,
+    ));
+    assert!(err.contains("unavailable channel 3"), "{err}");
+    assert!(
+        err.contains("out-main") && err.contains("Fake Headphones"),
+        "{err}"
+    );
+
+    // Missing input alias binding and unknown -p alias both list live inputs.
+    let err = plan_err(CarmaEngine::plan_record_with_catalog(
+        &project, None, None, true, &empty,
+    ));
+    assert!(
+        err.contains("missing binding for input alias \"in\""),
+        "{err}"
+    );
+    assert!(
+        err.contains("fake-input-1") && err.contains("fake-input-2"),
+        "{err}"
+    );
+    let err = plan_err(CarmaEngine::plan_record_with_catalog(
+        &project,
+        Some("ghost"),
+        None,
+        true,
+        &empty,
+    ));
+    assert!(err.contains("unknown input alias \"ghost\""), "{err}");
+    assert!(
+        err.contains("fake-input-1") && err.contains("fake-input-2"),
+        "{err}"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
 }

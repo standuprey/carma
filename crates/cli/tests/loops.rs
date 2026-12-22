@@ -57,7 +57,7 @@ fn write_clip_project(dir: &Path, loops_json: &str) {
   "subdivisions_per_quarter_note": 960,
   "ports": {{
     "outputs": [
-      {{ "id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2] }}
+      {{ "alias": "out-main" }}
     ]
   }},
   "sources": [ {{ "id": "src-1", "path": "media/tone.wav", "sample_rate": 48000, "channels": 2 }} ],
@@ -169,6 +169,7 @@ fn status_value(dir: &Path, runtime: &Path) -> serde_json::Value {
 
 #[test]
 fn forever_loop_keeps_the_reported_position_inside_the_region() {
+    ensure_catalog();
     let dir = scratch("forever");
     write_wav24_stereo(&dir.join("media/tone.wav"), 60_000, 0.25);
     // Region [0, 24000) (0.5 s), forever.
@@ -217,6 +218,7 @@ fn forever_loop_keeps_the_reported_position_inside_the_region() {
 
 #[test]
 fn disabled_loop_never_wraps_the_position() {
+    ensure_catalog();
     let dir = scratch("disabled");
     write_wav24_stereo(&dir.join("media/tone.wav"), 60_000, 0.25);
     // Region [0, 24000) but disabled: the walk ignores it and position grows.
@@ -254,6 +256,7 @@ fn disabled_loop_never_wraps_the_position() {
 
 #[test]
 fn integer_repeat_count_section_continues_past_its_end_after_the_count() {
+    ensure_catalog();
     let dir = scratch("count");
     write_wav24_stereo(&dir.join("media/tone.wav"), 60_000, 0.25);
     // Region [0, 2400) (0.05 s) for 3 total passes; the walk must leave the
@@ -296,6 +299,7 @@ fn integer_repeat_count_section_continues_past_its_end_after_the_count() {
 
 #[test]
 fn malformed_enabled_loop_fails_the_plan_fast() {
+    ensure_catalog();
     let dir = scratch("malformed");
     write_wav24_stereo(&dir.join("media/tone.wav"), 60_000, 0.25);
     // An enabled region with an unusable repeat count must fail planning.
@@ -321,3 +325,21 @@ fn malformed_enabled_loop_fails_the_plan_fast() {
     wait_exit(&mut child);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// Shared fake-device binding catalog for command-boundary tests; sets the
+/// data root once so child processes resolve aliases without a PipeWire daemon.
+fn ensure_catalog() {
+    use std::sync::OnceLock;
+    static READY: OnceLock<()> = OnceLock::new();
+    READY.get_or_init(|| {
+        let dir =
+            std::env::temp_dir().join(format!("carma_cli_data_{}_{}", std::process::id(), LABEL));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("devices/ports.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, CATALOG_JSON).unwrap();
+        std::env::set_var("CARMA_DATA_DIR", &dir);
+    });
+}
+const CATALOG_JSON: &str = r#"{"inputs":{"in-1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mono":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]},"in-stereo":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mon":{"device_key":"fake-monitor","device":"system: Fake Speakers (monitor)","channels":[1,2]},"in1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]}},"outputs":{"out-main":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-1":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-a":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-b":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-hp":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-other":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-spk":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#;
+const LABEL: &str = "loops";

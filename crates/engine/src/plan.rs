@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use audio_io::{Direction, FakeOutputSink, PipeWireOutputSink};
+use audio_io::{FakeOutputSink, PipeWireOutputSink};
 use interfaces::{Config, EngineError, PlaybackSource, TempoChange};
 use metronome::{ClickLine, ClickLineConfig, ClickTone};
 use serde_json::Value;
@@ -111,23 +111,10 @@ pub enum MovePosition {
 }
 
 impl CarmaEngine {
-    /// Scaffolds a new project at `<base>/<slug>/project.json`. Device
-    /// enumeration is best-effort: a missing PipeWire daemon still produces a
-    /// usable project with empty ports, per the confirmed behaviour.
+    /// Scaffolds a new project at `<base>/<slug>/project.json` with the
+    /// default `in`/`out` aliases, independent of hardware.
     pub fn create_project(base: &Path, name: &str) -> Result<PathBuf, EngineError> {
-        let devices = Self::list_devices().unwrap_or_default();
-        let specs = devices
-            .iter()
-            .map(|d| config::PortSpec {
-                name: d.description.clone(),
-                channels: d.hardware_channels.clone(),
-                direction: match d.direction {
-                    audio_io::Direction::Input => config::PortDirection::Input,
-                    audio_io::Direction::Output => config::PortDirection::Output,
-                },
-            })
-            .collect::<Vec<_>>();
-        config::create_project(base, name, &specs).map_err(|e| EngineError::Start(e.to_string()))
+        config::create_project(base, name).map_err(|e| EngineError::Start(e.to_string()))
     }
 
     /// Resolves a `carma record` take inside a project: loads the project file,
@@ -148,7 +135,33 @@ impl CarmaEngine {
         out_override: Option<&Path>,
         fake: bool,
     ) -> Result<ProjectRecord, EngineError> {
-        Self::plan_record_impl(config_path, input_port_id, out_override, fake, None)
+        let catalog = crate::route::load_catalog("input alias")?;
+        Self::plan_record_impl(
+            config_path,
+            input_port_id,
+            out_override,
+            fake,
+            None,
+            &catalog,
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn plan_record_with_catalog(
+        config_path: &Path,
+        input_port_id: Option<&str>,
+        out_override: Option<&Path>,
+        fake: bool,
+        catalog: &config::PortCatalog,
+    ) -> Result<ProjectRecord, EngineError> {
+        Self::plan_record_impl(
+            config_path,
+            input_port_id,
+            out_override,
+            fake,
+            None,
+            catalog,
+        )
     }
 
     /// Plans a take that records **into** an audio track (`send record
@@ -167,7 +180,15 @@ impl CarmaEngine {
         track_id: &str,
         fake: bool,
     ) -> Result<ProjectRecord, EngineError> {
-        Self::plan_record_impl(config_path, input_port_id, None, fake, Some(track_id))
+        let catalog = crate::route::load_catalog("input alias")?;
+        Self::plan_record_impl(
+            config_path,
+            input_port_id,
+            None,
+            fake,
+            Some(track_id),
+            &catalog,
+        )
     }
 
     /// The shared record planner behind [`CarmaEngine::plan_record`] and
@@ -180,6 +201,7 @@ impl CarmaEngine {
         out_override: Option<&Path>,
         fake: bool,
         track_target: Option<&str>,
+        catalog: &config::PortCatalog,
     ) -> Result<ProjectRecord, EngineError> {
         let config = config::FileConfig::open(config_path)
             .map_err(|e| EngineError::Start(format!("not a project: {e}")))?;
@@ -200,40 +222,14 @@ impl CarmaEngine {
             }
         }
 
-        // Resolve the capture port from `ports.inputs`: the `-p` id, or the
-        // first input port when none is given. Every take captures an input;
-        // capture-only sessions live in playback, not here.
-        let inputs = config
-            .get("ports.inputs")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let selected = match input_port_id {
-            Some(id) => inputs
-                .iter()
-                .find(|p| p.get("id").and_then(Value::as_str) == Some(id))
-                .cloned()
-                .ok_or_else(|| EngineError::Start(format!("no input port with id {id}")))?,
-            None => inputs
-                .first()
-                .cloned()
-                .ok_or_else(|| EngineError::Start("project has no input ports".into()))?,
-        };
-        let input_name = selected
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        let input_hw_channels: Vec<u32> = selected
-            .get("hardware_channels")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_u64)
-                    .map(|n| n as u32)
-                    .collect()
-            })
-            .unwrap_or_default();
+        // Resolve the capture alias from `ports.inputs`: `-p <alias>`, or the
+        // first declared input alias when none is given. The alias's catalog
+        // binding supplies the live device key and channel subset.
+        let resolved_input =
+            crate::route::resolve_input_device(&config, input_port_id, fake, catalog)?;
+        let input_name = resolved_input.alias;
+        let input_dev = resolved_input.device;
+        let input_hw_channels = resolved_input.channels;
         let input_channels = input_hw_channels.len();
 
         // Output location: the `-o` override, else `<project_dir>/media/<take>`.
@@ -287,34 +283,32 @@ impl CarmaEngine {
         };
         let clip_port = built.output_port;
 
-        // Resolve the input device and the take's output device up front so any
-        // bad id / unresolved route fails fast before a sink is opened. A take
-        // has a single sink; when clips exist it follows the clip route (the
-        // click rides that same sink, so the metronome's own output port is
-        // only a routing key for a clipless take or the standalone carma
-        // metronome). Without clips the metronome port wires the sink, as
-        // before.
-        let input_dev = Self::resolve_port_device(&input_name, Direction::Input, fake)?
-            .ok_or_else(|| {
-                EngineError::Start(format!("no capture device for input port {input_name}"))
-            })?;
+        // Resolve the take's output device up front so any bad alias or
+        // unresolved route fails fast before a sink is opened. A take has a
+        // single sink; when clips exist it follows the clip route (the click
+        // rides that same sink, so the metronome alias only matters for a
+        // clipless take or the standalone carma metronome).
         let output_dev = if let Some(port) = clip_port.as_deref() {
-            Some(Self::resolve_clip_output_route(&config, port, fake)?)
+            Some(Self::resolve_clip_output_route_with_catalog(
+                &config, port, fake, catalog,
+            )?)
         } else if metronome_enabled {
-            let out_id = config.get("metronome.output.port").and_then(Value::as_str);
-            let out_name = match out_id {
-                Some(id) => Self::output_port_name(&config, id, "metronome output port")?,
+            let out_alias = config.get("metronome.output.port").and_then(Value::as_str);
+            let out_alias = match out_alias {
+                Some(alias) => alias,
                 None => {
                     return Err(EngineError::Start(
                         "metronome output port is missing or not in ports.outputs".into(),
                     ));
                 }
             };
-            Some(
-                Self::resolve_port_device(&out_name, Direction::Output, fake)?.ok_or_else(
-                    || EngineError::Start(format!("no playback device for output port {out_name}")),
-                )?,
-            )
+            Some(crate::route::resolve_output_device(
+                &config,
+                out_alias,
+                "metronome output port",
+                fake,
+                catalog,
+            )?)
         } else {
             None
         };
@@ -652,6 +646,26 @@ impl CarmaEngine {
         bpm_override: Option<f64>,
         fake: bool,
     ) -> Result<MetronomePlan, EngineError> {
+        let catalog = crate::route::load_catalog("metronome output port")?;
+        Self::plan_metronome_impl(config_path, bpm_override, fake, &catalog)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn plan_metronome_with_catalog(
+        config_path: &Path,
+        bpm_override: Option<f64>,
+        fake: bool,
+        catalog: &config::PortCatalog,
+    ) -> Result<MetronomePlan, EngineError> {
+        Self::plan_metronome_impl(config_path, bpm_override, fake, catalog)
+    }
+
+    fn plan_metronome_impl(
+        config_path: &Path,
+        bpm_override: Option<f64>,
+        fake: bool,
+        catalog: &config::PortCatalog,
+    ) -> Result<MetronomePlan, EngineError> {
         let config = config::FileConfig::open(config_path)
             .map_err(|e| EngineError::Start(format!("not a project: {e}")))?;
         let m = config.metronome_config();
@@ -704,23 +718,24 @@ impl CarmaEngine {
         )
         .map_err(EngineError::Start)?;
 
-        // Resolve the routed output device up front so any bad id / missing
-        // route fails fast before a sink is opened (port-by-id resolution and
-        // the device lookup stay here: they reach into `audio-io`, not the JSON
-        // paths, so they are engine orchestration, not config reading).
-        let out_id = m.output_port.as_deref();
-        let out_name = match out_id {
-            Some(id) => Self::output_port_name(&config, id, "metronome output port")?,
+        // Resolve the routed output alias up front so any missing binding or
+        // device fails fast before a sink is opened.
+        let out_alias = m.output_port.as_deref();
+        let out_alias = match out_alias {
+            Some(alias) => alias,
             None => {
                 return Err(EngineError::Start(
                     "metronome output port is missing or not in ports.outputs".into(),
                 ));
             }
         };
-        let out_dev =
-            Self::resolve_port_device(&out_name, Direction::Output, fake)?.ok_or_else(|| {
-                EngineError::Start(format!("no playback device for output port {out_name}"))
-            })?;
+        let out_dev = crate::route::resolve_output_device(
+            &config,
+            out_alias,
+            "metronome output port",
+            fake,
+            catalog,
+        )?;
 
         let engine = if fake {
             Self::with_sink(Box::new(FakeOutputSink::new()))
@@ -748,6 +763,26 @@ impl CarmaEngine {
         config_path: &Path,
         fake: bool,
         midi_link: Option<Arc<audio_io::MidiLink>>,
+    ) -> Result<PlaybackPlan, EngineError> {
+        let catalog = crate::route::load_catalog("clip output port")?;
+        Self::plan_playback_impl(config_path, fake, midi_link, &catalog)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn plan_playback_with_catalog(
+        config_path: &Path,
+        fake: bool,
+        midi_link: Option<Arc<audio_io::MidiLink>>,
+        catalog: &config::PortCatalog,
+    ) -> Result<PlaybackPlan, EngineError> {
+        Self::plan_playback_impl(config_path, fake, midi_link, catalog)
+    }
+
+    fn plan_playback_impl(
+        config_path: &Path,
+        fake: bool,
+        midi_link: Option<Arc<audio_io::MidiLink>>,
+        catalog: &config::PortCatalog,
     ) -> Result<PlaybackPlan, EngineError> {
         let config = config::FileConfig::open(config_path)
             .map_err(|e| EngineError::Start(format!("not a project: {e}")))?;
@@ -779,10 +814,11 @@ impl CarmaEngine {
         .map_err(EngineError::Start)?;
         let mut engine = match built.output_port.as_deref() {
             Some(port_id) => {
-                // Resolve the routed port id through `ports.outputs` to the
-                // device its name names, up front so a bad id or a device no
-                // port answers fails fast, like `record` and the metronome do.
-                let dev = Self::resolve_clip_output_route(&config, port_id, fake)?;
+                // Resolve the routed alias through the catalog to its live
+                // device up front so a bad alias or missing key fails fast,
+                // like `record` and the metronome do.
+                let dev =
+                    Self::resolve_clip_output_route_with_catalog(&config, port_id, fake, catalog)?;
                 if fake {
                     Self::with_sink(Box::new(FakeOutputSink::new()))
                 } else {

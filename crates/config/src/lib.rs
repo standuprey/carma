@@ -7,8 +7,8 @@
 //! Broken down into four modules: `file` (the `FileConfig` document and the
 //! one-shot `get_value`/`set_value` commands behind `carma config get|set`),
 //! `path` (strict path parsing, navigation and bounded mutation),
-//! `project` (`carma create` scaffolding: slug, base defaults, populated
-//! ports), `data` (the `~/.carma` data root with its `projects/` and
+//! `project` (`carma create` scaffolding: slug, base defaults, default
+//! port aliases), `data` (the `~/.carma` data root with its `projects/` and
 //! `instruments/` defaults) and `tracks` (typed readers for the track
 //! surface: sources/tracks/buses/playback and audio-tick position
 //! resolution).
@@ -42,7 +42,7 @@ pub use midi::{merge_midi_take, MidiTakeNote};
 pub use ports::{
     bind_port, load_catalog, read_catalog, unbind_port, BindingDirection, PortBinding, PortCatalog,
 };
-pub use project::{create_project, slugify, CreateError, PortDirection, PortSpec};
+pub use project::{create_project, slugify, CreateError};
 pub use source::{
     append_audio_take_clip, append_audio_track, append_midi_track, append_take_source,
     append_take_source_and_audio_clip, dedup_id, with_project_lock, TakeSource,

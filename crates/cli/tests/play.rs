@@ -83,8 +83,8 @@ fn write_clip_project(dir: &Path, start_ticks: u64, length_ticks: u64, bus_port:
   "subdivisions_per_quarter_note": 960,
   "ports": {{
     "outputs": [
-      {{ "id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2] }},
-      {{ "id": "out-ghost", "name": "No Such Device", "direction": "output", "hardware_channels": [1, 2] }}
+      {{ "alias": "out-main" }},
+      {{ "alias": "out-ghost" }}
     ]
   }},
   "sources": [ {{ "id": "src-1", "path": "media/tone.wav", "sample_rate": 48000, "channels": 2 }} ],
@@ -125,10 +125,10 @@ fn write_inputs_and_clips_project(dir: &Path) {
   "ticks_per_second": 282240000,
   "ports": {
     "inputs": [
-      {"id": "in-stereo", "name": "Fake Input 2", "direction": "input", "hardware_channels": [1, 2]}
+      { "alias": "in-stereo" }
     ],
     "outputs": [
-      {"id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2]}
+      { "alias": "out-main" }
     ]
   },
   "sources": [ { "id": "src-1", "path": "media/tone.wav", "sample_rate": 48000, "channels": 2 } ],
@@ -168,10 +168,10 @@ fn write_metronome_clip_project(dir: &Path) {
   "ticks_per_second": 282240000,
   "ports": {
     "inputs": [
-      {"id": "in-stereo", "name": "Fake Input 2", "direction": "input", "hardware_channels": [1, 2]}
+      { "alias": "in-stereo" }
     ],
     "outputs": [
-      {"id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2]}
+      { "alias": "out-main" }
     ]
   },
   "metronome": {
@@ -299,6 +299,7 @@ fn wav_samples(path: &Path) -> Vec<f32> {
 
 #[test]
 fn send_play_plays_and_stop_reports_the_position_and_idle() {
+    ensure_catalog();
     let dir = scratch("roundtrip");
     write_wav24_stereo(&dir.join("media/tone.wav"), 48_000, 0.25);
     write_clip_project(&dir, 0, 282_240_000, "out-main");
@@ -366,6 +367,7 @@ fn send_play_plays_and_stop_reports_the_position_and_idle() {
 
 #[test]
 fn send_pause_freezes_position_and_send_play_resumes_it() {
+    ensure_catalog();
     let dir = scratch("pause");
     write_wav24_stereo(&dir.join("media/tone.wav"), 48_000, 0.25);
     write_clip_project(&dir, 0, 282_240_000, "out-main");
@@ -437,6 +439,7 @@ fn send_pause_freezes_position_and_send_play_resumes_it() {
 
 #[test]
 fn send_play_a_missing_source_file_fails_before_the_session_starts() {
+    ensure_catalog();
     let dir = scratch("missingsrc");
     write_clip_project(&dir, 0, 282_240_000, "out-main");
     let runtime = dir.join("runtime");
@@ -466,6 +469,7 @@ fn send_play_a_missing_source_file_fails_before_the_session_starts() {
 
 #[test]
 fn send_play_a_non_48k_source_fails_and_points_at_carma_import() {
+    ensure_catalog();
     let dir = scratch("resample");
     // Sessions play on the 48 kHz timeline only: a stale 44.1 kHz file fails
     // fast, and the error tells the user the conversion happens through
@@ -500,6 +504,7 @@ fn send_play_a_non_48k_source_fails_and_points_at_carma_import() {
 
 #[test]
 fn send_play_a_zero_line_project_plays_silently_and_stops_cleanly() {
+    ensure_catalog();
     let dir = scratch("zerolines");
     std::fs::write(
         dir.join("project.json"),
@@ -554,6 +559,7 @@ fn send_play_a_zero_line_project_plays_silently_and_stops_cleanly() {
 
 #[test]
 fn send_play_an_unresolved_output_route_fails() {
+    ensure_catalog();
     let dir = scratch("unresolved");
     write_wav24_stereo(&dir.join("media/tone.wav"), 48_000, 0.25);
     // A bus port id that names no ports.outputs entry.
@@ -570,8 +576,9 @@ fn send_play_an_unresolved_output_route_fails() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("clip output port no-such-port is missing"),
-        "must name the missing port: {stderr}"
+        stderr.contains("clip output port \"no-such-port\" is missing")
+            && stderr.contains("fake-headphones"),
+        "must name the missing alias and live candidates: {stderr}"
     );
     assert_eq!(
         status_value(&dir, &runtime),
@@ -585,8 +592,10 @@ fn send_play_an_unresolved_output_route_fails() {
     assert!(!out.status.success(), "a routed ghost device must fail");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("no playback device for output port No Such Device"),
-        "must name the unavailable device: {stderr}"
+        stderr.contains("missing binding for output alias \"out-ghost\"")
+            && stderr.contains("fake-headphones")
+            && stderr.contains("fake-speakers"),
+        "must name the unbound alias and live candidates: {stderr}"
     );
 
     kill_int(&mut child);
@@ -596,6 +605,7 @@ fn send_play_an_unresolved_output_route_fails() {
 
 #[test]
 fn play_and_record_are_mutually_exclusive_sessions() {
+    ensure_catalog();
     let dir = scratch("exclusive");
     write_wav24_stereo(&dir.join("media/tone.wav"), 48_000, 0.25);
     write_inputs_and_clips_project(&dir);
@@ -648,6 +658,7 @@ fn play_and_record_are_mutually_exclusive_sessions() {
 
 #[test]
 fn send_stop_while_idle_errors_not_recording_or_playing() {
+    ensure_catalog();
     let dir = scratch("idlestop");
     write_clip_project(&dir, 0, 282_240_000, "out-main");
     let runtime = dir.join("runtime");
@@ -677,6 +688,7 @@ fn send_stop_while_idle_errors_not_recording_or_playing() {
 
 #[test]
 fn take_with_metronome_and_clip_keeps_the_wav_pure_input() {
+    ensure_catalog();
     let dir = scratch("takemix");
     write_wav24_stereo(&dir.join("media/tone.wav"), 48_000, 0.25);
     write_metronome_clip_project(&dir);
@@ -748,6 +760,7 @@ impl ControlConn {
 
 #[test]
 fn subscribers_receive_state_position_and_idle_events_during_playback() {
+    ensure_catalog();
     let dir = scratch("events");
     write_wav24_stereo(&dir.join("media/tone.wav"), 48_000, 0.25);
     write_clip_project(&dir, 0, 282_240_000, "out-main");
@@ -812,3 +825,21 @@ fn subscribers_receive_state_position_and_idle_events_during_playback() {
     wait_exit(&mut child);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// Shared fake-device binding catalog for command-boundary tests; sets the
+/// data root once so child processes resolve aliases without a PipeWire daemon.
+fn ensure_catalog() {
+    use std::sync::OnceLock;
+    static READY: OnceLock<()> = OnceLock::new();
+    READY.get_or_init(|| {
+        let dir =
+            std::env::temp_dir().join(format!("carma_cli_data_{}_{}", std::process::id(), LABEL));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("devices/ports.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, CATALOG_JSON).unwrap();
+        std::env::set_var("CARMA_DATA_DIR", &dir);
+    });
+}
+const CATALOG_JSON: &str = r#"{"inputs":{"in-1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mono":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]},"in-stereo":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mon":{"device_key":"fake-monitor","device":"system: Fake Speakers (monitor)","channels":[1,2]},"in1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]}},"outputs":{"out-main":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-1":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-a":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-b":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-hp":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-other":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-spk":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#;
+const LABEL: &str = "play";

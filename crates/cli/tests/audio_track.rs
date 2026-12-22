@@ -41,8 +41,8 @@ fn write_project(dir: &Path, name: &str) -> PathBuf {
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
   "ports": {
-    "inputs": [ { "id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2] } ],
-    "outputs": [ { "id": "out-1", "name": "Fake Headphones", "hardware_channels": [1, 2] } ]
+    "inputs": [ { "alias": "in-1" } ],
+    "outputs": [ { "alias": "out-1" } ]
   },
   "tempo": [ { "at": { "beats": 0 }, "bpm": 120 } ],
   "meter": [ { "at": { "beats": 0 }, "numerator": 4, "denominator": 4 } ],
@@ -59,6 +59,7 @@ fn write_project(dir: &Path, name: &str) -> PathBuf {
 
 #[test]
 fn create_audio_track_appends_a_playable_track_to_project_json() {
+    ensure_catalog();
     let dir = scratch("ok");
     let path = write_project(&dir, "project.json");
 
@@ -86,6 +87,7 @@ fn create_audio_track_appends_a_playable_track_to_project_json() {
 
 #[test]
 fn create_audio_track_with_source_scaffolds_a_playable_clip_at_position_zero() {
+    ensure_catalog();
     let dir = scratch("src");
     let path = write_project(&dir, "project.json");
     // A source with its full recorded length, like a just-finished take.
@@ -130,6 +132,7 @@ fn create_audio_track_with_source_scaffolds_a_playable_clip_at_position_zero() {
 
 #[test]
 fn create_audio_track_fails_fast_on_unknown_bus_and_source() {
+    ensure_catalog();
     let dir = scratch("bus");
     write_project(&dir, "project.json");
 
@@ -147,6 +150,7 @@ fn create_audio_track_fails_fast_on_unknown_bus_and_source() {
 
 #[test]
 fn create_audio_track_refuses_a_frameless_source() {
+    ensure_catalog();
     let dir = scratch("noframes");
     let path = write_project(&dir, "project.json");
     let mut doc: serde_json::Value =
@@ -202,6 +206,7 @@ fn run_send(dir: &Path, runtime: &Path, args: &[&str]) -> serde_json::Value {
 
 #[test]
 fn send_record_track_audio_appends_the_take_clip_at_stop() {
+    ensure_catalog();
     let dir = scratch("e2e");
     let runtime = scratch("e2ert");
     let path = write_project(&dir, "project.json");
@@ -269,3 +274,21 @@ fn send_record_track_audio_appends_the_take_clip_at_stop() {
     std::fs::remove_dir_all(&dir).ok();
     std::fs::remove_dir_all(&runtime).ok();
 }
+
+/// Shared fake-device binding catalog for command-boundary tests; sets the
+/// data root once so child processes resolve aliases without a PipeWire daemon.
+fn ensure_catalog() {
+    use std::sync::OnceLock;
+    static READY: OnceLock<()> = OnceLock::new();
+    READY.get_or_init(|| {
+        let dir =
+            std::env::temp_dir().join(format!("carma_cli_data_{}_{}", std::process::id(), LABEL));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("devices/ports.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, CATALOG_JSON).unwrap();
+        std::env::set_var("CARMA_DATA_DIR", &dir);
+    });
+}
+const CATALOG_JSON: &str = r#"{"inputs":{"in-1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mono":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]},"in-stereo":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mon":{"device_key":"fake-monitor","device":"system: Fake Speakers (monitor)","channels":[1,2]},"in1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]}},"outputs":{"out-main":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-1":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-a":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-b":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-hp":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-other":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-spk":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#;
+const LABEL: &str = "audio_track";

@@ -135,7 +135,8 @@ USAGE:
 
 Scaffolds <path>/<slug>/project.json and prints the created file's path.
 <path> defaults to ~/.carma/projects (the whole data root moves with
-$CARMA_DATA_DIR); an explicit path still scaffolds exactly there.
+$CARMA_DATA_DIR); an explicit path still scaffolds exactly there. The
+project declares default `in`/`out` port aliases without enumerating devices.
 Track authoring lives under the same command (see below for each):
     carma create midi-track [-c <project.json>] [--output <bus_id>]
     carma create audio-track [--source <source_id>] [--output <bus_id>] [-c <project.json>]
@@ -183,11 +184,12 @@ const RECORD_HELP: &str = "\
 carma record — record a take inside a project until Ctrl-C
 
 USAGE:
-    carma record [-p <input_port_id>] [-o <out.wav>] [-c <project.json>]
+    carma record [-p <input_alias>] [-o <out.wav>] [-c <project.json>]
 
 OPTIONS:
-    -p, --port, --input-port <input_port_id>
-                               input port to capture (default: first ports.inputs)
+    -p, --port, --input-port <input_alias>
+                               input port alias to capture (default: first
+                               ports.inputs); resolved through the device catalog
     -o, --output, --out <out.wav>
                                output file (default: <project>/media/take_<timestamp>.wav)
     -c, --config <file>        project file (default: project.json)
@@ -373,7 +375,7 @@ const SEND_HELP: &str = "\
 carma send <cmd> — forward one command to the running daemon
 
 USAGE:
-    carma send record [--input-port <input_port_id>] [--track <track_id>] [-c <project.json>]
+    carma send record [--input-port <input_alias>] [--track <track_id>] [-c <project.json>]
     carma send note <on|off> <pitch> [<velocity>] [-c <project.json>]
     carma send play [--arm-automation] [-c <project.json>]
     carma send pause [-c <project.json>]
@@ -390,7 +392,7 @@ const SEND_RECORD_HELP: &str = "\
 carma send record — start a take on the daemon
 
 USAGE:
-    carma send record [--input-port <input_port_id>] [--track <track_id>] [-c <project.json>]
+    carma send record [--input-port <input_alias>] [--track <track_id>] [-c <project.json>]
 
 Starts a take on the daemon and prints the response's result. --track on a
 midi track starts a notes-only take (no input port, no WAV) whose pushed
@@ -399,8 +401,9 @@ normal audio take and appends its WAV as a clip on that track at the
 take-start position.
 
 OPTIONS:
-    -p, --port, --input-port <input_port_id>
-                               input port to capture (default: first ports.inputs)
+    -p, --port, --input-port <input_alias>
+                               input port alias to capture (default: first
+                               ports.inputs); resolved through the device catalog
     --track <track_id>         record into this track (midi: notes-only take;
                                audio: audio take appended as a clip)
     -c, --config <file>        project file (default: project.json)
@@ -721,7 +724,7 @@ _carma() {
 
   if (( CURRENT == 2 )); then
     cmds=(
-      'devices:list hardware and monitor ports (and refresh project ports)'
+      'devices:list input/output devices as JSON'
       'port:manage machine-local device bindings'
       'create:scaffold a new project or a track'
       'record:record a take until Ctrl-C'
@@ -886,7 +889,7 @@ complete -c carma -n '__fish_seen_subcommand_from port; and test (count (command
 complete -c carma -n '__fish_seen_subcommand_from completions; and test (count (commandline -opc)) -le 2' -a 'zsh bash fish'
 
 # Per-command options.
-complete -c carma -n '__fish_seen_subcommand_from record' -s p -l port -l input-port -d 'input port id'
+complete -c carma -n '__fish_seen_subcommand_from record' -s p -l port -l input-port -d 'input port alias'
 complete -c carma -n '__fish_seen_subcommand_from record' -s o -l output -l out -r -d 'output wav'
 complete -c carma -n '__fish_seen_subcommand_from record; or __fish_seen_subcommand_from metronome; or __fish_seen_subcommand_from render; or __fish_seen_subcommand_from config; or __fish_seen_subcommand_from history; or __fish_seen_subcommand_from send; or __fish_seen_subcommand_from import' -s c -l config -rF -d 'project file'
 complete -c carma -n '__fish_seen_subcommand_from metronome' -l bpm -r -d 'tempo override'

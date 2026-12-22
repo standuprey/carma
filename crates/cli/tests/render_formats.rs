@@ -56,7 +56,7 @@ fn write_project(dir: &std::path::Path) -> PathBuf {
         r#"{
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
-  "ports": { "outputs": [ { "id": "out-1", "name": "fake-headphones" } ] },
+  "ports": { "outputs": [ { "alias": "out-1" } ] },
   "sources": [ { "id": "src-1",  "path": "src.wav" } ],
   "tracks": [
     {
@@ -95,6 +95,7 @@ fn carma(dir: &std::path::Path, args: &[&str]) -> std::process::Output {
 
 #[test]
 fn render_format_flag_surface_and_validation() {
+    ensure_catalog();
     let dir = scratch("flag");
     write_project(&dir);
 
@@ -126,6 +127,7 @@ fn render_format_flag_surface_and_validation() {
 
 #[test]
 fn render_ogg_applies_to_mixdown_and_stems_and_reruns_byte_identical() {
+    ensure_catalog();
     let dir = scratch("ogg");
     write_project(&dir);
 
@@ -194,6 +196,7 @@ fn render_ogg_applies_to_mixdown_and_stems_and_reruns_byte_identical() {
 
 #[test]
 fn render_defaults_to_wav_with_no_format_flag() {
+    ensure_catalog();
     let dir = scratch("defaultwav");
     write_project(&dir);
     let out = carma(
@@ -212,4 +215,48 @@ fn render_defaults_to_wav_with_no_format_flag() {
     );
     assert!(render_dir.join("kick.wav").exists());
     assert!(render_dir.join("snare.wav").exists());
+}
+
+/// Shared fake-device binding catalog for command-boundary tests; sets the
+/// data root once so child processes resolve aliases without a PipeWire daemon.
+fn ensure_catalog() {
+    use std::sync::OnceLock;
+    static READY: OnceLock<()> = OnceLock::new();
+    READY.get_or_init(|| {
+        let dir =
+            std::env::temp_dir().join(format!("carma_cli_data_{}_{}", std::process::id(), LABEL));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("devices/ports.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, CATALOG_JSON).unwrap();
+        std::env::set_var("CARMA_DATA_DIR", &dir);
+    });
+}
+const CATALOG_JSON: &str = r#"{"inputs":{"in-1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mono":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]},"in-stereo":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mon":{"device_key":"fake-monitor","device":"system: Fake Speakers (monitor)","channels":[1,2]},"in1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]}},"outputs":{"out-main":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-1":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-a":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-b":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-hp":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-other":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-spk":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#;
+const LABEL: &str = "render_formats";
+
+#[test]
+fn render_succeeds_without_a_catalog_file() {
+    let dir = scratch("nocatalog");
+    write_project(&dir);
+    let empty_data = dir.join("no-data");
+    let out = Command::new(env!("CARGO_BIN_EXE_carma"))
+        .args(["render", "-c", "project/project.json", "--to", "48000"])
+        .current_dir(&dir)
+        .env("XDG_RUNTIME_DIR", dir.join("runtime"))
+        .env("CARMA_CAPTURE", "fake")
+        .env("CARMA_DATA_DIR", &empty_data)
+        .output()
+        .expect("carma must run");
+    assert!(
+        out.status.success(),
+        "offline render must not need a catalog: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(dir.join("project/render/project.wav").exists());
+    assert!(
+        !empty_data.join("devices/ports.json").exists(),
+        "render must not create a catalog"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

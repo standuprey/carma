@@ -87,11 +87,11 @@ fn write_clip_monitor_project(dir: &Path) {
   "ticks_per_second": 282240000,
   "ports": {
     "inputs": [
-      { "id": "in-mon", "name": "system: Fake Speakers (monitor)", "hardware_channels": [1, 2] }
+      { "alias": "in-mon" }
     ],
     "outputs": [
-      { "id": "out-spk", "name": "Fake Speakers", "hardware_channels": [1, 2] },
-      { "id": "out-hp", "name": "Fake Headphones", "hardware_channels": [1, 2] }
+      { "alias": "out-spk" },
+      { "alias": "out-hp" }
     ]
   },
   "sources": [ { "id": "src-1", "path": "media/tone.wav" } ],
@@ -125,11 +125,11 @@ fn write_metronome_monitor_project(dir: &Path, out_port: &str) {
             r#"{{
   "ports": {{
     "inputs": [
-      {{ "id": "in-mon", "name": "system: Fake Speakers (monitor)", "hardware_channels": [1, 2] }}
+      {{ "alias": "in-mon" }}
     ],
     "outputs": [
-      {{ "id": "out-spk", "name": "Fake Speakers", "hardware_channels": [1, 2] }},
-      {{ "id": "out-hp", "name": "Fake Headphones", "hardware_channels": [1, 2] }}
+      {{ "alias": "out-spk" }},
+      {{ "alias": "out-hp" }}
     ]
   }},
   "metronome": {{
@@ -174,6 +174,7 @@ fn record_then_sigint(
 
 #[test]
 fn record_monitor_captures_the_fake_sink_stream_exactly() {
+    ensure_catalog();
     let dir = scratch("exact");
     write_clip_monitor_project(&dir);
     let sink = dir.join("sink.f32");
@@ -215,6 +216,7 @@ fn record_monitor_captures_the_fake_sink_stream_exactly() {
 
 #[test]
 fn monitor_take_contains_the_click_only_when_routed_to_that_sink() {
+    ensure_catalog();
     let same = scratch("click_same");
     write_metronome_monitor_project(&same, "out-spk");
     let out = record_then_sigint(
@@ -287,6 +289,7 @@ fn socket_path(dir: &Path, runtime: &Path) -> PathBuf {
 
 #[test]
 fn daemon_send_record_accepts_a_monitor_port() {
+    ensure_catalog();
     let dir = scratch("daemon");
     let runtime = scratch("daemon_runtime");
     write_clip_monitor_project(&dir);
@@ -349,3 +352,21 @@ fn daemon_send_record_accepts_a_monitor_port() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&runtime);
 }
+
+/// Shared fake-device binding catalog for command-boundary tests; sets the
+/// data root once so child processes resolve aliases without a PipeWire daemon.
+fn ensure_catalog() {
+    use std::sync::OnceLock;
+    static READY: OnceLock<()> = OnceLock::new();
+    READY.get_or_init(|| {
+        let dir =
+            std::env::temp_dir().join(format!("carma_cli_data_{}_{}", std::process::id(), LABEL));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("devices/ports.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, CATALOG_JSON).unwrap();
+        std::env::set_var("CARMA_DATA_DIR", &dir);
+    });
+}
+const CATALOG_JSON: &str = r#"{"inputs":{"in-1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mono":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]},"in-stereo":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mon":{"device_key":"fake-monitor","device":"system: Fake Speakers (monitor)","channels":[1,2]},"in1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]}},"outputs":{"out-main":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-1":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-a":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-b":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-hp":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-other":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-spk":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#;
+const LABEL: &str = "monitor";

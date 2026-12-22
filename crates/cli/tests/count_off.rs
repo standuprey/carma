@@ -28,8 +28,8 @@ fn write_count_off_project(dir: &Path, count_off_bars: u64) {
         format!(
             r#"{{
   "ports": {{
-    "inputs": [ {{"id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2]}} ],
-    "outputs": [ {{"id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2]}} ]
+    "inputs": [ {{ "alias": "in-1" }} ],
+    "outputs": [ {{ "alias": "out-main" }} ]
   }},
   "metronome": {{ "enabled": true, "count_off_bars": {count_off_bars}, "first_beat": {{"frequency_hz": 880, "gain": 0.8}}, "other_beats": {{"frequency_hz": 440, "gain": 0.6}}, "output": {{"port": "out-main"}} }},
   "tempo": [ {{"bpm": 480}} ],
@@ -158,6 +158,7 @@ fn wait_for_state(dir: &Path, runtime: &Path, state: &str) -> serde_json::Value 
 
 #[test]
 fn count_off_take_reports_count_off_then_recording_and_finalizes_one_wav() {
+    ensure_catalog();
     let dir = scratch("state");
     let runtime = scratch("state_runtime");
     write_count_off_project(&dir, 1);
@@ -208,6 +209,7 @@ fn count_off_take_reports_count_off_then_recording_and_finalizes_one_wav() {
 
 #[test]
 fn record_during_count_off_restarts_from_frame_0_without_an_extra_wav() {
+    ensure_catalog();
     let dir = scratch("restart");
     let runtime = scratch("restart_runtime");
     write_count_off_project(&dir, 1);
@@ -254,6 +256,7 @@ fn record_during_count_off_restarts_from_frame_0_without_an_extra_wav() {
 
 #[test]
 fn stop_during_count_off_aborts_with_no_wav_and_a_distinct_result() {
+    ensure_catalog();
     let dir = scratch("abort");
     let runtime = scratch("abort_runtime");
     write_count_off_project(&dir, 1);
@@ -285,3 +288,21 @@ fn stop_during_count_off_aborts_with_no_wav_and_a_distinct_result() {
     std::fs::remove_dir_all(&dir).ok();
     std::fs::remove_dir_all(&runtime).ok();
 }
+
+/// Shared fake-device binding catalog for command-boundary tests; sets the
+/// data root once so child processes resolve aliases without a PipeWire daemon.
+fn ensure_catalog() {
+    use std::sync::OnceLock;
+    static READY: OnceLock<()> = OnceLock::new();
+    READY.get_or_init(|| {
+        let dir =
+            std::env::temp_dir().join(format!("carma_cli_data_{}_{}", std::process::id(), LABEL));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("devices/ports.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, CATALOG_JSON).unwrap();
+        std::env::set_var("CARMA_DATA_DIR", &dir);
+    });
+}
+const CATALOG_JSON: &str = r#"{"inputs":{"in-1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mono":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]},"in-stereo":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mon":{"device_key":"fake-monitor","device":"system: Fake Speakers (monitor)","channels":[1,2]},"in1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]}},"outputs":{"out-main":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-1":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-a":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-b":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-hp":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-other":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-spk":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#;
+const LABEL: &str = "count_off";
