@@ -118,7 +118,8 @@ impl CarmaEngine {
     }
 
     /// Resolves a `carma record` take inside a project: loads the project file,
-    /// selects the input port (`-p` id or the first input), derives the output
+    /// selects the capture source (`-p` input alias, output alias for its sink
+    /// monitor, or the first input), derives the output
     /// path (`-o` override or `<project_dir>/media/take_<timestamp>.wav`, the
     /// `media/` folder created on demand) and, when the metronome is enabled,
     /// builds a click line (strict and fail-fast on malformed tempo/meter/
@@ -222,9 +223,10 @@ impl CarmaEngine {
             }
         }
 
-        // Resolve the capture alias from `ports.inputs`: `-p <alias>`, or the
-        // first declared input alias when none is given. The alias's catalog
-        // binding supplies the live device key and channel subset.
+        // Resolve the capture selector: `-p <input alias>` captures that live
+        // hardware input, `-p <output alias>` captures that sink's live monitor,
+        // and no `-p` uses the first declared input alias. The catalog binding
+        // supplies the live device key and channel subset.
         let resolved_input =
             crate::route::resolve_input_device(&config, input_port_id, fake, catalog)?;
         let input_name = resolved_input.device.description.clone();

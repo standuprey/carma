@@ -15,7 +15,7 @@ fn ensure_catalog() {
         std::env::set_var("CARMA_DATA_DIR", &dir);
     });
 }
-const CATALOG_JSON: &str = r#"{"inputs":{"in-1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mono":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]},"in-stereo":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mon":{"device_key":"fake-monitor","device":"system: Fake Speakers (monitor)","channels":[1,2]},"in1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]}},"outputs":{"out-main":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-1":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-a":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-b":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-hp":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-other":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-spk":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#;
+const CATALOG_JSON: &str = r#"{"inputs":{"in-1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mono":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]},"in-stereo":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]}},"outputs":{"out-main":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-1":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-a":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-b":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-hp":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-other":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-spk":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#;
 const LABEL: &str = "engine";
 use std::sync::mpsc;
 
@@ -5002,7 +5002,7 @@ fn fake_monitor_take_records_the_fake_speakers_rendered_stream() {
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
   "ports": {{
-    "inputs": [ {{ "alias": "in-mon" }} ],
+    "inputs": [ {{ "alias": "in" }} ],
     "outputs": [
       {{ "alias": "out-spk" }},
       {{ "alias": "out-hp" }}
@@ -5035,7 +5035,7 @@ fn fake_monitor_take_records_the_fake_speakers_rendered_stream() {
 
     let project = dir.join("project.json");
     let path = dir.join("take.wav");
-    let plan = CarmaEngine::plan_record(&project, Some("in-mon"), Some(&path), true)
+    let plan = CarmaEngine::plan_record(&project, Some("out-spk"), Some(&path), true)
         .unwrap_or_else(|e| panic!("monitor take must plan: {e}"));
     let mut engine = plan.engine;
     engine.start(&path).unwrap();
@@ -5096,7 +5096,7 @@ fn fake_monitor_take_keeps_capturing_after_a_live_route_swap_back() {
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
   "ports": {{
-    "inputs": [ {{ "alias": "in-mon" }} ],
+    "inputs": [ {{ "alias": "in" }} ],
     "outputs": [
       {{ "alias": "out-spk" }},
       {{ "alias": "out-hp" }}
@@ -5128,7 +5128,7 @@ fn fake_monitor_take_keeps_capturing_after_a_live_route_swap_back() {
     };
     write_project("out-hp");
     let path = dir.join("take.wav");
-    let plan = CarmaEngine::plan_record(&project, Some("in-mon"), Some(&path), true)
+    let plan = CarmaEngine::plan_record(&project, Some("out-spk"), Some(&path), true)
         .unwrap_or_else(|e| panic!("monitor take must plan: {e}"));
     let mut engine = plan.engine;
     engine.start(&path).unwrap();
@@ -5342,6 +5342,158 @@ fn alias_plan_errors_name_alias_route_and_live_candidates() {
     assert!(err.contains("unknown input alias \"ghost\""), "{err}");
     assert!(
         err.contains("fake-input-1") && err.contains("fake-input-2"),
+        "{err}"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+fn write_output_alias_take_project(dir: &Path, inputs: &[&str], outputs: &[&str]) {
+    let inputs = inputs
+        .iter()
+        .map(|a| format!(r#"{{ "alias": "{a}" }}"#))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let outputs = outputs
+        .iter()
+        .map(|a| format!(r#"{{ "alias": "{a}" }}"#))
+        .collect::<Vec<_>>()
+        .join(", ");
+    std::fs::write(
+        dir.join("project.json"),
+        format!(
+            r#"{{
+  "ports": {{ "inputs": [{inputs}], "outputs": [{outputs}] }}
+}}"#
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn output_alias_monitor_resolution_uses_keys_and_errors_explicitly() {
+    ensure_catalog();
+    let dir = std::env::temp_dir().join(format!("carma_outalias_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_output_alias_take_project(&dir, &["in", "in-mono"], &["out-spk", "out-hp"]);
+    let project = dir.join("project.json");
+
+    // Default first input alias resolves to the live hardware input.
+    let default_catalog = parse_catalog(
+        r#"{"inputs":{"in":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]},"in-mono":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]}},"outputs":{}}"#,
+    );
+    let take = CarmaEngine::plan_record_with_catalog(&project, None, None, true, &default_catalog)
+        .unwrap();
+    assert_eq!(take.input_port_name, "Fake Input 1");
+
+    // A renamed output description still resolves by key, then reaches the
+    // live monitor through `monitor_of`.
+    let renamed = parse_catalog(
+        r#"{"inputs":{},"outputs":{"out-spk":{"device_key":"fake-speakers","device":"Totally Renamed Sink","channels":[1,2]}}}"#,
+    );
+    let take =
+        CarmaEngine::plan_record_with_catalog(&project, Some("out-spk"), None, true, &renamed)
+            .unwrap();
+    assert_eq!(take.input_port_name, "system: Fake Speakers (monitor)");
+
+    // Missing output binding names the alias and live outputs.
+    let empty = parse_catalog(r#"{"inputs":{},"outputs":{}}"#);
+    let err = plan_err(CarmaEngine::plan_record_with_catalog(
+        &project,
+        Some("out-spk"),
+        None,
+        true,
+        &empty,
+    ));
+    assert!(
+        err.contains("missing binding for output alias \"out-spk\"")
+            && err.contains("fake-speakers"),
+        "{err}"
+    );
+
+    // Sink absent at use time names the output alias and live outputs.
+    let missing_sink = parse_catalog(
+        r#"{"inputs":{},"outputs":{"out-spk":{"device_key":"fake-missing","device":"Gone Speakers","channels":[1,2]}}}"#,
+    );
+    let err = plan_err(CarmaEngine::plan_record_with_catalog(
+        &project,
+        Some("out-spk"),
+        None,
+        true,
+        &missing_sink,
+    ));
+    assert!(
+        err.contains("output alias \"out-spk\"")
+            && err.contains("fake-missing")
+            && err.contains("fake-headphones")
+            && err.contains("fake-speakers"),
+        "{err}"
+    );
+
+    // Live sink without a monitor names the output alias and sink.
+    let no_monitor = parse_catalog(
+        r#"{"inputs":{},"outputs":{"out-hp":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]}}}"#,
+    );
+    let err = plan_err(CarmaEngine::plan_record_with_catalog(
+        &project,
+        Some("out-hp"),
+        None,
+        true,
+        &no_monitor,
+    ));
+    assert!(
+        err.contains("output alias \"out-hp\"") && err.contains("fake-headphones"),
+        "{err}"
+    );
+
+    // An alias on both sides, whether declared or only bound in the catalog,
+    // is an ambiguity error.
+    std::fs::write(
+        &project,
+        r#"{"ports":{"inputs":[{"alias":"x"}],"outputs":[{"alias":"x"}]}}"#,
+    )
+    .unwrap();
+    let both = parse_catalog(
+        r#"{"inputs":{"x":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]}},"outputs":{"x":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#,
+    );
+    let err = plan_err(CarmaEngine::plan_record_with_catalog(
+        &project,
+        Some("x"),
+        None,
+        true,
+        &both,
+    ));
+    assert!(err.contains("ambiguous") && err.contains("\"x\""), "{err}");
+    write_output_alias_take_project(&dir, &["in"], &["out-spk"]);
+    let bound_both = parse_catalog(
+        r#"{"inputs":{"out-spk":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]}},"outputs":{"out-spk":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#,
+    );
+    let err = plan_err(CarmaEngine::plan_record_with_catalog(
+        &project,
+        Some("out-spk"),
+        None,
+        true,
+        &bound_both,
+    ));
+    assert!(
+        err.contains("ambiguous") && err.contains("\"out-spk\""),
+        "{err}"
+    );
+
+    // An input alias bound to a monitor key is not a hardware input.
+    let monitor_binding = parse_catalog(
+        r#"{"inputs":{"in":{"device_key":"fake-monitor","device":"system: Fake Speakers (monitor)","channels":[1,2]}},"outputs":{}}"#,
+    );
+    let err = plan_err(CarmaEngine::plan_record_with_catalog(
+        &project,
+        Some("in"),
+        None,
+        true,
+        &monitor_binding,
+    ));
+    assert!(
+        err.contains("\"in\"") && err.contains("fake-input-1") && err.contains("fake-input-2"),
         "{err}"
     );
 

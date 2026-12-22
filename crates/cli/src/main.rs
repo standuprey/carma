@@ -184,11 +184,12 @@ const RECORD_HELP: &str = "\
 carma record — record a take inside a project until Ctrl-C
 
 USAGE:
-    carma record [-p <input_alias>] [-o <out.wav>] [-c <project.json>]
+    carma record [-p <port_alias>] [-o <out.wav>] [-c <project.json>]
 
 OPTIONS:
-    -p, --port, --input-port <input_alias>
-                               input port alias to capture (default: first
+    -p, --port, --input-port <port_alias>
+                               input alias for hardware capture, or output alias
+                               to capture that sink's monitor (default: first
                                ports.inputs); resolved through the device catalog
     -o, --output, --out <out.wav>
                                output file (default: <project>/media/take_<timestamp>.wav)
@@ -375,7 +376,7 @@ const SEND_HELP: &str = "\
 carma send <cmd> — forward one command to the running daemon
 
 USAGE:
-    carma send record [--input-port <input_alias>] [--track <track_id>] [-c <project.json>]
+    carma send record [--input-port <port_alias>] [--track <track_id>] [-c <project.json>]
     carma send note <on|off> <pitch> [<velocity>] [-c <project.json>]
     carma send play [--arm-automation] [-c <project.json>]
     carma send pause [-c <project.json>]
@@ -392,7 +393,7 @@ const SEND_RECORD_HELP: &str = "\
 carma send record — start a take on the daemon
 
 USAGE:
-    carma send record [--input-port <input_alias>] [--track <track_id>] [-c <project.json>]
+    carma send record [--input-port <port_alias>] [--track <track_id>] [-c <project.json>]
 
 Starts a take on the daemon and prints the response's result. --track on a
 midi track starts a notes-only take (no input port, no WAV) whose pushed
@@ -401,8 +402,9 @@ normal audio take and appends its WAV as a clip on that track at the
 take-start position.
 
 OPTIONS:
-    -p, --port, --input-port <input_alias>
-                               input port alias to capture (default: first
+    -p, --port, --input-port <port_alias>
+                               input alias for hardware capture, or output alias
+                               to capture that sink's monitor (default: first
                                ports.inputs); resolved through the device catalog
     --track <track_id>         record into this track (midi: notes-only take;
                                audio: audio take appended as a clip)
@@ -889,7 +891,7 @@ complete -c carma -n '__fish_seen_subcommand_from port; and test (count (command
 complete -c carma -n '__fish_seen_subcommand_from completions; and test (count (commandline -opc)) -le 2' -a 'zsh bash fish'
 
 # Per-command options.
-complete -c carma -n '__fish_seen_subcommand_from record' -s p -l port -l input-port -d 'input port alias'
+complete -c carma -n '__fish_seen_subcommand_from record' -s p -l port -l input-port -d 'input alias or output alias for its monitor'
 complete -c carma -n '__fish_seen_subcommand_from record' -s o -l output -l out -r -d 'output wav'
 complete -c carma -n '__fish_seen_subcommand_from record; or __fish_seen_subcommand_from metronome; or __fish_seen_subcommand_from render; or __fish_seen_subcommand_from config; or __fish_seen_subcommand_from history; or __fish_seen_subcommand_from send; or __fish_seen_subcommand_from import' -s c -l config -rF -d 'project file'
 complete -c carma -n '__fish_seen_subcommand_from metronome' -l bpm -r -d 'tempo override'
@@ -1690,8 +1692,9 @@ fn send_reload(args: impl Iterator<Item = String>) -> ExitCode {
 }
 
 /// Sends `record` to the daemon, accepting the shared `-c/--config` override,
-/// an explicit `--input-port <id>` (synonymous with `-p/--port`) input port to
-/// capture, and `--track <id>` to record into a track: a midi target starts
+/// an explicit `--input-port <alias>` (synonymous with `-p/--port`) selecting a
+/// hardware input alias or an output alias for its monitor, and `--track <id>`
+/// to record into a track: a midi target starts
 /// the notes-only take (which refuses an input port — the daemon enforces
 /// that), an audio target records the normal audio take and appends its clip
 /// to that track at stop (its input port applies like any audio take). Prints

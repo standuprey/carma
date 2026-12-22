@@ -9,8 +9,8 @@ use serde_json::Value;
 
 use crate::CarmaEngine;
 
-/// A take input resolved through a project input alias and its catalog
-/// binding.
+/// A take capture source resolved through a project input alias (a live
+/// hardware input) or output alias (the live monitor of its bound sink).
 pub(crate) struct ResolvedInput {
     pub device: Device,
     pub channels: Vec<u32>,
@@ -89,13 +89,7 @@ fn find_device<'a>(
     devices: &'a [Device],
 ) -> Result<&'a Device, EngineError> {
     let found = devices.iter().find(|d| {
-        d.direction == direction
-            && if direction == Direction::Output {
-                d.kind == DeviceKind::Hardware
-            } else {
-                true
-            }
-            && d.key == binding.device_key
+        d.direction == direction && d.kind == DeviceKind::Hardware && d.key == binding.device_key
     });
     if let Some(device) = found {
         return Ok(device);
@@ -153,48 +147,109 @@ pub(crate) fn resolve_output_device(
 }
 
 /// Resolves a take input selector (`-p <alias>`, or the first declared input
-/// alias when absent) through the project's declared input aliases and the
-/// catalog's `inputs` map.
+/// alias when absent). An input alias captures the live hardware input bound
+/// by its catalog entry; an output alias captures the live monitor of the sink
+/// bound by its catalog entry, matched through `monitor_of`. An alias present
+/// on both sides is an ambiguity error.
 pub(crate) fn resolve_input_device(
     config: &config::FileConfig,
     requested: Option<&str>,
     fake: bool,
     catalog: &PortCatalog,
 ) -> Result<ResolvedInput, EngineError> {
-    let declared = declared_aliases(config, "ports.inputs");
+    let declared_inputs = declared_aliases(config, "ports.inputs");
+    let declared_outputs = declared_aliases(config, "ports.outputs");
     let devices = live_devices(fake)?;
     let candidates_in = candidates(&devices, Direction::Input);
+    let candidates_out = candidates(&devices, Direction::Output);
     let alias = match requested {
-        Some(alias) => {
-            if !declared.iter().any(|a| a == alias) {
-                return Err(EngineError::Start(format!(
-                    "unknown input alias \"{alias}\"; live hardware inputs: {candidates_in}"
-                )));
-            }
-            alias.to_string()
-        }
-        None => declared
+        Some(alias) => alias.to_string(),
+        None => declared_inputs
             .first()
             .cloned()
             .ok_or_else(|| EngineError::Start("project has no input ports".into()))?,
     };
-    let binding = catalog.inputs.get(&alias).ok_or_else(|| {
-        EngineError::Start(format!(
-            "missing binding for input alias \"{alias}\"; live hardware inputs: {candidates_in}"
-        ))
-    })?;
-    if binding.device_key.trim().is_empty() {
+    let is_declared_input = declared_inputs.iter().any(|a| a == &alias);
+    let is_declared_output = declared_outputs.iter().any(|a| a == &alias);
+    let input_side = is_declared_input || catalog.inputs.contains_key(&alias);
+    let output_side = is_declared_output || catalog.outputs.contains_key(&alias);
+    if input_side && output_side {
         return Err(EngineError::Start(format!(
-            "input alias \"{alias}\" has no device_key; live hardware inputs: {candidates_in}"
+            "take input alias \"{alias}\" is ambiguous: present in both input and output directions; live hardware inputs: {candidates_in}; live hardware outputs: {candidates_out}"
         )));
     }
-    let label = "input alias";
-    let device = find_device(&alias, label, binding, Direction::Input, &devices)?;
-    validate_channels(&alias, label, binding, device, Direction::Input, &devices)?;
-    Ok(ResolvedInput {
-        device: device.clone(),
-        channels: binding.channels.clone(),
-    })
+    if is_declared_input {
+        let binding = catalog.inputs.get(&alias).ok_or_else(|| {
+            EngineError::Start(format!(
+                "missing binding for input alias \"{alias}\"; live hardware inputs: {candidates_in}"
+            ))
+        })?;
+        if binding.device_key.trim().is_empty() {
+            return Err(EngineError::Start(format!(
+                "input alias \"{alias}\" has no device_key; live hardware inputs: {candidates_in}"
+            )));
+        }
+        let label = "input alias";
+        let device = find_device(&alias, label, binding, Direction::Input, &devices)?;
+        validate_channels(&alias, label, binding, device, Direction::Input, &devices)?;
+        return Ok(ResolvedInput {
+            device: device.clone(),
+            channels: binding.channels.clone(),
+        });
+    }
+    if is_declared_output {
+        let binding = catalog.outputs.get(&alias).ok_or_else(|| {
+            EngineError::Start(format!(
+                "missing binding for output alias \"{alias}\"; live hardware outputs: {candidates_out}"
+            ))
+        })?;
+        if binding.device_key.trim().is_empty() {
+            return Err(EngineError::Start(format!(
+                "output alias \"{alias}\" has no device_key; live hardware outputs: {candidates_out}"
+            )));
+        }
+        let sink = devices
+            .iter()
+            .find(|d| {
+                d.direction == Direction::Output
+                    && d.kind == DeviceKind::Hardware
+                    && d.key == binding.device_key
+            })
+            .ok_or_else(|| {
+                EngineError::Start(format!(
+                    "output alias \"{alias}\" is bound to missing device key \"{}\" ({}); live hardware outputs: {candidates_out}",
+                    binding.device_key, binding.device
+                ))
+            })?;
+        validate_channels(
+            &alias,
+            "output alias",
+            binding,
+            sink,
+            Direction::Output,
+            &devices,
+        )?;
+        let monitor = devices
+            .iter()
+            .find(|d| {
+                d.direction == Direction::Input
+                    && d.kind == DeviceKind::Monitor
+                    && d.monitor_of.as_deref() == Some(sink.key.as_str())
+            })
+            .ok_or_else(|| {
+                EngineError::Start(format!(
+                    "output alias \"{alias}\" sink \"{}\" ({}) has no live monitor",
+                    sink.key, sink.description
+                ))
+            })?;
+        return Ok(ResolvedInput {
+            device: monitor.clone(),
+            channels: monitor.hardware_channels.clone(),
+        });
+    }
+    Err(EngineError::Start(format!(
+        "unknown input alias \"{alias}\"; live hardware inputs: {candidates_in}"
+    )))
 }
 
 impl CarmaEngine {
