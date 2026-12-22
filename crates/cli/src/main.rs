@@ -22,6 +22,7 @@ USAGE:
 
 COMMANDS:
     devices                     list input/output devices as JSON
+    port list|bind|unbind       manage machine-local device bindings
     create [<path>] <name>      scaffold a new project (default path:
                                 ~/.carma/projects)
     create midi-track           append an empty midi track to a project
@@ -60,10 +61,70 @@ USAGE:
 
 Lists every hardware input/output and system monitor port the engine sees as
 one JSON array, e.g.
-[{\"name\":\"Headphones\",\"direction\":\"output\",\"kind\":\"hardware\",\"hardware_channels\":[1,2]},
-{\"name\":\"system: Headphones (monitor)\",\"direction\":\"input\",\"kind\":\"monitor\",\"hardware_channels\":[1,2]}].
+[{\"name\":\"Headphones\",\"key\":\"alsa:acp:Headphones\",\"direction\":\"output\",\"kind\":\"hardware\",\"hardware_channels\":[1,2]},
+{\"name\":\"system: Headphones (monitor)\",\"key\":\"alsa_output.Headphones.monitor\",\"monitor_of\":\"alsa:acp:Headphones\",\"direction\":\"input\",\"kind\":\"monitor\",\"hardware_channels\":[1,2]}].
+Every entry carries its stable `key`; monitor entries carry `monitor_of`, the
+sink device's key. Read-only: never creates or changes the binding catalog.
 
 No options.
+";
+
+const PORT_HELP: &str = "\
+carma port — manage the machine-local device binding catalog
+
+USAGE:
+    carma port list
+    carma port bind input|output <alias> --device <selector> [--channels 1,2]
+    carma port unbind <alias>
+
+Bindings live in ~/.carma/devices/ports.json ($CARMA_DATA_DIR overrides the
+data root) as {inputs, outputs} maps from alias to
+{device_key, device, channels}. Every command prints the resulting catalog
+JSON. Run `carma port <subcommand> --help` for details.
+";
+
+const PORT_LIST_HELP: &str = "\
+carma port list — print the device binding catalog
+
+USAGE:
+    carma port list
+
+Prints the catalog JSON. A missing catalog file prints
+{\"inputs\":{},\"outputs\":{}} without creating it.
+
+No options.
+";
+
+const PORT_BIND_HELP: &str = "\
+carma port bind — bind a device to a port alias
+
+USAGE:
+    carma port bind input|output <alias> --device <selector> [--channels 1,2]
+
+Resolves <selector> against live hardware devices of that direction by exact
+key, node name or description (monitors are excluded). Channels default to
+the device's full hardware channel set; --channels takes a comma-separated
+1-based subset. Overwrites an existing alias and prints the catalog JSON.
+Binding a monitor as input is refused: bind its sink as an output alias and
+capture with -p <output alias>.
+
+OPTIONS:
+    --device <selector>    device key, node name or description
+    --channels <list>      comma-separated 1-based channels (default: all)
+    -h, --help             print this help
+";
+
+const PORT_UNBIND_HELP: &str = "\
+carma port unbind — remove a port alias binding
+
+USAGE:
+    carma port unbind <alias>
+
+Removes <alias> from the catalog and prints the resulting catalog JSON.
+Errors when the alias is unknown.
+
+OPTIONS:
+    -h, --help    print this help
 ";
 
 const CREATE_HELP: &str = "\
@@ -572,6 +633,10 @@ fn help_for(parts: &[&str]) -> Option<&'static str> {
     match parts {
         [] => Some(USAGE),
         ["devices"] => Some(DEVICES_HELP),
+        ["port"] => Some(PORT_HELP),
+        ["port", "list"] => Some(PORT_LIST_HELP),
+        ["port", "bind"] => Some(PORT_BIND_HELP),
+        ["port", "unbind"] => Some(PORT_UNBIND_HELP),
         ["create"] => Some(CREATE_HELP),
         ["create", "midi-track"] => Some(CREATE_MIDI_TRACK_HELP),
         ["create", "audio-track"] => Some(CREATE_AUDIO_TRACK_HELP),
@@ -639,7 +704,7 @@ USAGE:
 
 Prints the completion script for the named shell on stdout (zsh is the
 default when the argument is omitted and $SHELL says zsh). Completes
-commands, subcommands (create, send, config, history, completions) and
+commands, subcommands (create, send, config, history, completions, port) and
 per-command options; it does not complete dynamic values (track/source/port
 ids). Regenerate after command changes: the scripts are static.
 ";
@@ -657,6 +722,7 @@ _carma() {
   if (( CURRENT == 2 )); then
     cmds=(
       'devices:list hardware and monitor ports (and refresh project ports)'
+      'port:manage machine-local device bindings'
       'create:scaffold a new project or a track'
       'record:record a take until Ctrl-C'
       'metronome:play the metronome click'
@@ -696,6 +762,12 @@ _carma() {
     history)
       if (( CURRENT == 3 )); then _values 'subcommand' list restore undo redo; return; fi
       opts=(-c --config) ;;
+    port)
+      if (( CURRENT == 3 )); then _values 'subcommand' list bind unbind; return; fi
+      case "${words[3]}" in
+        bind) opts=(--device --channels) ;;
+        *) opts=() ;;
+      esac ;;
     completions)
       if (( CURRENT == 3 )); then _values 'shell' zsh bash fish; return; fi ;;
     record)
@@ -724,7 +796,7 @@ _carma() {
   cmd="${COMP_WORDS[1]}"
 
   if (( COMP_CWORD == 1 )); then
-    COMPREPLY=( $(compgen -W 'devices create record metronome config history import render instrument daemon synth vkey status send help completions' -- "$cur") )
+    COMPREPLY=( $(compgen -W 'devices port create record metronome config history import render instrument daemon synth vkey status send help completions' -- "$cur") )
     return
   fi
 
@@ -756,6 +828,15 @@ _carma() {
         return
       fi
       opts='-c --config' ;;
+    port)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W 'list bind unbind' -- "$cur") )
+        return
+      fi
+      case "${COMP_WORDS[2]}" in
+        bind) opts='--device --channels' ;;
+        *) opts='' ;;
+      esac ;;
     completions)
       if (( COMP_CWORD == 2 )); then
         COMPREPLY=( $(compgen -W 'zsh bash fish' -- "$cur") )
@@ -778,6 +859,7 @@ complete -c carma -f
 
 # Top-level commands.
 complete -c carma -n '__fish_use_subcommand' -a 'devices' -d 'list hardware and monitor ports'
+complete -c carma -n '__fish_use_subcommand' -a 'port' -d 'manage machine-local device bindings'
 complete -c carma -n '__fish_use_subcommand' -a 'create' -d 'scaffold a new project or a track'
 complete -c carma -n '__fish_use_subcommand' -a 'record' -d 'record a take until Ctrl-C'
 complete -c carma -n '__fish_use_subcommand' -a 'metronome' -d 'play the metronome click'
@@ -800,6 +882,7 @@ complete -c carma -n '__fish_seen_subcommand_from create; and not __fish_seen_su
 complete -c carma -n '__fish_seen_subcommand_from send; and test (count (commandline -opc)) -le 2' -a 'record note play pause stop move autom reload status'
 complete -c carma -n '__fish_seen_subcommand_from config; and test (count (commandline -opc)) -le 2' -a 'get set'
 complete -c carma -n '__fish_seen_subcommand_from history; and test (count (commandline -opc)) -le 2' -a 'list restore undo redo'
+complete -c carma -n '__fish_seen_subcommand_from port; and test (count (commandline -opc)) -le 2' -a 'list bind unbind'
 complete -c carma -n '__fish_seen_subcommand_from completions; and test (count (commandline -opc)) -le 2' -a 'zsh bash fish'
 
 # Per-command options.
@@ -815,6 +898,8 @@ complete -c carma -n '__fish_seen_subcommand_from render' -l format -r -a 'wav o
 complete -c carma -n '__fish_seen_subcommand_from render' -l output-dir -r -d 'output folder'
 complete -c carma -n '__fish_seen_subcommand_from create; and __fish_seen_subcommand_from audio-track' -l source -r -d 'source id'
 complete -c carma -n '__fish_seen_subcommand_from create; and __fish_seen_subcommand_from midi-track audio-track' -l output -r -d 'bus id'
+complete -c carma -n '__fish_seen_subcommand_from port; and __fish_seen_subcommand_from bind' -l device -r -d 'device key, name or description'
+complete -c carma -n '__fish_seen_subcommand_from port; and __fish_seen_subcommand_from bind' -l channels -r -d 'comma-separated 1-based channels'
 "##;
 
 /// `carma completions [<zsh|bash|fish>]`: prints the completion script for the
@@ -903,6 +988,7 @@ fn main() -> ExitCode {
 
     match cmd.as_str() {
         "devices" => devices(args),
+        "port" => port(args),
         "create" => create(args),
         "record" => record(args),
         "metronome" => metronome(args),
@@ -2224,6 +2310,276 @@ fn devices(mut args: impl Iterator<Item = String>) -> ExitCode {
     }
 }
 
+/// `carma port list|bind|unbind`: manages the machine-local device binding
+/// catalog without a project or daemon; every successful command prints the
+/// resulting catalog JSON.
+fn port(mut args: impl Iterator<Item = String>) -> ExitCode {
+    let Some(sub) = args.next() else {
+        eprintln!("missing port subcommand\n\ntry 'carma port --help' for usage");
+        return ExitCode::from(2);
+    };
+    match sub.as_str() {
+        "--help" | "-h" => {
+            println!("{PORT_HELP}");
+            ExitCode::SUCCESS
+        }
+        "list" => port_list(args),
+        "bind" => port_bind(args),
+        "unbind" => port_unbind(args),
+        other => {
+            eprintln!("unknown port subcommand: {other}\n\ntry 'carma port --help' for usage");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn port_list(mut args: impl Iterator<Item = String>) -> ExitCode {
+    if let Some(arg) = args.next() {
+        return match arg.as_str() {
+            "--help" | "-h" => {
+                println!("{PORT_LIST_HELP}");
+                ExitCode::SUCCESS
+            }
+            other => {
+                eprintln!("unknown option: {other}\n\ntry 'carma port list --help' for usage");
+                ExitCode::from(2)
+            }
+        };
+    }
+    match config::load_catalog() {
+        Ok(catalog) => {
+            println!("{}", catalog.to_json_string());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn port_bind(mut args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma port bind --help' for usage";
+    let mut positionals: Vec<String> = Vec::new();
+    let mut device: Option<String> = None;
+    let mut channels: Option<String> = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--help" | "-h" => {
+                println!("{PORT_BIND_HELP}");
+                return ExitCode::SUCCESS;
+            }
+            "--device" => match args.next() {
+                Some(v) => device = Some(v),
+                None => {
+                    eprintln!("missing value for --device{HINT}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--channels" => match args.next() {
+                Some(v) => channels = Some(v),
+                None => {
+                    eprintln!("missing value for --channels{HINT}");
+                    return ExitCode::from(2);
+                }
+            },
+            other if other.starts_with('-') => {
+                eprintln!("unknown option: {other}{HINT}");
+                return ExitCode::from(2);
+            }
+            other => positionals.push(other.to_string()),
+        }
+    }
+    if positionals.len() != 2 {
+        eprintln!("expected: carma port bind input|output <alias> --device <selector>{HINT}");
+        return ExitCode::from(2);
+    }
+    let direction = match config::BindingDirection::parse(&positionals[0]) {
+        Some(d) => d,
+        None => {
+            eprintln!("direction must be input or output{HINT}");
+            return ExitCode::from(2);
+        }
+    };
+    let alias = &positionals[1];
+    if alias.is_empty() {
+        eprintln!("alias must not be empty{HINT}");
+        return ExitCode::from(2);
+    }
+    let Some(selector) = device else {
+        eprintln!("missing --device <selector>{HINT}");
+        return ExitCode::from(2);
+    };
+    let devices = match CarmaEngine::list_devices() {
+        Ok(list) => list,
+        Err(e) => {
+            eprintln!("error: failed to list devices: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let selected = match resolve_port_device(&devices, direction, &selector) {
+        Ok(device) => device,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let channel_list = match channels {
+        Some(raw) => match parse_channels(&raw) {
+            Ok(list) => list,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::FAILURE;
+            }
+        },
+        None => selected.hardware_channels.clone(),
+    };
+    if channel_list.is_empty() {
+        eprintln!("error: channels must not be empty");
+        return ExitCode::FAILURE;
+    }
+    if let Some(bad) = channel_list
+        .iter()
+        .find(|ch| !selected.hardware_channels.contains(ch))
+    {
+        eprintln!(
+            "error: channel {bad} is not available on {} ({}); hardware channels: {:?}",
+            selected.key, selected.description, selected.hardware_channels
+        );
+        return ExitCode::FAILURE;
+    }
+    let binding = config::PortBinding {
+        device_key: selected.key.clone(),
+        device: selected.description.clone(),
+        channels: channel_list,
+    };
+    match config::bind_port(&config::ports_catalog_path(), direction, alias, binding) {
+        Ok(catalog) => {
+            println!("{}", catalog.to_json_string());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn port_unbind(args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma port unbind --help' for usage";
+    let mut positionals: Vec<String> = Vec::new();
+    for arg in args {
+        match arg.as_str() {
+            "--help" | "-h" => {
+                println!("{PORT_UNBIND_HELP}");
+                return ExitCode::SUCCESS;
+            }
+            other if other.starts_with('-') => {
+                eprintln!("unknown option: {other}{HINT}");
+                return ExitCode::from(2);
+            }
+            other => positionals.push(other.to_string()),
+        }
+    }
+    if positionals.len() != 1 {
+        eprintln!("expected: carma port unbind <alias>{HINT}");
+        return ExitCode::from(2);
+    }
+    match config::unbind_port(&config::ports_catalog_path(), &positionals[0]) {
+        Ok(catalog) => {
+            println!("{}", catalog.to_json_string());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn parse_channels(raw: &str) -> Result<Vec<u32>, String> {
+    if raw.trim().is_empty() {
+        return Err("channels must not be empty".into());
+    }
+    let mut channels = Vec::new();
+    for part in raw.split(',') {
+        let part = part.trim();
+        let n: u32 = part.parse().map_err(|_| {
+            format!("invalid channel \"{part}\": channels must be positive 1-based integers")
+        })?;
+        if n == 0 {
+            return Err("channels must be positive 1-based integers".into());
+        }
+        if channels.contains(&n) {
+            return Err(format!("channels must not repeat: {n}"));
+        }
+        channels.push(n);
+    }
+    Ok(channels)
+}
+
+fn resolve_port_device<'a>(
+    devices: &'a [audio_io::Device],
+    direction: config::BindingDirection,
+    selector: &str,
+) -> Result<&'a audio_io::Device, String> {
+    let matches_direction = |d: &audio_io::Device| match direction {
+        config::BindingDirection::Input => d.direction == audio_io::Direction::Input,
+        config::BindingDirection::Output => d.direction == audio_io::Direction::Output,
+    };
+    let label = match direction {
+        config::BindingDirection::Input => "input",
+        config::BindingDirection::Output => "output",
+    };
+    let in_direction: Vec<&audio_io::Device> =
+        devices.iter().filter(|d| matches_direction(d)).collect();
+    let hardware: Vec<&audio_io::Device> = in_direction
+        .iter()
+        .copied()
+        .filter(|d| d.kind == audio_io::DeviceKind::Hardware)
+        .collect();
+    let matches_selector = |d: &&audio_io::Device| {
+        d.key == selector || d.name == selector || d.description == selector
+    };
+    let matched: Vec<&audio_io::Device> = hardware
+        .iter()
+        .copied()
+        .filter(|d| matches_selector(d))
+        .collect();
+    if matched.len() == 1 {
+        return Ok(matched[0]);
+    }
+    if direction == config::BindingDirection::Input && matched.is_empty() {
+        let monitor_match = in_direction
+            .iter()
+            .copied()
+            .any(|d| d.kind == audio_io::DeviceKind::Monitor && matches_selector(&d));
+        if monitor_match {
+            return Err("monitor devices cannot be bound as inputs; bind the output and capture -p <output alias>".into());
+        }
+    }
+    let candidates = |list: &[&audio_io::Device]| {
+        if list.is_empty() {
+            "none".to_string()
+        } else {
+            list.iter()
+                .map(|d| format!("{} ({})", d.key, d.description))
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    };
+    if matched.len() > 1 {
+        return Err(format!(
+            "selector \"{selector}\" matches multiple hardware {label}s: {}",
+            candidates(&matched)
+        ));
+    }
+    Err(format!(
+        "no hardware {label} matches selector \"{selector}\"; live hardware {label}s: {}",
+        candidates(&hardware)
+    ))
+}
+
 /// `carma create [<path>] <name>`: scaffolds `<path>/<slug>/project.json`
 /// (with <path> defaulting to `~/.carma/projects`, the well-known data
 /// root) and prints the created file's path. `carma create midi-track` and
@@ -2803,4 +3159,83 @@ fn send_config_notify(config_path: &std::path::Path, key: &str) -> Result<(), St
         return Err("read response".to_string());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod port_resolution_tests {
+    use super::*;
+
+    fn device(
+        key: &str,
+        name: &str,
+        description: &str,
+        direction: audio_io::Direction,
+        kind: audio_io::DeviceKind,
+    ) -> audio_io::Device {
+        audio_io::Device {
+            id: 1,
+            name: name.into(),
+            key: key.into(),
+            description: description.into(),
+            direction,
+            kind,
+            hardware_channels: vec![1, 2],
+            monitor_of: None,
+        }
+    }
+
+    #[test]
+    fn ambiguous_selector_errors_listing_matching_candidates() {
+        let devices = vec![
+            device(
+                "key-a",
+                "node-a",
+                "Shared Name",
+                audio_io::Direction::Input,
+                audio_io::DeviceKind::Hardware,
+            ),
+            device(
+                "key-b",
+                "node-b",
+                "Shared Name",
+                audio_io::Direction::Input,
+                audio_io::DeviceKind::Hardware,
+            ),
+        ];
+        let err = resolve_port_device(&devices, config::BindingDirection::Input, "Shared Name")
+            .unwrap_err();
+        assert!(err.contains("multiple"), "{err}");
+        assert!(err.contains("key-a (Shared Name)"), "{err}");
+        assert!(err.contains("key-b (Shared Name)"), "{err}");
+    }
+
+    #[test]
+    fn no_match_lists_every_live_hardware_candidate_of_the_direction() {
+        let devices = vec![
+            device(
+                "in-key",
+                "in-node",
+                "Input One",
+                audio_io::Direction::Input,
+                audio_io::DeviceKind::Hardware,
+            ),
+            device(
+                "mon-key",
+                "out.monitor",
+                "system: Out (monitor)",
+                audio_io::Direction::Input,
+                audio_io::DeviceKind::Monitor,
+            ),
+        ];
+        let err =
+            resolve_port_device(&devices, config::BindingDirection::Input, "mon-key").unwrap_err();
+        assert!(err.contains("monitor devices cannot be bound"), "{err}");
+        let err =
+            resolve_port_device(&devices, config::BindingDirection::Input, "nope").unwrap_err();
+        assert!(err.contains("in-key (Input One)"), "{err}");
+        assert!(
+            !err.contains("mon-key"),
+            "monitor listed as candidate: {err}"
+        );
+    }
 }

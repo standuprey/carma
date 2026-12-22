@@ -21,6 +21,7 @@ pub fn fake_devices() -> Vec<Device> {
             direction: Direction::Input,
             kind: DeviceKind::Hardware,
             hardware_channels: vec![2],
+            monitor_of: None,
         },
         Device {
             id: 2,
@@ -30,6 +31,7 @@ pub fn fake_devices() -> Vec<Device> {
             direction: Direction::Input,
             kind: DeviceKind::Hardware,
             hardware_channels: vec![1, 2],
+            monitor_of: None,
         },
         Device {
             id: 5,
@@ -39,6 +41,7 @@ pub fn fake_devices() -> Vec<Device> {
             direction: Direction::Input,
             kind: DeviceKind::Monitor,
             hardware_channels: vec![1, 2],
+            monitor_of: Some("fake-speakers".into()),
         },
         Device {
             id: 3,
@@ -48,6 +51,7 @@ pub fn fake_devices() -> Vec<Device> {
             direction: Direction::Output,
             kind: DeviceKind::Hardware,
             hardware_channels: vec![1, 2],
+            monitor_of: None,
         },
         // A second output stands in for an alternate monitor/interface pair,
         // so a live route change resolves to a *distinct* fake device and the
@@ -60,6 +64,7 @@ pub fn fake_devices() -> Vec<Device> {
             direction: Direction::Output,
             kind: DeviceKind::Hardware,
             hardware_channels: vec![1, 2],
+            monitor_of: None,
         },
     ]
 }
@@ -176,8 +181,8 @@ impl FakeSurface {
             .clone()
     }
 
-    /// A fake output sink writing the rendered stream for `device` (its
-    /// friendly description, e.g. `Fake Speakers`).
+    /// A fake output sink writing the rendered stream for `device`, keyed by
+    /// the device's stable `key`.
     pub fn output_sink_for(&self, device: &Device) -> FakeOutputSink {
         self.output_sink_for_at(device, 0)
     }
@@ -190,20 +195,16 @@ impl FakeSurface {
             channels: CHANNELS,
             recorded: Vec::new(),
             frames: 0,
-            stream: Some(self.stream(&device.description)),
+            stream: Some(self.stream(&device.key)),
             stream_offset: start_frame,
         }
     }
 
-    /// A fake monitor capture source for the sink named by the monitor device
-    /// description (`system: <sink> (monitor)`).
+    /// A fake monitor capture source tapping the sink named by the monitor's
+    /// `monitor_of` relation (its sink device key).
     pub fn monitor_source_for(&self, monitor: &Device) -> FakeAudioSource {
-        let sink = monitor
-            .description
-            .strip_prefix("system: ")
-            .and_then(|s| s.strip_suffix(" (monitor)"))
-            .unwrap_or(&monitor.description);
-        let stream = self.stream(sink);
+        let sink = monitor.monitor_of.clone().unwrap_or_default();
+        let stream = self.stream(&sink);
         let reader = stream.lock().unwrap().add_reader();
         FakeAudioSource {
             channels: CHANNELS,
@@ -215,9 +216,9 @@ impl FakeSurface {
         }
     }
 
-    /// Snapshot of the raw interleaved frames rendered to `device` so far.
-    pub fn played_samples(&self, device: &str) -> Vec<f32> {
-        self.stream(device).lock().unwrap().samples.clone()
+    /// Snapshot of the raw interleaved frames rendered to `device_key` so far.
+    pub fn played_samples(&self, device_key: &str) -> Vec<f32> {
+        self.stream(device_key).lock().unwrap().samples.clone()
     }
 }
 
@@ -475,6 +476,20 @@ mod tests {
     }
 
     #[test]
+    fn fake_devices_publish_sink_keys_and_monitor_links() {
+        let devices = fake_devices();
+        assert_eq!(devices.len(), 5);
+        let monitor = devices
+            .iter()
+            .find(|d| d.kind == DeviceKind::Monitor)
+            .unwrap();
+        assert_eq!(monitor.monitor_of.as_deref(), Some("fake-speakers"));
+        for device in devices.iter().filter(|d| d.kind == DeviceKind::Hardware) {
+            assert_eq!(device.monitor_of, None, "{} has no sink link", device.key);
+        }
+    }
+
+    #[test]
     fn fake_surface_advances_past_silence_before_playback() {
         let devices = fake_devices();
         let monitor = devices
@@ -495,7 +510,7 @@ mod tests {
         let block = vec![0.25f32; 4 * 2];
         sink.play(&block);
         assert_eq!(
-            surface.played_samples("Fake Speakers").len(),
+            surface.played_samples("fake-speakers").len(),
             block.len(),
             "silence before playback must not be retained as a padded gap"
         );
@@ -527,7 +542,7 @@ mod tests {
         // A different output device has its own stream.
         surface.output_sink_for(headphones).play(&[0.75f32; 2 * 2]);
 
-        assert_eq!(surface.played_samples("Fake Speakers"), block);
+        assert_eq!(surface.played_samples("fake-speakers"), block);
 
         let mut tap = surface.monitor_source_for(monitor);
         let mut got = vec![0.0f32; 4 * 2];
@@ -540,7 +555,7 @@ mod tests {
             "past the stream is silence"
         );
         assert!(
-            surface.played_samples("Fake Speakers").is_empty(),
+            surface.played_samples("fake-speakers").is_empty(),
             "consumed frames are pruned"
         );
     }

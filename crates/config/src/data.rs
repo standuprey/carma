@@ -35,3 +35,8 @@ pub fn default_projects_dir() -> PathBuf {
 pub fn instruments_store_dir() -> PathBuf {
     data_root().join("instruments")
 }
+
+/// The machine-local device binding catalog: `<root>/devices/ports.json`.
+pub fn ports_catalog_path() -> PathBuf {
+    data_root().join("devices").join("ports.json")
+}

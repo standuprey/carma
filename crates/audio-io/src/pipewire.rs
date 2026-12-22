@@ -257,6 +257,9 @@ pub struct Device {
     /// `[1, 2]`). Derived from the negotiated channel positions; unresolvable
     /// nodes fall back to `1..=count`.
     pub hardware_channels: Vec<u32>,
+    /// For a monitor source, the stable `key` of the sink it captures;
+    /// `None` on ordinary hardware devices.
+    pub monitor_of: Option<String>,
 }
 
 /// Errors produced by the PipeWire backend.
@@ -563,7 +566,7 @@ impl PipeWireSession {
                         // (port-independent), else the node name.
                         let key = props.get("object.path").unwrap_or("").to_string();
                         let key = if key.is_empty() { name.clone() } else { key };
-                        let device = Device {
+                        let mut device = Device {
                             id: obj.id,
                             name,
                             key,
@@ -577,12 +580,22 @@ impl PipeWireSession {
                                 props.get("audio.position").unwrap_or(""),
                                 count,
                             ),
+                            monitor_of: None,
                         };
-                        let change = DeviceChange::Added(device.clone());
                         let mut s = reg_shared_add.lock().unwrap();
                         if s.entries.iter().any(|e| e.registry_id == obj.id) {
                             return;
                         }
+                        if device.kind == DeviceKind::Monitor {
+                            if let Some(sink_name) = device.name.strip_suffix(".monitor") {
+                                if let Some(sink) = s.entries.iter().find(|e| {
+                                    e.media_class == "Audio/Sink" && e.device.name == sink_name
+                                }) {
+                                    device.monitor_of = Some(sink.device.key.clone());
+                                }
+                            }
+                        }
+                        let change = DeviceChange::Added(device.clone());
                         s.entries.push(SnapshotEntry {
                             registry_id: obj.id,
                             device,
@@ -900,18 +913,44 @@ pub fn session_start_count() -> u64 {
     SESSION_START_COUNT.load(Ordering::Relaxed)
 }
 
+/// Links every monitor source to its sink's stable `key` by matching the
+/// standard `<sink node name>.monitor` node name against the sink entries.
+/// Ordinary hardware keeps `monitor_of` unset; the relation never parses the
+/// display description.
+fn link_monitors(devices: &mut [Device]) {
+    let sink_keys: HashMap<String, String> = devices
+        .iter()
+        .filter(|d| d.direction == Direction::Output)
+        .map(|d| (d.name.clone(), d.key.clone()))
+        .collect();
+    for device in devices.iter_mut() {
+        device.monitor_of = if device.kind == DeviceKind::Monitor {
+            device
+                .name
+                .strip_suffix(".monitor")
+                .and_then(|sink| sink_keys.get(sink).cloned())
+        } else {
+            None
+        };
+    }
+}
+
 /// Lists the available capture (`Audio/Source`) nodes currently on the graph.
 /// Reads the session's cached snapshot; fails only when the daemon cannot be
 /// reached ([`AudioIoError::PipeWire`]).
 pub fn list_capture_devices() -> Result<Vec<Device>, AudioIoError> {
     let session = PipeWireSession::global()?;
-    let shared = session.shared.lock().unwrap();
-    Ok(shared
+    let mut devices: Vec<Device> = session
+        .shared
+        .lock()
+        .unwrap()
         .entries
         .iter()
         .filter(|e| e.media_class == "Audio/Source")
         .map(|e| e.device.clone())
-        .collect())
+        .collect();
+    link_monitors(&mut devices);
+    Ok(devices)
 }
 
 /// Lists every input and output node the session currently sees, inputs first
@@ -929,6 +968,7 @@ pub fn list_devices() -> Result<Vec<Device>, AudioIoError> {
         .collect();
     // Stable ordering: inputs before outputs.
     all.sort_by_key(|d| !matches!(d.direction, Direction::Input));
+    link_monitors(&mut all);
     Ok(all)
 }
 
@@ -949,7 +989,7 @@ pub fn find_capture_device(selector: &str) -> Result<Option<Device>, AudioIoErro
 /// nodes (e.g. a loopback's output) for automated capture tests.
 pub fn find_node(selector: &str) -> Result<Option<Device>, AudioIoError> {
     let session = PipeWireSession::global()?;
-    let nodes: Vec<Device> = session
+    let mut nodes: Vec<Device> = session
         .shared
         .lock()
         .unwrap()
@@ -957,6 +997,7 @@ pub fn find_node(selector: &str) -> Result<Option<Device>, AudioIoError> {
         .iter()
         .map(|e| e.device.clone())
         .collect();
+    link_monitors(&mut nodes);
     if let Some(device) = nodes.iter().find(|d| d.name == selector) {
         return Ok(Some(device.clone()));
     }
@@ -1236,6 +1277,50 @@ mod tests {
         assert_eq!(dir, Direction::Output);
         assert_eq!(kind, DeviceKind::Hardware);
         assert_eq!(name, "Scarlett Solo USB");
+    }
+
+    #[test]
+    fn links_each_monitor_to_its_sink_key_and_leaves_hardware_unset() {
+        let device = |id, name: &str, key: &str, description: &str, direction, kind| Device {
+            id,
+            name: name.into(),
+            key: key.into(),
+            description: description.into(),
+            direction,
+            kind,
+            hardware_channels: vec![1, 2],
+            monitor_of: None,
+        };
+        let mut devices = vec![
+            device(
+                1,
+                "alsa_output.usb",
+                "alsa:acp:usb",
+                "Scarlett Solo USB",
+                Direction::Output,
+                DeviceKind::Hardware,
+            ),
+            device(
+                2,
+                "alsa_output.usb.monitor",
+                "alsa_output.usb.monitor",
+                "system: Scarlett Solo USB (monitor)",
+                Direction::Input,
+                DeviceKind::Monitor,
+            ),
+            device(
+                3,
+                "alsa_input.usb",
+                "alsa:acp:usb-in",
+                "Scarlett Solo USB",
+                Direction::Input,
+                DeviceKind::Hardware,
+            ),
+        ];
+        link_monitors(&mut devices);
+        assert_eq!(devices[1].monitor_of.as_deref(), Some("alsa:acp:usb"));
+        assert_eq!(devices[0].monitor_of, None);
+        assert_eq!(devices[2].monitor_of, None);
     }
 
     #[test]

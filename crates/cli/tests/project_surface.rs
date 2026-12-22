@@ -87,11 +87,11 @@ fn devices_lists_fake_monitor_and_create_scaffolds_it_as_input() {
     assert_eq!(
         list,
         serde_json::json!([
-            {"name":"Fake Input 1","direction":"input","kind":"hardware","hardware_channels":[2]},
-            {"name":"Fake Input 2","direction":"input","kind":"hardware","hardware_channels":[1,2]},
-            {"name":"system: Fake Speakers (monitor)","direction":"input","kind":"monitor","hardware_channels":[1,2]},
-            {"name":"Fake Headphones","direction":"output","kind":"hardware","hardware_channels":[1,2]},
-            {"name":"Fake Speakers","direction":"output","kind":"hardware","hardware_channels":[1,2]}
+            {"name":"Fake Input 1","key":"fake-input-1","direction":"input","kind":"hardware","hardware_channels":[2]},
+            {"name":"Fake Input 2","key":"fake-input-2","direction":"input","kind":"hardware","hardware_channels":[1,2]},
+            {"name":"system: Fake Speakers (monitor)","key":"fake-monitor","monitor_of":"fake-speakers","direction":"input","kind":"monitor","hardware_channels":[1,2]},
+            {"name":"Fake Headphones","key":"fake-headphones","direction":"output","kind":"hardware","hardware_channels":[1,2]},
+            {"name":"Fake Speakers","key":"fake-speakers","direction":"output","kind":"hardware","hardware_channels":[1,2]}
         ])
     );
 
@@ -375,6 +375,7 @@ fn completions_cover_every_command_and_subcommand() {
             "vkey",
             "status",
             "send",
+            "port",
             "help",
             "completions",
         ] {
@@ -389,6 +390,8 @@ fn completions_cover_every_command_and_subcommand() {
             "restore",
             "undo",
             "redo",
+            "bind",
+            "unbind",
         ] {
             assert!(text.contains(sub), "{shell} script must name {sub}");
         }
