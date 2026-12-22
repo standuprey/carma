@@ -160,8 +160,8 @@ impl FakeSinkStream {
 }
 
 /// A per-plan fake device surface: output sinks and monitor sources share one
-/// stream per output device description (`Fake Speakers`, `Fake Headphones`),
-/// so a monitor of Fake Speakers captures exactly what was rendered to it.
+/// stream per output device key (`fake-speakers`, `fake-headphones`), so a
+/// monitor of Fake Speakers captures exactly what was rendered to it.
 #[derive(Debug, Default)]
 pub struct FakeSurface {
     streams: Mutex<HashMap<String, Arc<Mutex<FakeSinkStream>>>>,
