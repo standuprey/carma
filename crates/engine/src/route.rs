@@ -12,7 +12,6 @@ use crate::CarmaEngine;
 /// A take input resolved through a project input alias and its catalog
 /// binding.
 pub(crate) struct ResolvedInput {
-    pub alias: String,
     pub device: Device,
     pub channels: Vec<u32>,
 }
@@ -193,7 +192,6 @@ pub(crate) fn resolve_input_device(
     let device = find_device(&alias, label, binding, Direction::Input, &devices)?;
     validate_channels(&alias, label, binding, device, Direction::Input, &devices)?;
     Ok(ResolvedInput {
-        alias,
         device: device.clone(),
         channels: binding.channels.clone(),
     })

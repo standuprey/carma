@@ -5244,7 +5244,7 @@ fn alias_plan_matches_device_key_and_ignores_display_description() {
         &catalog,
     )
     .unwrap();
-    assert_eq!(take.input_port_name, "in");
+    assert_eq!(take.input_port_name, "Fake Input 2");
     assert_eq!(take.engine.wired_output_port().as_deref(), Some("out-main"));
 
     CarmaEngine::plan_metronome_with_catalog(&dir.join("project.json"), None, true, &catalog)
