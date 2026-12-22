@@ -227,7 +227,7 @@ impl CarmaEngine {
         // binding supplies the live device key and channel subset.
         let resolved_input =
             crate::route::resolve_input_device(&config, input_port_id, fake, catalog)?;
-        let input_name = resolved_input.alias;
+        let input_name = resolved_input.device.description.clone();
         let input_dev = resolved_input.device;
         let input_hw_channels = resolved_input.channels;
         let input_channels = input_hw_channels.len();
