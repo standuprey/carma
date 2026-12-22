@@ -72,8 +72,12 @@ cargo test
 ## Quick start
 
 ```sh
-# list your input/output devices as JSON
+# list your input/output devices as JSON (each with a stable key)
 carma devices
+
+# bind your hardware to the project's default aliases in the local catalog
+carma port bind input in --device "<input key or name>"
+carma port bind output out --device "<output key or name>"
 
 # scaffold a project (slug derived from the name: "Good Carma" -> good_carma)
 carma create ~/Music "Good Carma"
@@ -85,12 +89,14 @@ carma record
 
 carma keeps its non-project data under `~/.carma` (`$CARMA_DATA_DIR` moves
 the whole root, useful in tests or a custom home): `carma create` with no
-folder scaffolds into `~/.carma/projects/<slug>/`, and `carma instrument
-add` copies each registered library into the shared store
-`~/.carma/instruments/`, with the project's registry entry pointing at it
-absolutely.
+folder scaffolds into `~/.carma/projects/<slug>/`, `carma instrument add`
+copies each registered library into the shared store
+`~/.carma/instruments/` with the project's registry entry pointing at it
+absolutely, and machine-local device bindings live in
+`~/.carma/devices/ports.json`.
 
-Default capture is the project's first input port at 48 kHz / 24-bit stereo,
+Default capture is the live hardware input bound to the project's first
+`ports.inputs` alias (`in` in a fresh project) at 48 kHz / 24-bit stereo,
 written to `media/take_<timestamp>.wav`. Enable the metronome first if you
 want a click and count-off while recording:
 
@@ -139,6 +145,7 @@ every `carma send <cmd>` — prints that command's own rubrics. `carma help
 
 ```
 carma devices                     list input/output devices as JSON
+carma port list|bind|unbind       manage machine-local device bindings
 carma create [<path>] <name>      scaffold a new project (default path:
                                   ~/.carma/projects)
 carma create midi-track           append an empty midi track to a project
@@ -165,9 +172,10 @@ carma send <cmd>                  forward one command to the running daemon
 Shared options:
 
 - `-c, --config <file>` — project file to read/write (default: `./project.json`)
-- `-p, --port, --input-port <input_port_id>` — input port to capture from
-  (default: first `ports.inputs`; the explicit `--input-port` name is the
-  spelled-out form on `send record`)
+- `-p, --port, --input-port <port_alias>` — take capture selector: a
+  declared input alias for hardware capture, or a declared output alias to
+  capture that sink's monitor (default: first `ports.inputs` alias; the
+  explicit `--input-port` name is the spelled-out form on `send record`)
 - `-o, --output <out.wav>` — recording destination (default: `<project>/media/take_<timestamp>.wav`)
 - `--bpm <bpm>` — metronome tempo override (default: `tempo[0].bpm`)
 - `--bars <bars>` — stop the metronome after this many whole bars
@@ -175,19 +183,33 @@ Shared options:
 ### Commands
 
 **`devices`** — prints the device surface as a JSON array, e.g.
-`[{"name":"Headphones","direction":"output","kind":"hardware","hardware_channels":[1,2]},
-{"name":"system: Headphones (monitor)","direction":"input","kind":"monitor","hardware_channels":[1,2]}]`.
-Use it to find the input port id you pass to `record -p`.
+`[{"name":"Headphones","key":"alsa:acp:Headphones","direction":"output","kind":"hardware","hardware_channels":[1,2]},
+{"name":"system: Headphones (monitor)","key":"alsa_output.Headphones.monitor","monitor_of":"alsa:acp:Headphones","direction":"input","kind":"monitor","hardware_channels":[1,2]}]`.
+Every entry carries its stable `key`; monitor entries also carry `monitor_of`
+(the sink device's `key`), while hardware entries omit it. Use the keys/names
+to bind aliases with `carma port bind`. Read-only: it never creates or changes
+the binding catalog.
+
+**`port list|bind|unbind`** — manage the machine-local binding catalog (see
+*Device bindings and portable projects* below). `port list` prints the catalog
+JSON; `port bind input|output <alias> --device <selector> [--channels 1,2]`
+resolves `<selector>` against live hardware devices of that direction (exact
+key, node name or description; monitors excluded), defaults channels to all
+`hardware_channels`, rejects empty or non-subset channels, overwrites an
+existing alias, and errors listing live candidates on no/ambiguous match.
+Binding a monitor as an input is refused with a hint to bind its sink as an
+output and capture through that alias. `port unbind <alias>` removes the alias
+from both direction maps and errors on an unknown alias. All three print the
+resulting catalog JSON.
 
 **`create [<path>] <name>`** — scaffolds `<path>/<slug>/project.json` (with an
-explicit `<path>`, or `~/.carma/projects` by default) with populated `ports`,
-an empty track surface (`sources`/`tracks`), a Master bus and the metronome
-routed to the first output, a 120 bpm / 4-4 default, and `history.limit` 100.
-Monitor ports scaffold into `ports.inputs` alongside the hardware inputs (see
-*Recording system audio* below).
-The project name is slugified: `"Good Carma"` → `good_carma`. Fails if the
-target directory already exists and is non-empty. Prints the created file's
-path.
+explicit `<path>`, or `~/.carma/projects` by default) with the default `in`
+and `out` port aliases, an empty track surface (`sources`/`tracks`), a Master
+bus and the metronome routed to `out`, a 120 bpm / 4-4 default, and
+`history.limit` 100. It does not enumerate devices, write the catalog, or add
+monitor entries. The project name is slugified: `"Good Carma"` → `good_carma`.
+Fails if the target directory already exists and is non-empty. Prints the
+created file's path.
 
 **`create midi-track`** — appends an empty `"type":"midi"` track to the
 project, wired to the named `--output` bus or the first one. A direct
@@ -202,12 +224,14 @@ frameless source fail fast.
 
 **`record`** — records until Ctrl-C. With the metronome enabled it plays the
 click (plus count-off) into the routed output and mixes the loop bed into the
-take; the WAV still captures the input only. Prints a live per-beat indicator
-(`|` downbeat, `.` other beats) and a summary of written frames on exit. A
-write failure or full disk mid-take fails the take.
+take; the WAV still captures the input only. `-p <alias>` selects a declared
+input alias for hardware capture or a declared output alias to capture that
+sink's monitor; without `-p` the first `ports.inputs` alias is used. Prints a
+live per-beat indicator (`|` downbeat, `.` other beats) and a summary of
+written frames on exit. A write failure or full disk mid-take fails the take.
 
 **`metronome`** — plays the click to the project's `metronome.output.port`
-without recording, until Ctrl-C or `--bars`.
+alias without recording, until Ctrl-C or `--bars`.
 
 **`config get` / `config set`** — read and write the project JSON by
 dot+index path (`tempo[0].bpm`, `meter[0].numerator`,
@@ -294,8 +318,9 @@ fallback where re-pressing a held key closes it. A frontend speaking the
 protocol — the engine stays UI-free.
 
 **`send <cmd>`** — thin client forwarding one command to the daemon:
-`record` (start a take; `--input-port <id>` chooses the capture port like
-`-p`/`--port`, and `--track <id>` records onto a track — a midi target
+`record` (start a take; `--input-port <alias>` chooses the capture alias like
+`-p`/`--port` — an input alias for hardware capture or an output alias for
+its sink's monitor — and `--track <id>` records onto a track — a midi target
 starts the notes-only take (no input port, no WAV) whose pushed notes merge
 into that track at stop, an audio target records the normal audio take and
 appends its WAV as a clip on that track at the take-start position; an
@@ -317,25 +342,95 @@ fail fast without a daemon.
 
 **`completions <zsh|bash|fish>`** — prints the shell completion script for the
 named shell (default from `$SHELL`): commands, subcommands (`create`, `send`,
-`config`, `history`, `completions`) and per-command options. Static scripts —
-regenerate (or re-`carmab` and re-source) after command changes. Dynamic
-values (track/source/port ids) are not completed.
+`config`, `history`, `completions`, `port`) and per-command options. Static
+scripts — regenerate (or re-`carmab` and re-source) after command changes.
+Dynamic values (track/source names and port aliases) are not completed.
+
+### Device bindings and portable projects
+
+Device identity lives outside `project.json` in a machine-local catalog at
+`~/.carma/devices/ports.json` (under the data root, so `$CARMA_DATA_DIR` moves
+it with the rest of `~/.carma`). It is a JSON object with two alias maps:
+
+```json
+{
+  "inputs": {
+    "in": {"device_key": "fake-input-1", "device": "Fake Input 1", "channels": [2]}
+  },
+  "outputs": {
+    "out": {"device_key": "fake-speakers", "device": "Fake Speakers", "channels": [1, 2]}
+  }
+}
+```
+
+- `device_key` is the live device's stable `key` from `carma devices` (its
+  `object.path`, else node name); `device` is a display description recorded at
+  bind time for humans only, never used for matching.
+- `channels` is a non-empty 1-based integer subset of the device's
+  `hardware_channels`.
+- Only hardware inputs and outputs are bindable. Monitors are derived from
+  their sink (`monitor_of`), never catalog entries.
+- A missing file reads as an empty catalog; malformed JSON or an invalid
+  binding is an error and is never overwritten.
+- The catalog is written only by `carma port bind|unbind`: updates are
+  serialized with a sidecar lock and replaced atomically. `carma devices`, the
+  daemon, hotplug and `create` never write it; discovery stays live at plan
+  time.
+
+```sh
+carma port list
+carma port bind input in --device "Scarlett Solo USB" --channels 1
+carma port bind output out --device <stable-key>
+carma port unbind in
+```
+
+`carma port bind` writes the resolved `device_key` into the catalog and prints
+the resulting JSON. On no match or multiple matches it errors listing the live
+hardware candidates (key + description) of that direction. Binding a monitor
+as an input is refused with a hint to bind its sink as an output alias and
+capture through it. Binding changes take effect at the next plan/session (a
+fresh `record`, `play` or daemon session); a running session keeps its route
+and a take keeps its chosen capture input.
+
+Project documents reference logical aliases only: `ports.inputs` and
+`ports.outputs` hold `{alias}` entries such as `[{"alias":"in"}]` and
+`[{"alias":"out"}]`, and bus/metronome routes hold alias strings. `create`
+writes one input alias `in` and one output alias `out`, routes the Master bus
+and metronome to `out`, and never enumerates devices.
+
+Device-opening plans (`record`, `metronome`, `play`) resolve only the aliases
+they reference: the declared alias is looked up in the catalog, then matched
+against live hardware of that direction by exact `device_key`. A missing
+alias, missing/stale `device_key`, missing live device or unavailable channel
+subset is a hard error naming the alias, its route and the live hardware
+candidates (key + description); there is no name fallback or implicit
+single-device substitution. Unused aliases do not fail an unrelated plan, and
+offline `render` stays device-free and never reads the catalog.
 
 ### Recording system audio (monitor capture)
 
 Every output sink PipeWire exposes also has a **monitor** capture port. It
-appears in `carma devices` and in a scaffolded project's `ports.inputs` as a
-separate kind: named `system: <sink> (monitor)`, direction `input`,
-`kind: "monitor"`. Select it like any capture port and the take records
-whatever plays out of that sink — browser, desktop audio, other apps:
+appears in `carma devices` as a separate kind: named `system: <sink>
+(monitor)`, direction `input`, `kind: "monitor"`, carrying `monitor_of` set to
+its sink's stable `key`. Monitors are not project ports and cannot be bound in
+the catalog; bind the sink as an output alias and capture through that alias
+instead. The take records whatever plays out of that sink — browser, desktop
+audio, other apps:
 
 ```sh
-carma devices                                          # find the monitor port id
-carma record -p <monitor-port-id> -o external.wav      # CLI
+# bind the sink as an output alias (once)
+carma port bind output out --device "Scarlett Solo USB"
+
+# -p <output alias> captures that sink's live monitor
+carma record -p out -o external.wav
 ```
 
-Or on a running daemon: `carma send record -p <monitor-port-id>` (or
-`--input-port <id>` in the spelled-out form).
+Or on a running daemon: `carma send record --input-port out` (or `-p out`).
+The output alias resolves through the catalog `device_key` to the live sink,
+then to the live monitor whose `monitor_of` matches that sink's key — never by
+parsing the display name. A missing sink or sink without a live monitor errors
+naming the output alias, and an alias present in both input and output
+directions is an ambiguity error.
 
 A monitor hears **everything routed to that sink** — that is the point, and
 it includes carma's own output when it shares the sink. Two consequences:
@@ -345,9 +440,9 @@ it includes carma's own output when it shares the sink. Two consequences:
   That is documented behavior, not a bug: the sink monitor captures the sink.
 - For a clean recording of external audio only, keep carma's sound **off**
   the monitored sink: route the project's outputs (buses, the metronome
-  output) to a different sink — e.g. the interface's other output pair — or
-  run a clipless take (`metronome.enabled: false`) whose click is routed to
-  another port, and the monitor WAV holds only the external audio.
+  output) to a different sink alias — e.g. the interface's other output pair —
+  or run a clipless take (`metronome.enabled: false`) whose click is routed to
+  another alias, and the monitor WAV holds only the external audio.
 
 There is **no monitoring return path**: the capture never feeds back into an
 output. The performer hears the recording device directly (your interface's
@@ -355,6 +450,8 @@ zero-latency pass-through), not through the app — a capture routed to an
 output would be an open feedback loop, so the app never builds one.
 
 A short manual check lives in
+[docs/tests/12-portable-ports.md](docs/tests/12-portable-ports.md); earlier
+monitor-only checks are in
 [docs/tests/11-system-capture.md](docs/tests/11-system-capture.md).
 
 ### Listening to daemon events
@@ -450,8 +547,12 @@ CARMA_DEVICES=fake    # the device snapshot is the built-in fake surface
 CARMA_CAPTURE=fake    # every source/sink is a built-in fake that stands in
 ```
 
-Both accept only the exact value `fake`; anything else fails fast. This is
-how the CLI's project scenarios (record, metronome, import, play) are tested.
+Both accept only the exact value `fake`; anything else fails fast. The fake
+device surface exposes two hardware inputs, two hardware outputs, and a
+`fake-monitor` input linked with `monitor_of: "fake-speakers"`, which makes
+`carma port` and output-alias monitor capture testable without PipeWire. This
+is how the CLI's project scenarios (record, metronome, import, play) are
+tested.
 
 ## Project file
 
@@ -460,12 +561,13 @@ scaffolded file contains:
 
 - `sample_rate` (48000), and the audio-tick grid
   (`ticks_per_second` 282240000, `subdivisions_per_quarter_note` 960)
-- `ports.inputs` / `ports.outputs` with generated ids
+- `ports.inputs` / `ports.outputs` declaring logical aliases (`[{"alias":"in"}]`,
+  `[{"alias":"out"}]`); device bindings live in the local catalog above
 - `tempo[]` / `meter[]` maps (e.g. `[{"at":{"beats":0},"bpm":120.0}]`)
 - `metronome` block (`enabled`, `count_off_bars`, click tones, optional
   `count_off` tone, `output.port`)
-- track surface: `sources`, `tracks`, `buses` (a Master bus routed to the
-  first output), `playback` (start position and `loops[]`), `instruments`
+- track surface: `sources`, `tracks`, `buses` (a Master bus routed to `out`),
+  `playback` (start position and `loops[]`), `instruments`
   (registered CLAP plugin libraries — see `carma instrument add`) and
   `automation` (gain/pan curves per track and bus, written by
   `send autom` / an armed playback pass)
