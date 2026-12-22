@@ -53,6 +53,20 @@ fn candidates(devices: &[Device], direction: Direction) -> String {
     }
 }
 
+fn hardware_kind(direction: Direction) -> &'static str {
+    match direction {
+        Direction::Input => "inputs",
+        Direction::Output => "outputs",
+    }
+}
+
+fn side_label(direction: Direction) -> &'static str {
+    match direction {
+        Direction::Input => "input alias",
+        Direction::Output => "output alias",
+    }
+}
+
 fn validate_channels(
     alias: &str,
     label: &str,
@@ -66,10 +80,7 @@ fn validate_channels(
         .iter()
         .find(|ch| !device.hardware_channels.contains(ch))
     {
-        let kind = match direction {
-            Direction::Input => "inputs",
-            Direction::Output => "outputs",
-        };
+        let kind = hardware_kind(direction);
         return Err(EngineError::Start(format!(
             "alias \"{alias}\" ({label}) requires unavailable channel {bad} on device key \"{}\" ({}); hardware channels: {:?}; live hardware {kind}: {}",
             device.key,
@@ -81,29 +92,47 @@ fn validate_channels(
     Ok(())
 }
 
-fn find_device<'a>(
+/// Resolves one catalog binding entry against the live hardware devices of
+/// `direction`: missing binding, empty `device_key`, absent live device and
+/// unavailable channel subset all fail with the alias, route label and live
+/// candidates.
+fn resolve_binding<'a>(
     alias: &str,
-    label: &str,
-    binding: &PortBinding,
+    route: Option<&str>,
     direction: Direction,
+    binding: Option<&'a PortBinding>,
     devices: &'a [Device],
-) -> Result<&'a Device, EngineError> {
-    let found = devices.iter().find(|d| {
-        d.direction == direction && d.kind == DeviceKind::Hardware && d.key == binding.device_key
-    });
-    if let Some(device) = found {
-        return Ok(device);
+) -> Result<(&'a PortBinding, &'a Device), EngineError> {
+    let side = side_label(direction);
+    let kind = hardware_kind(direction);
+    let cands = candidates(devices, direction);
+    let route_suffix = route.map(|r| format!(" ({r})")).unwrap_or_default();
+    let label = route.unwrap_or(side);
+    let binding = binding.ok_or_else(|| {
+        EngineError::Start(format!(
+            "missing binding for {side} \"{alias}\"{route_suffix}; live hardware {kind}: {cands}"
+        ))
+    })?;
+    if binding.device_key.trim().is_empty() {
+        return Err(EngineError::Start(format!(
+            "{side} \"{alias}\"{route_suffix} has no device_key; live hardware {kind}: {cands}"
+        )));
     }
-    let kind = match direction {
-        Direction::Input => "inputs",
-        Direction::Output => "outputs",
-    };
-    Err(EngineError::Start(format!(
-        "alias \"{alias}\" ({label}) is bound to missing device key \"{}\" ({}); live hardware {kind}: {}",
-        binding.device_key,
-        binding.device,
-        candidates(devices, direction)
-    )))
+    let device = devices
+        .iter()
+        .find(|d| {
+            d.direction == direction
+                && d.kind == DeviceKind::Hardware
+                && d.key == binding.device_key
+        })
+        .ok_or_else(|| {
+            EngineError::Start(format!(
+                "{side} \"{alias}\"{route_suffix} is bound to missing device key \"{}\" ({}); live hardware {kind}: {cands}",
+                binding.device_key, binding.device
+            ))
+        })?;
+    validate_channels(alias, label, binding, device, direction, devices)?;
+    Ok((binding, device))
 }
 
 /// Loads the default catalog, wrapping any catalog read/parse failure with
@@ -131,18 +160,13 @@ pub(crate) fn resolve_output_device(
             "{label} \"{alias}\" is missing or not in ports.outputs; live hardware outputs: {candidates_out}"
         )));
     }
-    let binding = catalog.outputs.get(alias).ok_or_else(|| {
-        EngineError::Start(format!(
-            "missing binding for output alias \"{alias}\" ({label}); live hardware outputs: {candidates_out}"
-        ))
-    })?;
-    if binding.device_key.trim().is_empty() {
-        return Err(EngineError::Start(format!(
-            "output alias \"{alias}\" ({label}) has no device_key; live hardware outputs: {candidates_out}"
-        )));
-    }
-    let device = find_device(alias, label, binding, Direction::Output, &devices)?;
-    validate_channels(alias, label, binding, device, Direction::Output, &devices)?;
+    let (_, device) = resolve_binding(
+        alias,
+        Some(label),
+        Direction::Output,
+        catalog.outputs.get(alias),
+        &devices,
+    )?;
     Ok(device.clone())
 }
 
@@ -179,54 +203,24 @@ pub(crate) fn resolve_input_device(
         )));
     }
     if is_declared_input {
-        let binding = catalog.inputs.get(&alias).ok_or_else(|| {
-            EngineError::Start(format!(
-                "missing binding for input alias \"{alias}\"; live hardware inputs: {candidates_in}"
-            ))
-        })?;
-        if binding.device_key.trim().is_empty() {
-            return Err(EngineError::Start(format!(
-                "input alias \"{alias}\" has no device_key; live hardware inputs: {candidates_in}"
-            )));
-        }
-        let label = "input alias";
-        let device = find_device(&alias, label, binding, Direction::Input, &devices)?;
-        validate_channels(&alias, label, binding, device, Direction::Input, &devices)?;
+        let (binding, device) = resolve_binding(
+            &alias,
+            None,
+            Direction::Input,
+            catalog.inputs.get(&alias),
+            &devices,
+        )?;
         return Ok(ResolvedInput {
             device: device.clone(),
             channels: binding.channels.clone(),
         });
     }
     if is_declared_output {
-        let binding = catalog.outputs.get(&alias).ok_or_else(|| {
-            EngineError::Start(format!(
-                "missing binding for output alias \"{alias}\"; live hardware outputs: {candidates_out}"
-            ))
-        })?;
-        if binding.device_key.trim().is_empty() {
-            return Err(EngineError::Start(format!(
-                "output alias \"{alias}\" has no device_key; live hardware outputs: {candidates_out}"
-            )));
-        }
-        let sink = devices
-            .iter()
-            .find(|d| {
-                d.direction == Direction::Output
-                    && d.kind == DeviceKind::Hardware
-                    && d.key == binding.device_key
-            })
-            .ok_or_else(|| {
-                EngineError::Start(format!(
-                    "output alias \"{alias}\" is bound to missing device key \"{}\" ({}); live hardware outputs: {candidates_out}",
-                    binding.device_key, binding.device
-                ))
-            })?;
-        validate_channels(
+        let (_, sink) = resolve_binding(
             &alias,
-            "output alias",
-            binding,
-            sink,
+            None,
             Direction::Output,
+            catalog.outputs.get(&alias),
             &devices,
         )?;
         let monitor = devices
