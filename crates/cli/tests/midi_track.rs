@@ -33,7 +33,7 @@ fn write_project(dir: &Path, name: &str) -> PathBuf {
         r#"{
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
-  "ports": { "outputs": [ { "id": "out-1", "name": "Fake Headphones" } ] },
+  "ports": { "outputs": [ { "alias": "out-1" } ] },
   "tempo": [ { "at": { "beats": 0 }, "bpm": 120 } ],
   "meter": [ { "at": { "beats": 0 }, "numerator": 4, "denominator": 4 } ],
   "buses": [
@@ -48,6 +48,7 @@ fn write_project(dir: &Path, name: &str) -> PathBuf {
 
 #[test]
 fn create_midi_track_appends_a_playable_track_to_project_json() {
+    ensure_catalog();
     let dir = scratch("ok");
     let path = write_project(&dir, "project.json");
 
@@ -75,6 +76,7 @@ fn create_midi_track_appends_a_playable_track_to_project_json() {
 
 #[test]
 fn create_midi_track_takes_a_named_output_bus_and_fails_fast_on_unknown() {
+    ensure_catalog();
     let dir = scratch("bus");
     write_project(&dir, "project.json");
 
@@ -91,3 +93,21 @@ fn create_midi_track_takes_a_named_output_bus_and_fails_fast_on_unknown() {
     assert!(err.contains("no bus with id bus-nope"), "stderr: {err}");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// Shared fake-device binding catalog for command-boundary tests; sets the
+/// data root once so child processes resolve aliases without a PipeWire daemon.
+fn ensure_catalog() {
+    use std::sync::OnceLock;
+    static READY: OnceLock<()> = OnceLock::new();
+    READY.get_or_init(|| {
+        let dir =
+            std::env::temp_dir().join(format!("carma_cli_data_{}_{}", std::process::id(), LABEL));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("devices/ports.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, CATALOG_JSON).unwrap();
+        std::env::set_var("CARMA_DATA_DIR", &dir);
+    });
+}
+const CATALOG_JSON: &str = r#"{"inputs":{"in-1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mono":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]},"in-stereo":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mon":{"device_key":"fake-monitor","device":"system: Fake Speakers (monitor)","channels":[1,2]},"in1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]}},"outputs":{"out-main":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-1":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-a":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-b":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-hp":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-other":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-spk":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#;
+const LABEL: &str = "midi_track";

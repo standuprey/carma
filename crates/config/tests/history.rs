@@ -266,7 +266,7 @@ fn missing_or_invalid_limit_defaults_to_100() {
 #[test]
 fn create_scaffolds_history_limit_100_and_no_history_dir() {
     let base = scratch("create");
-    let path = create_project(&base, "History Probe", &[]).unwrap();
+    let path = create_project(&base, "History Probe").unwrap();
     let doc: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(doc["history"]["limit"], 100);
     let proj_dir = path.parent().unwrap();

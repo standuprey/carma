@@ -132,6 +132,7 @@ fn subscriber(socket: &Path) -> (UnixStream, BufReader<UnixStream>) {
 
 #[test]
 fn config_set_with_a_daemon_writes_the_file_and_broadcasts_a_notify() {
+    ensure_catalog();
     let dir = scratch("notify");
     write_project(&dir);
     let runtime = dir.join("runtime");
@@ -178,6 +179,7 @@ fn config_set_with_a_daemon_writes_the_file_and_broadcasts_a_notify() {
 
 #[test]
 fn config_set_without_a_daemon_writes_the_file_and_returns_no_error() {
+    ensure_catalog();
     let dir = scratch("nodmn");
     write_project(&dir);
     let runtime = dir.join("runtime");
@@ -196,6 +198,7 @@ fn config_set_without_a_daemon_writes_the_file_and_returns_no_error() {
 
 #[test]
 fn non_whitelisted_config_key_is_acked_staged_without_live_apply() {
+    ensure_catalog();
     let dir = scratch("staged");
     write_project(&dir);
     let runtime = dir.join("runtime");
@@ -225,6 +228,7 @@ fn non_whitelisted_config_key_is_acked_staged_without_live_apply() {
 
 #[test]
 fn send_reload_returns_success_and_reads_the_document() {
+    ensure_catalog();
     let dir = scratch("reload");
     write_project(&dir);
     let runtime = dir.join("runtime");
@@ -253,3 +257,21 @@ fn send_reload_returns_success_and_reads_the_document() {
     kill_int(&mut child);
     wait_exit(&mut child);
 }
+
+/// Shared fake-device binding catalog for command-boundary tests; sets the
+/// data root once so child processes resolve aliases without a PipeWire daemon.
+fn ensure_catalog() {
+    use std::sync::OnceLock;
+    static READY: OnceLock<()> = OnceLock::new();
+    READY.get_or_init(|| {
+        let dir =
+            std::env::temp_dir().join(format!("carma_cli_data_{}_{}", std::process::id(), LABEL));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("devices/ports.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, CATALOG_JSON).unwrap();
+        std::env::set_var("CARMA_DATA_DIR", &dir);
+    });
+}
+const CATALOG_JSON: &str = r#"{"inputs":{"in-1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mono":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]},"in-stereo":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mon":{"device_key":"fake-monitor","device":"system: Fake Speakers (monitor)","channels":[1,2]},"in1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]}},"outputs":{"out-main":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-1":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-a":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-b":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-hp":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-other":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-spk":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#;
+const LABEL: &str = "config_notify";

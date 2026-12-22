@@ -70,7 +70,7 @@ fn project_doc(source: &str, clip_start: u64, clip_length: u64, extra: &str) -> 
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
   "subdivisions_per_quarter_note": 960,
-  "ports": {{ "outputs": [ {{ "id": "out-1", "name": "fake-headphones" }} ] }},
+  "ports": {{ "outputs": [ {{ "alias": "out-1" }} ] }},
   "sources": [{{ "id": "src-1", "path": "{source}" }}],
   {extra}
   "tracks": [
@@ -200,6 +200,15 @@ fn mixdown_byte_equals_the_fake_sink_live_playback_path_for_the_same_range() {
     // offline render produced, then compare the same frame span.
     let sink_file = temp("sinkfile").join("sink.bin");
     std::env::set_var("CARMA_SINK_FILE", &sink_file);
+    let data_dir = temp("live_data");
+    let catalogs = data_dir.join("devices/ports.json");
+    std::fs::create_dir_all(catalogs.parent().unwrap()).unwrap();
+    std::fs::write(
+        &catalogs,
+        r#"{"outputs":{"out-1":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]}}}"#,
+    )
+    .unwrap();
+    std::env::set_var("CARMA_DATA_DIR", &data_dir);
     let result_live = {
         let mut plan = engine::CarmaEngine::plan_playback(&cfg, true, None).unwrap();
         plan.engine.run_playback(plan.lines).unwrap();
@@ -724,7 +733,7 @@ fn two_track_fixture(bus_gain: f32) -> PathBuf {
         r#"{{
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
-  "ports": {{ "outputs": [ {{ "id": "out-1", "name": "fake-headphones" }} ] }},
+  "ports": {{ "outputs": [ {{ "alias": "out-1" }} ] }},
   "sources": [
     {{ "id": "src-a", "path": "{}" }},
     {{ "id": "src-b", "path": "{}" }}
@@ -855,7 +864,7 @@ fn a_track_named_like_the_project_folder_does_not_overwrite_the_mixdown() {
         r#"{{
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
-  "ports": {{ "outputs": [ {{ "id": "out-1", "name": "fake-headphones" }} ] }},
+  "ports": {{ "outputs": [ {{ "alias": "out-1" }} ] }},
   "sources": [ {{ "id": "src-1", "path": "{}" }} ],
   "tracks": [
     {{
@@ -1096,7 +1105,7 @@ fn a_registered_clap_instrument_renders_its_delayed_tail_in_mixdown_and_stem() {
   "subdivisions_per_quarter_note": 960,
   "tempo": [{{ "bpm": 120 }}],
   "meter": [{{ "numerator": 4 }}],
-  "ports": {{ "outputs": [ {{ "id": "out-1", "name": "fake-headphones" }} ] }},
+  "ports": {{ "outputs": [ {{ "alias": "out-1" }} ] }},
   "instruments": [ {{ "id": "clap-tail", "format": "clap", "path": "{}", "plugin": "dev.carma.test-clap-tail" }} ],
   "sources": [],
   "tracks": [

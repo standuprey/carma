@@ -203,6 +203,7 @@ fn fake_daemon(
 
 #[test]
 fn list_prints_snapshots_as_an_ascending_json_array() {
+    ensure_catalog();
     let dir = scratch("list");
     write_project(&dir, "S0");
     assert_eq!(ok(&dir, &["history", "list"]), "[]");
@@ -224,6 +225,7 @@ fn list_prints_snapshots_as_an_ascending_json_array() {
 
 #[test]
 fn restore_undo_and_redo_round_trip_byte_identically_across_invocations() {
+    ensure_catalog();
     let dir = scratch("roundtrip");
     write_project(&dir, "S0");
     let s0_bytes = std::fs::read(dir.join("project.json")).unwrap();
@@ -277,6 +279,7 @@ fn restore_undo_and_redo_round_trip_byte_identically_across_invocations() {
 
 #[test]
 fn new_write_after_undo_deletes_the_redo_branch_and_redo_fails() {
+    ensure_catalog();
     let dir = scratch("invalidate");
     write_project(&dir, "S0");
     set_name(&dir, "S1");
@@ -318,6 +321,7 @@ fn new_write_after_undo_deletes_the_redo_branch_and_redo_fails() {
 
 #[test]
 fn new_write_after_normal_edits_pushes_the_pre_write_state_onto_undo() {
+    ensure_catalog();
     let dir = scratch("normaledit");
     write_project(&dir, "S0");
     let s0_bytes = std::fs::read(dir.join("project.json")).unwrap();
@@ -343,6 +347,7 @@ fn new_write_after_normal_edits_pushes_the_pre_write_state_onto_undo() {
 
 #[test]
 fn unknown_malformed_timestamps_and_empty_stacks_fail_cleanly() {
+    ensure_catalog();
     let dir = scratch("errors");
     write_project(&dir, "S0");
     let before = std::fs::read(dir.join("project.json")).unwrap();
@@ -367,6 +372,7 @@ fn unknown_malformed_timestamps_and_empty_stacks_fail_cleanly() {
 
 #[test]
 fn active_daemon_session_is_stopped_before_the_swap() {
+    ensure_catalog();
     let dir = scratch("stopok");
     write_project(&dir, "S0");
     let s0_bytes = std::fs::read(dir.join("project.json")).unwrap();
@@ -402,6 +408,7 @@ fn active_daemon_session_is_stopped_before_the_swap() {
 
 #[test]
 fn idle_daemon_proceeds_without_sending_stop() {
+    ensure_catalog();
     let dir = scratch("idle");
     write_project(&dir, "S0");
     set_name(&dir, "S1");
@@ -426,6 +433,7 @@ fn idle_daemon_proceeds_without_sending_stop() {
 
 #[test]
 fn failed_stop_aborts_without_touching_project_json() {
+    ensure_catalog();
     let dir = scratch("stopfail");
     write_project(&dir, "S0");
     set_name(&dir, "S1");
@@ -463,6 +471,7 @@ fn failed_stop_aborts_without_touching_project_json() {
 
 #[test]
 fn timed_out_stop_aborts_without_touching_project_json() {
+    ensure_catalog();
     let dir = scratch("stop_timeout");
     write_project(&dir, "S0");
     set_name(&dir, "S1");
@@ -503,8 +512,9 @@ fn timed_out_stop_aborts_without_touching_project_json() {
 
 #[test]
 fn real_fake_capture_daemon_recording_is_stopped_before_restore() {
+    ensure_catalog();
     let dir = scratch("realdmn");
-    let project = r#"{"name":"S0","ports":{"inputs":[{"id":"in-1","name":"Fake Input 1","hardware_channels":[1,2]}],"outputs":[]},"metronome":{"enabled":false},"tempo":[{"at":{"beats":0},"bpm":120}],"meter":[{"at":{"beats":0},"numerator":4,"denominator":4}],"history":{"limit":100}}"#;
+    let project = r#"{"name":"S0","ports":{"inputs":[{ "alias": "in-1" }],"outputs":[]},"metronome":{"enabled":false},"tempo":[{"at":{"beats":0},"bpm":120}],"meter":[{"at":{"beats":0},"numerator":4,"denominator":4}],"history":{"limit":100}}"#;
     std::fs::write(dir.join("project.json"), project).unwrap();
     let s0_bytes = std::fs::read(dir.join("project.json")).unwrap();
     set_name(&dir, "S1");
@@ -533,3 +543,21 @@ fn real_fake_capture_daemon_recording_is_stopped_before_restore() {
     stop_daemon(daemon);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// Shared fake-device binding catalog for command-boundary tests; sets the
+/// data root once so child processes resolve aliases without a PipeWire daemon.
+fn ensure_catalog() {
+    use std::sync::OnceLock;
+    static READY: OnceLock<()> = OnceLock::new();
+    READY.get_or_init(|| {
+        let dir =
+            std::env::temp_dir().join(format!("carma_cli_data_{}_{}", std::process::id(), LABEL));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("devices/ports.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, CATALOG_JSON).unwrap();
+        std::env::set_var("CARMA_DATA_DIR", &dir);
+    });
+}
+const CATALOG_JSON: &str = r#"{"inputs":{"in-1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mono":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]},"in-stereo":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mon":{"device_key":"fake-monitor","device":"system: Fake Speakers (monitor)","channels":[1,2]},"in1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]}},"outputs":{"out-main":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-1":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-a":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-b":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-hp":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-other":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-spk":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#;
+const LABEL: &str = "history";

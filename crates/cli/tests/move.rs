@@ -30,10 +30,10 @@ fn write_move_project(dir: &Path) {
   "subdivisions_per_quarter_note": 960,
   "ports": {
     "inputs": [
-      {"id": "in-stereo", "name": "Fake Input 2", "direction": "input", "hardware_channels": [1, 2]}
+      { "alias": "in-stereo" }
     ],
     "outputs": [
-      {"id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2]}
+      { "alias": "out-main" }
     ]
   },
   "metronome": { "enabled": false },
@@ -135,6 +135,7 @@ fn wait_position(dir: &Path, runtime: &Path, pred: impl Fn(u64) -> bool) -> u64 
 
 #[test]
 fn send_play_starts_from_an_idle_move_and_respects_playback_start_after() {
+    ensure_catalog();
     let dir = scratch("idle");
     write_move_project(&dir);
     let runtime = dir.join("runtime");
@@ -190,6 +191,7 @@ fn send_play_starts_from_an_idle_move_and_respects_playback_start_after() {
 
 #[test]
 fn send_move_while_playing_jumps_the_live_session() {
+    ensure_catalog();
     let dir = scratch("live");
     write_move_project(&dir);
     let runtime = dir.join("runtime");
@@ -229,6 +231,7 @@ fn send_move_while_playing_jumps_the_live_session() {
 
 #[test]
 fn send_move_is_refused_while_a_take_records() {
+    ensure_catalog();
     let dir = scratch("recording");
     write_move_project(&dir);
     let runtime = dir.join("runtime");
@@ -259,6 +262,7 @@ fn send_move_is_refused_while_a_take_records() {
 
 #[test]
 fn send_move_with_missing_or_unparsable_positions_errors() {
+    ensure_catalog();
     let dir = scratch("bad");
     write_move_project(&dir);
     let runtime = dir.join("runtime");
@@ -294,3 +298,21 @@ fn send_move_with_missing_or_unparsable_positions_errors() {
     wait_exit(&mut child);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// Shared fake-device binding catalog for command-boundary tests; sets the
+/// data root once so child processes resolve aliases without a PipeWire daemon.
+fn ensure_catalog() {
+    use std::sync::OnceLock;
+    static READY: OnceLock<()> = OnceLock::new();
+    READY.get_or_init(|| {
+        let dir =
+            std::env::temp_dir().join(format!("carma_cli_data_{}_{}", std::process::id(), LABEL));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("devices/ports.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, CATALOG_JSON).unwrap();
+        std::env::set_var("CARMA_DATA_DIR", &dir);
+    });
+}
+const CATALOG_JSON: &str = r#"{"inputs":{"in-1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mono":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]},"in-stereo":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mon":{"device_key":"fake-monitor","device":"system: Fake Speakers (monitor)","channels":[1,2]},"in1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]}},"outputs":{"out-main":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-1":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-a":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-b":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-hp":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-other":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-spk":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#;
+const LABEL: &str = "move";

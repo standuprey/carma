@@ -96,8 +96,8 @@ fn project_two_inputs(dir: &std::path::Path) {
         r#"{
   "ports": {
     "inputs": [
-      {"id": "in-mono", "name": "Fake Input 1", "direction": "input", "hardware_channels": [2]},
-      {"id": "in-stereo", "name": "Fake Input 2", "direction": "input", "hardware_channels": [1, 2]}
+      { "alias": "in-mono" },
+      { "alias": "in-stereo" }
     ],
     "outputs": []
   }
@@ -115,10 +115,10 @@ fn project_metronome(dir: &std::path::Path, output_port_id: &str) {
             r#"{{
   "ports": {{
     "inputs": [
-      {{"id": "in-stereo", "name": "Fake Input 2", "direction": "input", "hardware_channels": [1, 2]}}
+      {{ "alias": "in-stereo" }}
     ],
     "outputs": [
-      {{"id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2]}}
+      {{ "alias": "out-main" }}
     ]
   }},
   "metronome": {{
@@ -138,6 +138,7 @@ fn project_metronome(dir: &std::path::Path, output_port_id: &str) {
 
 #[test]
 fn record_without_project_errors() {
+    ensure_catalog();
     let dir = scratch("noproj");
     let out = carma(&dir, &["record"]);
     assert!(!out.status.success(), "record outside a project must fail");
@@ -152,6 +153,7 @@ fn record_without_project_errors() {
 
 #[test]
 fn record_omits_p_so_uses_first_input_into_media() {
+    ensure_catalog();
     let dir = scratch("first");
     project_two_inputs(&dir);
     // No `-p`: the first input (mono) is selected, and the take lands in media/.
@@ -170,6 +172,7 @@ fn record_omits_p_so_uses_first_input_into_media() {
 
 #[test]
 fn record_p_selects_the_named_port() {
+    ensure_catalog();
     // Default picks the first (mono) input: L signal, R silent.
     let dir_default = scratch("pdflt");
     project_two_inputs(&dir_default);
@@ -202,14 +205,17 @@ fn record_p_selects_the_named_port() {
 
 #[test]
 fn unknown_p_id_fails_fast() {
+    ensure_catalog();
     let dir = scratch("badp");
     project_metronome(&dir, "out-main");
     let out = carma(&dir, &["record", "-p", "no-such-port"]);
     assert!(!out.status.success(), "an unknown -p id must fail fast");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("no input port with id no-such-port"),
-        "must name the bad id, got: {stderr}"
+        stderr.contains("unknown input alias \"no-such-port\"")
+            && stderr.contains("fake-input-1")
+            && stderr.contains("fake-input-2"),
+        "must name the bad alias and live hardware inputs, got: {stderr}"
     );
     assert!(media_wavs(&dir).is_empty(), "no take may be written");
     std::fs::remove_dir_all(&dir).ok();
@@ -217,6 +223,7 @@ fn unknown_p_id_fails_fast() {
 
 #[test]
 fn metronome_enabled_prints_dots_with_downbeat_and_wav_has_only_input() {
+    ensure_catalog();
     let dir = scratch("met");
     project_metronome(&dir, "out-main");
     let (out, _) = record_then_sigint(&dir, &["record", "-p", "in-stereo"], 600);
@@ -249,6 +256,7 @@ fn metronome_enabled_prints_dots_with_downbeat_and_wav_has_only_input() {
 
 #[test]
 fn unresolved_metronome_output_port_aborts_before_recording() {
+    ensure_catalog();
     let dir = scratch("badout");
     project_metronome(&dir, "ghost-out");
     let started = Instant::now();
@@ -270,3 +278,21 @@ fn unresolved_metronome_output_port_aborts_before_recording() {
     assert!(media_wavs(&dir).is_empty(), "no take may be written");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// Shared fake-device binding catalog for command-boundary tests; sets the
+/// data root once so child processes resolve aliases without a PipeWire daemon.
+fn ensure_catalog() {
+    use std::sync::OnceLock;
+    static READY: OnceLock<()> = OnceLock::new();
+    READY.get_or_init(|| {
+        let dir =
+            std::env::temp_dir().join(format!("carma_cli_data_{}_{}", std::process::id(), LABEL));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("devices/ports.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, CATALOG_JSON).unwrap();
+        std::env::set_var("CARMA_DATA_DIR", &dir);
+    });
+}
+const CATALOG_JSON: &str = r#"{"inputs":{"in-1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mono":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]},"in-stereo":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mon":{"device_key":"fake-monitor","device":"system: Fake Speakers (monitor)","channels":[1,2]},"in1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]}},"outputs":{"out-main":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-1":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-a":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-b":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-hp":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-other":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-spk":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#;
+const LABEL: &str = "record_project";

@@ -23,6 +23,24 @@ use crate::transport::{read_line, Line};
 
 use super::*;
 
+/// Shared fake-device binding catalog for plan-time tests; sets the data root
+/// once so every plan resolves aliases against the fake device surface.
+fn ensure_catalog() {
+    use std::sync::OnceLock;
+    static READY: OnceLock<()> = OnceLock::new();
+    READY.get_or_init(|| {
+        let dir =
+            std::env::temp_dir().join(format!("carma_test_data_{}_{}", std::process::id(), LABEL));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("devices/ports.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, CATALOG_JSON).unwrap();
+        std::env::set_var("CARMA_DATA_DIR", &dir);
+    });
+}
+const CATALOG_JSON: &str = r#"{"inputs":{"in-1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mono":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]},"in-stereo":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mon":{"device_key":"fake-monitor","device":"system: Fake Speakers (monitor)","channels":[1,2]},"in1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]}},"outputs":{"out-main":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-1":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-a":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-b":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-hp":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-other":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-spk":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#;
+const LABEL: &str = "daemon";
+
 /// A fresh daemon state with no take, no subscribers and a placeholder
 /// project path.
 fn idle_state() -> ServerState {
@@ -80,6 +98,7 @@ fn read_event(reader: &mut BufReader<UnixStream>) -> serde_json::Value {
 
 #[test]
 fn status_request_answers_ok_with_the_idle_snapshot() {
+    ensure_catalog();
     let shared = idle_state();
     let env = respond(
         Message::Request {
@@ -111,6 +130,7 @@ fn status_request_answers_ok_with_the_idle_snapshot() {
 
 #[test]
 fn unknown_command_answers_err_echoing_the_id() {
+    ensure_catalog();
     let shared = idle_state();
     let env = respond(
         Message::Request {
@@ -142,6 +162,7 @@ fn unknown_command_answers_err_echoing_the_id() {
 
 #[test]
 fn non_request_message_answers_err_without_id() {
+    ensure_catalog();
     let shared = idle_state();
     let env = respond(
         Message::State {
@@ -161,6 +182,7 @@ fn non_request_message_answers_err_without_id() {
 
 #[test]
 fn unsupported_protocol_version_answers_err_echoing_the_id() {
+    ensure_catalog();
     let shared = idle_state();
     let env = respond_envelope(
         Envelope {
@@ -195,6 +217,7 @@ fn unsupported_protocol_version_answers_err_echoing_the_id() {
 
 #[test]
 fn stop_with_no_session_answers_not_recording_or_playing() {
+    ensure_catalog();
     let shared = idle_state();
     let env = respond(
         Message::Request {
@@ -226,6 +249,7 @@ fn stop_with_no_session_answers_not_recording_or_playing() {
 
 #[test]
 fn record_while_recording_answers_already_recording() {
+    ensure_catalog();
     let out = std::env::temp_dir().join(format!("carma_daemon_take_{}.wav", std::process::id()));
     let mut engine = CarmaEngine::new();
     engine.start(&out).unwrap();
@@ -283,6 +307,7 @@ fn record_while_recording_answers_already_recording() {
 
 #[test]
 fn read_line_bounds_and_strips_the_newline() {
+    ensure_catalog();
     let data: &[u8] = b"{\"v\":1}\n";
     let mut reader = std::io::BufReader::new(data);
     let mut pending = Vec::new();
@@ -298,6 +323,7 @@ fn read_line_bounds_and_strips_the_newline() {
 
 #[test]
 fn read_line_keeps_partial_lines_across_idle_polls() {
+    ensure_catalog();
     // A client sends half of a request, waits (the daemon sees a
     // WouldBlock and returns Idle), then completes it: the bytes in
     // flight must not be lost, and the connection must not be dropped.
@@ -324,6 +350,7 @@ fn read_line_keeps_partial_lines_across_idle_polls() {
 
 #[test]
 fn read_line_preserves_pipelined_lines_in_one_read() {
+    ensure_catalog();
     let (mut tx, rx) = UnixStream::pair().unwrap();
     tx.set_nonblocking(true).unwrap();
     rx.set_nonblocking(true).unwrap();
@@ -350,6 +377,7 @@ fn read_line_preserves_pipelined_lines_in_one_read() {
 
 #[test]
 fn subscribe_sets_the_connection_event_filter() {
+    ensure_catalog();
     let (shared, client) = subscriber_state(&["state"]);
     let env = respond(
         Message::Request {
@@ -392,6 +420,7 @@ fn subscribe_sets_the_connection_event_filter() {
 
 #[test]
 fn subscribe_rejects_unknown_and_empty_event_lists() {
+    ensure_catalog();
     let shared = idle_state();
     for (events, expected) in [
         (Some(vec!["bogus".into()]), "unknown event: bogus"),
@@ -429,6 +458,7 @@ fn subscribe_rejects_unknown_and_empty_event_lists() {
 
 #[test]
 fn config_notify_marks_whitelisted_eligible_and_stages_others() {
+    ensure_catalog();
     let shared = idle_state();
     for (key, effect) in [
         ("tempo[0].bpm", "eligible"),
@@ -476,6 +506,7 @@ fn config_notify_marks_whitelisted_eligible_and_stages_others() {
 
 #[test]
 fn config_notify_without_a_key_is_refused() {
+    ensure_catalog();
     let shared = idle_state();
     let env = respond(
         Message::Request {
@@ -507,6 +538,7 @@ fn config_notify_without_a_key_is_refused() {
 
 #[test]
 fn config_ack_is_broadcast_to_config_subscribers() {
+    ensure_catalog();
     let (shared, client) = subscriber_state(&["config"]);
     let env = respond(
         Message::Request {
@@ -538,13 +570,14 @@ fn config_ack_is_broadcast_to_config_subscribers() {
 
 #[test]
 fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_live_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let project = dir.join("project.json");
     std::fs::write(
             &project,
-            r#"{"ports":{"inputs":[{"id":"in-1","name":"Fake Input 2","hardware_channels":[1,2]}],"outputs":[{"id":"out-main","name":"Fake Headphones"}]},"metronome":{"enabled":true,"count_off_bars":0,"first_beat":{"frequency_hz":880,"gain":0.8},"other_beats":{"frequency_hz":440,"gain":0.6},"output":{"port":"out-main"}},"tempo":[{"bpm":120}],"meter":[{"numerator":4}]}"#,
+            r#"{"ports":{"inputs":[{ "alias": "in-1" }],"outputs":[{ "alias": "out-main" }]},"metronome":{"enabled":true,"count_off_bars":0,"first_beat":{"frequency_hz":880,"gain":0.8},"other_beats":{"frequency_hz":440,"gain":0.6},"output":{"port":"out-main"}},"tempo":[{"bpm":120}],"meter":[{"numerator":4}]}"#,
         )
         .unwrap();
     let mut shared = idle_state();
@@ -607,7 +640,7 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
     // keeps playing).
     std::fs::write(
             &project,
-            r#"{"ports":{"inputs":[{"id":"in-1","name":"Fake Input 2"}],"outputs":[{"id":"out-main","name":"Fake Headphones"}]},"metronome":{"enabled":true,"count_off_bars":0,"first_beat":{"frequency_hz":880,"gain":0.8},"other_beats":{"frequency_hz":440,"gain":0.6},"output":{"port":"out-main"}},"tempo":[{"bpm":"abc"}],"meter":[{"numerator":4}]}"#,
+            r#"{"ports":{"inputs":[{ "alias": "in-1" }],"outputs":[{ "alias": "out-main" }]},"metronome":{"enabled":true,"count_off_bars":0,"first_beat":{"frequency_hz":880,"gain":0.8},"other_beats":{"frequency_hz":440,"gain":0.6},"output":{"port":"out-main"}},"tempo":[{"bpm":"abc"}],"meter":[{"numerator":4}]}"#,
         )
         .unwrap();
     let env = respond(
@@ -646,7 +679,7 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
     // document.
     std::fs::write(
             &project,
-            r#"{"ports":{"inputs":[{"id":"in-1","name":"Fake Input 2"}],"outputs":[{"id":"out-main","name":"Fake Headphones"}]},"metronome":{"enabled":true,"count_off_bars":0,"first_beat":{"frequency_hz":880,"gain":0.8},"other_beats":{"frequency_hz":440,"gain":0.6},"output":{"port":"out-main"}},"tempo":[{"bpm":120},{"at":{"beats":8},"bpm":"abc"}],"meter":[{"numerator":4}]}"#,
+            r#"{"ports":{"inputs":[{ "alias": "in-1" }],"outputs":[{ "alias": "out-main" }]},"metronome":{"enabled":true,"count_off_bars":0,"first_beat":{"frequency_hz":880,"gain":0.8},"other_beats":{"frequency_hz":440,"gain":0.6},"output":{"port":"out-main"}},"tempo":[{"bpm":120},{"at":{"beats":8},"bpm":"abc"}],"meter":[{"numerator":4}]}"#,
         )
         .unwrap();
     let env = respond(
@@ -706,6 +739,7 @@ fn tempo_config_notify_rebases_live_and_errs_on_a_malformed_map() {
 
 #[test]
 fn reload_validates_the_document_and_broadcasts_its_ack() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_reload_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -745,6 +779,7 @@ fn reload_validates_the_document_and_broadcasts_its_ack() {
 
 #[test]
 fn reload_of_an_invalid_document_is_refused() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_reloadbad_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -784,6 +819,7 @@ fn reload_of_an_invalid_document_is_refused() {
 
 #[test]
 fn broadcast_reaches_only_matching_subscribers() {
+    ensure_catalog();
     let (shared, subscribed) = subscriber_state(&["state", "position"]);
     let (unsub_tx, unsub_rx) = UnixStream::pair().unwrap();
     shared.subscribers.lock().unwrap().push(Subscriber {
@@ -820,26 +856,27 @@ fn broadcast_reaches_only_matching_subscribers() {
 
 #[test]
 fn take_finalize_appends_a_source_and_broadcasts_a_staged_config_event() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_tksrc_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
-            dir.join("project.json"),
-            r#"{
+        dir.join("project.json"),
+        r#"{
               "sample_rate": 48000,
               "ticks_per_second": 282240000,
               "sources": [],
               "ports": {
                 "inputs": [
-                  {"id": "in-mono", "name": "Fake Input 1", "direction": "input", "hardware_channels": [2]}
+                  { "alias": "in-mono" }
                 ],
                 "outputs": [
-                  {"id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2]}
+                  { "alias": "out-main" }
                 ]
               }
             }"#,
-        )
-        .unwrap();
+    )
+    .unwrap();
     let (shared, client) = subscriber_state(&["config", "state"]);
     let shared = {
         let mut s = shared;
@@ -931,6 +968,7 @@ fn take_finalize_appends_a_source_and_broadcasts_a_staged_config_event() {
 
 #[test]
 fn take_finalize_outside_media_skips_the_source_silently() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_tksrcout_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -941,20 +979,20 @@ fn take_finalize_outside_media_skips_the_source_silently() {
     std::fs::create_dir_all(&out_dir).unwrap();
     let out = out_dir.join("take_x.wav");
     std::fs::write(
-            dir.join("project.json"),
-            r#"{
+        dir.join("project.json"),
+        r#"{
               "sources": [],
               "ports": {
                 "inputs": [
-                  {"id": "in-mono", "name": "Fake Input 1", "direction": "input", "hardware_channels": [2]}
+                  { "alias": "in-mono" }
                 ],
                 "outputs": [
-                  {"id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2]}
+                  { "alias": "out-main" }
                 ]
               }
             }"#,
-        )
-        .unwrap();
+    )
+    .unwrap();
 
     let mut shared = idle_state();
     shared.config_path = dir.join("project.json");
@@ -979,23 +1017,24 @@ fn take_finalize_outside_media_skips_the_source_silently() {
 
 #[test]
 fn position_and_state_events_flow_to_subscribers_while_a_take_runs() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_evts_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
-            dir.join("project.json"),
-            r#"{
+        dir.join("project.json"),
+        r#"{
               "ports": {
                 "inputs": [
-                  {"id": "in-mono", "name": "Fake Input 1", "direction": "input", "hardware_channels": [2]}
+                  { "alias": "in-mono" }
                 ],
                 "outputs": [
-                  {"id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2]}
+                  { "alias": "out-main" }
                 ]
               }
             }"#,
-        )
-        .unwrap();
+    )
+    .unwrap();
     let (shared, client) = subscriber_state(&["state", "position", "error"]);
     let shared = {
         let mut s = shared;
@@ -1073,6 +1112,7 @@ fn position_and_state_events_flow_to_subscribers_while_a_take_runs() {
 
 #[test]
 fn position_events_report_the_cycling_position_inside_a_loop() {
+    ensure_catalog();
     // A forever loop section [0, 4128) makes the daemon's position events
     // cycle inside the section instead of growing past its end.
     let dir = std::env::temp_dir().join(format!("carma_daemon_loop_{}", std::process::id()));
@@ -1089,7 +1129,7 @@ fn position_events_report_the_cycling_position_inside_a_loop() {
   "ticks_per_second": 282240000,
   "ports": {
     "outputs": [
-      {"id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2]}
+      { "alias": "out-main" }
     ]
   },
   "sources": [ { "id": "src-1", "path": "media/tone.wav", "sample_rate": 48000, "channels": 2 } ],
@@ -1217,6 +1257,7 @@ fn position_events_report_the_cycling_position_inside_a_loop() {
 
 #[test]
 fn disk_full_take_broadcasts_error_then_idle_and_finalizes_the_wav() {
+    ensure_catalog();
     use recorder::testing::FailAfterWriter;
     use recorder::WavRecorder;
     use std::io::ErrorKind;
@@ -1225,19 +1266,19 @@ fn disk_full_take_broadcasts_error_then_idle_and_finalizes_the_wav() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
-            dir.join("project.json"),
-            r#"{
+        dir.join("project.json"),
+        r#"{
               "ports": {
                 "inputs": [
-                  {"id": "in-mono", "name": "Fake Input 1", "direction": "input", "hardware_channels": [2]}
+                  { "alias": "in-mono" }
                 ],
                 "outputs": [
-                  {"id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2]}
+                  { "alias": "out-main" }
                 ]
               }
             }"#,
-        )
-        .unwrap();
+    )
+    .unwrap();
 
     // Room for 300 stereo frames of body before writes start failing.
     let budget = 300 * 2 * 3;
@@ -1322,6 +1363,7 @@ fn disk_full_take_broadcasts_error_then_idle_and_finalizes_the_wav() {
 
 #[test]
 fn stop_of_a_take_that_died_on_disk_full_broadcasts_error_then_idle() {
+    ensure_catalog();
     // The write error races the supervisor: the worker dies, and `stop`
     // is the request that empties the slot before a supervisor tick runs.
     // The stop path itself must announce the failure and the idle
@@ -1334,19 +1376,19 @@ fn stop_of_a_take_that_died_on_disk_full_broadcasts_error_then_idle() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
-            dir.join("project.json"),
-            r#"{
+        dir.join("project.json"),
+        r#"{
               "ports": {
                 "inputs": [
-                  {"id": "in-mono", "name": "Fake Input 1", "direction": "input", "hardware_channels": [2]}
+                  { "alias": "in-mono" }
                 ],
                 "outputs": [
-                  {"id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2]}
+                  { "alias": "out-main" }
                 ]
               }
             }"#,
-        )
-        .unwrap();
+    )
+    .unwrap();
 
     let budget = 300 * 2 * 3;
     let factory: ServerRecorderFactory = Arc::new(move |path| {
@@ -1454,6 +1496,7 @@ fn stop_of_a_take_that_died_on_disk_full_broadcasts_error_then_idle() {
 
 #[test]
 fn broadcast_drops_a_subscriber_that_cannot_take_writes() {
+    ensure_catalog();
     let (shared, client) = subscriber_state(&["state"]);
     // A second subscriber whose peer end is gone: writes to it fail, and
     // the broadcast must drop it instead of stalling on it.
@@ -1531,7 +1574,7 @@ fn write_clip_loop_project(dir: &Path, loop_end_frames: u64) {
             r#"{{
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
-  "ports": {{ "outputs": [ {{ "id": "out-main", "name": "Fake Headphones" }}, {{ "id": "out-other", "name": "Fake Speakers" }} ] }},
+  "ports": {{ "outputs": [ {{ "alias": "out-main" }}, {{ "alias": "out-other" }} ] }},
   "sources": [ {{ "id": "src-1", "path": "media/tone.wav" }} ],
   "tracks": [
     {{
@@ -1560,6 +1603,7 @@ fn write_clip_loop_project(dir: &Path, loop_end_frames: u64) {
 
 #[test]
 fn tracks_and_playback_loops_notify_replan_the_running_playback() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_replan_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     write_clip_loop_project(&dir, 48_000);
@@ -1713,7 +1757,7 @@ fn write_play_arm_project(dir: &Path) {
         r#"{
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
-  "ports": { "outputs": [ { "id": "out-main", "name": "Fake Headphones" } ] },
+  "ports": { "outputs": [ { "alias": "out-main" } ] },
   "tempo": [ { "at": { "beats": 0 }, "bpm": 120 } ],
   "meter": [ { "at": { "beats": 0 }, "numerator": 4 } ],
   "sources": [ { "id": "src-1", "path": "media/tone.wav" } ],
@@ -1730,6 +1774,7 @@ fn write_play_arm_project(dir: &Path) {
 
 #[test]
 fn playback_send_autom_applies_live_unarmed_discards_armed_merges() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_playarm_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     write_play_arm_project(&dir);
@@ -1908,6 +1953,7 @@ fn playback_send_autom_applies_live_unarmed_discards_armed_merges() {
 
 #[test]
 fn pause_freezes_playback_status_and_play_resumes_it() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_pause_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     write_clip_loop_project(&dir, 48_000);
@@ -2082,6 +2128,7 @@ fn pause_freezes_playback_status_and_play_resumes_it() {
 
 #[test]
 fn pause_while_idle_or_recording_is_refused() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_pauseref_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     write_clip_loop_project(&dir, 48_000);
@@ -2131,10 +2178,10 @@ fn pause_while_idle_or_recording_is_refused() {
         r#"{
           "ports": {
             "inputs": [
-              {"id": "in-mono", "name": "Fake Input 1", "hardware_channels": [1]}
+              { "alias": "in-mono" }
             ],
             "outputs": [
-              {"id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2]}
+              { "alias": "out-main" }
             ]
           },
           "metronome": { "enabled": false },
@@ -2214,6 +2261,7 @@ fn pause_while_idle_or_recording_is_refused() {
 
 #[test]
 fn buses_route_notify_swaps_the_running_playback_sink() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_buses_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     write_clip_loop_project(&dir, 48_000);
@@ -2343,8 +2391,8 @@ fn write_count_off_project(dir: &Path, count_off_bars: u64) {
         format!(
             r#"{{
   "ports": {{
-    "inputs": [ {{"id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2]}} ],
-    "outputs": [ {{"id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2]}} ]
+    "inputs": [ {{ "alias": "in-1" }} ],
+    "outputs": [ {{ "alias": "out-main" }} ]
   }},
   "metronome": {{ "enabled": true, "count_off_bars": {count_off_bars}, "first_beat": {{"frequency_hz": 880, "gain": 0.8}}, "other_beats": {{"frequency_hz": 440, "gain": 0.6}}, "output": {{"port": "out-main"}} }},
   "tempo": [ {{"bpm": 480}} ],
@@ -2401,6 +2449,7 @@ fn media_wav_count(dir: &Path) -> usize {
 
 #[test]
 fn a_count_off_take_reports_count_off_then_recording_in_status_and_events() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_co_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -2498,6 +2547,7 @@ fn a_count_off_take_reports_count_off_then_recording_in_status_and_events() {
 
 #[test]
 fn record_during_count_off_restarts_it_at_frame_0_without_leaving_a_wav() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_restart_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -2607,6 +2657,7 @@ fn record_during_count_off_restarts_it_at_frame_0_without_leaving_a_wav() {
 
 #[test]
 fn a_restarted_take_still_completes_to_a_finalized_wav() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_restart_end_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -2682,6 +2733,7 @@ fn a_restarted_take_still_completes_to_a_finalized_wav() {
 
 #[test]
 fn stop_during_count_off_aborts_with_no_wav_and_a_distinct_result() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_abort_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -2765,6 +2817,7 @@ fn stop_during_count_off_aborts_with_no_wav_and_a_distinct_result() {
 
 #[test]
 fn playback_start_notify_does_not_replan_the_running_session() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_start_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     write_clip_loop_project(&dir, 48_000);
@@ -2876,8 +2929,8 @@ fn write_move_project(dir: &Path) {
         dir.join("project.json"),
         r#"{
   "ports": {
-    "inputs": [ {"id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2]} ],
-    "outputs": [ {"id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2]} ]
+    "inputs": [ { "alias": "in-1" } ],
+    "outputs": [ { "alias": "out-main" } ]
   },
   "metronome": { "enabled": false },
   "tempo": [ {"bpm": 480} ],
@@ -2889,6 +2942,7 @@ fn write_move_project(dir: &Path) {
 
 #[test]
 fn move_while_idle_stores_a_one_shot_playhead_the_next_play_consumes() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_move_idle_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -3056,6 +3110,7 @@ fn move_while_idle_stores_a_one_shot_playhead_the_next_play_consumes() {
 
 #[test]
 fn move_while_playing_jumps_the_live_session_and_it_continues() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_move_play_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -3199,6 +3254,7 @@ fn move_while_playing_jumps_the_live_session_and_it_continues() {
 
 #[test]
 fn move_is_refused_while_a_take_is_recording() {
+    ensure_catalog();
     let out =
         std::env::temp_dir().join(format!("carma_daemon_move_rec_{}.wav", std::process::id()));
     let mut engine = CarmaEngine::new();
@@ -3268,6 +3324,7 @@ fn move_is_refused_while_a_take_is_recording() {
 
 #[test]
 fn move_is_refused_while_an_armed_playback_session_captures() {
+    ensure_catalog();
     // A backward jump mid-pass would gather descending episode beats that the
     // stop merge writes in arrival order and the next plan then rejects, so an
     // armed session must refuse `move` exactly like a recording take does.
@@ -3324,6 +3381,7 @@ fn move_is_refused_while_an_armed_playback_session_captures() {
 
 #[test]
 fn move_is_refused_during_the_count_off_pre_roll() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_move_co_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -3418,6 +3476,7 @@ fn move_is_refused_during_the_count_off_pre_roll() {
 
 #[test]
 fn move_with_missing_or_unparsable_positions_answers_an_error() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_move_bad_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -3481,8 +3540,8 @@ fn write_autom_capture_project(dir: &Path, count_off_bars: u64) {
         format!(
             r#"{{
   "ports": {{
-    "inputs": [ {{"id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2]}} ],
-    "outputs": [ {{"id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2]}} ]
+    "inputs": [ {{ "alias": "in-1" }} ],
+    "outputs": [ {{ "alias": "out-main" }} ]
   }},
   "metronome": {{ "enabled": true, "count_off_bars": {count_off_bars}, "first_beat": {{"frequency_hz": 880, "gain": 0.8}}, "other_beats": {{"frequency_hz": 440, "gain": 0.6}}, "output": {{"port": "out-main"}} }},
   "tempo": [ {{"at": {{"beats": 0}}, "bpm": 120}} ],
@@ -3517,6 +3576,7 @@ fn autom_request(id: &str, target: Option<&str>, value: Option<f64>) -> Message 
 
 #[test]
 fn autom_during_a_take_is_refused_and_nothing_merges() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_auto_refuse_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -3642,6 +3702,7 @@ fn autom_during_a_take_is_refused_and_nothing_merges() {
 
 #[test]
 fn autom_refuses_when_idle_during_count_off_and_for_bad_targets_but_applies_during_playback() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_auto_ref_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     write_autom_capture_project(&dir, 0);
@@ -3784,6 +3845,7 @@ fn autom_refuses_when_idle_during_count_off_and_for_bad_targets_but_applies_duri
 
 #[test]
 fn stop_merges_the_captured_episode_into_the_document_and_stages_a_config_event() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_merge_daemon_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -3791,8 +3853,8 @@ fn stop_merges_the_captured_episode_into_the_document_and_stages_a_config_event(
         dir.join("project.json"),
         r#"{
   "ports": {
-    "inputs": [ { "id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2] } ],
-    "outputs": [ { "id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2] } ]
+    "inputs": [ { "alias": "in-1" } ],
+    "outputs": [ { "alias": "out-main" } ]
   },
   "metronome": { "enabled": true, "count_off_bars": 0, "first_beat": {"frequency_hz": 880, "gain": 0.8}, "other_beats": {"frequency_hz": 440, "gain": 0.6}, "output": {"port": "out-main"} },
   "tempo": [ { "at": { "beats": 0 }, "bpm": 120 } ],
@@ -3917,6 +3979,7 @@ fn stop_merges_the_captured_episode_into_the_document_and_stages_a_config_event(
 
 #[test]
 fn a_failed_merge_announces_an_error_but_the_stop_still_succeeds() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_merge_fail_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -3932,8 +3995,8 @@ fn a_failed_merge_announces_an_error_but_the_stop_still_succeeds() {
         &project,
         r#"{
   "ports": {
-    "inputs": [ { "id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2] } ],
-    "outputs": [ { "id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2] } ]
+    "inputs": [ { "alias": "in-1" } ],
+    "outputs": [ { "alias": "out-main" } ]
   },
   "metronome": { "enabled": true, "count_off_bars": 0, "first_beat": {"frequency_hz": 880, "gain": 0.8}, "other_beats": {"frequency_hz": 440, "gain": 0.6}, "output": {"port": "out-main"} },
   "tempo": [ { "at": { "beats": 0 }, "bpm": 120 } ],
@@ -4046,8 +4109,8 @@ fn write_midi_take_project(dir: &Path, count_off_bars: u64) {
         format!(
             r#"{{
   "ports": {{
-    "inputs": [ {{"id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2]}} ],
-    "outputs": [ {{"id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2]}} ]
+    "inputs": [ {{ "alias": "in-1" }} ],
+    "outputs": [ {{ "alias": "out-main" }} ]
   }},
   "metronome": {{ "enabled": true, "count_off_bars": {count_off_bars}, "first_beat": {{"frequency_hz": 880, "gain": 0.8}}, "other_beats": {{"frequency_hz": 440, "gain": 0.6}}, "output": {{"port": "out-main"}} }},
   "tempo": [ {{ "at": {{ "beats": 0 }}, "bpm": 120 }} ],
@@ -4124,6 +4187,7 @@ fn note_request(id: &str, on: bool, pitch: u64, velocity: Option<u64>) -> Messag
 
 #[test]
 fn note_is_refused_when_idle_playing_or_recording_an_audio_take() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_noteref_{}", std::process::id()));
     write_midi_take_project(&dir, 0);
     let mut shared = idle_state();
@@ -4163,6 +4227,7 @@ fn note_is_refused_when_idle_playing_or_recording_an_audio_take() {
 
 #[test]
 fn notes_take_echoes_ok_broadcasts_and_merges_one_clip_at_stop() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_notetake_{}", std::process::id()));
     write_midi_take_project(&dir, 0);
     let (shared, client) = subscriber_state(&["note", "config", "state"]);
@@ -4301,6 +4366,7 @@ fn notes_take_echoes_ok_broadcasts_and_merges_one_clip_at_stop() {
 
 #[test]
 fn a_notes_take_aborted_in_count_off_changes_nothing() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_noteabort_{}", std::process::id()));
     // 2 bars of 4/4 at 120 bpm: an 8-beat (4-second real-time) pre-roll, so
     // the stop below lands well inside it.
@@ -4335,6 +4401,7 @@ fn a_notes_take_aborted_in_count_off_changes_nothing() {
 
 #[test]
 fn a_pre_rolled_notes_take_announces_count_off_then_recording() {
+    ensure_catalog();
     let dir =
         std::env::temp_dir().join(format!("carma_daemon_notecountoff_{}", std::process::id()));
     // 1 bar of 4/4 at 120 bpm: a 4-beat (2-second real-time) pre-roll, so
@@ -4380,6 +4447,7 @@ fn a_pre_rolled_notes_take_announces_count_off_then_recording() {
 
 #[test]
 fn a_notes_take_merge_failure_announces_an_error_and_the_stop_still_succeeds() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_notefail_{}", std::process::id()));
     write_midi_take_project(&dir, 0);
     let (shared, client) = subscriber_state(&["error", "state"]);
@@ -4438,6 +4506,7 @@ fn a_notes_take_merge_failure_announces_an_error_and_the_stop_still_succeeds() {
 
 #[test]
 fn record_track_refuses_usage_errors_before_start() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_noterefc_{}", std::process::id()));
     write_midi_take_project(&dir, 0);
     let mut shared = idle_state();
@@ -4517,8 +4586,8 @@ fn write_audio_track_project(dir: &Path, count_off_bars: u64) {
   "sample_rate": 48000,
   "ticks_per_second": 282240000,
   "ports": {{
-    "inputs": [ {{"id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2]}} ],
-    "outputs": [ {{"id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2]}} ]
+    "inputs": [ {{ "alias": "in-1" }} ],
+    "outputs": [ {{ "alias": "out-main" }} ]
   }},
   "metronome": {{ "enabled": true, "count_off_bars": {count_off_bars}, "first_beat": {{"frequency_hz": 880, "gain": 0.8}}, "other_beats": {{"frequency_hz": 440, "gain": 0.6}}, "output": {{"port": "out-main"}} }},
   "tempo": [ {{ "at": {{ "beats": 0 }}, "bpm": 120 }} ],
@@ -4536,6 +4605,7 @@ fn write_audio_track_project(dir: &Path, count_off_bars: u64) {
 
 #[test]
 fn record_into_audio_track_finalizes_the_source_and_appends_a_clip_at_stop() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_audtake_{}", std::process::id()));
     write_audio_track_project(&dir, 0);
     let (shared, client) = subscriber_state(&["config", "state"]);
@@ -4614,6 +4684,7 @@ fn record_into_audio_track_finalizes_the_source_and_appends_a_clip_at_stop() {
 
 #[test]
 fn record_into_audio_track_anchors_the_clip_at_the_project_start() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_audco_{}", std::process::id()));
     // 1 bar of 4/4 at 120 bpm: a 96 000-frame pre-roll, so the take started
     // 96 000 frames into its session, but the WAV already begins at capture
@@ -4653,6 +4724,7 @@ fn record_into_audio_track_anchors_the_clip_at_the_project_start() {
 
 #[test]
 fn record_without_track_still_places_no_clip() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_audplain_{}", std::process::id()));
     write_audio_track_project(&dir, 0);
     let mut shared = idle_state();
@@ -4683,6 +4755,7 @@ fn record_without_track_still_places_no_clip() {
 
 #[test]
 fn record_into_audio_track_accepts_and_validates_the_input_port() {
+    ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_daemon_audport_{}", std::process::id()));
     write_audio_track_project(&dir, 0);
     let mut shared = idle_state();
@@ -4735,7 +4808,7 @@ fn record_into_audio_track_accepts_and_validates_the_input_port() {
         None,
     );
     assert!(
-        matches!(env.message, Message::Err { ref error, .. } if error.contains("no input port with id in-nope")),
+        matches!(env.message, Message::Err { ref error, .. } if error.contains("unknown input alias \"in-nope\"") && error.contains("fake-input-1")),
         "{env:?}"
     );
     std::fs::remove_dir_all(&dir).ok();

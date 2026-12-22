@@ -89,6 +89,7 @@ fn socket_path(dir: &Path, runtime: &Path) -> PathBuf {
 
 #[test]
 fn daemon_binds_socket_and_answers_status_with_id_echo() {
+    ensure_catalog();
     let dir = scratch("bind");
     write_project(&dir);
     let runtime = dir.join("runtime");
@@ -126,6 +127,7 @@ fn daemon_binds_socket_and_answers_status_with_id_echo() {
 
 #[test]
 fn carma_status_and_send_status_print_the_same_snapshot() {
+    ensure_catalog();
     let dir = scratch("status");
     write_project(&dir);
     let runtime = dir.join("runtime");
@@ -149,6 +151,7 @@ fn carma_status_and_send_status_print_the_same_snapshot() {
 
 #[test]
 fn status_and_send_fail_fast_without_a_daemon() {
+    ensure_catalog();
     let dir = scratch("nodmn");
     write_project(&dir);
     let runtime = dir.join("runtime");
@@ -171,6 +174,7 @@ fn status_and_send_fail_fast_without_a_daemon() {
 
 #[test]
 fn second_daemon_on_the_same_project_is_refused() {
+    ensure_catalog();
     let dir = scratch("twodmn");
     write_project(&dir);
     let runtime = dir.join("runtime");
@@ -192,6 +196,7 @@ fn second_daemon_on_the_same_project_is_refused() {
 
 #[test]
 fn stale_socket_is_rebound_after_a_dirty_exit() {
+    ensure_catalog();
     let dir = scratch("stale");
     write_project(&dir);
     let runtime = dir.join("runtime");
@@ -223,6 +228,7 @@ fn stale_socket_is_rebound_after_a_dirty_exit() {
 
 #[test]
 fn socket_falls_back_to_tmp_without_xdg_runtime_dir() {
+    ensure_catalog();
     let dir = scratch("fallback");
     write_project(&dir);
     let slug = dir.file_name().unwrap().to_str().unwrap();
@@ -320,11 +326,11 @@ fn write_inputs_project(dir: &Path) {
         r#"{
   "ports": {
     "inputs": [
-      {"id": "in-mono", "name": "Fake Input 1", "direction": "input", "hardware_channels": [2]},
-      {"id": "in-stereo", "name": "Fake Input 2", "direction": "input", "hardware_channels": [1, 2]}
+      { "alias": "in-mono" },
+      { "alias": "in-stereo" }
     ],
     "outputs": [
-      {"id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2]}
+      { "alias": "out-main" }
     ]
   }
 }"#,
@@ -341,10 +347,10 @@ fn write_metronome_project(dir: &Path, count_off_bars: u64) {
             r#"{{
   "ports": {{
     "inputs": [
-      {{"id": "in-stereo", "name": "Fake Input 2", "direction": "input", "hardware_channels": [1, 2]}}
+      {{ "alias": "in-stereo" }}
     ],
     "outputs": [
-      {{"id": "out-main", "name": "Fake Headphones", "direction": "output", "hardware_channels": [1, 2]}}
+      {{ "alias": "out-main" }}
     ]
   }},
   "metronome": {{
@@ -404,6 +410,7 @@ fn wav_samples(path: &Path) -> Vec<f32> {
 
 #[test]
 fn send_record_stop_round_trip_with_growing_position() {
+    ensure_catalog();
     let dir = scratch("roundtrip");
     write_inputs_project(&dir);
     let runtime = dir.join("runtime");
@@ -509,6 +516,7 @@ fn send_record_stop_round_trip_with_growing_position() {
 
 #[test]
 fn send_stop_while_idle_is_refused() {
+    ensure_catalog();
     let dir = scratch("idlestop");
     write_inputs_project(&dir);
     let runtime = dir.join("runtime");
@@ -535,6 +543,7 @@ fn send_stop_while_idle_is_refused() {
 
 #[test]
 fn send_record_accepts_an_input_port_override() {
+    ensure_catalog();
     let dir = scratch("port");
     write_inputs_project(&dir);
     let runtime = dir.join("runtime");
@@ -578,6 +587,7 @@ fn send_record_accepts_an_input_port_override() {
 
 #[test]
 fn send_record_with_unknown_port_fails_fast_and_stays_idle() {
+    ensure_catalog();
     let dir = scratch("badport");
     write_inputs_project(&dir);
     let runtime = dir.join("runtime");
@@ -592,8 +602,10 @@ fn send_record_with_unknown_port_fails_fast_and_stays_idle() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("no input port with id nope"),
-        "must name the missing port: {stderr}"
+        stderr.contains("unknown input alias \"nope\"")
+            && stderr.contains("fake-input-1")
+            && stderr.contains("fake-input-2"),
+        "must name the missing alias and live hardware inputs: {stderr}"
     );
     assert_eq!(
         status_value(&dir, &runtime),
@@ -607,6 +619,7 @@ fn send_record_with_unknown_port_fails_fast_and_stays_idle() {
 
 #[test]
 fn send_record_rejects_bad_option_usage() {
+    ensure_catalog();
     let dir = scratch("badopt");
     write_project(&dir);
     let runtime = dir.join("runtime");
@@ -627,6 +640,7 @@ fn send_record_rejects_bad_option_usage() {
 
 #[test]
 fn send_record_reopens_the_project_file() {
+    ensure_catalog();
     let dir = scratch("badproj");
     write_inputs_project(&dir);
     let runtime = dir.join("runtime");
@@ -660,6 +674,7 @@ fn send_record_reopens_the_project_file() {
 
 #[test]
 fn send_record_without_input_ports_fails() {
+    ensure_catalog();
     let dir = scratch("noinputs");
     write_project(&dir);
     let runtime = dir.join("runtime");
@@ -686,6 +701,7 @@ fn send_record_without_input_ports_fails() {
 
 #[test]
 fn metronome_click_stays_out_of_the_wav_via_the_daemon() {
+    ensure_catalog();
     let dir = scratch("dmmet");
     write_metronome_project(&dir, 0);
     let runtime = dir.join("runtime");
@@ -723,6 +739,7 @@ fn metronome_click_stays_out_of_the_wav_via_the_daemon() {
 
 #[test]
 fn metronome_count_off_pre_roll_is_cut_from_the_take() {
+    ensure_catalog();
     let dir = scratch("countoff");
     // One 0.5 s bar of pre-roll at 480 bpm 4/4.
     write_metronome_project(&dir, 1);
@@ -770,6 +787,7 @@ fn metronome_count_off_pre_roll_is_cut_from_the_take() {
 
 #[test]
 fn sigint_during_take_finalizes_wav_and_removes_socket() {
+    ensure_catalog();
     let dir = scratch("siginttake");
     write_inputs_project(&dir);
     let runtime = dir.join("runtime");
@@ -798,6 +816,7 @@ fn sigint_during_take_finalizes_wav_and_removes_socket() {
 
 #[test]
 fn sigterm_during_take_finalizes_wav_and_removes_socket() {
+    ensure_catalog();
     let dir = scratch("sigtermtake");
     write_inputs_project(&dir);
     let runtime = dir.join("runtime");
@@ -869,6 +888,7 @@ impl ControlConn {
 
 #[test]
 fn subscribed_connection_receives_state_position_and_idle_events() {
+    ensure_catalog();
     let dir = scratch("events");
     write_inputs_project(&dir);
     let runtime = dir.join("runtime");
@@ -958,6 +978,7 @@ fn subscribed_connection_receives_state_position_and_idle_events() {
 
 #[test]
 fn unsubscribed_connection_receives_no_events() {
+    ensure_catalog();
     let dir = scratch("noevents");
     write_inputs_project(&dir);
     let runtime = dir.join("runtime");
@@ -1010,6 +1031,7 @@ fn unsubscribed_connection_receives_no_events() {
 
 #[test]
 fn position_events_start_at_zero_during_count_off() {
+    ensure_catalog();
     let dir = scratch("prepos");
     // One 0.5 s count-off bar at 480 bpm 4/4 = 24_000 frames of pre-roll.
     write_metronome_project(&dir, 1);
@@ -1109,3 +1131,21 @@ fn position_events_start_at_zero_during_count_off() {
     wait_exit(&mut child);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// Shared fake-device binding catalog for command-boundary tests; sets the
+/// data root once so child processes resolve aliases without a PipeWire daemon.
+fn ensure_catalog() {
+    use std::sync::OnceLock;
+    static READY: OnceLock<()> = OnceLock::new();
+    READY.get_or_init(|| {
+        let dir =
+            std::env::temp_dir().join(format!("carma_cli_data_{}_{}", std::process::id(), LABEL));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("devices/ports.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, CATALOG_JSON).unwrap();
+        std::env::set_var("CARMA_DATA_DIR", &dir);
+    });
+}
+const CATALOG_JSON: &str = r#"{"inputs":{"in-1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mono":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]},"in-stereo":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mon":{"device_key":"fake-monitor","device":"system: Fake Speakers (monitor)","channels":[1,2]},"in1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]}},"outputs":{"out-main":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-1":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-a":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-b":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-hp":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-other":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-spk":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#;
+const LABEL: &str = "daemon";

@@ -25,8 +25,8 @@ fn write_autom_project(dir: &Path) {
         dir.join("project.json"),
         r#"{
   "ports": {
-    "inputs": [ { "id": "in-1", "name": "Fake Input 1", "hardware_channels": [1, 2] } ],
-    "outputs": [ { "id": "out-main", "name": "Fake Headphones", "hardware_channels": [1, 2] } ]
+    "inputs": [ { "alias": "in-1" } ],
+    "outputs": [ { "alias": "out-main" } ]
   },
   "tempo": [ { "at": { "beats": 0 }, "bpm": 120 } ],
   "meter": [ { "at": { "beats": 0 }, "numerator": 4 } ],
@@ -138,6 +138,7 @@ fn pass(dir: &Path, runtime: &Path, arm: bool) {
 
 #[test]
 fn armed_play_captures_automation_and_merges_at_stop() {
+    ensure_catalog();
     let dir = scratch("armed");
     let runtime = scratch("runtime");
     write_autom_project(&dir);
@@ -179,6 +180,7 @@ fn armed_play_captures_automation_and_merges_at_stop() {
 
 #[test]
 fn unarmed_play_auditions_automation_and_discards_it() {
+    ensure_catalog();
     let dir = scratch("unarmed");
     let runtime = scratch("runtime2");
     write_autom_project(&dir);
@@ -202,6 +204,7 @@ fn unarmed_play_auditions_automation_and_discards_it() {
 
 #[test]
 fn autom_is_refused_during_a_recording_take() {
+    ensure_catalog();
     // Takes never capture automation: `send autom` while a take records is a
     // hard refusal pointing at the armed playback pass. Nothing is merged at
     // stop, so the document stays automation-free.
@@ -262,6 +265,7 @@ fn autom_is_refused_during_a_recording_take() {
 
 #[test]
 fn automation_only_record_flag_is_retired() {
+    ensure_catalog();
     // The record flag the replaced capture path exposed must be refused: the
     // capture niche moved to armed playback.
     let dir = scratch("retired");
@@ -280,3 +284,21 @@ fn automation_only_record_flag_is_retired() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Shared fake-device binding catalog for command-boundary tests; sets the
+/// data root once so child processes resolve aliases without a PipeWire daemon.
+fn ensure_catalog() {
+    use std::sync::OnceLock;
+    static READY: OnceLock<()> = OnceLock::new();
+    READY.get_or_init(|| {
+        let dir =
+            std::env::temp_dir().join(format!("carma_cli_data_{}_{}", std::process::id(), LABEL));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("devices/ports.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, CATALOG_JSON).unwrap();
+        std::env::set_var("CARMA_DATA_DIR", &dir);
+    });
+}
+const CATALOG_JSON: &str = r#"{"inputs":{"in-1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mono":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]},"in-stereo":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mon":{"device_key":"fake-monitor","device":"system: Fake Speakers (monitor)","channels":[1,2]},"in1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]}},"outputs":{"out-main":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-1":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-a":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-b":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-hp":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-other":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-spk":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#;
+const LABEL: &str = "autom";
