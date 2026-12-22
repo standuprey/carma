@@ -146,7 +146,10 @@ fn add_copies_the_library_registers_an_entry_and_lists_it() {
     assert_eq!(entry["id"], "libtest_clap");
     assert_eq!(entry["format"], "clap");
     assert!(
-        entry["path"].as_str().unwrap().contains("carma-data/instruments/"),
+        entry["path"]
+            .as_str()
+            .unwrap()
+            .contains("carma-data/instruments/"),
         "path must point into the shared store: {entry}"
     );
 
