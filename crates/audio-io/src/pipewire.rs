@@ -943,20 +943,66 @@ fn link_monitors(devices: &mut [Device], sinks: &HashMap<String, String>) {
     }
 }
 
+/// A sink's monitor as a capture device. PipeWire exposes monitor capture as
+/// `monitor_*` output ports on the sink node itself rather than a separate
+/// registry node, so the derived device targets the sink's registry id (a
+/// capture stream on that id autoconnects to the monitor ports) and matches it
+/// through `monitor_of`.
+fn derived_monitor(sink: &Device) -> Device {
+    Device {
+        id: sink.id,
+        name: format!("{}.monitor", sink.name),
+        key: format!("{}.monitor", sink.name),
+        description: format!("system: {} (monitor)", sink.description),
+        direction: Direction::Input,
+        kind: DeviceKind::Monitor,
+        hardware_channels: sink.hardware_channels.clone(),
+        monitor_of: Some(sink.key.clone()),
+    }
+}
+
+/// Appends a derived monitor for every `Audio/Sink` that has no explicit
+/// monitor node in `devices` (a graph exposing monitor sources as registry
+/// nodes keeps those instead of duplicating them).
+fn add_derived_monitors(entries: &[SnapshotEntry], devices: &mut Vec<Device>) {
+    let linked: Vec<String> = devices
+        .iter()
+        .filter(|d| d.kind == DeviceKind::Monitor)
+        .filter_map(|d| d.monitor_of.clone())
+        .collect();
+    let derived: Vec<Device> = entries
+        .iter()
+        .filter(|e| e.media_class == "Audio/Sink" && e.device.kind == DeviceKind::Hardware)
+        .filter(|e| !linked.iter().any(|key| key == &e.device.key))
+        .map(|e| derived_monitor(&e.device))
+        .collect();
+    devices.extend(derived);
+}
+
+/// Visible source/sink devices from the snapshot, with every sink guaranteed a
+/// monitor capture device (explicit or derived).
+fn visible_devices(entries: &[SnapshotEntry]) -> Vec<Device> {
+    let sinks = sink_keys(entries);
+    let mut devices: Vec<Device> = entries
+        .iter()
+        .filter(|e| e.media_class == "Audio/Source" || e.media_class == "Audio/Sink")
+        .map(|e| e.device.clone())
+        .collect();
+    link_monitors(&mut devices, &sinks);
+    add_derived_monitors(entries, &mut devices);
+    devices
+}
+
 /// Lists the available capture (`Audio/Source`) nodes currently on the graph.
 /// Reads the session's cached snapshot; fails only when the daemon cannot be
 /// reached ([`AudioIoError::PipeWire`]).
 pub fn list_capture_devices() -> Result<Vec<Device>, AudioIoError> {
     let session = PipeWireSession::global()?;
     let shared = session.shared.lock().unwrap();
-    let sinks = sink_keys(&shared.entries);
-    let mut devices: Vec<Device> = shared
-        .entries
-        .iter()
-        .filter(|e| e.media_class == "Audio/Source")
-        .map(|e| e.device.clone())
+    let devices = visible_devices(&shared.entries)
+        .into_iter()
+        .filter(|d| d.direction == Direction::Input)
         .collect();
-    link_monitors(&mut devices, &sinks);
     Ok(devices)
 }
 
@@ -965,16 +1011,9 @@ pub fn list_capture_devices() -> Result<Vec<Device>, AudioIoError> {
 pub fn list_devices() -> Result<Vec<Device>, AudioIoError> {
     let session = PipeWireSession::global()?;
     let shared = session.shared.lock().unwrap();
-    let sinks = sink_keys(&shared.entries);
-    let mut all: Vec<Device> = shared
-        .entries
-        .iter()
-        .filter(|e| e.media_class == "Audio/Source" || e.media_class == "Audio/Sink")
-        .map(|e| e.device.clone())
-        .collect();
+    let mut all = visible_devices(&shared.entries);
     // Stable ordering: inputs before outputs.
     all.sort_by_key(|d| !matches!(d.direction, Direction::Input));
-    link_monitors(&mut all, &sinks);
     Ok(all)
 }
 
@@ -999,6 +1038,7 @@ pub fn find_node(selector: &str) -> Result<Option<Device>, AudioIoError> {
     let sinks = sink_keys(&shared.entries);
     let mut nodes: Vec<Device> = shared.entries.iter().map(|e| e.device.clone()).collect();
     link_monitors(&mut nodes, &sinks);
+    add_derived_monitors(&shared.entries, &mut nodes);
     if let Some(device) = nodes.iter().find(|d| d.name == selector) {
         return Ok(Some(device.clone()));
     }
@@ -1870,6 +1910,87 @@ mod tests {
         let _ = loopback.kill();
         let _ = loopback.wait();
         let _ = std::fs::remove_file(&tone_path);
+    }
+
+    #[test]
+    fn derives_monitor_for_sinks_without_explicit_monitor_nodes() {
+        let sink = Device {
+            id: 42,
+            name: "alsa_output.usb".into(),
+            key: "alsa:acp:usb:playback".into(),
+            description: "Scarlett Solo USB".into(),
+            direction: Direction::Output,
+            kind: DeviceKind::Hardware,
+            hardware_channels: vec![1, 2],
+            monitor_of: None,
+        };
+        let entries = vec![SnapshotEntry {
+            registry_id: 42,
+            device: sink,
+            media_class: "Audio/Sink".into(),
+        }];
+
+        let devices = visible_devices(&entries);
+        assert_eq!(devices.len(), 2, "sink plus its derived monitor");
+        let monitor = devices
+            .iter()
+            .find(|d| d.kind == DeviceKind::Monitor)
+            .expect("every sink gets a monitor capture device");
+        assert_eq!(monitor.id, 42, "monitor targets the sink node");
+        assert_eq!(monitor.name, "alsa_output.usb.monitor");
+        assert_eq!(monitor.key, "alsa_output.usb.monitor");
+        assert_eq!(monitor.description, "system: Scarlett Solo USB (monitor)");
+        assert_eq!(monitor.direction, Direction::Input);
+        assert_eq!(monitor.hardware_channels, vec![1, 2]);
+        assert_eq!(monitor.monitor_of.as_deref(), Some("alsa:acp:usb:playback"));
+    }
+
+    #[test]
+    fn explicit_monitor_node_replaces_the_derived_one() {
+        let sink = Device {
+            id: 42,
+            name: "alsa_output.usb".into(),
+            key: "alsa:acp:usb:playback".into(),
+            description: "Scarlett Solo USB".into(),
+            direction: Direction::Output,
+            kind: DeviceKind::Hardware,
+            hardware_channels: vec![1, 2],
+            monitor_of: None,
+        };
+        let monitor = Device {
+            id: 43,
+            name: "alsa_output.usb.monitor".into(),
+            key: "alsa_output.usb.monitor".into(),
+            description: "system: Scarlett Solo USB (monitor)".into(),
+            direction: Direction::Input,
+            kind: DeviceKind::Monitor,
+            hardware_channels: vec![1, 2],
+            monitor_of: None,
+        };
+        let entries = vec![
+            SnapshotEntry {
+                registry_id: 42,
+                device: sink,
+                media_class: "Audio/Sink".into(),
+            },
+            SnapshotEntry {
+                registry_id: 43,
+                device: monitor,
+                media_class: "Audio/Source".into(),
+            },
+        ];
+
+        let devices = visible_devices(&entries);
+        let monitors: Vec<&Device> = devices
+            .iter()
+            .filter(|d| d.kind == DeviceKind::Monitor)
+            .collect();
+        assert_eq!(monitors.len(), 1, "no duplicate derived monitor");
+        assert_eq!(monitors[0].id, 43);
+        assert_eq!(
+            monitors[0].monitor_of.as_deref(),
+            Some("alsa:acp:usb:playback")
+        );
     }
 
     #[test]
