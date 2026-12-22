@@ -22,6 +22,7 @@ mod history;
 mod metronome;
 mod midi;
 mod path;
+pub mod ports;
 mod project;
 mod source;
 mod tracks;
@@ -30,7 +31,7 @@ pub use automation::{
     merge_automation_episode, AutomationConfig, ChannelAutomation, CurvePoint, EpisodeCurve,
     Interpolation,
 };
-pub use data::{data_root, default_projects_dir, instruments_store_dir};
+pub use data::{data_root, default_projects_dir, instruments_store_dir, ports_catalog_path};
 pub use file::{get_value, set_value, FileConfig};
 pub use history::{
     check_redo_history, check_restore_history, check_undo_history, list_history, redo_history,
@@ -38,6 +39,9 @@ pub use history::{
 };
 pub use metronome::{MetronomeConfig, ToneConfig};
 pub use midi::{merge_midi_take, MidiTakeNote};
+pub use ports::{
+    bind_port, load_catalog, read_catalog, unbind_port, BindingDirection, PortBinding, PortCatalog,
+};
 pub use project::{create_project, slugify, CreateError, PortDirection, PortSpec};
 pub use source::{
     append_audio_take_clip, append_audio_track, append_midi_track, append_take_source,

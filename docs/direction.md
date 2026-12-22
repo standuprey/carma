@@ -1,37 +1,52 @@
-## 3. System audio capture (monitor)
+## 4. Portable device ports and bindings
 
-Records whatever plays out of a chosen output — YouTube, Spotify, YouTube Music — on the
-existing take path, by exposing an output device's *monitor* port as a capture input. On
-PipeWire this is the sink's monitor source (`alsa_output.<id>.monitor`); every app that plays
-through a sink is captured by that sink's monitor. No new recording machinery — the engine
-already captures any selected input port, input-only.
+Projects route by create-time port entries (`ports.inputs`/`ports.outputs` UUIDs + device names),
+so a project shared with another machine breaks when the device names differ and its routing goes
+stale. Move machine device identity out of the project into a local binding catalog; projects
+reference logical aliases only, with no legacy UUID resolution.
 
-- `carma devices` lists monitor ports as a distinct kind (`system: <sink name> (monitor)`),
-  enumerated through the audio-io seam like any input: PipeWire surfaces sink monitor
-  sources; the fake surface gains a "Fake Speakers monitor" capture port fed by the fake
-  sink's rendered stream, alongside the sine capture and the existing second fake output.
-- `send record -p <monitor id>` / `carma record -p` select a monitor like any input port;
-  the take WAV stays input-only (no click, no bed, ever — unchanged take semantics).
-- Convention, decided in conversation: a monitor captures everything routed to *that* sink —
-  if carma's own playback shares the sink, the WAV holds the whole mix (a clipless take's
-  click routes through `metronome.output.port` and lands in the monitor too). The epic
-  documents the routing for clean external capture (carma output on a separate sink, or a
-  clipless take with the click routed away) instead of building new routing machinery — no
-  virtual-sink/loopback module.
-- Deterministic proof, same idea as epic 2's Σ stems ≡ mixdown: play a project to "Fake
-  Speakers", record the fake monitor, assert the take WAV equals the fake sink's rendered
-  stream byte-exact.
-- HITL run sheet [docs/tests/11-system-capture.md](docs/tests/11-system-capture.md): browser playing through the Scarlett
-  sink, `record -p <monitor>`, the WAV is the external audio; a second run with the click
-  routed to the same sink shows the WAV contains the click — documented behavior, not a bug.
-- Closing ticket reviews the whole epic for regressions, documents monitor capture and clean
-  routing in the README, and ships the short manual run sheet.
-- Boundaries: no monitoring/headphone return path (the app hears itself through the sink;
-  returning the capture is feedback); "capture whatever is playing regardless of sink" (a
-  virtual sink following the default) is out of scope; ALSA-direct-to-hardware apps are
-  outside PipeWire's monitor surface and out of scope.
+- Machine-local catalog `~/.carma/devices/ports.json` (under `$CARMA_DATA_DIR` when set): top-level
+  `inputs` and `outputs` maps from alias to binding `{device_key, device, channels}`. `device_key`
+  is `audio-io::Device::key` (stable `object.path`, else node name); `device` is display only;
+  `channels` is a 1-based integer array subset of the device's `hardware_channels`. Only hardware
+  inputs and outputs are bindable — monitors are derived, never catalog entries. A missing file is
+  an empty catalog.
+- The catalog is written only by explicit `carma port bind|unbind` commands (atomic write + lock),
+  never by `carma devices`, the daemon, hotplug or `create`; discovery stays live at plan time.
+  `carma devices` stays read-only JSON, gaining `key` on every entry and `monitor_of` on monitor
+  entries (the sink device's `key`).
+- CLI: `carma port list` prints the catalog JSON; `carma port bind input|output <alias> --device
+  <selector> [--channels 1,2]` resolves the selector against live hardware devices of that
+  direction via the same endpoint as `carma devices` (stable key, or name/description), defaults
+  channels to all of the device's `hardware_channels`, rejects empty/non-subset channels, overwrites
+  an existing alias, errors with live candidates on no/ambiguous match, and writes the resolved
+  device key; `carma port unbind <alias>` errors on an unknown alias. All three print the resulting
+  catalog JSON. Binding a monitor as an input is refused with a hint to capture via its output
+  alias. There is no auto-bind command.
+- Project documents reference logical aliases only: `ports.inputs`/`ports.outputs` entries are
+  `{alias}` objects and routing keys hold alias strings. `create` writes one input alias `in` and
+  one output alias `out` without enumerating devices; no monitor entries in `ports.inputs`. Legacy
+  UUID `ports.*` projects are not supported and there is no migration.
+- Plan-time resolution: only device-opening plans resolve referenced aliases (`record`,
+  `metronome`, `play`); offline `render` stays device-free and never reads the catalog. A missing
+  alias or missing `device_key` is a hard error naming the alias, its route and live hardware
+  candidates (key + description), never a name fallback or implicit single-device substitution.
+  Unused project aliases do not fail an unrelated plan.
+- Take capture selectors (`record -p` / `send record --input-port`) accept an input alias (hardware
+  capture) or an output alias, which captures that sink's monitor. Output alias resolves to the
+  live sink through the catalog `device_key`, then to its monitor through a new `monitor_of`
+  relation on `audio-io::Device` set where monitors are classified (fake surface included), not by
+  parsing `system: <sink> (monitor)` descriptions. An alias present in both directions is an
+  ambiguity error, never silent precedence; a missing sink at use time errors naming the output
+  alias. Default take input is the first `ports.inputs` alias.
+- Binding/remap is a frontend action: the frontend calls `carma devices` and `carma port
+  list|bind|unbind` directly (no new daemon protocol this epic). Changes take effect at the next
+  plan/session, never mid-session.
+- Out of scope: track-level recording input fields, an always-present virtual sink for system
+  capture without hardware, portable `folder`/`instruments[]` paths. Boundary: binding/remap is
+  machine-local user state, not covered by project history.
 
-## 4. Frontend proof and protocol hardening
+## 5. Frontend proof and protocol hardening
 
 The CLI is the only frontend. The protocol shell is in place: versioned v1 JSONL envelope
 (`{v, id, type, cmd}`), `subscribe` with known event names (`state`, `position`, `error`,
@@ -48,7 +63,7 @@ Remaining:
 
 The prompting epic's assistant is a mode of this frontend, not a new binary.
 
-## 5. carma wav: waveform editor
+## 6. carma wav: waveform editor
 
 A stand-alone CLI (no daemon, no device — like `carma import` and `carma render`) for waveform
 editing, and the document that defines the LLM contract.
@@ -72,7 +87,7 @@ editing, and the document that defines the LLM contract.
 - The ops.json document is the LLM contract: designed to be generated by a model, verified by
   rerun byte-identity, and the prompting epic's assistant shells out to it. Nothing AI-shaped inside the tool.
 
-## 6. carma sampler
+## 7. carma sampler
 
 Slices a wav into individual sounds and maps them onto a playable instrument — built as the
 second in-repo CLAP instrument, not a native voice.
@@ -90,7 +105,7 @@ second in-repo CLAP instrument, not a native voice.
 - Output: slice boundaries + the instrument entry; sliced audio may be written to `media/` as
   sources so the wav editor can further process them.
 
-## 7. Hum to midi
+## 8. Hum to midi
 
 - Offline analysis only, monophonic input (a hum): a recorded take or wav in the project is
   analyzed into note events and lands as a midi clip on a target track. No live analysis.
@@ -98,7 +113,7 @@ second in-repo CLAP instrument, not a native voice.
 - Reuses the midi clip surface (history epic 7, MIDI tracks and virtual keyboard) and the pitch DSP groundwork from the wav epic.
 - Non-quantized editing and polyphony are explicitly out of scope.
 
-## 8. prompting: the frontend assistant
+## 9. prompting: the frontend assistant
 
 - A mode of the frontend-proof epic's frontend, not a new binary: reads project state, you prompt an action, it
   runs through the same protocol/CLI surface the UI uses.
@@ -108,7 +123,7 @@ second in-repo CLAP instrument, not a native voice.
 - The tool surface it drives are the deterministic contracts built earlier: `config set`, wav
   apply, `note`/`autom`, `create`, `render` — no daemon changes, no engine AI.
 
-## 9. Misc backlog (rolling)
+## 10. Misc backlog (rolling)
 
 No project of its own: items ship as their own small T0/T1s, or move into a natural home in an
 earlier epic when one appears. Currently:

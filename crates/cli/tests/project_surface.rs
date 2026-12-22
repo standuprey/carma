@@ -87,11 +87,11 @@ fn devices_lists_fake_monitor_and_create_scaffolds_it_as_input() {
     assert_eq!(
         list,
         serde_json::json!([
-            {"name":"Fake Input 1","direction":"input","kind":"hardware","hardware_channels":[2]},
-            {"name":"Fake Input 2","direction":"input","kind":"hardware","hardware_channels":[1,2]},
-            {"name":"system: Fake Speakers (monitor)","direction":"input","kind":"monitor","hardware_channels":[1,2]},
-            {"name":"Fake Headphones","direction":"output","kind":"hardware","hardware_channels":[1,2]},
-            {"name":"Fake Speakers","direction":"output","kind":"hardware","hardware_channels":[1,2]}
+            {"name":"Fake Input 1","key":"fake-input-1","direction":"input","kind":"hardware","hardware_channels":[2]},
+            {"name":"Fake Input 2","key":"fake-input-2","direction":"input","kind":"hardware","hardware_channels":[1,2]},
+            {"name":"system: Fake Speakers (monitor)","key":"fake-monitor","monitor_of":"fake-speakers","direction":"input","kind":"monitor","hardware_channels":[1,2]},
+            {"name":"Fake Headphones","key":"fake-headphones","direction":"output","kind":"hardware","hardware_channels":[1,2]},
+            {"name":"Fake Speakers","key":"fake-speakers","direction":"output","kind":"hardware","hardware_channels":[1,2]}
         ])
     );
 
@@ -346,6 +346,74 @@ fn config_set_accepts_quoted_strings_with_spaces() {
     let text = std::fs::read_to_string(dir.join("project.json")).unwrap();
     let project: serde_json::Value = serde_json::from_str(&text).expect("file stays valid JSON");
     assert_eq!(project["name"], "Fake Headphones");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn completions_cover_every_command_and_subcommand() {
+    // The generated scripts are static, so this scenario pins the command
+    // surface into all three shells: adding a command without regenerating
+    // the scripts fails here.
+    let dir = scratch("completions");
+    for shell in ["zsh", "bash", "fish"] {
+        let out = carma(&dir, &["completions", shell]);
+        assert!(out.status.success(), "{shell} completions must exit 0");
+        let text = String::from_utf8_lossy(&out.stdout);
+        for cmd in [
+            "devices",
+            "create",
+            "record",
+            "metronome",
+            "config",
+            "history",
+            "import",
+            "render",
+            "instrument",
+            "daemon",
+            "synth",
+            "vkey",
+            "status",
+            "send",
+            "port",
+            "help",
+            "completions",
+        ] {
+            assert!(text.contains(cmd), "{shell} script must name {cmd}");
+        }
+        for sub in [
+            "midi-track",
+            "audio-track",
+            "get",
+            "set",
+            "list",
+            "restore",
+            "undo",
+            "redo",
+            "bind",
+            "unbind",
+        ] {
+            assert!(text.contains(sub), "{shell} script must name {sub}");
+        }
+    }
+
+    // Unknown shell: usage error naming the supported shells.
+    let out = carma(&dir, &["completions", "tcsh"]);
+    assert_eq!(out.status.code(), Some(2), "tcsh must be refused");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("supported: zsh, bash, fish"), "{stderr}");
+
+    // No argument: $SHELL picks the shell.
+    let out = Command::new(env!("CARGO_BIN_EXE_carma"))
+        .args(["completions"])
+        .env("SHELL", "/usr/bin/zsh")
+        .current_dir(&dir)
+        .output()
+        .expect("carma must run");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).starts_with("#compdef carma"),
+        "the SHELL default must be zsh here"
+    );
 
     std::fs::remove_dir_all(&dir).ok();
 }
