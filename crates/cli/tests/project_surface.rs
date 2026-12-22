@@ -349,3 +349,68 @@ fn config_set_accepts_quoted_strings_with_spaces() {
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn completions_cover_every_command_and_subcommand() {
+    // The generated scripts are static, so this scenario pins the command
+    // surface into all three shells: adding a command without regenerating
+    // the scripts fails here.
+    let dir = scratch("completions");
+    for shell in ["zsh", "bash", "fish"] {
+        let out = carma(&dir, &["completions", shell]);
+        assert!(out.status.success(), "{shell} completions must exit 0");
+        let text = String::from_utf8_lossy(&out.stdout);
+        for cmd in [
+            "devices",
+            "create",
+            "record",
+            "metronome",
+            "config",
+            "history",
+            "import",
+            "render",
+            "instrument",
+            "daemon",
+            "synth",
+            "vkey",
+            "status",
+            "send",
+            "help",
+            "completions",
+        ] {
+            assert!(text.contains(cmd), "{shell} script must name {cmd}");
+        }
+        for sub in [
+            "midi-track",
+            "audio-track",
+            "get",
+            "set",
+            "list",
+            "restore",
+            "undo",
+            "redo",
+        ] {
+            assert!(text.contains(sub), "{shell} script must name {sub}");
+        }
+    }
+
+    // Unknown shell: usage error naming the supported shells.
+    let out = carma(&dir, &["completions", "tcsh"]);
+    assert_eq!(out.status.code(), Some(2), "tcsh must be refused");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("supported: zsh, bash, fish"), "{stderr}");
+
+    // No argument: $SHELL picks the shell.
+    let out = Command::new(env!("CARGO_BIN_EXE_carma"))
+        .args(["completions"])
+        .env("SHELL", "/usr/bin/zsh")
+        .current_dir(&dir)
+        .output()
+        .expect("carma must run");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).starts_with("#compdef carma"),
+        "the SHELL default must be zsh here"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}

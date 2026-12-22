@@ -297,3 +297,9 @@ Closed as the first epic of the carma T2 collection (T1 project `render`, PRs #9
 - 01 Add history list, restore, undo and redo commands: at b86fdf7: cargo test (workspace), config unit+history, cli history (9 scenarios incl. real fake-capture daemon stop) and clippy -D warnings for config+cli passed; rustfmt --check on touched files passed (workspace fmt has pre-existing audio-io diffs)
 - 02 Review the project history epic and add the short run sheet: at 1d7dc5b: full code review of tickets 00-01 found no production defects; added timed-out stop abort regression; cli history 10 passed; workspace cargo test, clippy config+cli -D warnings and rustfmt checks passed; run sheet validated end-to-end with fake capture/daemon
 
+## 11. System audio capture (closed 2026-12-21)
+
+- 00 Surface system monitor ports on the device surface: cargo test --workspace green at cfa7ad3 (63 test suites; rerun after one timing flake in engine count_off_pre_roll_delays_recording_but_click_plays_through, which passed standalone and on full rerun); cargo clippy --workspace --all-targets -D warnings passed; touched files…
+- 01 Capture a sink monitor on the take path: at dd61368: cargo test --workspace green (64 suites); cargo clippy --workspace --all-targets -- -D warnings passed; rustfmt --check on touched files passed; touched-path deviation: crates/engine/src/lib.rs record worker ordering for fake monitor capture
+- 02 Review the system capture epic, document routing, and add the short run sheet: at 86a4719+a0f807a: fake.rs regression fails pre-fix, passes post-fix; cargo test --workspace green (one known engine timing flake on an early run, green on rerun); clippy audio-io+engine+cli -D warnings passed; rustfmt clean on touched files; whole-epic review done, one…
+
