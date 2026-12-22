@@ -913,22 +913,30 @@ pub fn session_start_count() -> u64 {
     SESSION_START_COUNT.load(Ordering::Relaxed)
 }
 
+/// Stable keys of every hardware output sink in the session snapshot, keyed by
+/// node name. Built from the full snapshot so a monitor can be linked even
+/// when the query only returns source entries.
+fn sink_keys(entries: &[SnapshotEntry]) -> HashMap<String, String> {
+    entries
+        .iter()
+        .filter(|e| {
+            e.device.direction == Direction::Output && e.device.kind == DeviceKind::Hardware
+        })
+        .map(|e| (e.device.name.clone(), e.device.key.clone()))
+        .collect()
+}
+
 /// Links every monitor source to its sink's stable `key` by matching the
-/// standard `<sink node name>.monitor` node name against the sink entries.
+/// standard `<sink node name>.monitor` node name against the sink map.
 /// Ordinary hardware keeps `monitor_of` unset; the relation never parses the
 /// display description.
-fn link_monitors(devices: &mut [Device]) {
-    let sink_keys: HashMap<String, String> = devices
-        .iter()
-        .filter(|d| d.direction == Direction::Output)
-        .map(|d| (d.name.clone(), d.key.clone()))
-        .collect();
+fn link_monitors(devices: &mut [Device], sinks: &HashMap<String, String>) {
     for device in devices.iter_mut() {
         device.monitor_of = if device.kind == DeviceKind::Monitor {
             device
                 .name
                 .strip_suffix(".monitor")
-                .and_then(|sink| sink_keys.get(sink).cloned())
+                .and_then(|sink| sinks.get(sink).cloned())
         } else {
             None
         };
@@ -940,16 +948,15 @@ fn link_monitors(devices: &mut [Device]) {
 /// reached ([`AudioIoError::PipeWire`]).
 pub fn list_capture_devices() -> Result<Vec<Device>, AudioIoError> {
     let session = PipeWireSession::global()?;
-    let mut devices: Vec<Device> = session
-        .shared
-        .lock()
-        .unwrap()
+    let shared = session.shared.lock().unwrap();
+    let sinks = sink_keys(&shared.entries);
+    let mut devices: Vec<Device> = shared
         .entries
         .iter()
         .filter(|e| e.media_class == "Audio/Source")
         .map(|e| e.device.clone())
         .collect();
-    link_monitors(&mut devices);
+    link_monitors(&mut devices, &sinks);
     Ok(devices)
 }
 
@@ -957,10 +964,9 @@ pub fn list_capture_devices() -> Result<Vec<Device>, AudioIoError> {
 /// then outputs, so a command can present the full device surface.
 pub fn list_devices() -> Result<Vec<Device>, AudioIoError> {
     let session = PipeWireSession::global()?;
-    let mut all: Vec<Device> = session
-        .shared
-        .lock()
-        .unwrap()
+    let shared = session.shared.lock().unwrap();
+    let sinks = sink_keys(&shared.entries);
+    let mut all: Vec<Device> = shared
         .entries
         .iter()
         .filter(|e| e.media_class == "Audio/Source" || e.media_class == "Audio/Sink")
@@ -968,7 +974,7 @@ pub fn list_devices() -> Result<Vec<Device>, AudioIoError> {
         .collect();
     // Stable ordering: inputs before outputs.
     all.sort_by_key(|d| !matches!(d.direction, Direction::Input));
-    link_monitors(&mut all);
+    link_monitors(&mut all, &sinks);
     Ok(all)
 }
 
@@ -989,15 +995,10 @@ pub fn find_capture_device(selector: &str) -> Result<Option<Device>, AudioIoErro
 /// nodes (e.g. a loopback's output) for automated capture tests.
 pub fn find_node(selector: &str) -> Result<Option<Device>, AudioIoError> {
     let session = PipeWireSession::global()?;
-    let mut nodes: Vec<Device> = session
-        .shared
-        .lock()
-        .unwrap()
-        .entries
-        .iter()
-        .map(|e| e.device.clone())
-        .collect();
-    link_monitors(&mut nodes);
+    let shared = session.shared.lock().unwrap();
+    let sinks = sink_keys(&shared.entries);
+    let mut nodes: Vec<Device> = shared.entries.iter().map(|e| e.device.clone()).collect();
+    link_monitors(&mut nodes, &sinks);
     if let Some(device) = nodes.iter().find(|d| d.name == selector) {
         return Ok(Some(device.clone()));
     }
@@ -1317,10 +1318,35 @@ mod tests {
                 DeviceKind::Hardware,
             ),
         ];
-        link_monitors(&mut devices);
+        let sinks: HashMap<String, String> = devices
+            .iter()
+            .filter(|d| d.direction == Direction::Output)
+            .map(|d| (d.name.clone(), d.key.clone()))
+            .collect();
+        link_monitors(&mut devices, &sinks);
         assert_eq!(devices[1].monitor_of.as_deref(), Some("alsa:acp:usb"));
         assert_eq!(devices[0].monitor_of, None);
         assert_eq!(devices[2].monitor_of, None);
+    }
+
+    #[test]
+    fn monitor_links_resolve_against_sinks_outside_the_returned_slice() {
+        // A source-only query (list_capture_devices) returns no sink entries;
+        // the sink map built from the full snapshot must still link monitors.
+        let monitor = Device {
+            id: 2,
+            name: "alsa_output.usb.monitor".into(),
+            key: "alsa_output.usb.monitor".into(),
+            description: "system: Scarlett Solo USB (monitor)".into(),
+            direction: Direction::Input,
+            kind: DeviceKind::Monitor,
+            hardware_channels: vec![1, 2],
+            monitor_of: None,
+        };
+        let mut devices = vec![monitor];
+        let sinks = HashMap::from([("alsa_output.usb".to_string(), "alsa:acp:usb".to_string())]);
+        link_monitors(&mut devices, &sinks);
+        assert_eq!(devices[0].monitor_of.as_deref(), Some("alsa:acp:usb"));
     }
 
     #[test]

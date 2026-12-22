@@ -3185,6 +3185,28 @@ mod port_resolution_tests {
     }
 
     #[test]
+    fn selector_resolves_distinct_node_name_separately_from_key() {
+        let devices = vec![device(
+            "usb-input-key",
+            "alsa_input.usb-node",
+            "Scarlett Solo USB",
+            audio_io::Direction::Input,
+            audio_io::DeviceKind::Hardware,
+        )];
+        let by_key =
+            resolve_port_device(&devices, config::BindingDirection::Input, "usb-input-key")
+                .expect("key must resolve");
+        let by_name = resolve_port_device(
+            &devices,
+            config::BindingDirection::Input,
+            "alsa_input.usb-node",
+        )
+        .expect("node name must resolve");
+        assert_eq!(by_key.key, "usb-input-key");
+        assert_eq!(by_name.key, "usb-input-key");
+    }
+
+    #[test]
     fn ambiguous_selector_errors_listing_matching_candidates() {
         let devices = vec![
             device(
