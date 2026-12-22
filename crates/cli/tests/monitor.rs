@@ -1,8 +1,9 @@
-//! Command-boundary scenarios for recording a system monitor port: selecting
-//! the fake monitor captures the Fake Speakers stream rather than a sine
-//! input, and the take WAV contains the click only when it is routed to the
-//! monitored sink. Every scenario runs the real binary with
-//! `CARMA_CAPTURE=fake`, so no PipeWire device or daemon is needed.
+//! Command-boundary scenarios for recording a system monitor through an
+//! output alias: selecting the fake sink's output alias captures that sink's
+//! monitor stream rather than a sine input, and the take WAV contains the
+//! click only when it is routed to the monitored sink. Every scenario runs the
+//! real binary with `CARMA_CAPTURE=fake`, so no PipeWire device or daemon is
+//! needed.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -76,7 +77,8 @@ fn write_constant_wav(path: &Path, frames: usize, value: f32) {
     interfaces::Recorder::finalize(&mut r).unwrap();
 }
 
-/// Project with a monitor input and a clip routed to Fake Speakers.
+/// Project with a clip routed to Fake Speakers; the output alias `out-spk`
+/// captures that sink's monitor.
 fn write_clip_monitor_project(dir: &Path) {
     std::fs::create_dir_all(dir.join("media")).unwrap();
     write_constant_wav(&dir.join("media/tone.wav"), 48_000, 0.25);
@@ -87,7 +89,7 @@ fn write_clip_monitor_project(dir: &Path) {
   "ticks_per_second": 282240000,
   "ports": {
     "inputs": [
-      { "alias": "in-mon" }
+      { "alias": "in" }
     ],
     "outputs": [
       { "alias": "out-spk" },
@@ -117,7 +119,8 @@ fn write_clip_monitor_project(dir: &Path) {
     .unwrap();
 }
 
-/// Project with a monitor input and a clipless metronome routed to `out_port`.
+/// Project with a clipless metronome routed to `out_port`; the output alias
+/// selects its sink monitor.
 fn write_metronome_monitor_project(dir: &Path, out_port: &str) {
     std::fs::write(
         dir.join("project.json"),
@@ -125,7 +128,7 @@ fn write_metronome_monitor_project(dir: &Path, out_port: &str) {
             r#"{{
   "ports": {{
     "inputs": [
-      {{ "alias": "in-mon" }}
+      {{ "alias": "in" }}
     ],
     "outputs": [
       {{ "alias": "out-spk" }},
@@ -180,7 +183,7 @@ fn record_monitor_captures_the_fake_sink_stream_exactly() {
     let sink = dir.join("sink.f32");
     let out = record_then_sigint(
         &dir,
-        &["record", "-p", "in-mon", "-o", "external.wav"],
+        &["record", "-p", "out-spk", "-o", "external.wav"],
         450,
         &[("CARMA_SINK_FILE", sink.to_str().unwrap())],
     );
@@ -221,7 +224,7 @@ fn monitor_take_contains_the_click_only_when_routed_to_that_sink() {
     write_metronome_monitor_project(&same, "out-spk");
     let out = record_then_sigint(
         &same,
-        &["record", "-p", "in-mon", "-o", "same.wav"],
+        &["record", "-p", "out-spk", "-o", "same.wav"],
         300,
         &[],
     );
@@ -240,7 +243,7 @@ fn monitor_take_contains_the_click_only_when_routed_to_that_sink() {
     write_metronome_monitor_project(&away, "out-hp");
     let out = record_then_sigint(
         &away,
-        &["record", "-p", "in-mon", "-o", "clean.wav"],
+        &["record", "-p", "out-spk", "-o", "clean.wav"],
         300,
         &[],
     );
@@ -288,7 +291,7 @@ fn socket_path(dir: &Path, runtime: &Path) -> PathBuf {
 }
 
 #[test]
-fn daemon_send_record_accepts_a_monitor_port() {
+fn daemon_send_record_accepts_an_output_alias_monitor() {
     ensure_catalog();
     let dir = scratch("daemon");
     let runtime = scratch("daemon_runtime");
@@ -298,7 +301,7 @@ fn daemon_send_record_accepts_a_monitor_port() {
     wait_for_socket(&socket);
 
     let rec = Command::new(env!("CARGO_BIN_EXE_carma"))
-        .args(["send", "record", "-p", "in-mon"])
+        .args(["send", "record", "-p", "out-spk"])
         .current_dir(&dir)
         .env("XDG_RUNTIME_DIR", &runtime)
         .output()
@@ -353,6 +356,112 @@ fn daemon_send_record_accepts_a_monitor_port() {
     let _ = std::fs::remove_dir_all(&runtime);
 }
 
+/// Writes a catalog under `dir` so a scenario can run with custom bindings.
+fn write_catalog(dir: &Path, json: &str) {
+    let path = dir.join("devices/ports.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, json).unwrap();
+}
+
+fn carma_with_data(dir: &Path, data: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_carma"))
+        .env("CARMA_CAPTURE", "fake")
+        .env("CARMA_DATA_DIR", data)
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("carma must run")
+}
+
+#[test]
+fn output_alias_resolution_errors_are_explicit() {
+    // Bound output alias whose sink key is absent.
+    let dir = scratch("err_sink");
+    write_clip_monitor_project(&dir);
+    let data = scratch("err_sink_data");
+    write_catalog(
+        &data,
+        r#"{"inputs":{"in":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]}},"outputs":{"out-spk":{"device_key":"fake-missing","device":"Gone Speakers","channels":[1,2]}}}"#,
+    );
+    let out = carma_with_data(&dir, &data, &["record", "-p", "out-spk"]);
+    assert!(!out.status.success(), "missing sink must fail fast");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("output alias \"out-spk\"")
+            && stderr.contains("fake-missing")
+            && stderr.contains("fake-headphones")
+            && stderr.contains("fake-speakers"),
+        "missing sink must name the alias and live outputs: {stderr}"
+    );
+    assert!(media_wavs(&dir).is_empty());
+
+    // Bound output alias whose live sink has no monitor.
+    let dir = scratch("err_mon");
+    write_clip_monitor_project(&dir);
+    let data = scratch("err_mon_data");
+    write_catalog(
+        &data,
+        r#"{"inputs":{"in":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]}},"outputs":{"out-hp":{"device_key":"fake-headphones","device":"Renamed Headphones","channels":[1,2]}}}"#,
+    );
+    let out = carma_with_data(&dir, &data, &["record", "-p", "out-hp"]);
+    assert!(!out.status.success(), "sink without monitor must fail fast");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("output alias \"out-hp\"") && stderr.contains("fake-headphones"),
+        "missing monitor must name the alias and sink: {stderr}"
+    );
+    assert!(media_wavs(&dir).is_empty());
+
+    // Missing output binding.
+    let dir = scratch("err_bind");
+    write_clip_monitor_project(&dir);
+    let data = scratch("err_bind_data");
+    write_catalog(
+        &data,
+        r#"{"inputs":{"in":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]}},"outputs":{}}"#,
+    );
+    let out = carma_with_data(&dir, &data, &["record", "-p", "out-spk"]);
+    assert!(
+        !out.status.success(),
+        "missing output binding must fail fast"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("missing binding for output alias \"out-spk\"")
+            && stderr.contains("fake-headphones")
+            && stderr.contains("fake-speakers"),
+        "missing binding must name the alias and live outputs: {stderr}"
+    );
+
+    // Alias present in both input and output directions.
+    let dir = scratch("err_ambig");
+    write_clip_monitor_project(&dir);
+    std::fs::write(
+        dir.join("project.json"),
+        r#"{"ports":{"inputs":[{"alias":"x"}],"outputs":[{"alias":"x"}]}}"#,
+    )
+    .unwrap();
+    let data = scratch("err_ambig_data");
+    write_catalog(
+        &data,
+        r#"{"inputs":{"x":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]}},"outputs":{"x":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#,
+    );
+    let out = carma_with_data(&dir, &data, &["record", "-p", "x"]);
+    assert!(
+        !out.status.success(),
+        "cross-direction alias must fail fast"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("ambiguous") && stderr.contains("\"x\""),
+        "ambiguity must name the alias: {stderr}"
+    );
+    assert!(media_wavs(&dir).is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&data);
+}
+
 /// Shared fake-device binding catalog for command-boundary tests; sets the
 /// data root once so child processes resolve aliases without a PipeWire daemon.
 fn ensure_catalog() {
@@ -368,5 +477,5 @@ fn ensure_catalog() {
         std::env::set_var("CARMA_DATA_DIR", &dir);
     });
 }
-const CATALOG_JSON: &str = r#"{"inputs":{"in-1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mono":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]},"in-stereo":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mon":{"device_key":"fake-monitor","device":"system: Fake Speakers (monitor)","channels":[1,2]},"in1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]}},"outputs":{"out-main":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-1":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-a":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-b":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-hp":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-other":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-spk":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#;
+const CATALOG_JSON: &str = r#"{"inputs":{"in-1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in-mono":{"device_key":"fake-input-1","device":"Fake Input 1","channels":[2]},"in-stereo":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]},"in1":{"device_key":"fake-input-2","device":"Fake Input 2","channels":[1,2]}},"outputs":{"out-main":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-1":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-a":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-b":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-hp":{"device_key":"fake-headphones","device":"Fake Headphones","channels":[1,2]},"out-other":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]},"out-spk":{"device_key":"fake-speakers","device":"Fake Speakers","channels":[1,2]}}}"#;
 const LABEL: &str = "monitor";
