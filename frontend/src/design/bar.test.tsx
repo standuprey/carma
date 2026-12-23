@@ -49,6 +49,29 @@ describe("Bar mode panels", () => {
     expect(within(padA).getByRole("checkbox", { name: "Pad 7 step 1" })).toBeChecked();
   });
 
+
+  it("navigates the beat grid by keyboard and closes save-as-new with Escape", () => {
+    render(<App />);
+    const beatA = screen.getByLabelText("Beat editor A groove");
+    const grid = within(beatA).getByRole("grid", { name: "beat pattern grid" });
+    const kick1 = within(grid).getByRole("checkbox", { name: "Kick step 1" });
+    kick1.focus();
+    fireEvent.keyDown(kick1, { key: "ArrowRight" });
+    expect(within(grid).getByRole("checkbox", { name: "Kick step 2" })).toHaveFocus();
+    fireEvent.keyDown(within(grid).getByRole("checkbox", { name: "Kick step 2" }), { key: "ArrowDown" });
+    expect(within(grid).getByRole("checkbox", { name: "Snare step 2" })).toHaveFocus();
+    fireEvent.keyDown(within(grid).getByRole("checkbox", { name: "Snare step 2" }), { key: "End" });
+    expect(within(grid).getByRole("checkbox", { name: "Snare step 16" })).toHaveFocus();
+
+    fireEvent.click(kick1);
+    fireEvent.click(within(beatA).getByRole("button", { name: "Save as new" }));
+    const nameInput = within(beatA).getByLabelText("New beat name");
+    expect(nameInput).toHaveFocus();
+    fireEvent.keyDown(nameInput, { key: "Escape" });
+    expect(within(beatA).queryByLabelText("New beat name")).not.toBeInTheDocument();
+    expect(within(beatA).getByRole("button", { name: "Save as new" })).toHaveFocus();
+  });
+
   it("resets, saves and saves a beat edit as a new library beat", () => {
     render(<App />);
     let beatA = screen.getByLabelText("Beat editor A groove");

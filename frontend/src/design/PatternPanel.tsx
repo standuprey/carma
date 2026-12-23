@@ -12,6 +12,8 @@ interface PatternPanelProps {
   baseRows: TimelineRow[];
   draft?: TimelineRow[];
   timelineLength: TimelineLength;
+  rowSize: RowSize;
+  onRowSize: (size: RowSize) => void;
   onDraftChange: (rows: TimelineRow[]) => void;
   onDraftClear: () => void;
   onSave: (rows: TimelineRow[]) => void;
@@ -25,12 +27,13 @@ export default function PatternPanel({
   baseRows,
   draft,
   timelineLength,
+  rowSize,
+  onRowSize,
   onDraftChange,
   onDraftClear,
   onSave,
   onSaveAsNew,
 }: PatternPanelProps) {
-  const [rowSize, setRowSize] = useState<RowSize>("normal");
   const [saveAsOpen, setSaveAsOpen] = useState(false);
   const [newName, setNewName] = useState("");
 
@@ -41,6 +44,13 @@ export default function PatternPanel({
 
   const rows = draft ?? baseRows;
   const dirty = !rowsEqual(rows, baseRows);
+
+  useEffect(() => {
+    if (!dirty) {
+      setSaveAsOpen(false);
+      setNewName("");
+    }
+  }, [dirty]);
 
   const toggle = (rowIndex: number, step: number) => {
     onDraftChange(toggleStep(rows, rowIndex, step));
@@ -77,7 +87,7 @@ export default function PatternPanel({
       <PatternToolbar
         variant={variant}
         rowSize={rowSize}
-        onRowSize={setRowSize}
+        onRowSize={onRowSize}
         dirty={dirty}
         saveAsOpen={saveAsOpen}
         newName={newName}

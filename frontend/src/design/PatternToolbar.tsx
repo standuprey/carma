@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import RowSizeSwitch, { type RowSize } from "./RowSizeSwitch";
 
 interface PatternToolbarProps {
@@ -27,6 +28,18 @@ export default function PatternToolbar({
   onToggleSaveAs,
   onCreateNew,
 }: PatternToolbarProps) {
+  const nameInput = useRef<HTMLInputElement>(null);
+  const saveAsButton = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (saveAsOpen) nameInput.current?.focus();
+  }, [saveAsOpen]);
+
+  const closeSaveAs = () => {
+    onToggleSaveAs();
+    saveAsButton.current?.focus();
+  };
+
   return (
     <>
       <div className="panel-tools">
@@ -39,6 +52,7 @@ export default function PatternToolbar({
             <button
               type="button"
               className="tool-btn"
+              ref={saveAsButton}
               aria-expanded={saveAsOpen}
               onClick={onToggleSaveAs}
             >
@@ -51,12 +65,22 @@ export default function PatternToolbar({
         <div className="save-new-row">
           <label className="sr-only" htmlFor={`${variant}-new-name`}>New {variant} name</label>
           <input
+            ref={nameInput}
             id={`${variant}-new-name`}
             className="name-input"
             type="text"
             placeholder={`New ${variant} name`}
             value={newName}
             onChange={(event) => onNewName(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && newName.trim()) {
+                event.preventDefault();
+                onCreateNew();
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                closeSaveAs();
+              }
+            }}
           />
           <button
             type="button"
@@ -66,7 +90,7 @@ export default function PatternToolbar({
           >
             Create
           </button>
-          <button type="button" className="tool-btn" onClick={onToggleSaveAs}>Cancel</button>
+          <button type="button" className="tool-btn" onClick={closeSaveAs}>Cancel</button>
         </div>
       )}
     </>

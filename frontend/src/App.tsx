@@ -10,9 +10,13 @@ import TimelineRuler from "./design/TimelineRuler";
 import BeatPanel from "./design/BeatPanel";
 import PadPanel from "./design/PadPanel";
 import BassPanel from "./design/BassPanel";
+import { TIMELINE_LENGTHS } from "./design/timeline";
 import { useBarWorkspace } from "./design/useBarWorkspace";
 import { useShellState } from "./state/useShellState";
 import type { Section } from "./state/fixtures";
+import type { Command } from "./input/commands";
+import { useKeyboardShortcuts } from "./input/useKeyboardShortcuts";
+import { useMidiControl } from "./input/useMidiControl";
 import "./shell/shell.css";
 import "./design/bar.css";
 
@@ -28,7 +32,16 @@ function narrowDefaults(): Record<Section, boolean> {
 
 export default function App() {
   const { state, dispatch } = useShellState();
-  const { timelineLength, setTimelineLength, getDraft, setDraft, clearDraft } = useBarWorkspace();
+  const {
+    timelineLength,
+    setTimelineLength,
+    rowSizes,
+    setRowSize,
+    cycleRowSize,
+    getDraft,
+    setDraft,
+    clearDraft,
+  } = useBarWorkspace();
   const [collapsed, setCollapsed] = useState<Record<Section, boolean>>(narrowDefaults);
   const [addView, setAddView] = useState<AddVariant>(null);
 
@@ -42,6 +55,60 @@ export default function App() {
     { section: "pad", title: "Pad", items: state.fixtures.pads },
     { section: "bass", title: "Bass", items: state.fixtures.bassTakes },
   ];
+
+  const runCommand = (command: Command) => {
+    switch (command.type) {
+      case "transport.togglePlay":
+        dispatch({ type: "togglePlay" });
+        return;
+      case "mode.set":
+        dispatch({ type: "setMode", mode: command.mode });
+        return;
+      case "select.prev":
+      case "select.next": {
+        const { section } = command;
+        const items = sections.find((entry) => entry.section === section)?.items ?? [];
+        if (items.length === 0) return;
+        const current = items.findIndex((item) => item.id === state.selection[section]);
+        const delta = command.type === "select.next" ? 1 : -1;
+        const index = (current + delta + items.length) % items.length;
+        dispatch({ type: "select", section, id: items[index].id });
+        return;
+      }
+      case "timeline.nextLength": {
+        const index = TIMELINE_LENGTHS.indexOf(timelineLength);
+        setTimelineLength(TIMELINE_LENGTHS[(index + 1) % TIMELINE_LENGTHS.length]);
+        return;
+      }
+      case "rows.nextSize":
+        cycleRowSize(command.variant);
+        return;
+      case "pattern.save": {
+        if (state.mode !== "bar") return;
+        if (command.variant === "beat") {
+          const draft = getDraft("beat", selectedBeat.id);
+          if (!draft) return;
+          dispatch({ type: "saveBeat", beat: { ...selectedBeat, notes: draft } });
+          clearDraft("beat", selectedBeat.id);
+        } else {
+          const draft = getDraft("pad", selectedPad.id);
+          if (!draft) return;
+          dispatch({ type: "savePad", pad: { ...selectedPad, rows: draft } });
+          clearDraft("pad", selectedPad.id);
+        }
+        return;
+      }
+      case "pattern.reset": {
+        if (state.mode !== "bar") return;
+        if (command.variant === "beat") clearDraft("beat", selectedBeat.id);
+        else clearDraft("pad", selectedPad.id);
+        return;
+      }
+    }
+  };
+
+  useMidiControl(runCommand);
+  useKeyboardShortcuts(runCommand);
 
   const toggleCollapse = (section: Section) => {
     setCollapsed((current) => ({ ...current, [section]: !current[section] }));
@@ -97,6 +164,8 @@ export default function App() {
                     beat={selectedBeat}
                     draft={getDraft("beat", selectedBeat.id)}
                     timelineLength={timelineLength}
+                    rowSize={rowSizes.beat}
+                    onRowSize={(size) => setRowSize("beat", size)}
                     onDraftChange={(notes) => setDraft("beat", selectedBeat.id, notes)}
                     onDraftClear={() => clearDraft("beat", selectedBeat.id)}
                     onSave={(beat) => dispatch({ type: "saveBeat", beat })}
@@ -107,6 +176,8 @@ export default function App() {
                     pad={selectedPad}
                     draft={getDraft("pad", selectedPad.id)}
                     timelineLength={timelineLength}
+                    rowSize={rowSizes.pad}
+                    onRowSize={(size) => setRowSize("pad", size)}
                     onDraftChange={(rows) => setDraft("pad", selectedPad.id, rows)}
                     onDraftClear={() => clearDraft("pad", selectedPad.id)}
                     onSave={(pad) => dispatch({ type: "savePad", pad })}
