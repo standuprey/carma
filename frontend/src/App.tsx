@@ -28,7 +28,7 @@ function narrowDefaults(): Record<Section, boolean> {
 
 export default function App() {
   const { state, dispatch } = useShellState();
-  const { timelineLength, setTimelineLength } = useBarWorkspace();
+  const { timelineLength, setTimelineLength, getDraft, setDraft, clearDraft } = useBarWorkspace();
   const [collapsed, setCollapsed] = useState<Record<Section, boolean>>(narrowDefaults);
   const [addView, setAddView] = useState<AddVariant>(null);
 
@@ -95,14 +95,20 @@ export default function App() {
                 section === "beat" ? (
                   <BeatPanel
                     beat={selectedBeat}
+                    draft={getDraft("beat", selectedBeat.id)}
                     timelineLength={timelineLength}
+                    onDraftChange={(notes) => setDraft("beat", selectedBeat.id, notes)}
+                    onDraftClear={() => clearDraft("beat", selectedBeat.id)}
                     onSave={(beat) => dispatch({ type: "saveBeat", beat })}
                     onSaveAsNew={(name, notes) => dispatch({ type: "addNamedBeat", name, notes })}
                   />
                 ) : section === "pad" ? (
                   <PadPanel
                     pad={selectedPad}
+                    draft={getDraft("pad", selectedPad.id)}
                     timelineLength={timelineLength}
+                    onDraftChange={(rows) => setDraft("pad", selectedPad.id, rows)}
+                    onDraftClear={() => clearDraft("pad", selectedPad.id)}
                     onSave={(pad) => dispatch({ type: "savePad", pad })}
                     onSaveAsNew={(name, rows) => dispatch({ type: "addNamedPad", name, rows })}
                   />

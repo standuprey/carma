@@ -29,6 +29,26 @@ describe("Bar mode panels", () => {
     expect(bass.querySelector("path")).toHaveAttribute("d", expect.stringContaining("M0 40"));
   });
 
+  it("keeps unsaved beat and pad edits when switching library items", () => {
+    render(<App />);
+    let beatA = screen.getByLabelText("Beat editor A groove");
+    fireEvent.click(within(beatA).getByRole("checkbox", { name: "Kick step 1" }));
+
+    fireEvent.click(screen.getByRole("button", { name: /B half-time/ }));
+    fireEvent.click(screen.getByRole("button", { name: /A groove/ }));
+    beatA = screen.getByLabelText("Beat editor A groove");
+    expect(within(beatA).getByRole("checkbox", { name: "Kick step 1" })).not.toBeChecked();
+    expect(within(beatA).getByText("Edited")).toBeInTheDocument();
+
+    let padA = screen.getByLabelText("Pad editor A Am to F");
+    fireEvent.click(within(padA).getByRole("checkbox", { name: "Pad 7 step 1" }));
+
+    fireEvent.click(screen.getByRole("button", { name: /B Dm to G/ }));
+    fireEvent.click(screen.getByRole("button", { name: /A Am to F/ }));
+    padA = screen.getByLabelText("Pad editor A Am to F");
+    expect(within(padA).getByRole("checkbox", { name: "Pad 7 step 1" })).toBeChecked();
+  });
+
   it("resets, saves and saves a beat edit as a new library beat", () => {
     render(<App />);
     let beatA = screen.getByLabelText("Beat editor A groove");

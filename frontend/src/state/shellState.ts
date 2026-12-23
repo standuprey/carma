@@ -1,8 +1,9 @@
 import {
   SONG_BARS,
   STEPS_PER_BAR,
+  cloneRows,
   createInitialFixtures,
-  nextBeatLabel,
+  nextItemLabel,
   type BeatPattern,
   type Fixtures,
   type Mode,
@@ -75,12 +76,8 @@ function selectItem(state: ShellState, section: Section, id: string): ShellState
   };
 }
 
-function cloneRows(rows: TimelineRow[]): TimelineRow[] {
-  return rows.map((row) => ({ label: row.label, steps: [...row.steps] }));
-}
-
 function createNamedBeat(state: ShellState, name: string, notes: TimelineRow[]): ShellState {
-  const label = nextBeatLabel(state.fixtures.beats);
+  const label = nextItemLabel(state.fixtures.beats);
   const beat: BeatPattern = {
     id: `beat-${label.toLowerCase()}`,
     label,
@@ -96,7 +93,7 @@ function createNamedBeat(state: ShellState, name: string, notes: TimelineRow[]):
 }
 
 function createNamedPad(state: ShellState, name: string, rows: TimelineRow[]): ShellState {
-  const label = nextBeatLabel(state.fixtures.pads);
+  const label = nextItemLabel(state.fixtures.pads);
   const pad: PadPattern = {
     id: `pad-${label.toLowerCase()}`,
     label,

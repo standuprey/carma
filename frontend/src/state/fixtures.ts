@@ -154,6 +154,19 @@ export function itemLabel(fixtures: Fixtures, section: Section, id: string): str
   return list.find((item) => item.id === id)?.label ?? "?";
 }
 
-export function nextBeatLabel(items: { label: string }[]): string {
-  return String.fromCharCode(65 + items.length);
+export function cloneRows(rows: TimelineRow[]): TimelineRow[] {
+  return rows.map((row) => ({ label: row.label, steps: [...row.steps] }));
+}
+
+export function nextItemLabel(items: { label: string }[]): string {
+  const used = new Set(items.map((item) => item.label));
+  for (let index = items.length; ; index += 1) {
+    let remaining = index;
+    let label = "";
+    do {
+      label = String.fromCharCode(65 + (remaining % 26)) + label;
+      remaining = Math.floor(remaining / 26) - 1;
+    } while (remaining >= 0);
+    if (!used.has(label)) return label;
+  }
 }
