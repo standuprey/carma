@@ -1,0 +1,72 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.carma-dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-text-muted: var(--text-muted);
+  --color-accent-beat: var(--accent-beat);
+  --color-accent-pad: var(--accent-pad);
+  --color-accent-bass: var(--accent-bass);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+/*
+ * Scaffold theme layer: anthracite dark base class with semantic tokens.
+ * Palette values are provisional defaults to be refined by the component prototypes.
+ */
+.carma-dark {
+  color-scheme: dark;
+  --radius: 0.5rem;
+  --background: #1a1c1f;
+  --foreground: #e6e8ea;
+  --card: #202327;
+  --card-foreground: #e6e8ea;
+  --popover: #202327;
+  --popover-foreground: #e6e8ea;
+  --primary: #e6e8ea;
+  --primary-foreground: #1a1c1f;
+  --secondary: #2a2e33;
+  --secondary-foreground: #e6e8ea;
+  --muted: #2a2e33;
+  --muted-foreground: #9aa0a6;
+  --accent: #2f343a;
+  --accent-foreground: #e6e8ea;
+  --destructive: #d9534f;
+  --border: #353a40;
+  --input: #353a40;
+  --ring: #6b7280;
+  --surface: #202327;
+  --surface-raised: #272b30;
+  --text-muted: #9aa0a6;
+  --accent-beat: #e5785f;
+  --accent-pad: #9a7fe0;
+  --accent-bass: #4fb8a8;
+}
+
+body {
+  margin: 0;
+}
