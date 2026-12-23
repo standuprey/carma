@@ -1,8 +1,8 @@
-# Design mode panels prototype
+# Bar mode panels prototype
 
-Pure HTML/CSS prototype for the Design mode panels. Open `index.html` directly in a browser; no build step or JavaScript is needed.
+Pure HTML/CSS prototype for the Bar mode panels. Open `index.html` directly in a browser; no build step or JavaScript is needed.
 
-The page reuses the shell look: top bar, three lane rows (Beat, Pad, Bass), signal gauges, libraries, mixer dock. The Design content is:
+The page reuses the shell look: top bar, three lane rows (Beat, Pad, Bass), signal gauges, libraries, mixer dock. The Bar content is:
 
 - **Shared timeline:** one step ruler above the three lanes with aligned columns. The `Steps` control switches the global timeline length between 1, 4, 8, 16, 32 and 64 (default 16).
 - **Beat panel:** variable note rows driven by the selected beat (Beat C includes a Cowbell row). Clicking a cell toggles a hit; adjacent hits stay separate re-triggers.

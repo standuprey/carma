@@ -11,7 +11,7 @@ function advanceBar(state: ShellState): ShellState {
 }
 
 describe("shell state", () => {
-  it("starts from the fixed sample fixtures in Design mode", () => {
+  it("starts from the fixed sample fixtures in Bar mode", () => {
     const state = createInitialState();
     expect(state.mode).toBe("design");
     expect(state.playing).toBe(false);
@@ -21,13 +21,13 @@ describe("shell state", () => {
     expect(state.fixtures.chain.bass).toEqual(["bass-1", "bass-1", "bass-1", "bass-2", "bass-2", "bass-2", "bass-2", "bass-2"]);
   });
 
-  it("selects a library item without queueing in Design mode", () => {
+  it("selects a library item without queueing in Bar mode", () => {
     const state = reducer(createInitialState(), { type: "select", section: "beat", id: "beat-b" });
     expect(state.selection.beat).toBe("beat-b");
     expect(state.queued).toEqual({ beat: null, pad: null, bass: null });
   });
 
-  it("stops playback when Design play switches to Chain", () => {
+  it("stops playback when Bar play switches to Song", () => {
     const playing = reducer(createInitialState(), { type: "togglePlay" });
     expect(playing.playing).toBe(true);
     expect(playing.playOrigin).toBe("design");
@@ -37,7 +37,7 @@ describe("shell state", () => {
     expect(chained.playOrigin).toBeNull();
   });
 
-  it("keeps the Chain clock running in Design and rejoins the chain in sync", () => {
+  it("keeps the Song clock running in Bar and rejoins the song in sync", () => {
     let state = createInitialState();
     state = reducer(state, { type: "setMode", mode: "chain" });
     state = reducer(state, { type: "togglePlay" });
@@ -54,7 +54,7 @@ describe("shell state", () => {
     expect(state.bar).toBe(0);
   });
 
-  it("queues a Chain selection while playing and takes over at the next bar", () => {
+  it("queues a Song selection while playing and takes over at the next bar", () => {
     let state = createInitialState();
     state = reducer(state, { type: "setMode", mode: "chain" });
     state = reducer(state, { type: "togglePlay" });

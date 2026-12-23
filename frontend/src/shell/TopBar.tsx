@@ -34,10 +34,10 @@ export default function TopBar({ mode, playing, bar, onTogglePlay, onMode }: Top
       <div className="top-actions">
         <div className="mode-switch" role="group" aria-label="Mode">
           <button type="button" className={`mode-option${mode === "design" ? " active" : ""}`} aria-pressed={mode === "design"} onClick={() => onMode("design")}>
-            Design
+            Bar
           </button>
           <button type="button" className={`mode-option${mode === "chain" ? " active" : ""}`} aria-pressed={mode === "chain"} onClick={() => onMode("chain")}>
-            Chain
+            Song
           </button>
         </div>
         <button type="button" className="settings-btn" aria-label="Settings">

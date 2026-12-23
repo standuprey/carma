@@ -31,19 +31,19 @@ describe("beat-making shell", () => {
     expect(screen.getByLabelText("Beat editor B half-time")).toBeInTheDocument();
   });
 
-  it("stops Design playback when switching to Chain", () => {
+  it("stops Bar playback when switching to Song", () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "Play" }));
     expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Chain" }));
+    fireEvent.click(screen.getByRole("button", { name: "Song" }));
     expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
     expect(screen.getByLabelText("Beat chain lane")).toBeInTheDocument();
   });
 
-  it("queues a Chain selection while playing and takes over on the next bar", () => {
+  it("queues a Song selection while playing and takes over on the next bar", () => {
     vi.useFakeTimers();
     render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: "Chain" }));
+    fireEvent.click(screen.getByRole("button", { name: "Song" }));
     fireEvent.click(screen.getByRole("button", { name: "Play" }));
     fireEvent.click(screen.getByRole("button", { name: /C fill/ }));
     expect(screen.getByText("queued")).toBeInTheDocument();

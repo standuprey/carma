@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import App from "../App";
 
-describe("Design mode panels", () => {
+describe("Bar mode panels", () => {
   it("renders the selected beat, pad and bass fixture content", () => {
     render(<App />);
 
