@@ -2,19 +2,19 @@ import { useState, type CSSProperties } from "react";
 import TopBar from "./shell/TopBar";
 import Library from "./shell/Library";
 import SignalGauge from "./shell/SignalGauge";
-import ChainRuler from "./shell/ChainRuler";
-import ChainLane from "./shell/ChainLane";
+import SongRuler from "./shell/SongRuler";
+import SongLane from "./shell/SongLane";
 import Mixer from "./shell/Mixer";
 import AddView from "./shell/AddView";
 import TimelineRuler from "./design/TimelineRuler";
 import BeatPanel from "./design/BeatPanel";
 import PadPanel from "./design/PadPanel";
 import BassPanel from "./design/BassPanel";
-import { useDesignWorkspace } from "./design/useDesignWorkspace";
+import { useBarWorkspace } from "./design/useBarWorkspace";
 import { useShellState } from "./state/useShellState";
 import type { Section } from "./state/fixtures";
 import "./shell/shell.css";
-import "./design/design.css";
+import "./design/bar.css";
 
 type AddVariant = "beat" | "pad" | null;
 
@@ -28,7 +28,7 @@ function narrowDefaults(): Record<Section, boolean> {
 
 export default function App() {
   const { state, dispatch } = useShellState();
-  const { timelineLength, setTimelineLength } = useDesignWorkspace();
+  const { timelineLength, setTimelineLength } = useBarWorkspace();
   const [collapsed, setCollapsed] = useState<Record<Section, boolean>>(narrowDefaults);
   const [addView, setAddView] = useState<AddVariant>(null);
 
@@ -72,10 +72,10 @@ export default function App() {
 
       <main
         className="stage"
-        style={state.mode === "design" ? ({ "--timeline-cols": timelineLength } as CSSProperties) : undefined}
+        style={state.mode === "bar" ? ({ "--timeline-cols": timelineLength } as CSSProperties) : undefined}
       >
-        {state.mode === "chain" && <ChainRuler queued={queued} />}
-        {state.mode === "design" && <TimelineRuler length={timelineLength} onLengthChange={setTimelineLength} />}
+        {state.mode === "song" && <SongRuler queued={queued} />}
+        {state.mode === "bar" && <TimelineRuler length={timelineLength} onLengthChange={setTimelineLength} />}
         {sections.map(({ section, title, items }) => (
           <section className={`lane-row ${section}`} key={section}>
             <Library
@@ -91,7 +91,7 @@ export default function App() {
             />
             <SignalGauge />
             <div className="lane-main">
-              {state.mode === "design" ? (
+              {state.mode === "bar" ? (
                 section === "beat" ? (
                   <BeatPanel
                     beat={selectedBeat}
@@ -110,10 +110,10 @@ export default function App() {
                   <BassPanel take={selectedBass} timelineLength={timelineLength} />
                 )
               ) : (
-                <ChainLane
+                <SongLane
                   section={section}
                   title={title}
-                  slotIds={state.fixtures.chain[section]}
+                  slotIds={state.fixtures.song[section]}
                   fixtures={state.fixtures}
                   playing={state.playing}
                   bar={state.bar}

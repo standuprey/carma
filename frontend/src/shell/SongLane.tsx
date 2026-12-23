@@ -1,6 +1,6 @@
 import { itemLabel, type Fixtures, type Section } from "../state/fixtures";
 
-interface ChainLaneProps {
+interface SongLaneProps {
   section: Section;
   title: string;
   slotIds: string[];
@@ -9,17 +9,17 @@ interface ChainLaneProps {
   bar: number;
 }
 
-export default function ChainLane({ section, title, slotIds, fixtures, playing, bar }: ChainLaneProps) {
+export default function SongLane({ section, title, slotIds, fixtures, playing, bar }: SongLaneProps) {
   return (
     <>
-      <div className="chain-only slots" role="group" aria-label={`${title} chain lane`}>
+      <div className="song-only slots" role="group" aria-label={`${title} song lane`}>
         {slotIds.map((id, index) => (
           <span key={`${id}-${index}`}>{itemLabel(fixtures, section, id)}</span>
         ))}
       </div>
       {playing && (
         <div
-          className="chain-playhead"
+          className="song-playhead"
           aria-hidden="true"
           style={{ transform: `translateX(calc(${bar} * (100% + 4px)))` }}
         />

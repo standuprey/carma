@@ -255,7 +255,7 @@ body {
   overflow: hidden;
 }
 
-.chain-ruler {
+.song-ruler {
   display: grid;
   grid-template-columns: calc(var(--rail) + 20px) minmax(0, 1fr);
   flex: none;
@@ -636,8 +636,8 @@ body {
   animation-duration: 0.64s;
 }
 
-/* Chain lanes */
-.chain-only.slots {
+/* Song lanes */
+.song-only.slots {
   display: grid;
   flex: 1;
   grid-template-columns: repeat(8, minmax(0, 1fr));
@@ -675,7 +675,7 @@ body {
   color: var(--bass);
 }
 
-.chain-playhead {
+.song-playhead {
   position: absolute;
   top: 0;
   bottom: 0;

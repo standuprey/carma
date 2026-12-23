@@ -570,7 +570,7 @@ body {
   height: 16%;
 }
 
-/* Design panels */
+/* Bar panels */
 .panel {
   display: none;
   flex-direction: column;

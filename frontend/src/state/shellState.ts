@@ -1,5 +1,5 @@
 import {
-  CHAIN_BARS,
+  SONG_BARS,
   STEPS_PER_BAR,
   createInitialFixtures,
   nextBeatLabel,
@@ -52,7 +52,7 @@ export function createInitialState(): ShellState {
   return {
     fixtures: createInitialFixtures(),
     selection: { beat: "beat-a", pad: "pad-a", bass: "bass-1" },
-    mode: "design",
+    mode: "bar",
     playing: false,
     playOrigin: null,
     bar: 0,
@@ -67,7 +67,7 @@ function stopPlayback(state: ShellState): ShellState {
 
 function selectItem(state: ShellState, section: Section, id: string): ShellState {
   const selection = { ...state.selection, [section]: id };
-  const shouldQueue = state.mode === "chain" && state.playing && state.playOrigin === "chain";
+  const shouldQueue = state.mode === "song" && state.playing && state.playOrigin === "song";
   return {
     ...state,
     selection,
@@ -91,7 +91,7 @@ function createNamedBeat(state: ShellState, name: string, notes: TimelineRow[]):
     ...state,
     fixtures: { ...state.fixtures, beats: [...state.fixtures.beats, beat] },
     selection: { ...state.selection, beat: beat.id },
-    mode: "design",
+    mode: "bar",
   };
 }
 
@@ -107,7 +107,7 @@ function createNamedPad(state: ShellState, name: string, rows: TimelineRow[]): S
     ...state,
     fixtures: { ...state.fixtures, pads: [...state.fixtures.pads, pad] },
     selection: { ...state.selection, pad: pad.id },
-    mode: "design",
+    mode: "bar",
   };
 }
 
@@ -161,17 +161,17 @@ function tick(state: ShellState): ShellState {
   let queued = state.queued;
   if (step >= STEPS_PER_BAR) {
     step = 0;
-    bar = (bar + 1) % CHAIN_BARS;
+    bar = (bar + 1) % SONG_BARS;
     if (queued.beat || queued.pad || queued.bass) {
-      const chain = { ...fixtures.chain };
+      const song = { ...fixtures.song };
       (["beat", "pad", "bass"] as Section[]).forEach((section) => {
         const id = queued[section];
         if (id) {
-          chain[section] = [...chain[section]];
-          chain[section][bar] = id;
+          song[section] = [...song[section]];
+          song[section][bar] = id;
         }
       });
-      fixtures = { ...fixtures, chain };
+      fixtures = { ...fixtures, song };
       queued = emptyQueue();
     }
   }
@@ -185,7 +185,7 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
     case "setMode": {
       if (state.mode === action.mode) return state;
       const next = { ...state, mode: action.mode };
-      if (state.playing && action.mode === "chain" && state.playOrigin === "design") {
+      if (state.playing && action.mode === "song" && state.playOrigin === "bar") {
         return stopPlayback(next);
       }
       return next;

@@ -13,12 +13,12 @@ function advanceBar(state: ShellState): ShellState {
 describe("shell state", () => {
   it("starts from the fixed sample fixtures in Bar mode", () => {
     const state = createInitialState();
-    expect(state.mode).toBe("design");
+    expect(state.mode).toBe("bar");
     expect(state.playing).toBe(false);
     expect(state.selection).toEqual({ beat: "beat-a", pad: "pad-a", bass: "bass-1" });
-    expect(state.fixtures.chain.beat).toEqual(["beat-a", "beat-a", "beat-b", "beat-a", "beat-a", "beat-c", "beat-a", "beat-a"]);
-    expect(state.fixtures.chain.pad).toEqual(["pad-a", "pad-a", "pad-a", "pad-a", "pad-b", "pad-b", "pad-b", "pad-b"]);
-    expect(state.fixtures.chain.bass).toEqual(["bass-1", "bass-1", "bass-1", "bass-2", "bass-2", "bass-2", "bass-2", "bass-2"]);
+    expect(state.fixtures.song.beat).toEqual(["beat-a", "beat-a", "beat-b", "beat-a", "beat-a", "beat-c", "beat-a", "beat-a"]);
+    expect(state.fixtures.song.pad).toEqual(["pad-a", "pad-a", "pad-a", "pad-a", "pad-b", "pad-b", "pad-b", "pad-b"]);
+    expect(state.fixtures.song.bass).toEqual(["bass-1", "bass-1", "bass-1", "bass-2", "bass-2", "bass-2", "bass-2", "bass-2"]);
   });
 
   it("selects a library item without queueing in Bar mode", () => {
@@ -30,46 +30,46 @@ describe("shell state", () => {
   it("stops playback when Bar play switches to Song", () => {
     const playing = reducer(createInitialState(), { type: "togglePlay" });
     expect(playing.playing).toBe(true);
-    expect(playing.playOrigin).toBe("design");
-    const chained = reducer(playing, { type: "setMode", mode: "chain" });
-    expect(chained.mode).toBe("chain");
-    expect(chained.playing).toBe(false);
-    expect(chained.playOrigin).toBeNull();
+    expect(playing.playOrigin).toBe("bar");
+    const songs = reducer(playing, { type: "setMode", mode: "song" });
+    expect(songs.mode).toBe("song");
+    expect(songs.playing).toBe(false);
+    expect(songs.playOrigin).toBeNull();
   });
 
   it("keeps the Song clock running in Bar and rejoins the song in sync", () => {
     let state = createInitialState();
-    state = reducer(state, { type: "setMode", mode: "chain" });
+    state = reducer(state, { type: "setMode", mode: "song" });
     state = reducer(state, { type: "togglePlay" });
     state = reducer(state, { type: "tick" });
-    state = reducer(state, { type: "setMode", mode: "design" });
+    state = reducer(state, { type: "setMode", mode: "bar" });
     expect(state.playing).toBe(true);
-    expect(state.mode).toBe("design");
+    expect(state.mode).toBe("bar");
     expect(state.step).toBe(1);
     state = reducer(state, { type: "tick" });
-    state = reducer(state, { type: "setMode", mode: "chain" });
+    state = reducer(state, { type: "setMode", mode: "song" });
     expect(state.playing).toBe(true);
-    expect(state.mode).toBe("chain");
+    expect(state.mode).toBe("song");
     expect(state.step).toBe(2);
     expect(state.bar).toBe(0);
   });
 
   it("queues a Song selection while playing and takes over at the next bar", () => {
     let state = createInitialState();
-    state = reducer(state, { type: "setMode", mode: "chain" });
+    state = reducer(state, { type: "setMode", mode: "song" });
     state = reducer(state, { type: "togglePlay" });
     state = reducer(state, { type: "select", section: "beat", id: "beat-c" });
     expect(state.queued.beat).toBe("beat-c");
-    expect(state.fixtures.chain.beat[1]).toBe("beat-a");
+    expect(state.fixtures.song.beat[1]).toBe("beat-a");
     state = advanceBar(state);
     expect(state.bar).toBe(1);
-    expect(state.fixtures.chain.beat[1]).toBe("beat-c");
+    expect(state.fixtures.song.beat[1]).toBe("beat-c");
     expect(state.queued.beat).toBeNull();
   });
 
   it("adds in-memory entries and resets to the fixed fixtures", () => {
     let state = reducer(createInitialState(), { type: "createBeat" });
-    expect(state.mode).toBe("design");
+    expect(state.mode).toBe("bar");
     expect(state.fixtures.beats).toHaveLength(4);
     const newBeat = state.fixtures.beats[3];
     expect(newBeat.name).toBe("New beat");

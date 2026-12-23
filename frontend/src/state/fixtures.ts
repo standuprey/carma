@@ -1,5 +1,5 @@
 export type Section = "beat" | "pad" | "bass";
-export type Mode = "design" | "chain";
+export type Mode = "bar" | "song";
 
 export interface TimelineRow {
   label: string;
@@ -27,7 +27,7 @@ export interface BassTake {
   waveform: string;
 }
 
-export interface ChainState {
+export interface SongState {
   beat: string[];
   pad: string[];
   bass: string[];
@@ -37,10 +37,10 @@ export interface Fixtures {
   beats: BeatPattern[];
   pads: PadPattern[];
   bassTakes: BassTake[];
-  chain: ChainState;
+  song: SongState;
 }
 
-export const CHAIN_BARS = 8;
+export const SONG_BARS = 8;
 export const STEPS_PER_BAR = 16;
 export const TICK_MS = 125;
 
@@ -141,7 +141,7 @@ export function createInitialFixtures(): Fixtures {
       { id: "bass-2", label: "T2", name: "Take 2", waveform: WAVE_2 },
       { id: "bass-3", label: "T3", name: "Take 3", waveform: WAVE_3 },
     ],
-    chain: {
+    song: {
       beat: ["beat-a", "beat-a", "beat-b", "beat-a", "beat-a", "beat-c", "beat-a", "beat-a"],
       pad: ["pad-a", "pad-a", "pad-a", "pad-a", "pad-b", "pad-b", "pad-b", "pad-b"],
       bass: ["bass-1", "bass-1", "bass-1", "bass-2", "bass-2", "bass-2", "bass-2", "bass-2"],

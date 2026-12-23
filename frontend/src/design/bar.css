@@ -1,5 +1,5 @@
 /* Bar mode workspace */
-.app[data-mode="design"] {
+.app[data-mode="bar"] {
   --row-label: 64px;
   --beat-row-thin: 26px;
   --beat-row-normal: 38px;
@@ -9,31 +9,31 @@
   --pad-row-thick: 30px;
 }
 
-.app[data-mode="design"] .stage {
+.app[data-mode="bar"] .stage {
   overflow: auto;
 }
 
-.app[data-mode="design"] .lane-row {
+.app[data-mode="bar"] .lane-row {
   flex: none;
   min-height: 0;
   overflow: hidden;
   resize: vertical;
 }
 
-.app[data-mode="design"] .lane-row.beat {
+.app[data-mode="bar"] .lane-row.beat {
   height: 245px;
 }
 
-.app[data-mode="design"] .lane-row.pad {
+.app[data-mode="bar"] .lane-row.pad {
   height: 265px;
 }
 
-.app[data-mode="design"] .lane-row.bass {
+.app[data-mode="bar"] .lane-row.bass {
   height: 140px;
 }
 
 /* Shared timeline ruler */
-.app[data-mode="design"] .lane-row.ruler-row {
+.app[data-mode="bar"] .lane-row.ruler-row {
   display: grid;
   grid-template-columns: calc(var(--rail) + 20px) minmax(0, 1fr);
   align-items: center;
@@ -430,24 +430,24 @@
 }
 
 @media (max-width: 1080px) {
-  .app[data-mode="design"] {
+  .app[data-mode="bar"] {
     --row-label: 55px;
   }
 
-  .app[data-mode="design"] .lane-row.ruler-row {
+  .app[data-mode="bar"] .lane-row.ruler-row {
     grid-template-columns: minmax(0, 1fr);
     height: auto;
     gap: 3px;
     padding: 2px 0;
   }
 
-  .app[data-mode="design"] .ruler-side {
+  .app[data-mode="bar"] .ruler-side {
     grid-column: 1;
     grid-row: 1;
     padding: 0 6px;
   }
 
-  .app[data-mode="design"] .ruler-main {
+  .app[data-mode="bar"] .ruler-main {
     grid-column: 1;
     grid-row: 2;
     padding-left: calc(var(--rail) + 20px + 6px);
@@ -469,7 +469,7 @@
 }
 
 @media (max-height: 720px) {
-  .app[data-mode="design"] {
+  .app[data-mode="bar"] {
     --beat-row-thin: 16px;
     --beat-row-normal: 24px;
     --beat-row-thick: 32px;
@@ -478,39 +478,39 @@
     --pad-row-thick: 20px;
   }
 
-  .app[data-mode="design"] .stage {
+  .app[data-mode="bar"] .stage {
     padding: 8px;
     gap: 6px;
   }
 
-  .app[data-mode="design"] .lane-row.beat {
+  .app[data-mode="bar"] .lane-row.beat {
     height: 170px;
   }
 
-  .app[data-mode="design"] .lane-row.pad {
+  .app[data-mode="bar"] .lane-row.pad {
     height: 180px;
   }
 
-  .app[data-mode="design"] .lane-row.bass {
+  .app[data-mode="bar"] .lane-row.bass {
     height: 130px;
   }
 
-  .app[data-mode="design"] .lib-head {
+  .app[data-mode="bar"] .lib-head {
     padding: 5px 7px;
   }
 
-  .app[data-mode="design"] .lib-list {
+  .app[data-mode="bar"] .lib-list {
     padding: 3px;
     gap: 1px;
   }
 
-  .app[data-mode="design"] .lib-item {
+  .app[data-mode="bar"] .lib-item {
     padding: 4px 6px;
   }
 }
 
 @media (max-height: 640px) {
-  .app[data-mode="design"] {
+  .app[data-mode="bar"] {
     --beat-row-thin: 12px;
     --beat-row-normal: 18px;
     --beat-row-thick: 24px;
@@ -519,15 +519,15 @@
     --pad-row-thick: 15px;
   }
 
-  .app[data-mode="design"] .lane-row.beat {
+  .app[data-mode="bar"] .lane-row.beat {
     height: 130px;
   }
 
-  .app[data-mode="design"] .lane-row.pad {
+  .app[data-mode="bar"] .lane-row.pad {
     height: 140px;
   }
 
-  .app[data-mode="design"] .lane-row.bass {
+  .app[data-mode="bar"] .lane-row.bass {
     height: 105px;
   }
 
@@ -540,20 +540,20 @@
     min-height: 32px;
   }
 
-  .app[data-mode="design"] .lib-head {
+  .app[data-mode="bar"] .lib-head {
     padding: 3px 5px;
   }
 
-  .app[data-mode="design"] .lib-list {
+  .app[data-mode="bar"] .lib-list {
     padding: 2px;
   }
 
-  .app[data-mode="design"] .lib-item {
+  .app[data-mode="bar"] .lib-item {
     padding: 2px 5px;
     font-size: 10px;
   }
 
-  .app[data-mode="design"] .badge {
+  .app[data-mode="bar"] .badge {
     height: 17px;
   }
 }

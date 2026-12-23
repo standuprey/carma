@@ -208,8 +208,8 @@ body {
   user-select: none;
 }
 
-.app:has(#mode-design:checked) .mode-option[for="mode-design"],
-.app:has(#mode-chain:checked) .mode-option[for="mode-chain"] {
+.app:has(#mode-bar:checked) .mode-option[for="mode-bar"],
+.app:has(#mode-song:checked) .mode-option[for="mode-song"] {
   background: var(--surface-3);
   color: var(--text);
   box-shadow: inset 0 0 0 1px var(--border-strong);
@@ -253,7 +253,7 @@ body {
   overflow: hidden;
 }
 
-.chain-ruler {
+.song-ruler {
   display: none;
   grid-template-columns: calc(var(--rail) + 20px) minmax(0, 1fr);
   flex: none;
@@ -262,7 +262,7 @@ body {
   padding: 0 1px;
 }
 
-.app:has(#mode-chain:checked) .chain-ruler {
+.app:has(#mode-song:checked) .song-ruler {
   display: grid;
 }
 
@@ -277,7 +277,7 @@ body {
   text-transform: uppercase;
 }
 
-.app:has(#mode-chain:checked):has(#play:checked) .queue-chip {
+.app:has(#mode-song:checked):has(#play:checked) .queue-chip {
   display: inline;
 }
 
@@ -640,7 +640,7 @@ input:checked + .lib-item .audition {
   animation-duration: 0.64s;
 }
 
-/* Design content sits inside its section */
+/* Bar content sits inside its section */
 .panel {
   display: flex;
   flex-direction: column;
@@ -820,20 +820,20 @@ input:checked + .lib-item .audition {
   box-shadow: 100px 0 rgba(233, 229, 220, 0.14), 200px 0 rgba(233, 229, 220, 0.14);
 }
 
-/* Chain lanes */
-.chain-only {
+/* Song lanes */
+.song-only {
   display: none;
 }
 
-.app:has(#mode-chain:checked) .design-only {
+.app:has(#mode-song:checked) .bar-only {
   display: none;
 }
 
-.app:has(#mode-chain:checked) .chain-only {
+.app:has(#mode-song:checked) .song-only {
   display: grid;
 }
 
-.chain-only.slots {
+.song-only.slots {
   flex: 1;
   grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 4px;
@@ -870,7 +870,7 @@ input:checked + .lib-item .audition {
   color: var(--bass);
 }
 
-.chain-playhead {
+.song-playhead {
   display: none;
   position: absolute;
   top: 0;
@@ -883,14 +883,14 @@ input:checked + .lib-item .audition {
   pointer-events: none;
 }
 
-.app:has(#mode-chain:checked) .chain-playhead {
+.app:has(#mode-song:checked) .song-playhead {
   display: block;
   opacity: 0;
 }
 
-.app:has(#mode-chain:checked):has(#play:checked) .chain-playhead {
+.app:has(#mode-song:checked):has(#play:checked) .song-playhead {
   opacity: 1;
-  animation: chain-scan 16s steps(8, jump-none) infinite;
+  animation: song-scan 16s steps(8, jump-none) infinite;
 }
 
 /* Mixer dock */
@@ -1037,7 +1037,7 @@ input:checked + .lib-item .audition {
   }
 }
 
-@keyframes chain-scan {
+@keyframes song-scan {
   from {
     transform: translateX(0);
   }
