@@ -32,33 +32,33 @@
 }
 
 /*
- * Theme layer derived from the Carma mark: slate tile, cream ring, sage dot.
- * Palette values are provisional defaults to be refined by the component prototypes.
+ * Anthracite theme palette shared by the beat-making shell and later panels.
+ * Accents stay close to the Carma mark: cream text, sage primary, coral/purple/teal lanes.
  */
 .carma-dark {
   color-scheme: dark;
   --radius: 0.5rem;
-  --background: #1e2b3a;
-  --foreground: #f3efe6;
-  --card: #243447;
-  --card-foreground: #f3efe6;
-  --popover: #243447;
-  --popover-foreground: #f3efe6;
+  --background: #121518;
+  --foreground: #e9e5dc;
+  --card: #191d21;
+  --card-foreground: #e9e5dc;
+  --popover: #1f2429;
+  --popover-foreground: #e9e5dc;
   --primary: #9fbfa9;
-  --primary-foreground: #1e2b3a;
-  --secondary: #2b3e52;
-  --secondary-foreground: #f3efe6;
-  --muted: #2b3e52;
-  --muted-foreground: #b7c2ce;
-  --accent: #33495f;
-  --accent-foreground: #f3efe6;
-  --destructive: #d9736a;
-  --border: #33495f;
-  --input: #33495f;
+  --primary-foreground: #121518;
+  --secondary: #1f2429;
+  --secondary-foreground: #e9e5dc;
+  --muted: #262c32;
+  --muted-foreground: #939ca4;
+  --accent: #262c32;
+  --accent-foreground: #e9e5dc;
+  --destructive: #e07a5f;
+  --border: #2d343a;
+  --input: #2d343a;
   --ring: #9fbfa9;
-  --surface: #243447;
-  --surface-raised: #2b3e52;
-  --text-muted: #b7c2ce;
+  --surface: #191d21;
+  --surface-raised: #1f2429;
+  --text-muted: #939ca4;
 }
 
 body {
