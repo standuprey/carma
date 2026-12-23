@@ -32,33 +32,33 @@
 }
 
 /*
- * Scaffold theme layer: anthracite dark base class with semantic tokens.
+ * Theme layer derived from the Carma mark: slate tile, cream ring, sage dot.
  * Palette values are provisional defaults to be refined by the component prototypes.
  */
 .carma-dark {
   color-scheme: dark;
   --radius: 0.5rem;
-  --background: #1a1c1f;
-  --foreground: #e6e8ea;
-  --card: #202327;
-  --card-foreground: #e6e8ea;
-  --popover: #202327;
-  --popover-foreground: #e6e8ea;
-  --primary: #e6e8ea;
-  --primary-foreground: #1a1c1f;
-  --secondary: #2a2e33;
-  --secondary-foreground: #e6e8ea;
-  --muted: #2a2e33;
-  --muted-foreground: #9aa0a6;
-  --accent: #2f343a;
-  --accent-foreground: #e6e8ea;
-  --destructive: #d9534f;
-  --border: #353a40;
-  --input: #353a40;
-  --ring: #6b7280;
-  --surface: #202327;
-  --surface-raised: #272b30;
-  --text-muted: #9aa0a6;
+  --background: #1e2b3a;
+  --foreground: #f3efe6;
+  --card: #243447;
+  --card-foreground: #f3efe6;
+  --popover: #243447;
+  --popover-foreground: #f3efe6;
+  --primary: #9fbfa9;
+  --primary-foreground: #1e2b3a;
+  --secondary: #2b3e52;
+  --secondary-foreground: #f3efe6;
+  --muted: #2b3e52;
+  --muted-foreground: #b7c2ce;
+  --accent: #33495f;
+  --accent-foreground: #f3efe6;
+  --destructive: #d9736a;
+  --border: #33495f;
+  --input: #33495f;
+  --ring: #9fbfa9;
+  --surface: #243447;
+  --surface-raised: #2b3e52;
+  --text-muted: #b7c2ce;
 }
 
 body {
