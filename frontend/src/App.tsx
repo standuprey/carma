@@ -1,17 +1,20 @@
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import TopBar from "./shell/TopBar";
 import Library from "./shell/Library";
 import SignalGauge from "./shell/SignalGauge";
-import BeatEditor from "./shell/BeatEditor";
-import PadEditor from "./shell/PadEditor";
-import BassEditor from "./shell/BassEditor";
 import ChainRuler from "./shell/ChainRuler";
 import ChainLane from "./shell/ChainLane";
 import Mixer from "./shell/Mixer";
 import AddView from "./shell/AddView";
+import TimelineRuler from "./design/TimelineRuler";
+import BeatPanel from "./design/BeatPanel";
+import PadPanel from "./design/PadPanel";
+import BassPanel from "./design/BassPanel";
+import { useDesignWorkspace } from "./design/useDesignWorkspace";
 import { useShellState } from "./state/useShellState";
 import type { Section } from "./state/fixtures";
 import "./shell/shell.css";
+import "./design/design.css";
 
 type AddVariant = "beat" | "pad" | null;
 
@@ -25,6 +28,7 @@ function narrowDefaults(): Record<Section, boolean> {
 
 export default function App() {
   const { state, dispatch } = useShellState();
+  const { timelineLength, setTimelineLength } = useDesignWorkspace();
   const [collapsed, setCollapsed] = useState<Record<Section, boolean>>(narrowDefaults);
   const [addView, setAddView] = useState<AddVariant>(null);
 
@@ -66,8 +70,12 @@ export default function App() {
         onMode={(mode) => dispatch({ type: "setMode", mode })}
       />
 
-      <main className="stage">
+      <main
+        className="stage"
+        style={state.mode === "design" ? ({ "--timeline-cols": timelineLength } as CSSProperties) : undefined}
+      >
         {state.mode === "chain" && <ChainRuler queued={queued} />}
+        {state.mode === "design" && <TimelineRuler length={timelineLength} onLengthChange={setTimelineLength} />}
         {sections.map(({ section, title, items }) => (
           <section className={`lane-row ${section}`} key={section}>
             <Library
@@ -85,11 +93,21 @@ export default function App() {
             <div className="lane-main">
               {state.mode === "design" ? (
                 section === "beat" ? (
-                  <BeatEditor beat={selectedBeat} playing={state.playing} step={state.step} />
+                  <BeatPanel
+                    beat={selectedBeat}
+                    timelineLength={timelineLength}
+                    onSave={(beat) => dispatch({ type: "saveBeat", beat })}
+                    onSaveAsNew={(name, notes) => dispatch({ type: "addNamedBeat", name, notes })}
+                  />
                 ) : section === "pad" ? (
-                  <PadEditor pad={selectedPad} />
+                  <PadPanel
+                    pad={selectedPad}
+                    timelineLength={timelineLength}
+                    onSave={(pad) => dispatch({ type: "savePad", pad })}
+                    onSaveAsNew={(name, rows) => dispatch({ type: "addNamedPad", name, rows })}
+                  />
                 ) : (
-                  <BassEditor take={selectedBass} />
+                  <BassPanel take={selectedBass} timelineLength={timelineLength} />
                 )
               ) : (
                 <ChainLane

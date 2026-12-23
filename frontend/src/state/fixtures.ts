@@ -1,19 +1,23 @@
 export type Section = "beat" | "pad" | "bass";
 export type Mode = "design" | "chain";
-export type BeatRowId = "kick" | "snare" | "hat" | "perc";
+
+export interface TimelineRow {
+  label: string;
+  steps: number[];
+}
 
 export interface BeatPattern {
   id: string;
   label: string;
   name: string;
-  steps: Record<BeatRowId, number[]>;
+  notes: TimelineRow[];
 }
 
 export interface PadPattern {
   id: string;
   label: string;
   name: string;
-  pads: number[];
+  rows: TimelineRow[];
 }
 
 export interface BassTake {
@@ -36,13 +40,6 @@ export interface Fixtures {
   chain: ChainState;
 }
 
-export const BEAT_ROWS: { id: BeatRowId; label: string }[] = [
-  { id: "kick", label: "Kick" },
-  { id: "snare", label: "Snare" },
-  { id: "hat", label: "Hat" },
-  { id: "perc", label: "Perc" },
-];
-
 export const CHAIN_BARS = 8;
 export const STEPS_PER_BAR = 16;
 export const TICK_MS = 125;
@@ -61,25 +58,83 @@ export function createInitialFixtures(): Fixtures {
         id: "beat-a",
         label: "A",
         name: "groove",
-        steps: { kick: [0, 4, 8, 12], snare: [4, 12], hat: [0, 2, 4, 6, 8, 10, 12, 14], perc: [6, 14] },
+        notes: [
+          { label: "Kick", steps: [0, 4, 8, 12] },
+          { label: "Snare", steps: [4, 12] },
+          { label: "Hat", steps: [0, 2, 4, 6, 8, 10, 12, 14] },
+          { label: "Perc", steps: [6, 14] },
+        ],
       },
       {
         id: "beat-b",
         label: "B",
         name: "half-time",
-        steps: { kick: [0, 8], snare: [8, 15], hat: [1, 3, 5, 7, 9, 11, 13, 15], perc: [10, 12] },
+        notes: [
+          { label: "Kick", steps: [0, 8] },
+          { label: "Snare", steps: [8, 15] },
+          { label: "Hat", steps: [1, 3, 5, 7, 9, 11, 13, 15] },
+          { label: "Perc", steps: [10, 12] },
+        ],
       },
       {
         id: "beat-c",
         label: "C",
         name: "fill",
-        steps: { kick: [0, 4, 8, 12], snare: [4, 10, 12, 14], hat: [0, 3, 6, 9, 12, 15], perc: [8, 10, 11, 12, 13, 14, 15] },
+        notes: [
+          { label: "Kick", steps: [0, 4, 8, 12] },
+          { label: "Snare", steps: [4, 10, 12, 14] },
+          { label: "Hat", steps: [0, 3, 6, 9, 12, 15] },
+          { label: "Perc", steps: [8, 10, 11, 12, 13, 14, 15] },
+          { label: "Cowbell", steps: [2, 6, 10, 14] },
+        ],
       },
     ],
     pads: [
-      { id: "pad-a", label: "A", name: "Am to F", pads: [0, 1, 4, 5, 10] },
-      { id: "pad-b", label: "B", name: "Dm to G", pads: [2, 3, 6, 7, 9, 14] },
-      { id: "pad-c", label: "C", name: "drone", pads: [1, 4, 8, 11, 13, 15] },
+      {
+        id: "pad-a",
+        label: "A",
+        name: "Am to F",
+        rows: [
+          { label: "Pad 1", steps: [0, 1, 2, 3, 8, 9, 10, 11] },
+          { label: "Pad 2", steps: [4, 5, 6, 7] },
+          { label: "Pad 3", steps: [12, 13, 14, 15] },
+          { label: "Pad 4", steps: [0, 4, 8, 12] },
+          { label: "Pad 5", steps: [2, 6, 10, 14] },
+          { label: "Pad 6", steps: [6, 14] },
+          { label: "Pad 7", steps: [] },
+          { label: "Pad 8", steps: [] },
+        ],
+      },
+      {
+        id: "pad-b",
+        label: "B",
+        name: "Dm to G",
+        rows: [
+          { label: "Pad 1", steps: [0, 1, 2, 3, 4, 5, 6, 7] },
+          { label: "Pad 2", steps: [8, 9, 10, 11, 12, 13, 14, 15] },
+          { label: "Pad 3", steps: [0, 8] },
+          { label: "Pad 4", steps: [2, 3, 10, 11] },
+          { label: "Pad 5", steps: [4, 5, 6, 7, 12, 13, 14, 15] },
+          { label: "Pad 6", steps: [1, 5, 9, 13] },
+          { label: "Pad 7", steps: [15] },
+          { label: "Pad 8", steps: [] },
+        ],
+      },
+      {
+        id: "pad-c",
+        label: "C",
+        name: "drone",
+        rows: [
+          { label: "Pad 1", steps: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] },
+          { label: "Pad 2", steps: [4, 5, 6, 7, 8, 9, 10, 11] },
+          { label: "Pad 3", steps: [0, 1, 8, 9] },
+          { label: "Pad 4", steps: [12, 13, 14, 15] },
+          { label: "Pad 5", steps: [2, 6, 10, 14] },
+          { label: "Pad 6", steps: [] },
+          { label: "Pad 7", steps: [] },
+          { label: "Pad 8", steps: [] },
+        ],
+      },
     ],
     bassTakes: [
       { id: "bass-1", label: "T1", name: "Take 1", waveform: WAVE_1 },
