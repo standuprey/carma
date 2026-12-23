@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>carma · beat-making shell prototype</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <input class="state" type="checkbox" id="play" />
+      <input class="state" type="radio" name="mode" id="mode-design" checked />
+      <input class="state" type="radio" name="mode" id="mode-chain" />
+      <input class="state" type="radio" name="view" id="view-main" checked />
+      <input class="state" type="radio" name="view" id="view-add-beat" />
+      <input class="state" type="radio" name="view" id="view-add-pad" />
+      <input class="state" type="file" id="add-bass-file" accept="audio/*" />
+
+      <header class="topbar">
+        <div class="brand">
+          <svg class="mark" viewBox="0 0 512 512" aria-hidden="true">
+            <rect width="512" height="512" rx="112" fill="#1E2B3A" />
+            <path d="M317.62 363.6 A124 124 0 1 1 317.62 148.4" fill="none" stroke="#F3EFE6" stroke-width="44" stroke-linecap="round" />
+            <circle cx="256" cy="256" r="40" fill="#9FBFA9" />
+          </svg>
+          <span class="wordmark">carma</span>
+        </div>
+
+        <div class="transport" aria-label="Transport">
+          <label for="play" class="transport-btn" title="Play / stop">
+            <span class="icon-play" aria-hidden="true"></span>
+            <span class="icon-stop" aria-hidden="true"></span>
+            <span class="sr-only">Play or stop</span>
+          </label>
+          <span class="readout-value">001.1</span>
+          <span class="readout-value">120 <small>BPM</small></span>
+          <span class="readout-value">4/4</span>
+          <div class="mini-meter" aria-hidden="true"><i></i><i></i></div>
+        </div>
+
+        <div class="top-actions">
+          <div class="mode-switch" role="group" aria-label="Mode">
+            <label for="mode-design" class="mode-option">Design</label>
+            <label for="mode-chain" class="mode-option">Chain</label>
+          </div>
+          <button type="button" class="settings-btn" aria-label="Settings">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="stage">
+        <div class="chain-ruler" aria-hidden="true">
+          <span class="queue-chip">queued</span>
+          <div class="bar-numbers"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span></div>
+        </div>
+
+        <section class="lane-row beat">
+          <aside class="library beat">
+            <input class="state lib-toggle" type="checkbox" id="lib-beat" />
+            <div class="lib-head">
+              <i class="dot"></i>
+              <h2>Beat</h2>
+              <label for="view-add-beat" class="add-btn" role="button" aria-label="Add beat">+</label>
+              <label for="lib-beat" class="collapse-btn" aria-label="Toggle beat library"><span class="chev" aria-hidden="true"></span></label>
+            </div>
+            <div class="lib-body">
+              <div class="lib-list">
+                <input class="state" type="radio" name="beat" id="beat-a" checked />
+                <label for="beat-a" class="lib-item"><span class="badge">A</span><span class="lib-name">groove</span><span class="audition"><i></i><i></i><i></i></span></label>
+                <input class="state" type="radio" name="beat" id="beat-b" />
+                <label for="beat-b" class="lib-item"><span class="badge">B</span><span class="lib-name">half-time</span><span class="audition"><i></i><i></i><i></i></span></label>
+                <input class="state" type="radio" name="beat" id="beat-c" />
+                <label for="beat-c" class="lib-item"><span class="badge">C</span><span class="lib-name">fill</span><span class="audition"><i></i><i></i><i></i></span></label>
+              </div>
+            </div>
+          </aside>
+
+          <div class="signal-gauge" aria-hidden="true">
+            <span class="g-track"><i class="g-fill"></i></span>
+            <span class="g-track"><i class="g-fill"></i></span>
+          </div>
+
+          <div class="lane-main">
+            <article class="panel design-only beat-panel">
+              <div class="beat-grid">
+                <div class="beat-row"><span class="row-label">Kick</span><div class="steps"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+                <div class="beat-row"><span class="row-label">Snare</span><div class="steps"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+                <div class="beat-row"><span class="row-label">Hat</span><div class="steps"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+                <div class="beat-row"><span class="row-label">Perc</span><div class="steps"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+                <div class="beat-playhead" aria-hidden="true"></div>
+              </div>
+              <div class="step-ruler" aria-hidden="true">
+                <span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span>
+                <span>9</span><span>10</span><span>11</span><span>12</span><span>13</span><span>14</span><span>15</span><span>16</span>
+              </div>
+            </article>
+            <div class="chain-only slots"><span>A</span><span>A</span><span>B</span><span>A</span><span>A</span><span>C</span><span>A</span><span>A</span></div>
+            <div class="chain-playhead" aria-hidden="true"></div>
+          </div>
+        </section>
+
+        <section class="lane-row pad">
+          <aside class="library pad">
+            <input class="state lib-toggle" type="checkbox" id="lib-pad" />
+            <div class="lib-head">
+              <i class="dot"></i>
+              <h2>Pad</h2>
+              <label for="view-add-pad" class="add-btn" role="button" aria-label="Add pad">+</label>
+              <label for="lib-pad" class="collapse-btn" aria-label="Toggle pad library"><span class="chev" aria-hidden="true"></span></label>
+            </div>
+            <div class="lib-body">
+              <div class="lib-list">
+                <input class="state" type="radio" name="pad" id="pad-a" checked />
+                <label for="pad-a" class="lib-item"><span class="badge">A</span><span class="lib-name">Am to F</span><span class="audition"><i></i><i></i><i></i></span></label>
+                <input class="state" type="radio" name="pad" id="pad-b" />
+                <label for="pad-b" class="lib-item"><span class="badge">B</span><span class="lib-name">Dm to G</span><span class="audition"><i></i><i></i><i></i></span></label>
+                <input class="state" type="radio" name="pad" id="pad-c" />
+                <label for="pad-c" class="lib-item"><span class="badge">C</span><span class="lib-name">drone</span><span class="audition"><i></i><i></i><i></i></span></label>
+              </div>
+            </div>
+          </aside>
+
+          <div class="signal-gauge" aria-hidden="true">
+            <span class="g-track"><i class="g-fill"></i></span>
+            <span class="g-track"><i class="g-fill"></i></span>
+          </div>
+
+          <div class="lane-main">
+            <article class="panel design-only pad-panel">
+              <div class="pad-bank">
+                <i></i><i></i><i></i><i></i>
+                <i></i><i></i><i></i><i></i>
+                <i></i><i></i><i></i><i></i>
+                <i></i><i></i><i></i><i></i>
+              </div>
+            </article>
+            <div class="chain-only slots"><span>A</span><span>A</span><span>A</span><span>A</span><span>B</span><span>B</span><span>B</span><span>B</span></div>
+            <div class="chain-playhead" aria-hidden="true"></div>
+          </div>
+        </section>
+
+        <section class="lane-row bass">
+          <aside class="library bass">
+            <input class="state lib-toggle" type="checkbox" id="lib-bass" />
+            <div class="lib-head">
+              <i class="dot"></i>
+              <h2>Bass</h2>
+              <label for="add-bass-file" class="add-btn" role="button" aria-label="Add bass">+</label>
+              <label for="lib-bass" class="collapse-btn" aria-label="Toggle bass library"><span class="chev" aria-hidden="true"></span></label>
+            </div>
+            <div class="lib-body">
+              <div class="lib-list">
+                <input class="state" type="radio" name="bass" id="bass-1" checked />
+                <label for="bass-1" class="lib-item"><span class="badge">T1</span><span class="lib-name">Take 1</span><span class="audition"><i></i><i></i><i></i></span></label>
+                <input class="state" type="radio" name="bass" id="bass-2" />
+                <label for="bass-2" class="lib-item"><span class="badge">T2</span><span class="lib-name">Take 2</span><span class="audition"><i></i><i></i><i></i></span></label>
+                <input class="state" type="radio" name="bass" id="bass-3" />
+                <label for="bass-3" class="lib-item"><span class="badge">T3</span><span class="lib-name">Take 3</span><span class="audition"><i></i><i></i><i></i></span></label>
+              </div>
+            </div>
+          </aside>
+
+          <div class="signal-gauge" aria-hidden="true">
+            <span class="g-track"><i class="g-fill"></i></span>
+            <span class="g-track"><i class="g-fill"></i></span>
+          </div>
+
+          <div class="lane-main">
+            <article class="panel design-only bass-panel">
+              <div class="wave-area">
+                <svg class="wave wave-1" viewBox="0 0 400 80" preserveAspectRatio="none" aria-hidden="true">
+                  <path d="M0 52 L18 34 L30 58 L45 28 L62 54 L78 32 L94 60 L110 26 L128 48 L145 36 L162 62 L180 30 L196 52 L214 38 L230 58 L248 24 L264 50 L282 34 L300 58 L318 30 L336 54 L352 36 L370 60 L386 32 L400 46" />
+                </svg>
+                <svg class="wave wave-2" viewBox="0 0 400 80" preserveAspectRatio="none" aria-hidden="true">
+                  <path d="M0 40 L22 40 L36 60 L52 22 L70 58 L88 26 L104 62 L122 30 L140 54 L158 28 L176 62 L194 34 L212 56 L230 24 L248 58 L266 36 L284 60 L302 28 L320 52 L338 34 L356 62 L374 30 L400 42" />
+                </svg>
+                <svg class="wave wave-3" viewBox="0 0 400 80" preserveAspectRatio="none" aria-hidden="true">
+                  <path d="M0 48 L16 30 L34 56 L52 34 L70 62 L88 28 L106 50 L124 38 L142 60 L160 26 L178 54 L196 32 L214 58 L232 36 L250 62 L268 30 L286 52 L304 38 L322 60 L340 26 L358 54 L376 34 L400 50" />
+                </svg>
+                <span class="beat-line"></span>
+              </div>
+            </article>
+            <div class="chain-only slots"><span>T1</span><span>T1</span><span>T1</span><span>T2</span><span>T2</span><span>T2</span><span>T2</span><span>T2</span></div>
+            <div class="chain-playhead" aria-hidden="true"></div>
+          </div>
+        </section>
+      </main>
+
+      <footer class="mixer" aria-label="Mixer">
+        <div class="strip beat"><div class="strip-head"><i class="dot"></i><span>Beat</span></div><div class="strip-body"><div class="fader"><span class="cap" style="--pos: 72%"></span></div><div class="meter"><i></i><i></i></div></div></div>
+        <div class="strip pad"><div class="strip-head"><i class="dot"></i><span>Pad</span></div><div class="strip-body"><div class="fader"><span class="cap" style="--pos: 64%"></span></div><div class="meter"><i></i><i></i></div></div></div>
+        <div class="strip bass"><div class="strip-head"><i class="dot"></i><span>Bass</span></div><div class="strip-body"><div class="fader"><span class="cap" style="--pos: 58%"></span></div><div class="meter"><i></i><i></i></div></div></div>
+        <div class="strip neutral"><div class="strip-head"><i class="dot"></i><span>Verb</span></div><div class="strip-body"><div class="fader"><span class="cap" style="--pos: 42%"></span></div><div class="meter"><i></i><i></i></div></div></div>
+        <div class="strip neutral"><div class="strip-head"><i class="dot"></i><span>Delay</span></div><div class="strip-body"><div class="fader"><span class="cap" style="--pos: 38%"></span></div><div class="meter"><i></i><i></i></div></div></div>
+        <div class="strip out"><div class="strip-head"><i class="dot"></i><span>Out</span></div><div class="strip-body"><div class="fader"><span class="cap" style="--pos: 80%"></span></div><div class="meter"><i></i><i></i></div></div></div>
+      </footer>
+
+      <section class="add-view add-beat-view" aria-label="Add beat">
+        <header class="add-header">
+          <label for="view-main" class="back-btn">Back</label>
+          <h2>Add beat</h2>
+        </header>
+        <div class="add-content beat">
+          <section class="add-section">
+            <h3 class="add-sec-title">Beat library</h3>
+            <div class="add-search-row">
+              <input type="search" class="search-input" placeholder="Search" aria-label="Search beat library" />
+              <span class="tag-chip">drums</span>
+              <span class="tag-chip">dub</span>
+              <span class="tag-chip">loop</span>
+              <span class="tag-chip add-tag">+</span>
+            </div>
+            <div class="add-entries">
+              <div class="add-entry selected">
+                <span class="entry-name">Dub kick loop</span>
+                <span class="entry-tags">drums, dub</span>
+                <svg class="entry-wave" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 12 L8 6 L15 17 L23 4 L31 18 L39 8 L47 16 L55 5 L63 19 L71 9 L79 15 L87 4 L95 18 L103 8 L111 16 L120 11" /></svg>
+              </div>
+              <div class="add-entry">
+                <span class="entry-name">Rain outside</span>
+                <span class="entry-tags">outdoor</span>
+                <svg class="entry-wave" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 14 L10 10 L20 16 L30 8 L40 18 L50 11 L60 15 L70 7 L80 17 L90 12 L100 16 L110 9 L120 13" /></svg>
+              </div>
+              <div class="add-entry">
+                <span class="entry-name">Door knock</span>
+                <span class="entry-tags">one-shot</span>
+                <svg class="entry-wave" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 12 L6 12 L10 4 L16 20 L22 12 L30 12 L34 6 L40 18 L46 12 L60 12 L66 8 L72 16 L78 12 L120 12" /></svg>
+              </div>
+            </div>
+          </section>
+
+          <section class="add-section">
+            <div class="add-sec-head">
+              <h3 class="add-sec-title">Sampler and chopper</h3>
+              <div class="add-sec-actions"><button type="button" class="ghost-btn">Record</button><button type="button" class="ghost-btn">Import</button></div>
+            </div>
+            <div class="chopper">
+              <svg class="chopper-wave" viewBox="0 0 800 90" preserveAspectRatio="none" aria-hidden="true">
+                <path d="M0 58 L18 34 L32 68 L48 24 L66 60 L82 38 L98 72 L116 20 L132 54 L150 42 L168 74 L186 28 L204 58 L222 40 L240 68 L258 22 L276 56 L294 34 L312 68 L330 26 L348 60 L366 38 L384 72 L402 24 L420 54 L438 40 L456 70 L474 28 L492 58 L510 36 L528 68 L546 22 L564 56 L582 40 L600 72 L618 26 L636 60 L654 38 L672 70 L690 30 L708 58 L726 40 L744 68 L762 24 L780 54 L800 44" />
+              </svg>
+              <span class="slice-line" style="left: 16%"></span>
+              <span class="slice-line" style="left: 31%"></span>
+              <span class="slice-line" style="left: 48%"></span>
+              <span class="slice-line" style="left: 63%"></span>
+              <span class="slice-line" style="left: 81%"></span>
+            </div>
+            <div class="add-section-foot">
+              <span class="add-hint">Click to slice, drag to move</span>
+              <label for="view-main" class="create-btn">Create beat</label>
+            </div>
+          </section>
+
+          <section class="add-section">
+            <div class="add-sec-head">
+              <h3 class="add-sec-title">Wave editor</h3>
+              <span class="add-sec-meta">Dub kick loop</span>
+            </div>
+            <div class="wave-editor">
+              <span class="trim-handle left"></span>
+              <span class="trim-handle right"></span>
+              <svg class="editor-wave" viewBox="0 0 800 70" preserveAspectRatio="none" aria-hidden="true">
+                <path d="M0 44 L22 30 L40 50 L58 24 L78 46 L98 34 L118 52 L138 22 L158 44 L178 32 L198 52 L218 26 L238 46 L258 34 L278 52 L298 24 L318 44 L338 32 L358 52 L378 26 L398 46 L418 34 L438 52 L458 24 L478 44 L498 34 L518 52 L538 26 L558 46 L578 34 L598 52 L618 24 L638 44 L658 32 L678 52 L698 26 L718 46 L738 34 L758 52 L778 24 L800 42" />
+                <polyline class="env-line" points="40,22 130,12 250,28 370,16 500,30 620,14 760,26" />
+                <circle cx="40" cy="22" r="4" /><circle cx="130" cy="12" r="4" /><circle cx="250" cy="28" r="4" /><circle cx="370" cy="16" r="4" /><circle cx="500" cy="30" r="4" /><circle cx="620" cy="14" r="4" /><circle cx="760" cy="26" r="4" />
+              </svg>
+            </div>
+            <div class="add-section-foot">
+              <span class="add-hint">Trim · Fade · Envelope · Pitch · Reverse</span>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section class="add-view add-pad-view" aria-label="Add pad">
+        <header class="add-header">
+          <label for="view-main" class="back-btn">Back</label>
+          <h2>Add pad</h2>
+        </header>
+        <div class="add-content pad">
+          <section class="add-section">
+            <h3 class="add-sec-title">Pad library</h3>
+            <div class="add-search-row">
+              <input type="search" class="search-input" placeholder="Search" aria-label="Search pad library" />
+              <span class="tag-chip">chords</span>
+              <span class="tag-chip">pad</span>
+              <span class="tag-chip">long</span>
+              <span class="tag-chip add-tag">+</span>
+            </div>
+            <div class="add-entries">
+              <div class="add-entry selected">
+                <span class="entry-name">Am to F</span>
+                <span class="entry-tags">chords, warm</span>
+                <span class="entry-bars"><i></i><i></i><i></i><i></i></span>
+              </div>
+              <div class="add-entry">
+                <span class="entry-name">Dm to G</span>
+                <span class="entry-tags">chords</span>
+                <span class="entry-bars"><i></i><i></i><i></i><i></i></span>
+              </div>
+              <div class="add-entry">
+                <span class="entry-name">Drone</span>
+                <span class="entry-tags">pad, long</span>
+                <span class="entry-bars"><i></i><i></i><i></i><i></i></span>
+              </div>
+            </div>
+          </section>
+
+          <section class="add-section">
+            <div class="add-sec-head">
+              <h3 class="add-sec-title">Pad editor</h3>
+              <label for="view-main" class="create-btn">Create pad</label>
+            </div>
+            <div class="add-pad-bank">
+              <i></i><i></i><i></i><i></i>
+              <i></i><i></i><i></i><i></i>
+              <i></i><i></i><i></i><i></i>
+              <i></i><i></i><i></i><i></i>
+            </div>
+          </section>
+
+          <section class="add-section">
+            <h3 class="add-sec-title">Pattern editor</h3>
+            <div class="chord-grid">
+              <div class="chord-row"><span style="--x: 0; --w: 4"></span><span style="--x: 4; --w: 4"></span><span style="--x: 8; --w: 4"></span><span style="--x: 12; --w: 4"></span></div>
+              <div class="chord-row"><span style="--x: 0; --w: 6"></span><span style="--x: 6; --w: 5"></span><span style="--x: 11; --w: 5"></span></div>
+              <div class="chord-row"><span style="--x: 0; --w: 8"></span><span style="--x: 8; --w: 8"></span></div>
+              <div class="chord-row"><span style="--x: 0; --w: 4"></span><span style="--x: 4; --w: 4"></span><span style="--x: 8; --w: 4"></span><span style="--x: 12; --w: 4"></span></div>
+            </div>
+            <div class="add-section-foot">
+              <span class="add-hint">Steps · Velocity · Probability · Chord</span>
+            </div>
+          </section>
+        </div>
+      </section>
+    </div>
+  </body>
+</html>
