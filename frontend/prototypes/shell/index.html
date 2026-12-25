@@ -9,8 +9,8 @@
   <body>
     <div class="app">
       <input class="state" type="checkbox" id="play" />
-      <input class="state" type="radio" name="mode" id="mode-design" checked />
-      <input class="state" type="radio" name="mode" id="mode-chain" />
+      <input class="state" type="radio" name="mode" id="mode-bar" checked />
+      <input class="state" type="radio" name="mode" id="mode-song" />
       <input class="state" type="radio" name="view" id="view-main" checked />
       <input class="state" type="radio" name="view" id="view-add-beat" />
       <input class="state" type="radio" name="view" id="view-add-pad" />
@@ -40,8 +40,8 @@
 
         <div class="top-actions">
           <div class="mode-switch" role="group" aria-label="Mode">
-            <label for="mode-design" class="mode-option">Design</label>
-            <label for="mode-chain" class="mode-option">Chain</label>
+            <label for="mode-bar" class="mode-option">Bar</label>
+            <label for="mode-song" class="mode-option">Song</label>
           </div>
           <button type="button" class="settings-btn" aria-label="Settings">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -53,7 +53,7 @@
       </header>
 
       <main class="stage">
-        <div class="chain-ruler" aria-hidden="true">
+        <div class="song-ruler" aria-hidden="true">
           <span class="queue-chip">queued</span>
           <div class="bar-numbers"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span></div>
         </div>
@@ -85,7 +85,7 @@
           </div>
 
           <div class="lane-main">
-            <article class="panel design-only beat-panel">
+            <article class="panel bar-only beat-panel">
               <div class="beat-grid">
                 <div class="beat-row"><span class="row-label">Kick</span><div class="steps"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
                 <div class="beat-row"><span class="row-label">Snare</span><div class="steps"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
@@ -98,8 +98,8 @@
                 <span>9</span><span>10</span><span>11</span><span>12</span><span>13</span><span>14</span><span>15</span><span>16</span>
               </div>
             </article>
-            <div class="chain-only slots"><span>A</span><span>A</span><span>B</span><span>A</span><span>A</span><span>C</span><span>A</span><span>A</span></div>
-            <div class="chain-playhead" aria-hidden="true"></div>
+            <div class="song-only slots"><span>A</span><span>A</span><span>B</span><span>A</span><span>A</span><span>C</span><span>A</span><span>A</span></div>
+            <div class="song-playhead" aria-hidden="true"></div>
           </div>
         </section>
 
@@ -130,7 +130,7 @@
           </div>
 
           <div class="lane-main">
-            <article class="panel design-only pad-panel">
+            <article class="panel bar-only pad-panel">
               <div class="pad-bank">
                 <i></i><i></i><i></i><i></i>
                 <i></i><i></i><i></i><i></i>
@@ -138,8 +138,8 @@
                 <i></i><i></i><i></i><i></i>
               </div>
             </article>
-            <div class="chain-only slots"><span>A</span><span>A</span><span>A</span><span>A</span><span>B</span><span>B</span><span>B</span><span>B</span></div>
-            <div class="chain-playhead" aria-hidden="true"></div>
+            <div class="song-only slots"><span>A</span><span>A</span><span>A</span><span>A</span><span>B</span><span>B</span><span>B</span><span>B</span></div>
+            <div class="song-playhead" aria-hidden="true"></div>
           </div>
         </section>
 
@@ -170,7 +170,7 @@
           </div>
 
           <div class="lane-main">
-            <article class="panel design-only bass-panel">
+            <article class="panel bar-only bass-panel">
               <div class="wave-area">
                 <svg class="wave wave-1" viewBox="0 0 400 80" preserveAspectRatio="none" aria-hidden="true">
                   <path d="M0 52 L18 34 L30 58 L45 28 L62 54 L78 32 L94 60 L110 26 L128 48 L145 36 L162 62 L180 30 L196 52 L214 38 L230 58 L248 24 L264 50 L282 34 L300 58 L318 30 L336 54 L352 36 L370 60 L386 32 L400 46" />
@@ -184,8 +184,8 @@
                 <span class="beat-line"></span>
               </div>
             </article>
-            <div class="chain-only slots"><span>T1</span><span>T1</span><span>T1</span><span>T2</span><span>T2</span><span>T2</span><span>T2</span><span>T2</span></div>
-            <div class="chain-playhead" aria-hidden="true"></div>
+            <div class="song-only slots"><span>T1</span><span>T1</span><span>T1</span><span>T2</span><span>T2</span><span>T2</span><span>T2</span><span>T2</span></div>
+            <div class="song-playhead" aria-hidden="true"></div>
           </div>
         </section>
       </main>

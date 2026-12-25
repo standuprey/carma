@@ -1,11 +1,15 @@
 import {
-  CHAIN_BARS,
+  SONG_BARS,
   STEPS_PER_BAR,
+  cloneRows,
   createInitialFixtures,
-  nextBeatLabel,
+  nextItemLabel,
+  type BeatPattern,
   type Fixtures,
   type Mode,
+  type PadPattern,
   type Section,
+  type TimelineRow,
 } from "./fixtures";
 
 export { STEPS_PER_BAR, TICK_MS } from "./fixtures";
@@ -34,6 +38,10 @@ export type ShellAction =
   | { type: "tick" }
   | { type: "createBeat" }
   | { type: "createPad" }
+  | { type: "saveBeat"; beat: BeatPattern }
+  | { type: "savePad"; pad: PadPattern }
+  | { type: "addNamedBeat"; name: string; notes: TimelineRow[] }
+  | { type: "addNamedPad"; name: string; rows: TimelineRow[] }
   | { type: "addBass"; name: string }
   | { type: "reset" };
 
@@ -45,7 +53,7 @@ export function createInitialState(): ShellState {
   return {
     fixtures: createInitialFixtures(),
     selection: { beat: "beat-a", pad: "pad-a", bass: "bass-1" },
-    mode: "design",
+    mode: "bar",
     playing: false,
     playOrigin: null,
     bar: 0,
@@ -60,7 +68,7 @@ function stopPlayback(state: ShellState): ShellState {
 
 function selectItem(state: ShellState, section: Section, id: string): ShellState {
   const selection = { ...state.selection, [section]: id };
-  const shouldQueue = state.mode === "chain" && state.playing && state.playOrigin === "chain";
+  const shouldQueue = state.mode === "song" && state.playing && state.playOrigin === "song";
   return {
     ...state,
     selection,
@@ -68,37 +76,67 @@ function selectItem(state: ShellState, section: Section, id: string): ShellState
   };
 }
 
-function createBeat(state: ShellState): ShellState {
-  const current = state.fixtures.beats.find((beat) => beat.id === state.selection.beat) ?? state.fixtures.beats[0];
-  const label = nextBeatLabel(state.fixtures.beats);
-  const beat = {
+function createNamedBeat(state: ShellState, name: string, notes: TimelineRow[]): ShellState {
+  const label = nextItemLabel(state.fixtures.beats);
+  const beat: BeatPattern = {
     id: `beat-${label.toLowerCase()}`,
     label,
-    name: "New beat",
-    steps: {
-      kick: [...current.steps.kick],
-      snare: [...current.steps.snare],
-      hat: [...current.steps.hat],
-      perc: [...current.steps.perc],
-    },
+    name,
+    notes: cloneRows(notes),
   };
   return {
     ...state,
     fixtures: { ...state.fixtures, beats: [...state.fixtures.beats, beat] },
     selection: { ...state.selection, beat: beat.id },
-    mode: "design",
+    mode: "bar",
   };
 }
 
-function createPad(state: ShellState): ShellState {
-  const current = state.fixtures.pads.find((pad) => pad.id === state.selection.pad) ?? state.fixtures.pads[0];
-  const label = nextBeatLabel(state.fixtures.pads);
-  const pad = { id: `pad-${label.toLowerCase()}`, label, name: "New pad", pads: [...current.pads] };
+function createNamedPad(state: ShellState, name: string, rows: TimelineRow[]): ShellState {
+  const label = nextItemLabel(state.fixtures.pads);
+  const pad: PadPattern = {
+    id: `pad-${label.toLowerCase()}`,
+    label,
+    name,
+    rows: cloneRows(rows),
+  };
   return {
     ...state,
     fixtures: { ...state.fixtures, pads: [...state.fixtures.pads, pad] },
     selection: { ...state.selection, pad: pad.id },
-    mode: "design",
+    mode: "bar",
+  };
+}
+
+function createBeat(state: ShellState): ShellState {
+  const current = state.fixtures.beats.find((beat) => beat.id === state.selection.beat) ?? state.fixtures.beats[0];
+  return createNamedBeat(state, "New beat", current.notes);
+}
+
+function createPad(state: ShellState): ShellState {
+  const current = state.fixtures.pads.find((pad) => pad.id === state.selection.pad) ?? state.fixtures.pads[0];
+  return createNamedPad(state, "New pad", current.rows);
+}
+
+function saveBeat(state: ShellState, beat: BeatPattern): ShellState {
+  const saved = { ...beat, notes: cloneRows(beat.notes) };
+  return {
+    ...state,
+    fixtures: {
+      ...state.fixtures,
+      beats: state.fixtures.beats.map((item) => (item.id === saved.id ? saved : item)),
+    },
+  };
+}
+
+function savePad(state: ShellState, pad: PadPattern): ShellState {
+  const saved = { ...pad, rows: cloneRows(pad.rows) };
+  return {
+    ...state,
+    fixtures: {
+      ...state.fixtures,
+      pads: state.fixtures.pads.map((item) => (item.id === saved.id ? saved : item)),
+    },
   };
 }
 
@@ -120,17 +158,17 @@ function tick(state: ShellState): ShellState {
   let queued = state.queued;
   if (step >= STEPS_PER_BAR) {
     step = 0;
-    bar = (bar + 1) % CHAIN_BARS;
+    bar = (bar + 1) % SONG_BARS;
     if (queued.beat || queued.pad || queued.bass) {
-      const chain = { ...fixtures.chain };
+      const song = { ...fixtures.song };
       (["beat", "pad", "bass"] as Section[]).forEach((section) => {
         const id = queued[section];
         if (id) {
-          chain[section] = [...chain[section]];
-          chain[section][bar] = id;
+          song[section] = [...song[section]];
+          song[section][bar] = id;
         }
       });
-      fixtures = { ...fixtures, chain };
+      fixtures = { ...fixtures, song };
       queued = emptyQueue();
     }
   }
@@ -144,7 +182,7 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
     case "setMode": {
       if (state.mode === action.mode) return state;
       const next = { ...state, mode: action.mode };
-      if (state.playing && action.mode === "chain" && state.playOrigin === "design") {
+      if (state.playing && action.mode === "song" && state.playOrigin === "bar") {
         return stopPlayback(next);
       }
       return next;
@@ -158,6 +196,14 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
       return createBeat(state);
     case "createPad":
       return createPad(state);
+    case "saveBeat":
+      return saveBeat(state, action.beat);
+    case "savePad":
+      return savePad(state, action.pad);
+    case "addNamedBeat":
+      return createNamedBeat(state, action.name, action.notes);
+    case "addNamedPad":
+      return createNamedPad(state, action.name, action.rows);
     case "addBass":
       return addBass(state, action.name);
     case "reset":

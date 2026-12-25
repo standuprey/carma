@@ -6,7 +6,7 @@ edition = "2021"
 
 [lib]
 # The `_lib` suffix may seem redundant but it is necessary
-# to make the lib name unique and wouldn't conflict with the bin name.
+# to make the lib name unique and wouldn't conflict with the other binary names
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "carma_frontend_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
@@ -16,3 +16,6 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+midir = "0.10"
+serde.workspace = true
+serde_json.workspace = true
