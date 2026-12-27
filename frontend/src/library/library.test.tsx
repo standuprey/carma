@@ -1,0 +1,137 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import App from "../App";
+
+function openLib() {
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Lib" }));
+}
+
+function openLibTab(name: RegExp) {
+  openLib();
+  fireEvent.click(screen.getByRole("tab", { name }));
+}
+
+describe("Lib screen", () => {
+  it("switches tabs and narrows items with search, tags and the soundbank filter", () => {
+    openLibTab(/Sounds/);
+
+    expect(screen.getByText("Rust Kick")).toBeInTheDocument();
+    const search = screen.getByLabelText("Search library");
+    fireEvent.change(search, { target: { value: "snare" } });
+    expect(screen.getByText("Rust Snare")).toBeInTheDocument();
+    expect(screen.getByText("Field Snare")).toBeInTheDocument();
+    expect(screen.queryByText("Rust Kick")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "acoustic" }));
+    expect(screen.getByText("Rust Snare")).toBeInTheDocument();
+    expect(screen.queryByText("Field Snare")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Soundbank/ }));
+    expect(screen.getByText("Rust Kit")).toBeInTheDocument();
+    expect(screen.getByText("Moss Pad")).toBeInTheDocument();
+    expect(within(screen.getByText("Rust Kit").closest("article") as HTMLElement).getByText("Beat")).toBeInTheDocument();
+    expect(within(screen.getByText("Moss Pad").closest("article") as HTMLElement).getByText("Pad")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Beats" }));
+    expect(screen.getByText("Rust Kit")).toBeInTheDocument();
+    expect(screen.queryByText("Moss Pad")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Pads" }));
+    expect(screen.getByText("Moss Pad")).toBeInTheDocument();
+    expect(screen.queryByText("Rust Kit")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    fireEvent.change(screen.getByLabelText("Search library"), { target: { value: "moss" } });
+    expect(screen.getByText("Moss Pad")).toBeInTheDocument();
+    expect(screen.queryByText("Rust Kit")).not.toBeInTheDocument();
+  });
+
+  it("previews one card at a time with play/stop and a toast close button", () => {
+    openLib();
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview Take 1" }));
+    const status = screen.getByRole("status", { name: "Preview" });
+    expect(within(status).getByText("Take 1")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop preview Take 1" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop preview Take 1" }));
+    expect(screen.queryByRole("status", { name: "Preview" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Preview Take 1" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview Take 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview Take 3" }));
+    expect(screen.queryByRole("button", { name: "Stop preview Take 1" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop preview Take 3" })).toBeInTheDocument();
+    expect(within(screen.getByRole("status", { name: "Preview" })).getByText("Take 3")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Close preview" }));
+    expect(screen.queryByRole("status", { name: "Preview" })).not.toBeInTheDocument();
+  });
+
+  it("asks for confirmation before deleting and keeps the item on cancel", () => {
+    openLib();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete Take 1" }));
+    let dialog = screen.getByRole("dialog", { name: "Delete Take 1?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByText("Take 1")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete Take 1" }));
+    dialog = screen.getByRole("dialog", { name: "Delete Take 1?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    expect(screen.queryByText("Take 1")).not.toBeInTheDocument();
+  });
+
+  it("imports an audio and a sound from the trailing add cell", () => {
+    openLib();
+    fireEvent.change(screen.getByLabelText("Import audio file"), {
+      target: { files: [new File(["audio"], "guitar-take.wav", { type: "audio/wav" })] },
+    });
+    expect(screen.getByText("guitar-take.wav")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Sounds/ }));
+    fireEvent.change(screen.getByLabelText("Import sound file"), {
+      target: { files: [new File(["audio"], "rim-shot.wav", { type: "audio/wav" })] },
+    });
+    expect(screen.getByText("rim-shot.wav")).toBeInTheDocument();
+  });
+
+  it("opens Soundbank from a pad soundbank with its sound selected", () => {
+    openLibTab(/Soundbank/);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Moss Pad" }));
+    expect(screen.getByRole("heading", { name: "Soundbank" })).toBeInTheDocument();
+    expect(screen.getByText("Current soundbank · Moss Pad")).toBeInTheDocument();
+    expect(screen.getByText("Soundbank type · Pad")).toBeInTheDocument();
+    expect(screen.getByText("Selected sound · Moss Chord")).toBeInTheDocument();
+  });
+
+  it("opens Soundbank from a beat soundbank with no sound selected", () => {
+    openLibTab(/Soundbank/);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Rust Kit" }));
+    expect(screen.getByText("Current soundbank · Rust Kit")).toBeInTheDocument();
+    expect(screen.getByText("Soundbank type · Beat")).toBeInTheDocument();
+    expect(screen.getByText("Selected sound · No sound selected")).toBeInTheDocument();
+  });
+
+  it("opens Soundbank from a sound in its first soundbank, or empty when unassigned", () => {
+    openLibTab(/Sounds/);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Glass Bell" }));
+    expect(screen.getByText("Current soundbank · Glass Kit")).toBeInTheDocument();
+    expect(screen.getByText("Selected sound · Glass Bell")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Back to Lib" }));
+    fireEvent.click(screen.getByRole("tab", { name: /Sounds/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit Field Snare" }));
+    expect(screen.getByText("Current soundbank · Empty soundbank")).toBeInTheDocument();
+    expect(screen.getByText("Selected sound · Field Snare")).toBeInTheDocument();
+  });
+
+  it("opens Rec with the selected audio", () => {
+    openLib();
+    fireEvent.click(screen.getByRole("button", { name: "Edit Take 1" }));
+    expect(screen.getByRole("heading", { name: "Rec" })).toBeInTheDocument();
+    expect(screen.getByText(/Selected audio: Take 1/)).toBeInTheDocument();
+  });
+});
