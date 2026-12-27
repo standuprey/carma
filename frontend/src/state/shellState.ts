@@ -12,6 +12,18 @@ import {
   type Section,
   type TimelineRow,
 } from "./fixtures";
+import {
+  createInitialLibrary,
+  deleteLibraryAudio,
+  deleteLibrarySound,
+  deleteLibrarySoundbank,
+  importLibraryAudio,
+  importLibrarySound,
+  resolveSoundbankTarget,
+  type LibrarySelection,
+  type LibraryState,
+  type LibraryTarget,
+} from "./library";
 
 export { STEPS_PER_BAR, TICK_MS } from "./fixtures";
 
@@ -23,6 +35,8 @@ export interface QueueState {
 
 export interface ShellState {
   fixtures: Fixtures;
+  library: LibraryState;
+  librarySelection: LibrarySelection;
   selection: Record<Section, string>;
   screen: Screen;
   lastMode: Mode;
@@ -38,6 +52,13 @@ export type ShellAction =
   | { type: "select"; section: Section; id: string }
   | { type: "setMode"; mode: Mode }
   | { type: "openScreen"; screen: Screen }
+  | { type: "openLibrarySoundbank"; target: LibraryTarget }
+  | { type: "openLibraryAudio"; id: string }
+  | { type: "importLibraryAudio"; name: string }
+  | { type: "importLibrarySound"; name: string }
+  | { type: "deleteLibraryAudio"; id: string }
+  | { type: "deleteLibrarySound"; id: string }
+  | { type: "deleteLibrarySoundbank"; id: string }
   | { type: "togglePlay" }
   | { type: "tick" }
   | { type: "createBeat" }
@@ -62,6 +83,8 @@ function emptyQueue(): QueueState {
 export function createInitialState(): ShellState {
   return {
     fixtures: createInitialFixtures(),
+    library: createInitialLibrary(),
+    librarySelection: { soundId: null, soundbankId: null, audioId: null },
     selection: { beat: "beat-a", pad: "pad-a", bass: "bass-1" },
     screen: "bar",
     lastMode: "bar",
@@ -265,7 +288,51 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
       if (action.screen === "bar" || action.screen === "song") {
         return reducer(state, { type: "setMode", mode: action.screen });
       }
-      return { ...stopPlayback(state), screen: action.screen };
+      const librarySelection =
+        action.screen === "rec" ? { ...state.librarySelection, audioId: null } : state.librarySelection;
+      return { ...stopPlayback(state), screen: action.screen, librarySelection };
+    }
+    case "openLibrarySoundbank": {
+      const target = resolveSoundbankTarget(state.library, action.target);
+      return {
+        ...stopPlayback(state),
+        screen: "soundbank",
+        librarySelection: { ...target, audioId: null },
+      };
+    }
+    case "openLibraryAudio":
+      return {
+        ...stopPlayback(state),
+        screen: "rec",
+        librarySelection: { ...state.librarySelection, audioId: action.id },
+      };
+    case "importLibraryAudio":
+      return { ...state, library: importLibraryAudio(state.library, action.name).library };
+    case "importLibrarySound":
+      return { ...state, library: importLibrarySound(state.library, action.name).library };
+    case "deleteLibraryAudio": {
+      const library = deleteLibraryAudio(state.library, action.id);
+      const librarySelection =
+        state.librarySelection.audioId === action.id
+          ? { ...state.librarySelection, audioId: null }
+          : state.librarySelection;
+      return { ...state, library, librarySelection };
+    }
+    case "deleteLibrarySound": {
+      const library = deleteLibrarySound(state.library, action.id);
+      const librarySelection =
+        state.librarySelection.soundId === action.id
+          ? { ...state.librarySelection, soundId: null }
+          : state.librarySelection;
+      return { ...state, library, librarySelection };
+    }
+    case "deleteLibrarySoundbank": {
+      const library = deleteLibrarySoundbank(state.library, action.id);
+      const librarySelection =
+        state.librarySelection.soundbankId === action.id
+          ? { ...state.librarySelection, soundbankId: null }
+          : state.librarySelection;
+      return { ...state, library, librarySelection };
     }
     case "togglePlay":
       if (state.screen !== "bar" && state.screen !== "song") return state;

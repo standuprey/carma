@@ -1,0 +1,369 @@
+import { useState, type ChangeEvent, type Dispatch } from "react";
+import { Play, Search, Square, X } from "lucide-react";
+import {
+  LIBRARY_TAGS,
+  filterLibraryEntries,
+  filterSoundbanksByType,
+  findFirstSoundbankForSound,
+  soundbankTypeLabel,
+  type LibraryAudio,
+  type LibrarySound,
+  type LibrarySoundbank,
+  type LibraryTab,
+  type SoundbankFilter,
+} from "../state/library";
+import type { ShellAction, ShellState } from "../state/shellState";
+import "./library.css";
+
+type ItemKind = "audio" | "sound" | "soundbank";
+
+interface PreviewState {
+  kind: ItemKind;
+  id: string;
+  name: string;
+}
+
+interface PendingDelete {
+  kind: ItemKind;
+  id: string;
+  name: string;
+}
+
+const TABS: { id: LibraryTab; label: string }[] = [
+  { id: "audios", label: "Audio" },
+  { id: "sounds", label: "Sounds" },
+  { id: "soundbanks", label: "Soundbank" },
+];
+
+const TAB_NOUNS: Record<LibraryTab, string> = {
+  audios: "audios",
+  sounds: "sounds",
+  soundbanks: "soundbanks",
+};
+
+interface LibraryScreenProps {
+  state: ShellState;
+  dispatch: Dispatch<ShellAction>;
+}
+
+export default function LibraryScreen({ state, dispatch }: LibraryScreenProps) {
+  const { library } = state;
+  const [tab, setTab] = useState<LibraryTab>("audios");
+  const [query, setQuery] = useState("");
+  const [activeTags, setActiveTags] = useState<string[]>([]);
+  const [soundbankFilter, setSoundbankFilter] = useState<SoundbankFilter>("all");
+  const [preview, setPreview] = useState<PreviewState | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
+
+  const counts: Record<LibraryTab, number> = {
+    audios: library.audios.audios.length,
+    sounds: library.sounds.sounds.length,
+    soundbanks: library.soundbanks.soundbanks.length,
+  };
+
+  const changeTab = (next: LibraryTab) => {
+    setTab(next);
+    setQuery("");
+    setActiveTags([]);
+    setSoundbankFilter("all");
+  };
+
+  const toggleTag = (tag: string) => {
+    setActiveTags((tags) => (tags.includes(tag) ? tags.filter((item) => item !== tag) : [...tags, tag]));
+  };
+
+  const previewed = (kind: ItemKind, id: string) => preview?.kind === kind && preview.id === id;
+
+  const togglePreview = (kind: ItemKind, id: string, name: string) => {
+    setPreview((current) => (current?.kind === kind && current.id === id ? null : { kind, id, name }));
+  };
+
+  const handleFile = (kind: "audios" | "sounds") => (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    if (file) {
+      dispatch({
+        type: kind === "audios" ? "importLibraryAudio" : "importLibrarySound",
+        name: file.name,
+      });
+    }
+    event.currentTarget.value = "";
+  };
+
+  const confirmDelete = () => {
+    if (!pendingDelete) return;
+    if (pendingDelete.kind === "audio") {
+      dispatch({ type: "deleteLibraryAudio", id: pendingDelete.id });
+    } else if (pendingDelete.kind === "sound") {
+      dispatch({ type: "deleteLibrarySound", id: pendingDelete.id });
+    } else {
+      dispatch({ type: "deleteLibrarySoundbank", id: pendingDelete.id });
+    }
+    if (preview?.kind === pendingDelete.kind && preview.id === pendingDelete.id) {
+      setPreview(null);
+    }
+    setPendingDelete(null);
+  };
+
+  const actions = (kind: ItemKind, id: string, name: string) => {
+    const active = previewed(kind, id);
+    return (
+      <div className="cell-actions">
+        <button
+          type="button"
+          className={`icon-btn preview-btn${active ? " stop-btn" : ""}`}
+          aria-label={active ? `Stop preview ${name}` : `Preview ${name}`}
+          title={active ? "Stop preview" : "Preview"}
+          onClick={() => togglePreview(kind, id, name)}
+        >
+          {active ? <Square size={12} className="fill-icon" aria-hidden="true" /> : <Play size={12} className="fill-icon" aria-hidden="true" />}
+        </button>
+        <button
+          type="button"
+          className="icon-btn danger"
+          aria-label={`Delete ${name}`}
+          title="Delete"
+          onClick={() => setPendingDelete({ kind, id, name })}
+        >
+          <X size={12} aria-hidden="true" />
+        </button>
+      </div>
+    );
+  };
+
+  const audioCard = (audio: LibraryAudio) => (
+    <article
+      key={audio.id}
+      className={`cell cell-${audio.id} audio-cell${previewed("audio", audio.id) ? " previewing" : ""}`}
+    >
+      <button
+        type="button"
+        className="cell-hit"
+        aria-label={`Edit ${audio.name}`}
+        onClick={() => dispatch({ type: "openLibraryAudio", id: audio.id })}
+      >
+        <div className="cell-tags">
+          {audio.tags.map((tag) => (
+            <span className="cell-tag" key={tag}>{tag}</span>
+          ))}
+        </div>
+        <div className="cell-media">
+          <svg className="wave" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true">
+            <path d={audio.waveform} />
+          </svg>
+          <span className="cell-duration">{audio.duration}</span>
+        </div>
+        <div className="cell-title"><span className="cell-name">{audio.name}</span></div>
+      </button>
+      {actions("audio", audio.id, audio.name)}
+    </article>
+  );
+
+  const soundCard = (sound: LibrarySound) => {
+    const bank = findFirstSoundbankForSound(library, sound.id);
+    return (
+      <article
+        key={sound.id}
+        className={`cell cell-${sound.id} sound-cell${previewed("sound", sound.id) ? " previewing" : ""}`}
+      >
+        <button
+          type="button"
+          className="cell-hit"
+          aria-label={`Edit ${sound.name}`}
+          onClick={() => dispatch({ type: "openLibrarySoundbank", target: { kind: "sound", id: sound.id } })}
+        >
+          <div className="cell-tags">
+            {sound.tags.map((tag) => (
+              <span className="cell-tag" key={tag}>{tag}</span>
+            ))}
+          </div>
+          <div className="cell-media">
+            <svg className="wave wave-sound" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true">
+              <path d={sound.waveform} />
+            </svg>
+            {bank ? (
+              <span className="cell-badge">
+                <i className="kit-dot" style={{ background: bank.color }} />
+                {bank.name}
+              </span>
+            ) : (
+              <span className="cell-badge unassigned">Unassigned</span>
+            )}
+          </div>
+          <div className="cell-title"><span className="cell-name">{sound.name}</span></div>
+        </button>
+        {actions("sound", sound.id, sound.name)}
+      </article>
+    );
+  };
+
+  const soundbankCard = (bank: LibrarySoundbank) => (
+    <article
+      key={bank.id}
+      className={`cell cell-${bank.id} bank-cell bank-${bank.type}${previewed("soundbank", bank.id) ? " previewing" : ""}`}
+    >
+      <button
+        type="button"
+        className="cell-hit"
+        aria-label={`Edit ${bank.name}`}
+        onClick={() => dispatch({ type: "openLibrarySoundbank", target: { kind: "soundbank", id: bank.id } })}
+      >
+        <div className="cell-tags">
+          {bank.tags.map((tag) => (
+            <span className="cell-tag" key={tag}>{tag}</span>
+          ))}
+        </div>
+        <div className="cell-bank-top">
+          <span className="bank-color" style={{ background: bank.color }} />
+          <span className={`type-badge ${bank.type === "drum" ? "beat" : "pad"}`}>{soundbankTypeLabel(bank.type)}</span>
+          <span className="cell-count">
+            {bank.soundIds.length} {bank.soundIds.length === 1 ? "sound" : "sounds"}
+          </span>
+        </div>
+        <div className="cell-title"><span className="cell-name">{bank.name}</span></div>
+      </button>
+      {actions("soundbank", bank.id, bank.name)}
+    </article>
+  );
+
+  const importCell = (kind: "audios" | "sounds") => {
+    const inputId = `lib-import-${kind}`;
+    return (
+      <label className="cell cell-add" htmlFor={inputId} key={`import-${kind}`}>
+        <input
+          id={inputId}
+          className="state"
+          type="file"
+          accept="audio/*"
+          aria-label={kind === "audios" ? "Import audio file" : "Import sound file"}
+          onChange={handleFile(kind)}
+        />
+        <span className="add-inner">
+          <span className="add-plus" aria-hidden="true">+</span>
+          <span className="add-label">{kind === "audios" ? "Import audio" : "Import sound"}</span>
+          <span className="add-hint">from hard drive</span>
+        </span>
+      </label>
+    );
+  };
+
+  const audioEntries = filterLibraryEntries(library.audios.audios, query, activeTags);
+  const soundEntries = filterLibraryEntries(library.sounds.sounds, query, activeTags);
+  const soundbankEntries = filterSoundbanksByType(
+    filterLibraryEntries(library.soundbanks.soundbanks, query, activeTags),
+    soundbankFilter,
+  );
+  const visibleCount =
+    tab === "audios" ? audioEntries.length : tab === "sounds" ? soundEntries.length : soundbankEntries.length;
+
+  return (
+    <main className="lib-screen" aria-label="Lib screen">
+      <div className="lib-panel">
+        <header className="lib-panel-head">
+          <nav className="lib-tabs" role="tablist" aria-label="Library flow">
+            {TABS.map((entry) => (
+              <button
+                type="button"
+                key={entry.id}
+                role="tab"
+                aria-selected={tab === entry.id}
+                className={`lib-tab${tab === entry.id ? " active" : ""}`}
+                onClick={() => changeTab(entry.id)}
+              >
+                {entry.label} <span className="count" aria-hidden="true">{counts[entry.id]}</span>
+              </button>
+            ))}
+          </nav>
+        </header>
+
+        <div className="lib-tools">
+          <label className="search-box">
+            <Search size={14} aria-hidden="true" />
+            <input
+              type="search"
+              placeholder="Search by name or tag"
+              aria-label="Search library"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+          <div className="tag-list">
+            {LIBRARY_TAGS[tab].map((tag) => (
+              <button
+                type="button"
+                key={tag}
+                className={`tag-chip${activeTags.includes(tag) ? " active" : ""}`}
+                aria-pressed={activeTags.includes(tag)}
+                onClick={() => toggleTag(tag)}
+              >
+                {tag}
+              </button>
+            ))}
+          </div>
+          {tab === "soundbanks" && (
+            <div className="sb-filter" role="group" aria-label="Soundbank filter">
+              {(["all", "beats", "pads"] as const).map((filter) => (
+                <button
+                  type="button"
+                  key={filter}
+                  className={soundbankFilter === filter ? "active" : ""}
+                  aria-pressed={soundbankFilter === filter}
+                  onClick={() => setSoundbankFilter(filter)}
+                >
+                  {filter === "all" ? "All" : filter === "beats" ? "Beats" : "Pads"}
+                </button>
+              ))}
+            </div>
+          )}
+          <span className="lib-count">
+            {visibleCount} {TAB_NOUNS[tab]}
+          </span>
+        </div>
+
+        <div className="lib-grid-wrap">
+          {tab === "soundbanks" && soundbankEntries.length === 0 && (
+            <p className="lib-empty">No items match.</p>
+          )}
+          <section className="lib-grid" aria-label={`${TABS.find((entry) => entry.id === tab)?.label} items`}>
+            {tab === "audios" && audioEntries.map(audioCard)}
+            {tab === "audios" && importCell("audios")}
+            {tab === "sounds" && soundEntries.map(soundCard)}
+            {tab === "sounds" && importCell("sounds")}
+            {tab === "soundbanks" && soundbankEntries.map(soundbankCard)}
+          </section>
+        </div>
+      </div>
+
+      {preview && (
+        <div className="preview-toast" role="status" aria-label="Preview" aria-live="polite">
+          <span className="preview-bars" aria-hidden="true"><i /><i /><i /><i /></span>
+          <span className="preview-text">
+            <small>Previewing</small>
+            <strong>{preview.name}</strong>
+          </span>
+          <button
+            type="button"
+            className="toast-close"
+            aria-label="Close preview"
+            title="Close preview"
+            onClick={() => setPreview(null)}
+          >
+            <X size={12} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {pendingDelete && (
+        <div className="modal-confirm" role="dialog" aria-modal="true" aria-label={`Delete ${pendingDelete.name}?`}>
+          <div className="modal-card">
+            <h2>Delete “{pendingDelete.name}”?</h2>
+            <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+            <div className="modal-actions">
+              <button type="button" className="btn" onClick={() => setPendingDelete(null)}>Cancel</button>
+              <button type="button" className="btn danger" onClick={confirmDelete}>Delete</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}

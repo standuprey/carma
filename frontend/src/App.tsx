@@ -2,6 +2,8 @@ import TopBar from "./shell/TopBar";
 import SongRuler from "./shell/SongRuler";
 import SongRow from "./shell/SongRow";
 import PlaceholderScreen from "./shell/PlaceholderScreen";
+import LibraryScreen from "./library/LibraryScreen";
+import SoundbankPlaceholder from "./library/SoundbankPlaceholder";
 import BarWorkspace from "./design/BarWorkspace";
 import { TIMELINE_LENGTHS } from "./design/timeline";
 import { useBarWorkspace } from "./design/useBarWorkspace";
@@ -19,6 +21,9 @@ export default function App() {
 
   const queued = Boolean(state.queued.beat || state.queued.pad || state.queued.bass);
   const selectedBass = state.fixtures.bassTakes.find((take) => take.id === state.selection.bass) ?? state.fixtures.bassTakes[0];
+  const selectedLibraryAudio = state.librarySelection.audioId
+    ? state.library.audios.audios.find((audio) => audio.id === state.librarySelection.audioId) ?? null
+    : null;
 
   const sections: { section: Section; title: string; items: { id: string; label: string; name: string }[] }[] = [
     { section: "beat", title: "Beat", items: state.fixtures.beats },
@@ -27,8 +32,12 @@ export default function App() {
   ];
 
   const placeholders = {
-    rec: { title: "Rec", description: `Recording is coming soon. Selected take: ${selectedBass?.name ?? ""}` },
-    lib: { title: "Lib", description: "Library is coming soon." },
+    rec: {
+      title: "Rec",
+      description: selectedLibraryAudio
+        ? `Selected audio: ${selectedLibraryAudio.name} · ${selectedLibraryAudio.media}`
+        : `Recording is coming soon. Selected take: ${selectedBass?.name ?? ""}`,
+    },
     settings: { title: "Settings", description: "Settings are coming soon." },
   } as const;
 
@@ -108,7 +117,14 @@ export default function App() {
       )}
 
       {state.screen === "rec" && <PlaceholderScreen {...placeholders.rec} />}
-      {state.screen === "lib" && <PlaceholderScreen {...placeholders.lib} />}
+      {state.screen === "lib" && <LibraryScreen state={state} dispatch={dispatch} />}
+      {state.screen === "soundbank" && (
+        <SoundbankPlaceholder
+          library={state.library}
+          selection={state.librarySelection}
+          onBack={() => dispatch({ type: "openScreen", screen: "lib" })}
+        />
+      )}
       {state.screen === "settings" && <PlaceholderScreen {...placeholders.settings} />}
     </div>
   );

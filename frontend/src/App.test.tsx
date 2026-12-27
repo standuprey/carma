@@ -58,7 +58,7 @@ describe("beat-making shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Rec" }));
     expect(screen.getByRole("heading", { name: "Rec" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Lib" }));
-    expect(screen.getByRole("heading", { name: "Lib" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Audio/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(screen.getByRole("heading", { name: "Settings" })).toBeInTheDocument();
 
