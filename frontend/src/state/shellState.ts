@@ -47,6 +47,12 @@ export type ShellAction =
   | { type: "addNamedBeat"; name: string; notes: TimelineRow[] }
   | { type: "addNamedPad"; name: string; rows: TimelineRow[] }
   | { type: "addBass"; name: string }
+  | { type: "renameBeat"; id: string; name: string }
+  | { type: "renamePad"; id: string; name: string }
+  | { type: "renameBass"; id: string; name: string }
+  | { type: "deleteBeat"; id: string }
+  | { type: "deletePad"; id: string }
+  | { type: "deleteBass"; id: string }
   | { type: "reset" };
 
 function emptyQueue(): QueueState {
@@ -116,12 +122,12 @@ function createNamedPad(state: ShellState, name: string, rows: TimelineRow[]): S
 
 function createBeat(state: ShellState): ShellState {
   const current = state.fixtures.beats.find((beat) => beat.id === state.selection.beat) ?? state.fixtures.beats[0];
-  return createNamedBeat(state, "New beat", current.notes);
+  return createNamedBeat(state, `Beat ${nextItemLabel(state.fixtures.beats)}`, current.notes);
 }
 
 function createPad(state: ShellState): ShellState {
   const current = state.fixtures.pads.find((pad) => pad.id === state.selection.pad) ?? state.fixtures.pads[0];
-  return createNamedPad(state, "New pad", current.rows);
+  return createNamedPad(state, `Pad ${nextItemLabel(state.fixtures.pads)}`, current.rows);
 }
 
 function saveBeat(state: ShellState, beat: BeatPattern): ShellState {
@@ -148,12 +154,73 @@ function savePad(state: ShellState, pad: PadPattern): ShellState {
 
 function addBass(state: ShellState, name: string): ShellState {
   const count = state.fixtures.bassTakes.length + 1;
-  const take = { id: `bass-${count}`, label: `T${count}`, name, waveform: state.fixtures.bassTakes[0].waveform };
+  const label = nextItemLabel(state.fixtures.bassTakes);
+  const take = { id: `bass-${count}`, label, name, waveform: state.fixtures.bassTakes[0].waveform };
   const withTake = {
     ...state,
     fixtures: { ...state.fixtures, bassTakes: [...state.fixtures.bassTakes, take] },
   };
   return selectItem(withTake, "bass", take.id);
+}
+
+function renameBeat(state: ShellState, id: string, name: string): ShellState {
+  return {
+    ...state,
+    fixtures: {
+      ...state.fixtures,
+      beats: state.fixtures.beats.map((item) => (item.id === id ? { ...item, name } : item)),
+    },
+  };
+}
+
+function renamePad(state: ShellState, id: string, name: string): ShellState {
+  return {
+    ...state,
+    fixtures: {
+      ...state.fixtures,
+      pads: state.fixtures.pads.map((item) => (item.id === id ? { ...item, name } : item)),
+    },
+  };
+}
+
+function renameBass(state: ShellState, id: string, name: string): ShellState {
+  return {
+    ...state,
+    fixtures: {
+      ...state.fixtures,
+      bassTakes: state.fixtures.bassTakes.map((item) => (item.id === id ? { ...item, name } : item)),
+    },
+  };
+}
+
+function deleteBeat(state: ShellState, id: string): ShellState {
+  if (state.fixtures.beats.length <= 1) return state;
+  const beats = state.fixtures.beats.filter((item) => item.id !== id);
+  return {
+    ...state,
+    fixtures: { ...state.fixtures, beats },
+    selection: { ...state.selection, beat: state.selection.beat === id ? beats[0].id : state.selection.beat },
+  };
+}
+
+function deletePad(state: ShellState, id: string): ShellState {
+  if (state.fixtures.pads.length <= 1) return state;
+  const pads = state.fixtures.pads.filter((item) => item.id !== id);
+  return {
+    ...state,
+    fixtures: { ...state.fixtures, pads },
+    selection: { ...state.selection, pad: state.selection.pad === id ? pads[0].id : state.selection.pad },
+  };
+}
+
+function deleteBass(state: ShellState, id: string): ShellState {
+  if (state.fixtures.bassTakes.length <= 1) return state;
+  const bassTakes = state.fixtures.bassTakes.filter((item) => item.id !== id);
+  return {
+    ...state,
+    fixtures: { ...state.fixtures, bassTakes },
+    selection: { ...state.selection, bass: state.selection.bass === id ? bassTakes[0].id : state.selection.bass },
+  };
 }
 
 function tick(state: ShellState): ShellState {
@@ -220,6 +287,18 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
       return createNamedPad(state, action.name, action.rows);
     case "addBass":
       return addBass(state, action.name);
+    case "renameBeat":
+      return renameBeat(state, action.id, action.name);
+    case "renamePad":
+      return renamePad(state, action.id, action.name);
+    case "renameBass":
+      return renameBass(state, action.id, action.name);
+    case "deleteBeat":
+      return deleteBeat(state, action.id);
+    case "deletePad":
+      return deletePad(state, action.id);
+    case "deleteBass":
+      return deleteBass(state, action.id);
     case "reset":
       return createInitialState();
     default:
