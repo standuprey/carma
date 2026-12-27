@@ -8,6 +8,7 @@ import {
   type Fixtures,
   type Mode,
   type PadPattern,
+  type Screen,
   type Section,
   type TimelineRow,
 } from "./fixtures";
@@ -23,6 +24,8 @@ export interface QueueState {
 export interface ShellState {
   fixtures: Fixtures;
   selection: Record<Section, string>;
+  screen: Screen;
+  lastMode: Mode;
   mode: Mode;
   playing: boolean;
   playOrigin: Mode | null;
@@ -34,6 +37,7 @@ export interface ShellState {
 export type ShellAction =
   | { type: "select"; section: Section; id: string }
   | { type: "setMode"; mode: Mode }
+  | { type: "openScreen"; screen: Screen }
   | { type: "togglePlay" }
   | { type: "tick" }
   | { type: "createBeat" }
@@ -53,6 +57,8 @@ export function createInitialState(): ShellState {
   return {
     fixtures: createInitialFixtures(),
     selection: { beat: "beat-a", pad: "pad-a", bass: "bass-1" },
+    screen: "bar",
+    lastMode: "bar",
     mode: "bar",
     playing: false,
     playOrigin: null,
@@ -68,7 +74,7 @@ function stopPlayback(state: ShellState): ShellState {
 
 function selectItem(state: ShellState, section: Section, id: string): ShellState {
   const selection = { ...state.selection, [section]: id };
-  const shouldQueue = state.mode === "song" && state.playing && state.playOrigin === "song";
+  const shouldQueue = state.screen === "song" && state.playing && state.playOrigin === "song";
   return {
     ...state,
     selection,
@@ -180,14 +186,22 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
     case "select":
       return selectItem(state, action.section, action.id);
     case "setMode": {
-      if (state.mode === action.mode) return state;
-      const next = { ...state, mode: action.mode };
+      if (state.mode === action.mode && state.screen === action.mode) return state;
+      const next = { ...state, mode: action.mode, lastMode: action.mode, screen: action.mode };
       if (state.playing && action.mode === "song" && state.playOrigin === "bar") {
         return stopPlayback(next);
       }
       return next;
     }
+    case "openScreen": {
+      if (state.screen === action.screen) return state;
+      if (action.screen === "bar" || action.screen === "song") {
+        return reducer(state, { type: "setMode", mode: action.screen });
+      }
+      return { ...stopPlayback(state), screen: action.screen };
+    }
     case "togglePlay":
+      if (state.screen !== "bar" && state.screen !== "song") return state;
       if (state.playing) return stopPlayback(state);
       return { ...state, playing: true, playOrigin: state.mode, bar: 0, step: 0, queued: emptyQueue() };
     case "tick":

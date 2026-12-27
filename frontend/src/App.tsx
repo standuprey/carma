@@ -3,8 +3,8 @@ import TopBar from "./shell/TopBar";
 import Library from "./shell/Library";
 import SignalGauge from "./shell/SignalGauge";
 import SongRuler from "./shell/SongRuler";
-import SongLane from "./shell/SongLane";
-import Mixer from "./shell/Mixer";
+import SongRow from "./shell/SongRow";
+import PlaceholderScreen from "./shell/PlaceholderScreen";
 import AddView from "./shell/AddView";
 import TimelineRuler from "./design/TimelineRuler";
 import BeatPanel from "./design/BeatPanel";
@@ -55,6 +55,12 @@ export default function App() {
     { section: "pad", title: "Pad", items: state.fixtures.pads },
     { section: "bass", title: "Bass", items: state.fixtures.bassTakes },
   ];
+
+  const placeholders = {
+    rec: { title: "Rec", description: "Recording is coming soon." },
+    lib: { title: "Lib", description: "Library is coming soon." },
+    settings: { title: "Settings", description: "Settings are coming soon." },
+  } as const;
 
   const runCommand = (command: Command) => {
     switch (command.type) {
@@ -121,45 +127,47 @@ export default function App() {
 
   if (addView) {
     return (
-      <div className="app" data-testid="app-root" data-mode={state.mode} data-playing={state.playing}>
+      <div className="app" data-testid="app-root" data-screen={state.screen} data-mode={state.mode} data-playing={state.playing}>
         <AddView variant={addView} onBack={() => setAddView(null)} onCreate={createFromAddView} />
       </div>
     );
   }
 
+  const activeScreen = state.screen === "bar" || state.screen === "song" ? state.screen : null;
+
   return (
-    <div className="app" data-testid="app-root" data-mode={state.mode} data-playing={state.playing}>
+    <div className="app" data-testid="app-root" data-screen={state.screen} data-mode={state.mode} data-playing={state.playing}>
       <TopBar
-        mode={state.mode}
+        screen={state.screen}
         playing={state.playing}
         bar={state.bar}
         onTogglePlay={() => dispatch({ type: "togglePlay" })}
         onMode={(mode) => dispatch({ type: "setMode", mode })}
+        onScreen={(screen) => dispatch({ type: "openScreen", screen })}
       />
 
-      <main
-        className="stage"
-        style={state.mode === "bar" ? ({ "--timeline-cols": timelineLength } as CSSProperties) : undefined}
-      >
-        {state.mode === "song" && <SongRuler queued={queued} />}
-        {state.mode === "bar" && <TimelineRuler length={timelineLength} onLengthChange={setTimelineLength} />}
-        {sections.map(({ section, title, items }) => (
-          <section className={`lane-row ${section}`} key={section}>
-            <Library
-              section={section}
-              title={title}
-              items={items}
-              selectedId={state.selection[section]}
-              collapsed={collapsed[section]}
-              onToggleCollapse={() => toggleCollapse(section)}
-              onSelect={(id) => dispatch({ type: "select", section, id })}
-              onAdd={section === "bass" ? undefined : () => setAddView(section as "beat" | "pad")}
-              onFile={section === "bass" ? (name) => dispatch({ type: "addBass", name }) : undefined}
-            />
-            <SignalGauge />
-            <div className="lane-main">
-              {state.mode === "bar" ? (
-                section === "beat" ? (
+      {activeScreen === "bar" && (
+        <main
+          className="stage"
+          style={{ "--timeline-cols": timelineLength } as CSSProperties}
+        >
+          <TimelineRuler length={timelineLength} onLengthChange={setTimelineLength} />
+          {sections.map(({ section, title, items }) => (
+            <section className={`lane-row ${section}`} key={section}>
+              <Library
+                section={section}
+                title={title}
+                items={items}
+                selectedId={state.selection[section]}
+                collapsed={collapsed[section]}
+                onToggleCollapse={() => toggleCollapse(section)}
+                onSelect={(id) => dispatch({ type: "select", section, id })}
+                onAdd={section === "bass" ? undefined : () => setAddView(section as "beat" | "pad")}
+                onFile={section === "bass" ? (name) => dispatch({ type: "addBass", name }) : undefined}
+              />
+              <SignalGauge />
+              <div className="lane-main">
+                {section === "beat" ? (
                   <BeatPanel
                     beat={selectedBeat}
                     draft={getDraft("beat", selectedBeat.id)}
@@ -185,23 +193,36 @@ export default function App() {
                   />
                 ) : (
                   <BassPanel take={selectedBass} timelineLength={timelineLength} />
-                )
-              ) : (
-                <SongLane
-                  section={section}
-                  title={title}
-                  slotIds={state.fixtures.song[section]}
-                  fixtures={state.fixtures}
-                  playing={state.playing}
-                  bar={state.bar}
-                />
-              )}
-            </div>
-          </section>
-        ))}
-      </main>
+                )}
+              </div>
+            </section>
+          ))}
+        </main>
+      )}
 
-      <Mixer />
+      {activeScreen === "song" && (
+        <main className="song-screen">
+          <SongRuler queued={queued} />
+          {sections.map(({ section, title, items }) => (
+            <SongRow
+              key={section}
+              section={section}
+              title={title}
+              items={items}
+              slotIds={state.fixtures.song[section]}
+              fixtures={state.fixtures}
+              selectedId={state.selection[section]}
+              playing={state.playing}
+              bar={state.bar}
+              onSelect={(id) => dispatch({ type: "select", section, id })}
+            />
+          ))}
+        </main>
+      )}
+
+      {state.screen === "rec" && <PlaceholderScreen {...placeholders.rec} />}
+      {state.screen === "lib" && <PlaceholderScreen {...placeholders.lib} />}
+      {state.screen === "settings" && <PlaceholderScreen {...placeholders.settings} />}
     </div>
   );
 }

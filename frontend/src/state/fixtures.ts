@@ -1,5 +1,6 @@
 export type Section = "beat" | "pad" | "bass";
 export type Mode = "bar" | "song";
+export type Screen = Mode | "rec" | "lib" | "settings";
 
 export interface TimelineRow {
   label: string;
