@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>carma · Bar rows prototype</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <input class="state" type="checkbox" id="rec-preview" />
+
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <svg class="mark" viewBox="0 0 512 512" aria-hidden="true">
+            <rect width="512" height="512" rx="112" fill="#1E2B3A" />
+            <path d="M317.62 363.6 A124 124 0 1 1 317.62 148.4" fill="none" stroke="#F3EFE6" stroke-width="44" stroke-linecap="round" />
+            <circle cx="256" cy="256" r="40" fill="#9FBFA9" />
+          </svg>
+          <span class="wordmark">carma</span>
+          <div class="bar-meta">
+            <div class="bars-control">
+              <span class="control-label"># of bars</span>
+              <span class="seg active">4</span>
+            </div>
+            <div class="divisions-control">
+              <span class="control-label"># of divisions per bar</span>
+              <span class="seg active">16</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="transport" aria-label="Transport">
+          <span class="transport-btn" title="Play / stop">
+            <span class="icon-play" aria-hidden="true"></span>
+          </span>
+          <span class="readout-value">001.1</span>
+          <span class="readout-value">120 <small>BPM</small></span>
+          <span class="readout-value">4/4</span>
+          <div class="mini-meter" aria-hidden="true"><i></i><i></i></div>
+        </div>
+
+        <div class="top-actions">
+          <button type="button" class="nav-icon undo-btn" aria-label="Undo" title="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7H5v4"/><path d="M5 11c1.5-3.5 4.5-5 8-4 3 .8 5 3 5 6 0 3.5-3 6-7 6H8"/></svg></button>
+          <div class="mode-switch" role="group" aria-label="Mode">
+            <span class="mode-option active">Bar</span>
+            <span class="mode-option">Song</span>
+          </div>
+          <nav class="screen-nav" aria-label="Screens">
+            <label for="rec-preview" class="nav-icon" aria-label="Rec" data-tip="Rec" title="Rec">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle class="rec-dot" cx="12" cy="12" r="5" />
+              </svg>
+            </label>
+            <span class="nav-icon" aria-label="Lib" data-tip="Lib" title="Lib">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="4" y="4" width="6" height="6" rx="1" />
+                <rect x="14" y="4" width="6" height="6" rx="1" />
+                <rect x="4" y="14" width="6" height="6" rx="1" />
+                <rect x="14" y="14" width="6" height="6" rx="1" />
+              </svg>
+            </span>
+            <span class="nav-icon" aria-label="Settings" data-tip="Settings" title="Settings">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+            </span>
+          </nav>
+        </div>
+      </header>
+
+      <main class="bar-screen" aria-label="Bar screen">
+        <div class="ruler">
+          <span class="ruler-title">Steps</span>
+          <span class="ruler-gap"></span>
+          <div class="ruler-numbers" aria-hidden="true"><span>1.1</span><span>1.2</span><span>1.3</span><span>1.4</span><span>2.1</span><span>2.2</span><span>2.3</span><span>2.4</span><span>3.1</span><span>3.2</span><span>3.3</span><span>3.4</span><span>4.1</span><span>4.2</span><span>4.3</span><span>4.4</span>
+          </div>
+        </div>
+
+        <div class="rows">
+          <!-- BEATS SECTION -->
+          <section class="row beat-row" aria-label="Beats section">
+            <input class="state item-input" type="radio" name="beat-item" id="beat-a" checked />
+            <input class="state item-input" type="radio" name="beat-item" id="beat-b" />
+            <input class="state item-input" type="radio" name="beat-item" id="beat-c" />
+
+            <aside class="row-library beat" aria-label="Beats library">
+              <div class="lib-head">
+                <i class="dot beat" aria-hidden="true"></i>
+                <h2>Beats</h2>
+              </div>
+              <div class="lib-list" role="group" aria-label="Saved beats">
+                <label class="lib-item" for="beat-a" title="groove">
+                  <span class="badge">A</span>
+                  <span class="lib-name">Beat A</span>
+
+                  <span class="lib-delete" role="button" aria-label="Delete groove" title="Delete groove">×</span>
+                </label>
+                <label class="lib-item" for="beat-b" title="half-time">
+                  <span class="badge">B</span>
+                  <span class="lib-name">Beat B</span>
+
+                  <span class="lib-delete" role="button" aria-label="Delete half-time" title="Delete half-time">×</span>
+                </label>
+                <label class="lib-item" for="beat-c" title="fill">
+                  <span class="badge">C</span>
+                  <span class="lib-name">Beat C</span>
+
+                  <span class="lib-delete" role="button" aria-label="Delete fill" title="Delete fill">×</span>
+                </label>
+              </div>
+            </aside>
+
+            <div class="row-main">
+              <header class="row-head">
+                <input class="section-name" type="text" value="Beat A" aria-label="Beat name" />
+                <div class="row-actions">
+                  <button type="button" class="action-btn slot-btn" aria-label="Save to slot A" title="Save to slot A"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h13"/><path d="M13 8l4 4-4 4"/></svg><span class="slot-badge">A</span></button>
+                  <button type="button" class="action-btn slot-btn" aria-label="Save as new in slot D" title="Save as new in slot D"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h13"/><path d="M13 8l4 4-4 4"/></svg><span class="slot-badge">D</span></button>
+                  <label class="toggle mute"><input type="checkbox" />M</label>
+                  <label class="toggle solo"><input type="checkbox" />S</label>
+                </div>
+              </header>
+              <div class="row-body">
+                <div class="section-strip">
+                  <label class="gain-knob" title="Gain 0–11"><span class="sr-only">Beats gain</span><input type="range" min="0" max="11" value="9" aria-label="Beats gain" /><span class="pan-knob" aria-hidden="true"></span></label>
+                  <span class="meter" aria-hidden="true"><i></i><i></i></span>
+                </div>
+                <div class="row-content"><div class="grid-row note-row" data-note="kick"><input class="state note-input" type="radio" name="kick-inst" id="kick-inst-kick" checked /><input class="state note-input" type="radio" name="kick-inst" id="kick-inst-snare" /><input class="state note-input" type="radio" name="kick-inst" id="kick-inst-hat" /><input class="state note-input" type="radio" name="kick-inst" id="kick-inst-perc" /><input class="state bank-input" type="radio" name="kick-bank" id="kick-rust" checked /><input class="state bank-input" type="radio" name="kick-bank" id="kick-moss" /><input class="state bank-input" type="radio" name="kick-bank" id="kick-glass" /><div class="note-cell"><details class="note-picker note-name-picker"><summary class="note-label beat-note-label"><span class="note-name note-display"><span class="note-option inst-kick">Kick</span><span class="note-option inst-snare">Snare</span><span class="note-option inst-hat">Hat</span><span class="note-option inst-perc">Perc</span></span></summary><div class="picker-pop note-pop"><label class="picker-item" for="kick-inst-kick"><span class="picker-name">Kick</span></label><label class="picker-item" for="kick-inst-snare"><span class="picker-name">Snare</span></label><label class="picker-item" for="kick-inst-hat"><span class="picker-name">Hat</span></label><label class="picker-item" for="kick-inst-perc"><span class="picker-name">Perc</span></label></div></details><details class="note-picker kit-picker"><summary class="note-label beat-kit-label"><span class="pills"><span class="pill pill-rust">Rust Kit</span><span class="pill pill-moss">Moss Kit</span><span class="pill pill-glass">Glass Kit</span></span></summary><div class="picker-pop"><label class="picker-item" for="kick-rust"><span class="swatch rust"></span><span class="picker-name">Rust Kit</span><span class="picker-tick">✓</span></label><label class="picker-item" for="kick-moss"><span class="swatch moss"></span><span class="picker-name">Moss Kit</span><span class="picker-tick"></span></label><label class="picker-item" for="kick-glass"><span class="swatch glass"></span><span class="picker-name">Glass Kit</span><span class="picker-tick"></span></label></div></details><label class="pan" title="Kick pan"><span class="sr-only">Kick pan</span><input type="range" min="-100" max="100" value="0" aria-label="Kick pan" /><span class="pan-knob" aria-hidden="true"></span></label></div><div class="cells"><i class="on"></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></div></div><div class="insert-row"><span class="insert-pill">+</span></div><div class="grid-row note-row" data-note="snare"><input class="state note-input" type="radio" name="snare-inst" id="snare-inst-kick" /><input class="state note-input" type="radio" name="snare-inst" id="snare-inst-snare" checked /><input class="state note-input" type="radio" name="snare-inst" id="snare-inst-hat" /><input class="state note-input" type="radio" name="snare-inst" id="snare-inst-perc" /><input class="state bank-input" type="radio" name="snare-bank" id="snare-rust" /><input class="state bank-input" type="radio" name="snare-bank" id="snare-moss" checked /><input class="state bank-input" type="radio" name="snare-bank" id="snare-glass" /><div class="note-cell"><details class="note-picker note-name-picker"><summary class="note-label beat-note-label"><span class="note-name note-display"><span class="note-option inst-kick">Kick</span><span class="note-option inst-snare">Snare</span><span class="note-option inst-hat">Hat</span><span class="note-option inst-perc">Perc</span></span></summary><div class="picker-pop note-pop"><label class="picker-item" for="snare-inst-kick"><span class="picker-name">Kick</span></label><label class="picker-item" for="snare-inst-snare"><span class="picker-name">Snare</span></label><label class="picker-item" for="snare-inst-hat"><span class="picker-name">Hat</span></label><label class="picker-item" for="snare-inst-perc"><span class="picker-name">Perc</span></label></div></details><details class="note-picker kit-picker"><summary class="note-label beat-kit-label"><span class="pills"><span class="pill pill-rust">Rust Kit</span><span class="pill pill-moss">Moss Kit</span><span class="pill pill-glass">Glass Kit</span></span></summary><div class="picker-pop"><label class="picker-item" for="snare-rust"><span class="swatch rust"></span><span class="picker-name">Rust Kit</span><span class="picker-tick"></span></label><label class="picker-item" for="snare-moss"><span class="swatch moss"></span><span class="picker-name">Moss Kit</span><span class="picker-tick">✓</span></label><label class="picker-item" for="snare-glass"><span class="swatch glass"></span><span class="picker-name">Glass Kit</span><span class="picker-tick"></span></label></div></details><label class="pan" title="Snare pan"><span class="sr-only">Snare pan</span><input type="range" min="-100" max="100" value="0" aria-label="Snare pan" /><span class="pan-knob" aria-hidden="true"></span></label></div><div class="cells"><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></div></div><div class="insert-row"><span class="insert-pill">+</span></div><div class="grid-row note-row" data-note="hat"><input class="state note-input" type="radio" name="hat-inst" id="hat-inst-kick" /><input class="state note-input" type="radio" name="hat-inst" id="hat-inst-snare" /><input class="state note-input" type="radio" name="hat-inst" id="hat-inst-hat" checked /><input class="state note-input" type="radio" name="hat-inst" id="hat-inst-perc" /><input class="state bank-input" type="radio" name="hat-bank" id="hat-rust" checked /><input class="state bank-input" type="radio" name="hat-bank" id="hat-moss" /><input class="state bank-input" type="radio" name="hat-bank" id="hat-glass" /><div class="note-cell"><details class="note-picker note-name-picker"><summary class="note-label beat-note-label"><span class="note-name note-display"><span class="note-option inst-kick">Kick</span><span class="note-option inst-snare">Snare</span><span class="note-option inst-hat">Hat</span><span class="note-option inst-perc">Perc</span></span></summary><div class="picker-pop note-pop"><label class="picker-item" for="hat-inst-kick"><span class="picker-name">Kick</span></label><label class="picker-item" for="hat-inst-snare"><span class="picker-name">Snare</span></label><label class="picker-item" for="hat-inst-hat"><span class="picker-name">Hat</span></label><label class="picker-item" for="hat-inst-perc"><span class="picker-name">Perc</span></label></div></details><details class="note-picker kit-picker"><summary class="note-label beat-kit-label"><span class="pills"><span class="pill pill-rust">Rust Kit</span><span class="pill pill-moss">Moss Kit</span><span class="pill pill-glass">Glass Kit</span></span></summary><div class="picker-pop"><label class="picker-item" for="hat-rust"><span class="swatch rust"></span><span class="picker-name">Rust Kit</span><span class="picker-tick">✓</span></label><label class="picker-item" for="hat-moss"><span class="swatch moss"></span><span class="picker-name">Moss Kit</span><span class="picker-tick"></span></label><label class="picker-item" for="hat-glass"><span class="swatch glass"></span><span class="picker-name">Glass Kit</span><span class="picker-tick"></span></label></div></details><label class="pan" title="Hat pan"><span class="sr-only">Hat pan</span><input type="range" min="-100" max="100" value="0" aria-label="Hat pan" /><span class="pan-knob" aria-hidden="true"></span></label></div><div class="cells"><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i></i></div></div><div class="insert-row"><span class="insert-pill">+</span></div><div class="grid-row note-row" data-note="perc"><input class="state note-input" type="radio" name="perc-inst" id="perc-inst-kick" /><input class="state note-input" type="radio" name="perc-inst" id="perc-inst-snare" /><input class="state note-input" type="radio" name="perc-inst" id="perc-inst-hat" /><input class="state note-input" type="radio" name="perc-inst" id="perc-inst-perc" checked /><input class="state bank-input" type="radio" name="perc-bank" id="perc-rust" /><input class="state bank-input" type="radio" name="perc-bank" id="perc-moss" /><input class="state bank-input" type="radio" name="perc-bank" id="perc-glass" checked /><div class="note-cell"><details class="note-picker note-name-picker"><summary class="note-label beat-note-label"><span class="note-name note-display"><span class="note-option inst-kick">Kick</span><span class="note-option inst-snare">Snare</span><span class="note-option inst-hat">Hat</span><span class="note-option inst-perc">Perc</span></span></summary><div class="picker-pop note-pop"><label class="picker-item" for="perc-inst-kick"><span class="picker-name">Kick</span></label><label class="picker-item" for="perc-inst-snare"><span class="picker-name">Snare</span></label><label class="picker-item" for="perc-inst-hat"><span class="picker-name">Hat</span></label><label class="picker-item" for="perc-inst-perc"><span class="picker-name">Perc</span></label></div></details><details class="note-picker kit-picker"><summary class="note-label beat-kit-label"><span class="pills"><span class="pill pill-rust">Rust Kit</span><span class="pill pill-moss">Moss Kit</span><span class="pill pill-glass">Glass Kit</span></span></summary><div class="picker-pop"><label class="picker-item" for="perc-rust"><span class="swatch rust"></span><span class="picker-name">Rust Kit</span><span class="picker-tick"></span></label><label class="picker-item" for="perc-moss"><span class="swatch moss"></span><span class="picker-name">Moss Kit</span><span class="picker-tick"></span></label><label class="picker-item" for="perc-glass"><span class="swatch glass"></span><span class="picker-name">Glass Kit</span><span class="picker-tick">✓</span></label></div></details><label class="pan" title="Perc pan"><span class="sr-only">Perc pan</span><input type="range" min="-100" max="100" value="0" aria-label="Perc pan" /><span class="pan-knob" aria-hidden="true"></span></label></div><div class="cells"><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i></div></div><div class="insert-row"><span class="insert-pill">+</span></div></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- PADS SECTION -->
+          <section class="row pad-row" aria-label="Pads section">
+            <input class="state item-input" type="radio" name="pad-item" id="pad-a" checked />
+            <input class="state item-input" type="radio" name="pad-item" id="pad-b" />
+            <input class="state item-input" type="radio" name="pad-item" id="pad-c" />
+
+            <aside class="row-library pad" aria-label="Pads library">
+              <div class="lib-head">
+                <i class="dot pad" aria-hidden="true"></i>
+                <h2>Pads</h2>
+              </div>
+              <div class="lib-list" role="group" aria-label="Saved pad patterns">
+                <label class="lib-item" for="pad-a" title="Am to F">
+                  <span class="badge">A</span>
+                  <span class="lib-name">Pad A</span>
+
+                  <span class="lib-delete" role="button" aria-label="Delete Am to F" title="Delete Am to F">×</span>
+                </label>
+                <label class="lib-item" for="pad-b" title="Dm to G">
+                  <span class="badge">B</span>
+                  <span class="lib-name">Pad B</span>
+
+                  <span class="lib-delete" role="button" aria-label="Delete Dm to G" title="Delete Dm to G">×</span>
+                </label>
+                <label class="lib-item" for="pad-c" title="drone">
+                  <span class="badge">C</span>
+                  <span class="lib-name">Pad C</span>
+
+                  <span class="lib-delete" role="button" aria-label="Delete drone" title="Delete drone">×</span>
+                </label>
+              </div>
+            </aside>
+
+            <div class="row-main">
+              <header class="row-head">
+                <input class="section-name" type="text" value="Pad A" aria-label="Pad pattern name" />
+                <div class="row-actions">
+                  <button type="button" class="action-btn slot-btn" aria-label="Save to slot A" title="Save to slot A"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h13"/><path d="M13 8l4 4-4 4"/></svg><span class="slot-badge">A</span></button>
+                  <button type="button" class="action-btn slot-btn" aria-label="Save as new in slot D" title="Save as new in slot D"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h13"/><path d="M13 8l4 4-4 4"/></svg><span class="slot-badge">D</span></button>
+                  <label class="toggle mute"><input type="checkbox" />M</label>
+                  <label class="toggle solo"><input type="checkbox" />S</label>
+                </div>
+              </header>
+              <div class="row-body">
+                <div class="section-strip">
+                  <label class="pan section-pan" title="Pad section pan"><span class="sr-only">Pad section pan</span><input type="range" min="-100" max="100" value="0" aria-label="Pad section pan" /><span class="pan-knob" aria-hidden="true"></span></label>
+                  <label class="gain-knob" title="Gain 0–11"><span class="sr-only">Pads gain</span><input type="range" min="0" max="11" value="7" aria-label="Pads gain" /><span class="pan-knob" aria-hidden="true"></span></label>
+                  <span class="meter" aria-hidden="true"><i></i><i></i></span>
+                </div>
+                <div class="row-content"><div class="grid-row note-row" data-note="pad1"><input class="state note-input" type="radio" name="pad1-note" id="pad1-note-c" checked /><input class="state note-input" type="radio" name="pad1-note" id="pad1-note-cs" /><input class="state note-input" type="radio" name="pad1-note" id="pad1-note-d" /><input class="state note-input" type="radio" name="pad1-note" id="pad1-note-ds" /><input class="state note-input" type="radio" name="pad1-note" id="pad1-note-e" /><input class="state note-input" type="radio" name="pad1-note" id="pad1-note-f" /><input class="state note-input" type="radio" name="pad1-note" id="pad1-note-fs" /><input class="state note-input" type="radio" name="pad1-note" id="pad1-note-g" /><input class="state note-input" type="radio" name="pad1-note" id="pad1-note-gs" /><input class="state note-input" type="radio" name="pad1-note" id="pad1-note-a" /><input class="state note-input" type="radio" name="pad1-note" id="pad1-note-as" /><input class="state note-input" type="radio" name="pad1-note" id="pad1-note-b" /><input class="state chord-input" type="radio" name="pad1-chord" id="pad1-chord-none" checked /><input class="state chord-input" type="radio" name="pad1-chord" id="pad1-chord-maj" /><input class="state chord-input" type="radio" name="pad1-chord" id="pad1-chord-min" /><input class="state chord-input" type="radio" name="pad1-chord" id="pad1-chord-dim" /><input class="state chord-input" type="radio" name="pad1-chord" id="pad1-chord-aug" /><input class="state chord-input" type="radio" name="pad1-chord" id="pad1-chord-sus2" /><input class="state chord-input" type="radio" name="pad1-chord" id="pad1-chord-sus4" /><input class="state chord-input" type="radio" name="pad1-chord" id="pad1-chord-6" /><input class="state chord-input" type="radio" name="pad1-chord" id="pad1-chord-7" /><input class="state chord-input" type="radio" name="pad1-chord" id="pad1-chord-maj7" /><input class="state chord-input" type="radio" name="pad1-chord" id="pad1-chord-min7" /><input class="state chord-input" type="radio" name="pad1-chord" id="pad1-chord-m6" /><input class="state octave-input" type="radio" name="pad1-oct" id="pad1-oct-0" /><input class="state octave-input" type="radio" name="pad1-oct" id="pad1-oct-1" /><input class="state octave-input" type="radio" name="pad1-oct" id="pad1-oct-2" /><input class="state octave-input" type="radio" name="pad1-oct" id="pad1-oct-3" /><input class="state octave-input" type="radio" name="pad1-oct" id="pad1-oct-4" checked /><input class="state octave-input" type="radio" name="pad1-oct" id="pad1-oct-5" /><input class="state bank-input" type="radio" name="pad1-bank" id="pad1-rust" /><input class="state bank-input" type="radio" name="pad1-bank" id="pad1-moss" /><input class="state bank-input" type="radio" name="pad1-bank" id="pad1-glass" checked /><input class="state bank-input" type="radio" name="pad1-bank" id="pad1-counter" /><input class="state bank-input" type="radio" name="pad1-bank" id="pad1-tail" /><div class="note-cell"><details class="note-picker note-name-picker"><summary class="note-label pad-note-label"><span class="note-name note-display"><span class="note-option note-c">C</span><span class="note-option note-cs">C#</span><span class="note-option note-d">D</span><span class="note-option note-ds">D#</span><span class="note-option note-e">E</span><span class="note-option note-f">F</span><span class="note-option note-fs">F#</span><span class="note-option note-g">G</span><span class="note-option note-gs">G#</span><span class="note-option note-a">A</span><span class="note-option note-as">A#</span><span class="note-option note-b">B</span><span class="chord-option chord-none"></span><span class="chord-option chord-maj">maj</span><span class="chord-option chord-min">min</span><span class="chord-option chord-dim">dim</span><span class="chord-option chord-aug">aug</span><span class="chord-option chord-sus2">sus2</span><span class="chord-option chord-sus4">sus4</span><span class="chord-option chord-6">6</span><span class="chord-option chord-7">7</span><span class="chord-option chord-maj7">maj7</span><span class="chord-option chord-min7">min7</span><span class="chord-option chord-m6">m6</span><span class="octave-option octave-0">0</span><span class="octave-option octave-1">1</span><span class="octave-option octave-2">2</span><span class="octave-option octave-3">3</span><span class="octave-option octave-4">4</span><span class="octave-option octave-5">5</span></span></summary><div class="picker-pop note-pop three-col"><div class="picker-col"><div class="picker-col-title">Note</div><label class="picker-item" for="pad1-note-c"><span class="picker-name">C</span></label><label class="picker-item" for="pad1-note-cs"><span class="picker-name">C#</span></label><label class="picker-item" for="pad1-note-d"><span class="picker-name">D</span></label><label class="picker-item" for="pad1-note-ds"><span class="picker-name">D#</span></label><label class="picker-item" for="pad1-note-e"><span class="picker-name">E</span></label><label class="picker-item" for="pad1-note-f"><span class="picker-name">F</span></label><label class="picker-item" for="pad1-note-fs"><span class="picker-name">F#</span></label><label class="picker-item" for="pad1-note-g"><span class="picker-name">G</span></label><label class="picker-item" for="pad1-note-gs"><span class="picker-name">G#</span></label><label class="picker-item" for="pad1-note-a"><span class="picker-name">A</span></label><label class="picker-item" for="pad1-note-as"><span class="picker-name">A#</span></label><label class="picker-item" for="pad1-note-b"><span class="picker-name">B</span></label></div><div class="picker-col"><div class="picker-col-title">Chord</div><label class="picker-item" for="pad1-chord-none"><span class="picker-name">—</span></label><label class="picker-item" for="pad1-chord-maj"><span class="picker-name">maj</span></label><label class="picker-item" for="pad1-chord-min"><span class="picker-name">min</span></label><label class="picker-item" for="pad1-chord-dim"><span class="picker-name">dim</span></label><label class="picker-item" for="pad1-chord-aug"><span class="picker-name">aug</span></label><label class="picker-item" for="pad1-chord-sus2"><span class="picker-name">sus2</span></label><label class="picker-item" for="pad1-chord-sus4"><span class="picker-name">sus4</span></label><label class="picker-item" for="pad1-chord-6"><span class="picker-name">6</span></label><label class="picker-item" for="pad1-chord-7"><span class="picker-name">7</span></label><label class="picker-item" for="pad1-chord-maj7"><span class="picker-name">maj7</span></label><label class="picker-item" for="pad1-chord-min7"><span class="picker-name">min7</span></label><label class="picker-item" for="pad1-chord-m6"><span class="picker-name">m6</span></label></div><div class="picker-col"><div class="picker-col-title">Octave</div><label class="picker-item" for="pad1-oct-0"><span class="picker-name">0</span></label><label class="picker-item" for="pad1-oct-1"><span class="picker-name">1</span></label><label class="picker-item" for="pad1-oct-2"><span class="picker-name">2</span></label><label class="picker-item" for="pad1-oct-3"><span class="picker-name">3</span></label><label class="picker-item" for="pad1-oct-4"><span class="picker-name">4</span></label><label class="picker-item" for="pad1-oct-5"><span class="picker-name">5</span></label></div></div></details><details class="note-picker kit-picker"><summary class="note-label pad-kit-label"><span class="pills"><span class="pill pill-rust">Rust Kit</span><span class="pill pill-moss">Moss Kit</span><span class="pill pill-glass">Glass Kit</span><span class="pill pill-counter">Test Counter</span><span class="pill pill-tail">Test Tail</span></span></summary><div class="picker-pop"><label class="picker-item" for="pad1-rust"><span class="swatch rust"></span><span class="picker-name">Rust Kit</span><span class="picker-tick"></span></label><label class="picker-item" for="pad1-moss"><span class="swatch moss"></span><span class="picker-name">Moss Kit</span><span class="picker-tick"></span></label><label class="picker-item" for="pad1-glass"><span class="swatch glass"></span><span class="picker-name">Glass Kit</span><span class="picker-tick">✓</span></label><label class="picker-item" for="pad1-counter"><span class="swatch counter"></span><span class="picker-name">Test Counter</span><span class="picker-tick"></span></label><label class="picker-item" for="pad1-tail"><span class="swatch tail"></span><span class="picker-name">Test Tail</span><span class="picker-tick"></span></label></div></details></div><div class="cells"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i></div></div><div class="grid-row note-row" data-note="pad2"><input class="state note-input" type="radio" name="pad2-note" id="pad2-note-c" /><input class="state note-input" type="radio" name="pad2-note" id="pad2-note-cs" /><input class="state note-input" type="radio" name="pad2-note" id="pad2-note-d" checked /><input class="state note-input" type="radio" name="pad2-note" id="pad2-note-ds" /><input class="state note-input" type="radio" name="pad2-note" id="pad2-note-e" /><input class="state note-input" type="radio" name="pad2-note" id="pad2-note-f" /><input class="state note-input" type="radio" name="pad2-note" id="pad2-note-fs" /><input class="state note-input" type="radio" name="pad2-note" id="pad2-note-g" /><input class="state note-input" type="radio" name="pad2-note" id="pad2-note-gs" /><input class="state note-input" type="radio" name="pad2-note" id="pad2-note-a" /><input class="state note-input" type="radio" name="pad2-note" id="pad2-note-as" /><input class="state note-input" type="radio" name="pad2-note" id="pad2-note-b" /><input class="state chord-input" type="radio" name="pad2-chord" id="pad2-chord-none" checked /><input class="state chord-input" type="radio" name="pad2-chord" id="pad2-chord-maj" /><input class="state chord-input" type="radio" name="pad2-chord" id="pad2-chord-min" /><input class="state chord-input" type="radio" name="pad2-chord" id="pad2-chord-dim" /><input class="state chord-input" type="radio" name="pad2-chord" id="pad2-chord-aug" /><input class="state chord-input" type="radio" name="pad2-chord" id="pad2-chord-sus2" /><input class="state chord-input" type="radio" name="pad2-chord" id="pad2-chord-sus4" /><input class="state chord-input" type="radio" name="pad2-chord" id="pad2-chord-6" /><input class="state chord-input" type="radio" name="pad2-chord" id="pad2-chord-7" /><input class="state chord-input" type="radio" name="pad2-chord" id="pad2-chord-maj7" /><input class="state chord-input" type="radio" name="pad2-chord" id="pad2-chord-min7" /><input class="state chord-input" type="radio" name="pad2-chord" id="pad2-chord-m6" /><input class="state octave-input" type="radio" name="pad2-oct" id="pad2-oct-0" /><input class="state octave-input" type="radio" name="pad2-oct" id="pad2-oct-1" /><input class="state octave-input" type="radio" name="pad2-oct" id="pad2-oct-2" /><input class="state octave-input" type="radio" name="pad2-oct" id="pad2-oct-3" /><input class="state octave-input" type="radio" name="pad2-oct" id="pad2-oct-4" checked /><input class="state octave-input" type="radio" name="pad2-oct" id="pad2-oct-5" /><input class="state bank-input" type="radio" name="pad2-bank" id="pad2-rust" /><input class="state bank-input" type="radio" name="pad2-bank" id="pad2-moss" checked /><input class="state bank-input" type="radio" name="pad2-bank" id="pad2-glass" /><input class="state bank-input" type="radio" name="pad2-bank" id="pad2-counter" /><input class="state bank-input" type="radio" name="pad2-bank" id="pad2-tail" /><div class="note-cell"><details class="note-picker note-name-picker"><summary class="note-label pad-note-label"><span class="note-name note-display"><span class="note-option note-c">C</span><span class="note-option note-cs">C#</span><span class="note-option note-d">D</span><span class="note-option note-ds">D#</span><span class="note-option note-e">E</span><span class="note-option note-f">F</span><span class="note-option note-fs">F#</span><span class="note-option note-g">G</span><span class="note-option note-gs">G#</span><span class="note-option note-a">A</span><span class="note-option note-as">A#</span><span class="note-option note-b">B</span><span class="chord-option chord-none"></span><span class="chord-option chord-maj">maj</span><span class="chord-option chord-min">min</span><span class="chord-option chord-dim">dim</span><span class="chord-option chord-aug">aug</span><span class="chord-option chord-sus2">sus2</span><span class="chord-option chord-sus4">sus4</span><span class="chord-option chord-6">6</span><span class="chord-option chord-7">7</span><span class="chord-option chord-maj7">maj7</span><span class="chord-option chord-min7">min7</span><span class="chord-option chord-m6">m6</span><span class="octave-option octave-0">0</span><span class="octave-option octave-1">1</span><span class="octave-option octave-2">2</span><span class="octave-option octave-3">3</span><span class="octave-option octave-4">4</span><span class="octave-option octave-5">5</span></span></summary><div class="picker-pop note-pop three-col"><div class="picker-col"><div class="picker-col-title">Note</div><label class="picker-item" for="pad2-note-c"><span class="picker-name">C</span></label><label class="picker-item" for="pad2-note-cs"><span class="picker-name">C#</span></label><label class="picker-item" for="pad2-note-d"><span class="picker-name">D</span></label><label class="picker-item" for="pad2-note-ds"><span class="picker-name">D#</span></label><label class="picker-item" for="pad2-note-e"><span class="picker-name">E</span></label><label class="picker-item" for="pad2-note-f"><span class="picker-name">F</span></label><label class="picker-item" for="pad2-note-fs"><span class="picker-name">F#</span></label><label class="picker-item" for="pad2-note-g"><span class="picker-name">G</span></label><label class="picker-item" for="pad2-note-gs"><span class="picker-name">G#</span></label><label class="picker-item" for="pad2-note-a"><span class="picker-name">A</span></label><label class="picker-item" for="pad2-note-as"><span class="picker-name">A#</span></label><label class="picker-item" for="pad2-note-b"><span class="picker-name">B</span></label></div><div class="picker-col"><div class="picker-col-title">Chord</div><label class="picker-item" for="pad2-chord-none"><span class="picker-name">—</span></label><label class="picker-item" for="pad2-chord-maj"><span class="picker-name">maj</span></label><label class="picker-item" for="pad2-chord-min"><span class="picker-name">min</span></label><label class="picker-item" for="pad2-chord-dim"><span class="picker-name">dim</span></label><label class="picker-item" for="pad2-chord-aug"><span class="picker-name">aug</span></label><label class="picker-item" for="pad2-chord-sus2"><span class="picker-name">sus2</span></label><label class="picker-item" for="pad2-chord-sus4"><span class="picker-name">sus4</span></label><label class="picker-item" for="pad2-chord-6"><span class="picker-name">6</span></label><label class="picker-item" for="pad2-chord-7"><span class="picker-name">7</span></label><label class="picker-item" for="pad2-chord-maj7"><span class="picker-name">maj7</span></label><label class="picker-item" for="pad2-chord-min7"><span class="picker-name">min7</span></label><label class="picker-item" for="pad2-chord-m6"><span class="picker-name">m6</span></label></div><div class="picker-col"><div class="picker-col-title">Octave</div><label class="picker-item" for="pad2-oct-0"><span class="picker-name">0</span></label><label class="picker-item" for="pad2-oct-1"><span class="picker-name">1</span></label><label class="picker-item" for="pad2-oct-2"><span class="picker-name">2</span></label><label class="picker-item" for="pad2-oct-3"><span class="picker-name">3</span></label><label class="picker-item" for="pad2-oct-4"><span class="picker-name">4</span></label><label class="picker-item" for="pad2-oct-5"><span class="picker-name">5</span></label></div></div></details><details class="note-picker kit-picker"><summary class="note-label pad-kit-label"><span class="pills"><span class="pill pill-rust">Rust Kit</span><span class="pill pill-moss">Moss Kit</span><span class="pill pill-glass">Glass Kit</span><span class="pill pill-counter">Test Counter</span><span class="pill pill-tail">Test Tail</span></span></summary><div class="picker-pop"><label class="picker-item" for="pad2-rust"><span class="swatch rust"></span><span class="picker-name">Rust Kit</span><span class="picker-tick"></span></label><label class="picker-item" for="pad2-moss"><span class="swatch moss"></span><span class="picker-name">Moss Kit</span><span class="picker-tick">✓</span></label><label class="picker-item" for="pad2-glass"><span class="swatch glass"></span><span class="picker-name">Glass Kit</span><span class="picker-tick"></span></label><label class="picker-item" for="pad2-counter"><span class="swatch counter"></span><span class="picker-name">Test Counter</span><span class="picker-tick"></span></label><label class="picker-item" for="pad2-tail"><span class="swatch tail"></span><span class="picker-name">Test Tail</span><span class="picker-tick"></span></label></div></details></div><div class="cells"><i></i><i></i><i></i><i></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div class="grid-row note-row" data-note="pad3"><input class="state note-input" type="radio" name="pad3-note" id="pad3-note-c" /><input class="state note-input" type="radio" name="pad3-note" id="pad3-note-cs" /><input class="state note-input" type="radio" name="pad3-note" id="pad3-note-d" /><input class="state note-input" type="radio" name="pad3-note" id="pad3-note-ds" /><input class="state note-input" type="radio" name="pad3-note" id="pad3-note-e" checked /><input class="state note-input" type="radio" name="pad3-note" id="pad3-note-f" /><input class="state note-input" type="radio" name="pad3-note" id="pad3-note-fs" /><input class="state note-input" type="radio" name="pad3-note" id="pad3-note-g" /><input class="state note-input" type="radio" name="pad3-note" id="pad3-note-gs" /><input class="state note-input" type="radio" name="pad3-note" id="pad3-note-a" /><input class="state note-input" type="radio" name="pad3-note" id="pad3-note-as" /><input class="state note-input" type="radio" name="pad3-note" id="pad3-note-b" /><input class="state chord-input" type="radio" name="pad3-chord" id="pad3-chord-none" checked /><input class="state chord-input" type="radio" name="pad3-chord" id="pad3-chord-maj" /><input class="state chord-input" type="radio" name="pad3-chord" id="pad3-chord-min" /><input class="state chord-input" type="radio" name="pad3-chord" id="pad3-chord-dim" /><input class="state chord-input" type="radio" name="pad3-chord" id="pad3-chord-aug" /><input class="state chord-input" type="radio" name="pad3-chord" id="pad3-chord-sus2" /><input class="state chord-input" type="radio" name="pad3-chord" id="pad3-chord-sus4" /><input class="state chord-input" type="radio" name="pad3-chord" id="pad3-chord-6" /><input class="state chord-input" type="radio" name="pad3-chord" id="pad3-chord-7" /><input class="state chord-input" type="radio" name="pad3-chord" id="pad3-chord-maj7" /><input class="state chord-input" type="radio" name="pad3-chord" id="pad3-chord-min7" /><input class="state chord-input" type="radio" name="pad3-chord" id="pad3-chord-m6" /><input class="state octave-input" type="radio" name="pad3-oct" id="pad3-oct-0" /><input class="state octave-input" type="radio" name="pad3-oct" id="pad3-oct-1" /><input class="state octave-input" type="radio" name="pad3-oct" id="pad3-oct-2" /><input class="state octave-input" type="radio" name="pad3-oct" id="pad3-oct-3" /><input class="state octave-input" type="radio" name="pad3-oct" id="pad3-oct-4" checked /><input class="state octave-input" type="radio" name="pad3-oct" id="pad3-oct-5" /><input class="state bank-input" type="radio" name="pad3-bank" id="pad3-rust" /><input class="state bank-input" type="radio" name="pad3-bank" id="pad3-moss" /><input class="state bank-input" type="radio" name="pad3-bank" id="pad3-glass" checked /><input class="state bank-input" type="radio" name="pad3-bank" id="pad3-counter" /><input class="state bank-input" type="radio" name="pad3-bank" id="pad3-tail" /><div class="note-cell"><details class="note-picker note-name-picker"><summary class="note-label pad-note-label"><span class="note-name note-display"><span class="note-option note-c">C</span><span class="note-option note-cs">C#</span><span class="note-option note-d">D</span><span class="note-option note-ds">D#</span><span class="note-option note-e">E</span><span class="note-option note-f">F</span><span class="note-option note-fs">F#</span><span class="note-option note-g">G</span><span class="note-option note-gs">G#</span><span class="note-option note-a">A</span><span class="note-option note-as">A#</span><span class="note-option note-b">B</span><span class="chord-option chord-none"></span><span class="chord-option chord-maj">maj</span><span class="chord-option chord-min">min</span><span class="chord-option chord-dim">dim</span><span class="chord-option chord-aug">aug</span><span class="chord-option chord-sus2">sus2</span><span class="chord-option chord-sus4">sus4</span><span class="chord-option chord-6">6</span><span class="chord-option chord-7">7</span><span class="chord-option chord-maj7">maj7</span><span class="chord-option chord-min7">min7</span><span class="chord-option chord-m6">m6</span><span class="octave-option octave-0">0</span><span class="octave-option octave-1">1</span><span class="octave-option octave-2">2</span><span class="octave-option octave-3">3</span><span class="octave-option octave-4">4</span><span class="octave-option octave-5">5</span></span></summary><div class="picker-pop note-pop three-col"><div class="picker-col"><div class="picker-col-title">Note</div><label class="picker-item" for="pad3-note-c"><span class="picker-name">C</span></label><label class="picker-item" for="pad3-note-cs"><span class="picker-name">C#</span></label><label class="picker-item" for="pad3-note-d"><span class="picker-name">D</span></label><label class="picker-item" for="pad3-note-ds"><span class="picker-name">D#</span></label><label class="picker-item" for="pad3-note-e"><span class="picker-name">E</span></label><label class="picker-item" for="pad3-note-f"><span class="picker-name">F</span></label><label class="picker-item" for="pad3-note-fs"><span class="picker-name">F#</span></label><label class="picker-item" for="pad3-note-g"><span class="picker-name">G</span></label><label class="picker-item" for="pad3-note-gs"><span class="picker-name">G#</span></label><label class="picker-item" for="pad3-note-a"><span class="picker-name">A</span></label><label class="picker-item" for="pad3-note-as"><span class="picker-name">A#</span></label><label class="picker-item" for="pad3-note-b"><span class="picker-name">B</span></label></div><div class="picker-col"><div class="picker-col-title">Chord</div><label class="picker-item" for="pad3-chord-none"><span class="picker-name">—</span></label><label class="picker-item" for="pad3-chord-maj"><span class="picker-name">maj</span></label><label class="picker-item" for="pad3-chord-min"><span class="picker-name">min</span></label><label class="picker-item" for="pad3-chord-dim"><span class="picker-name">dim</span></label><label class="picker-item" for="pad3-chord-aug"><span class="picker-name">aug</span></label><label class="picker-item" for="pad3-chord-sus2"><span class="picker-name">sus2</span></label><label class="picker-item" for="pad3-chord-sus4"><span class="picker-name">sus4</span></label><label class="picker-item" for="pad3-chord-6"><span class="picker-name">6</span></label><label class="picker-item" for="pad3-chord-7"><span class="picker-name">7</span></label><label class="picker-item" for="pad3-chord-maj7"><span class="picker-name">maj7</span></label><label class="picker-item" for="pad3-chord-min7"><span class="picker-name">min7</span></label><label class="picker-item" for="pad3-chord-m6"><span class="picker-name">m6</span></label></div><div class="picker-col"><div class="picker-col-title">Octave</div><label class="picker-item" for="pad3-oct-0"><span class="picker-name">0</span></label><label class="picker-item" for="pad3-oct-1"><span class="picker-name">1</span></label><label class="picker-item" for="pad3-oct-2"><span class="picker-name">2</span></label><label class="picker-item" for="pad3-oct-3"><span class="picker-name">3</span></label><label class="picker-item" for="pad3-oct-4"><span class="picker-name">4</span></label><label class="picker-item" for="pad3-oct-5"><span class="picker-name">5</span></label></div></div></details><details class="note-picker kit-picker"><summary class="note-label pad-kit-label"><span class="pills"><span class="pill pill-rust">Rust Kit</span><span class="pill pill-moss">Moss Kit</span><span class="pill pill-glass">Glass Kit</span><span class="pill pill-counter">Test Counter</span><span class="pill pill-tail">Test Tail</span></span></summary><div class="picker-pop"><label class="picker-item" for="pad3-rust"><span class="swatch rust"></span><span class="picker-name">Rust Kit</span><span class="picker-tick"></span></label><label class="picker-item" for="pad3-moss"><span class="swatch moss"></span><span class="picker-name">Moss Kit</span><span class="picker-tick"></span></label><label class="picker-item" for="pad3-glass"><span class="swatch glass"></span><span class="picker-name">Glass Kit</span><span class="picker-tick">✓</span></label><label class="picker-item" for="pad3-counter"><span class="swatch counter"></span><span class="picker-name">Test Counter</span><span class="picker-tick"></span></label><label class="picker-item" for="pad3-tail"><span class="swatch tail"></span><span class="picker-name">Test Tail</span><span class="picker-tick"></span></label></div></details></div><div class="cells"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></div></div><div class="grid-row note-row" data-note="pad4"><input class="state note-input" type="radio" name="pad4-note" id="pad4-note-c" /><input class="state note-input" type="radio" name="pad4-note" id="pad4-note-cs" /><input class="state note-input" type="radio" name="pad4-note" id="pad4-note-d" /><input class="state note-input" type="radio" name="pad4-note" id="pad4-note-ds" /><input class="state note-input" type="radio" name="pad4-note" id="pad4-note-e" /><input class="state note-input" type="radio" name="pad4-note" id="pad4-note-f" checked /><input class="state note-input" type="radio" name="pad4-note" id="pad4-note-fs" /><input class="state note-input" type="radio" name="pad4-note" id="pad4-note-g" /><input class="state note-input" type="radio" name="pad4-note" id="pad4-note-gs" /><input class="state note-input" type="radio" name="pad4-note" id="pad4-note-a" /><input class="state note-input" type="radio" name="pad4-note" id="pad4-note-as" /><input class="state note-input" type="radio" name="pad4-note" id="pad4-note-b" /><input class="state chord-input" type="radio" name="pad4-chord" id="pad4-chord-none" checked /><input class="state chord-input" type="radio" name="pad4-chord" id="pad4-chord-maj" /><input class="state chord-input" type="radio" name="pad4-chord" id="pad4-chord-min" /><input class="state chord-input" type="radio" name="pad4-chord" id="pad4-chord-dim" /><input class="state chord-input" type="radio" name="pad4-chord" id="pad4-chord-aug" /><input class="state chord-input" type="radio" name="pad4-chord" id="pad4-chord-sus2" /><input class="state chord-input" type="radio" name="pad4-chord" id="pad4-chord-sus4" /><input class="state chord-input" type="radio" name="pad4-chord" id="pad4-chord-6" /><input class="state chord-input" type="radio" name="pad4-chord" id="pad4-chord-7" /><input class="state chord-input" type="radio" name="pad4-chord" id="pad4-chord-maj7" /><input class="state chord-input" type="radio" name="pad4-chord" id="pad4-chord-min7" /><input class="state chord-input" type="radio" name="pad4-chord" id="pad4-chord-m6" /><input class="state octave-input" type="radio" name="pad4-oct" id="pad4-oct-0" /><input class="state octave-input" type="radio" name="pad4-oct" id="pad4-oct-1" /><input class="state octave-input" type="radio" name="pad4-oct" id="pad4-oct-2" /><input class="state octave-input" type="radio" name="pad4-oct" id="pad4-oct-3" /><input class="state octave-input" type="radio" name="pad4-oct" id="pad4-oct-4" checked /><input class="state octave-input" type="radio" name="pad4-oct" id="pad4-oct-5" /><input class="state bank-input" type="radio" name="pad4-bank" id="pad4-rust" checked /><input class="state bank-input" type="radio" name="pad4-bank" id="pad4-moss" /><input class="state bank-input" type="radio" name="pad4-bank" id="pad4-glass" /><input class="state bank-input" type="radio" name="pad4-bank" id="pad4-counter" /><input class="state bank-input" type="radio" name="pad4-bank" id="pad4-tail" /><div class="note-cell"><details class="note-picker note-name-picker"><summary class="note-label pad-note-label"><span class="note-name note-display"><span class="note-option note-c">C</span><span class="note-option note-cs">C#</span><span class="note-option note-d">D</span><span class="note-option note-ds">D#</span><span class="note-option note-e">E</span><span class="note-option note-f">F</span><span class="note-option note-fs">F#</span><span class="note-option note-g">G</span><span class="note-option note-gs">G#</span><span class="note-option note-a">A</span><span class="note-option note-as">A#</span><span class="note-option note-b">B</span><span class="chord-option chord-none"></span><span class="chord-option chord-maj">maj</span><span class="chord-option chord-min">min</span><span class="chord-option chord-dim">dim</span><span class="chord-option chord-aug">aug</span><span class="chord-option chord-sus2">sus2</span><span class="chord-option chord-sus4">sus4</span><span class="chord-option chord-6">6</span><span class="chord-option chord-7">7</span><span class="chord-option chord-maj7">maj7</span><span class="chord-option chord-min7">min7</span><span class="chord-option chord-m6">m6</span><span class="octave-option octave-0">0</span><span class="octave-option octave-1">1</span><span class="octave-option octave-2">2</span><span class="octave-option octave-3">3</span><span class="octave-option octave-4">4</span><span class="octave-option octave-5">5</span></span></summary><div class="picker-pop note-pop three-col"><div class="picker-col"><div class="picker-col-title">Note</div><label class="picker-item" for="pad4-note-c"><span class="picker-name">C</span></label><label class="picker-item" for="pad4-note-cs"><span class="picker-name">C#</span></label><label class="picker-item" for="pad4-note-d"><span class="picker-name">D</span></label><label class="picker-item" for="pad4-note-ds"><span class="picker-name">D#</span></label><label class="picker-item" for="pad4-note-e"><span class="picker-name">E</span></label><label class="picker-item" for="pad4-note-f"><span class="picker-name">F</span></label><label class="picker-item" for="pad4-note-fs"><span class="picker-name">F#</span></label><label class="picker-item" for="pad4-note-g"><span class="picker-name">G</span></label><label class="picker-item" for="pad4-note-gs"><span class="picker-name">G#</span></label><label class="picker-item" for="pad4-note-a"><span class="picker-name">A</span></label><label class="picker-item" for="pad4-note-as"><span class="picker-name">A#</span></label><label class="picker-item" for="pad4-note-b"><span class="picker-name">B</span></label></div><div class="picker-col"><div class="picker-col-title">Chord</div><label class="picker-item" for="pad4-chord-none"><span class="picker-name">—</span></label><label class="picker-item" for="pad4-chord-maj"><span class="picker-name">maj</span></label><label class="picker-item" for="pad4-chord-min"><span class="picker-name">min</span></label><label class="picker-item" for="pad4-chord-dim"><span class="picker-name">dim</span></label><label class="picker-item" for="pad4-chord-aug"><span class="picker-name">aug</span></label><label class="picker-item" for="pad4-chord-sus2"><span class="picker-name">sus2</span></label><label class="picker-item" for="pad4-chord-sus4"><span class="picker-name">sus4</span></label><label class="picker-item" for="pad4-chord-6"><span class="picker-name">6</span></label><label class="picker-item" for="pad4-chord-7"><span class="picker-name">7</span></label><label class="picker-item" for="pad4-chord-maj7"><span class="picker-name">maj7</span></label><label class="picker-item" for="pad4-chord-min7"><span class="picker-name">min7</span></label><label class="picker-item" for="pad4-chord-m6"><span class="picker-name">m6</span></label></div><div class="picker-col"><div class="picker-col-title">Octave</div><label class="picker-item" for="pad4-oct-0"><span class="picker-name">0</span></label><label class="picker-item" for="pad4-oct-1"><span class="picker-name">1</span></label><label class="picker-item" for="pad4-oct-2"><span class="picker-name">2</span></label><label class="picker-item" for="pad4-oct-3"><span class="picker-name">3</span></label><label class="picker-item" for="pad4-oct-4"><span class="picker-name">4</span></label><label class="picker-item" for="pad4-oct-5"><span class="picker-name">5</span></label></div></div></details><details class="note-picker kit-picker"><summary class="note-label pad-kit-label"><span class="pills"><span class="pill pill-rust">Rust Kit</span><span class="pill pill-moss">Moss Kit</span><span class="pill pill-glass">Glass Kit</span><span class="pill pill-counter">Test Counter</span><span class="pill pill-tail">Test Tail</span></span></summary><div class="picker-pop"><label class="picker-item" for="pad4-rust"><span class="swatch rust"></span><span class="picker-name">Rust Kit</span><span class="picker-tick">✓</span></label><label class="picker-item" for="pad4-moss"><span class="swatch moss"></span><span class="picker-name">Moss Kit</span><span class="picker-tick"></span></label><label class="picker-item" for="pad4-glass"><span class="swatch glass"></span><span class="picker-name">Glass Kit</span><span class="picker-tick"></span></label><label class="picker-item" for="pad4-counter"><span class="swatch counter"></span><span class="picker-name">Test Counter</span><span class="picker-tick"></span></label><label class="picker-item" for="pad4-tail"><span class="swatch tail"></span><span class="picker-name">Test Tail</span><span class="picker-tick"></span></label></div></details></div><div class="cells"><i class="on"></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></div></div></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- BASS TAKES SECTION -->
+          <section class="row bass-row" aria-label="Bass section">
+            <input class="state item-input" type="radio" name="bass-item" id="bass-1" checked />
+            <input class="state item-input" type="radio" name="bass-item" id="bass-2" />
+            <input class="state item-input" type="radio" name="bass-item" id="bass-3" />
+
+            <aside class="row-library bass" aria-label="Bass library">
+              <div class="lib-head">
+                <i class="dot bass" aria-hidden="true"></i>
+                <h2>Bass</h2>
+              </div>
+              <div class="lib-list" role="group" aria-label="Saved bass takes">
+                <label class="lib-item" for="bass-1" title="Take 1">
+                  <span class="badge">A</span>
+                  <span class="lib-name">Take 1</span>
+
+                  <span class="lib-delete" role="button" aria-label="Delete Take 1" title="Delete Take 1">×</span>
+                </label>
+                <label class="lib-item" for="bass-2" title="Take 2">
+                  <span class="badge">B</span>
+                  <span class="lib-name">Take 2</span>
+
+                  <span class="lib-delete" role="button" aria-label="Delete Take 2" title="Delete Take 2">×</span>
+                </label>
+                <label class="lib-item" for="bass-3" title="Take 3">
+                  <span class="badge">C</span>
+                  <span class="lib-name">Take 3</span>
+
+                  <span class="lib-delete" role="button" aria-label="Delete Take 3" title="Delete Take 3">×</span>
+                </label>
+              </div>
+            </aside>
+
+            <div class="row-main">
+              <header class="row-head">
+                <input class="section-name" type="text" value="Take 1" aria-label="Bass take name" title="Double-click a bass take to open it in Rec" />
+                <div class="row-actions">
+                  <button type="button" class="record-btn" aria-label="Record bass take">
+                    <span class="rec-dot" aria-hidden="true"></span>Rec
+                  </button>
+                  <label class="metro-toggle">
+                    <input type="checkbox" />
+                    <span class="metro-label">Metronome</span>
+                  </label>
+                  <label class="toggle mute"><input type="checkbox" />M</label>
+                  <label class="toggle solo"><input type="checkbox" />S</label>
+                </div>
+              </header>
+              <div class="row-body">
+                <div class="section-strip">
+                  <label class="pan section-pan" title="Bass section pan"><span class="sr-only">Bass section pan</span><input type="range" min="-100" max="100" value="0" aria-label="Bass section pan" /><span class="pan-knob" aria-hidden="true"></span></label>
+                  <label class="gain-knob" title="Gain 0–11"><span class="sr-only">Bass gain</span><input type="range" min="0" max="11" value="10" aria-label="Bass gain" /><span class="pan-knob" aria-hidden="true"></span></label>
+                  <span class="meter" aria-hidden="true"><i></i><i></i></span>
+                </div>
+                <div class="row-content bass-content">
+                  <svg class="wave" viewBox="0 0 400 60" preserveAspectRatio="none" aria-hidden="true">
+                    <path d="M0 30 L18 18 L30 42 L45 14 L62 38 L78 20 L94 44 L110 16 L128 32 L145 22 L162 46 L180 18 L196 34 L214 22 L230 40 L248 12 L264 34 L282 20 L300 42 L318 16 L336 36 L352 22 L370 44 L386 18 L400 30" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+
+      <main class="rec-screen" aria-label="Rec screen">
+        <div class="placeholder">
+          <h1>Rec</h1>
+          <p>Recording is coming soon.</p>
+          <p class="selected-take">Selected take: <strong>Take 1</strong></p>
+          <label for="rec-preview" class="back-btn">Back to Bar</label>
+        </div>
+      </main>
+    </div>
+    <script>
+      let rowCounter = 0;
+
+      function addRowFromInsert(insertRow) {
+        const prev = insertRow.previousElementSibling;
+        if (!prev || !prev.classList.contains("note-row")) return;
+        rowCounter += 1;
+        const clone = prev.cloneNode(true);
+        const oldPrefix = prev.dataset.note;
+        const newPrefix = `new${rowCounter}`;
+        clone.dataset.note = newPrefix;
+        clone.querySelectorAll("[id]").forEach((el) => {
+          if (el.id.startsWith(oldPrefix)) el.id = newPrefix + el.id.slice(oldPrefix.length);
+        });
+        clone.querySelectorAll("label[for]").forEach((el) => {
+          const target = el.getAttribute("for");
+          if (target && target.startsWith(oldPrefix)) {
+            el.setAttribute("for", newPrefix + target.slice(oldPrefix.length));
+          }
+        });
+        clone.querySelectorAll("input[name]").forEach((el) => {
+          if (el.name.startsWith(oldPrefix)) {
+            el.name = newPrefix + el.name.slice(oldPrefix.length);
+          }
+        });
+        const isBeat = prev.closest(".beat-row");
+        const group = clone.querySelectorAll(isBeat ? 'input[name$="-inst"]' : 'input[name$="-note"]');
+        if (group.length) {
+          const current = [...group].findIndex((radio) => radio.checked);
+          const next = group[(current + 1) % group.length];
+          group.forEach((radio) => { radio.checked = radio === next; });
+        }
+        insertRow.after(clone);
+        clone.after(insertRow.cloneNode(true));
+      }
+
+      function syncSelection() {
+        document.querySelectorAll(".picker-item").forEach((item) => {
+          const target = document.getElementById(item.getAttribute("for"));
+          item.classList.toggle("selected", !!(target && target.checked));
+        });
+      }
+
+      document.addEventListener("change", syncSelection);
+      syncSelection();
+
+      document.addEventListener("click", (event) => {
+        const plus = event.target.closest(".insert-pill");
+        if (plus) {
+          addRowFromInsert(plus.closest(".insert-row"));
+          return;
+        }
+        const item = event.target.closest(".picker-item");
+        if (item) {
+          const target = item.getAttribute("for") || "";
+          if (/-oct-/.test(target)) {
+            const details = item.closest("details");
+            if (details) details.open = false;
+          }
+          return;
+        }
+        if (event.target.closest("input.state")) return;
+        if (!event.target.closest("details.note-picker")) {
+          document.querySelectorAll("details.note-picker[open]").forEach((details) => {
+            details.open = false;
+          });
+        }
+      });
+    </script>
+  </body>
+</html>
