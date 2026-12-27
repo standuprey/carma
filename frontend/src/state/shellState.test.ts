@@ -67,6 +67,22 @@ describe("shell state", () => {
     expect(state.queued.beat).toBeNull();
   });
 
+  it("tracks the active screen and returns from placeholders to the previous mode", () => {
+    let state = createInitialState();
+    expect(state.screen).toBe("bar");
+    expect(state.lastMode).toBe("bar");
+
+    state = reducer(state, { type: "setMode", mode: "song" });
+    expect(state.screen).toBe("song");
+    state = reducer(state, { type: "openScreen", screen: "rec" });
+    expect(state.screen).toBe("rec");
+    expect(state.lastMode).toBe("song");
+    expect(state.playing).toBe(false);
+    state = reducer(state, { type: "openScreen", screen: "bar" });
+    expect(state.screen).toBe("bar");
+    expect(state.mode).toBe("bar");
+  });
+
   it("adds in-memory entries and resets to the fixed fixtures", () => {
     let state = reducer(createInitialState(), { type: "createBeat" });
     expect(state.mode).toBe("bar");

@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>carma · Screens prototype</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <input class="state" type="radio" name="screen" id="screen-bar" checked />
+    <input class="state" type="radio" name="screen" id="screen-song" />
+    <input class="state" type="radio" name="screen" id="screen-rec" />
+    <input class="state" type="radio" name="screen" id="screen-lib" />
+    <input class="state" type="radio" name="screen" id="screen-settings" />
+    <input class="state" type="checkbox" id="play" />
+
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <svg class="mark" viewBox="0 0 512 512" aria-hidden="true">
+            <rect width="512" height="512" rx="112" fill="#1E2B3A" />
+            <path d="M317.62 363.6 A124 124 0 1 1 317.62 148.4" fill="none" stroke="#F3EFE6" stroke-width="44" stroke-linecap="round" />
+            <circle cx="256" cy="256" r="40" fill="#9FBFA9" />
+          </svg>
+          <span class="wordmark">carma</span>
+        </div>
+
+        <div class="transport" aria-label="Transport">
+          <label class="transport-btn" for="play" title="Play / stop">
+            <span class="icon-play" aria-hidden="true"></span>
+            <span class="icon-stop" aria-hidden="true"></span>
+          </label>
+          <span class="readout-value">001.1</span>
+          <span class="readout-value">120 <small>BPM</small></span>
+          <span class="readout-value">4/4</span>
+          <div class="mini-meter" aria-hidden="true"><i></i><i></i></div>
+        </div>
+
+        <div class="top-actions">
+          <div class="mode-switch" role="group" aria-label="Mode">
+            <label class="mode-option" for="screen-bar">Bar</label>
+            <label class="mode-option" for="screen-song">Song</label>
+          </div>
+          <nav class="screen-nav" aria-label="Screens">
+            <label class="nav-icon" for="screen-rec" aria-label="Rec" data-tip="Rec" title="Rec">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle class="rec-dot" cx="12" cy="12" r="5" />
+              </svg>
+            </label>
+            <label class="nav-icon" for="screen-lib" aria-label="Lib" data-tip="Lib" title="Lib">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="4" y="4" width="6" height="6" rx="1" />
+                <rect x="14" y="4" width="6" height="6" rx="1" />
+                <rect x="4" y="14" width="6" height="6" rx="1" />
+                <rect x="14" y="14" width="6" height="6" rx="1" />
+              </svg>
+            </label>
+            <label class="nav-icon" for="screen-settings" aria-label="Settings" data-tip="Settings" title="Settings">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+            </label>
+          </nav>
+        </div>
+      </header>
+
+      <!-- Bar screen: existing workspace panels stay for now -->
+      <main class="screen screen-bar" aria-label="Bar screen">
+        <div class="bar-ruler">
+          <span class="bar-ruler-title">Steps</span>
+          <div class="bar-numbers"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span><span>11</span><span>12</span><span>13</span><span>14</span><span>15</span><span>16</span></div>
+        </div>
+        <section class="bar-lane beat" aria-label="Beat lane">
+          <div class="bar-head"><i class="dot"></i><h2>Beat</h2><span class="add-btn">+</span></div>
+          <div class="bar-items">
+            <span class="selected"><b>A</b>groove</span>
+            <span><b>B</b>half-time</span>
+            <span><b>C</b>fill</span>
+          </div>
+          <div class="bar-panel">
+            <div class="bar-grid">
+              <span class="grid-label">Kick</span><div class="cells"><i class="on"></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></div>
+              <span class="grid-label">Snare</span><div class="cells"><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></div>
+              <span class="grid-label">Hat</span><div class="cells"><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i></i></div>
+              <span class="grid-label">Perc</span><div class="cells"><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i></div>
+            </div>
+          </div>
+        </section>
+        <section class="bar-lane pad" aria-label="Pad lane">
+          <div class="bar-head"><i class="dot"></i><h2>Pad</h2><span class="add-btn">+</span></div>
+          <div class="bar-items">
+            <span class="selected"><b>A</b>Am to F</span>
+            <span><b>B</b>Dm to G</span>
+            <span><b>C</b>drone</span>
+          </div>
+          <div class="bar-panel">
+            <div class="bar-grid">
+              <span class="grid-label">Pad 1</span><div class="cells"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i></div>
+              <span class="grid-label">Pad 2</span><div class="cells"><i></i><i></i><i></i><i></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+              <span class="grid-label">Pad 3</span><div class="cells"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></div>
+              <span class="grid-label">Pad 4</span><div class="cells"><i class="on"></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></div>
+            </div>
+          </div>
+        </section>
+        <section class="bar-lane bass" aria-label="Bass lane">
+          <div class="bar-head"><i class="dot"></i><h2>Bass</h2><span class="add-btn">+</span></div>
+          <div class="bar-items">
+            <span class="selected"><b>T1</b>Take 1</span>
+            <span><b>T2</b>Take 2</span>
+            <span><b>T3</b>Take 3</span>
+          </div>
+          <div class="bar-panel">
+            <svg class="wave" viewBox="0 0 400 60" preserveAspectRatio="none" aria-hidden="true">
+              <path d="M0 30 L18 18 L30 42 L45 14 L62 38 L78 20 L94 44 L110 16 L128 32 L145 22 L162 46 L180 18 L196 34 L214 22 L230 40 L248 12 L264 34 L282 20 L300 42 L318 16 L336 36 L352 22 L370 44 L386 18 L400 30" />
+            </svg>
+          </div>
+        </section>
+      </main>
+
+      <!-- Song screen -->
+      <main class="screen screen-song" aria-label="Song screen">
+        <div class="song-head">
+          <div class="song-head-row">
+            <span class="song-spacer"></span>
+            <div class="song-bars" aria-hidden="true">
+              <span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span>
+            </div>
+          </div>
+        </div>
+        <section class="song-row beat" aria-label="Beat">
+          <div class="song-label"><span>Beat</span></div>
+          <div class="song-available" aria-label="Available beats">
+            <span class="pick"><b>A</b>groove</span>
+            <span class="pick"><b>B</b>half-time</span>
+            <span class="pick"><b>C</b>fill</span>
+          </div>
+          <div class="song-sequence" aria-label="Beat sequence">
+            <span class="seq-block">A</span>
+            <span class="seq-block">A</span>
+            <span class="seq-block alt">B</span>
+            <span class="seq-block">A</span>
+            <span class="seq-block">A</span>
+            <span class="seq-block alt-2">C</span>
+            <span class="seq-block">A</span>
+            <span class="seq-block">A</span>
+            <span class="song-playhead" aria-hidden="true"></span>
+          </div>
+        </section>
+        <section class="song-row pad" aria-label="Pad">
+          <div class="song-label"><span>Pad</span></div>
+          <div class="song-available" aria-label="Available pads">
+            <span class="pick"><b>A</b>Am to F</span>
+            <span class="pick"><b>B</b>Dm to G</span>
+            <span class="pick"><b>C</b>drone</span>
+          </div>
+          <div class="song-sequence" aria-label="Pad sequence">
+            <span class="seq-block">A</span>
+            <span class="seq-block">A</span>
+            <span class="seq-block">A</span>
+            <span class="seq-block">A</span>
+            <span class="seq-block alt">B</span>
+            <span class="seq-block alt">B</span>
+            <span class="seq-block alt">B</span>
+            <span class="seq-block alt">B</span>
+            <span class="song-playhead" aria-hidden="true"></span>
+          </div>
+        </section>
+        <section class="song-row bass" aria-label="Bass">
+          <div class="song-label"><span>Bass</span></div>
+          <div class="song-available" aria-label="Available bass takes">
+            <span class="pick"><b>T1</b>Take 1</span>
+            <span class="pick"><b>T2</b>Take 2</span>
+            <span class="pick"><b>T3</b>Take 3</span>
+          </div>
+          <div class="song-sequence" aria-label="Bass sequence">
+            <span class="seq-block">T1</span>
+            <span class="seq-block">T1</span>
+            <span class="seq-block">T1</span>
+            <span class="seq-block alt">T2</span>
+            <span class="seq-block alt">T2</span>
+            <span class="seq-block alt">T2</span>
+            <span class="seq-block alt">T2</span>
+            <span class="seq-block alt">T2</span>
+            <span class="song-playhead" aria-hidden="true"></span>
+          </div>
+        </section>
+      </main>
+
+      <!-- Placeholder screens -->
+      <main class="screen screen-placeholder screen-rec" aria-label="Rec screen">
+        <div class="placeholder">
+          <h1>Rec</h1>
+          <p>Recording is coming soon.</p>
+        </div>
+      </main>
+      <main class="screen screen-placeholder screen-lib" aria-label="Lib screen">
+        <div class="placeholder">
+          <h1>Lib</h1>
+          <p>Library is coming soon.</p>
+        </div>
+      </main>
+      <main class="screen screen-placeholder screen-settings" aria-label="Settings screen">
+        <div class="placeholder">
+          <h1>Settings</h1>
+          <p>Settings are coming soon.</p>
+        </div>
+      </main>
+    </div>
+  </body>
+</html>

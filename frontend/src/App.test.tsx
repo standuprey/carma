@@ -94,6 +94,28 @@ describe("beat-making shell", () => {
     expect(screen.getByLabelText("Bass editor T4 practice-bass.wav")).toBeInTheDocument();
   });
 
+  it("navigates top-strip screens and returns from placeholders to the previous screen", () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Song" }));
+    expect(screen.getByLabelText("Beat song lane")).toBeInTheDocument();
+    expect(screen.getByLabelText("Pad song lane")).toBeInTheDocument();
+    expect(screen.getByLabelText("Bass song lane")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Mixer")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /chain/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Rec" }));
+    expect(screen.getByRole("heading", { name: "Rec" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Lib" }));
+    expect(screen.getByRole("heading", { name: "Lib" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("heading", { name: "Settings" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Song" }));
+    expect(screen.getByLabelText("Beat song lane")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Bar" }));
+    expect(screen.getByLabelText("Beat editor A groove")).toBeInTheDocument();
+  });
+
   it("starts with libraries collapsed on narrow screens", () => {
     setNarrow(true);
     render(<App />);
