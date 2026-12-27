@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>carma · Soundbank placeholder prototype</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      
+  <header class="topbar">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 512 512" aria-hidden="true">
+        <rect width="512" height="512" rx="112" fill="#1E2B3A" />
+        <path d="M317.62 363.6 A124 124 0 1 1 317.62 148.4" fill="none" stroke="#F3EFE6" stroke-width="44" stroke-linecap="round" />
+        <circle cx="256" cy="256" r="40" fill="#9FBFA9" />
+      </svg>
+      <span class="wordmark">carma</span>
+    </div>
+    <div class="transport" aria-label="Transport">
+      <span class="transport-btn" title="Play / stop"><span class="icon-play" aria-hidden="true"></span></span>
+      <span class="readout-value">001.1</span>
+      <span class="readout-value">120 <small>BPM</small></span>
+      <span class="readout-value">4/4</span>
+      <div class="mini-meter" aria-hidden="true"><i></i><i></i></div>
+    </div>
+    <div class="top-actions">
+      <span class="nav-icon" aria-label="Undo" title="Undo">
+        <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16">
+          <path d="M9 7H5v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M5 11c1.5-3.5 4.5-5 8-4 3 .8 5 3 5 6 0 3.5-3 6-7 6H8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </span>
+      <div class="mode-switch" role="group" aria-label="Mode">
+        <span class="mode-option">Bar</span>
+        <span class="mode-option">Song</span>
+      </div>
+      <nav class="screen-nav" aria-label="Screens">
+        <span class="nav-icon" aria-label="Rec" data-tip="Rec" title="Rec">
+          <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16"><circle cx="12" cy="12" r="7" fill="currentColor" /></svg>
+        </span>
+        <span class="nav-icon" aria-label="Lib" data-tip="Lib" title="Lib">
+          <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
+            <rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" />
+            <rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" />
+          </svg>
+        </span>
+        <span class="nav-icon" aria-label="Settings" data-tip="Settings" title="Settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </span>
+      </nav>
+    </div>
+  </header>
+      <main class="screen-placeholder" aria-label="Soundbank screen">
+        <div class="placeholder">
+          <h1>Soundbank</h1>
+          <p>Minimal placeholder screen. Lib opens this target with the selection below.</p>
+          <div class="placeholder-facts"><span>Current soundbank · Moss Pad</span><span>Soundbank type · Pad</span><span>Selected sound · Moss Chord</span></div>
+          <a class="btn" href="index.html">Back to Lib</a>
+        </div>
+      </main>
+    </div>
+  </body>
+</html>

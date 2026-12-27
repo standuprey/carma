@@ -1,0 +1,910 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>carma · Lib screen prototype</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      
+  <header class="topbar">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 512 512" aria-hidden="true">
+        <rect width="512" height="512" rx="112" fill="#1E2B3A" />
+        <path d="M317.62 363.6 A124 124 0 1 1 317.62 148.4" fill="none" stroke="#F3EFE6" stroke-width="44" stroke-linecap="round" />
+        <circle cx="256" cy="256" r="40" fill="#9FBFA9" />
+      </svg>
+      <span class="wordmark">carma</span>
+    </div>
+    <div class="transport" aria-label="Transport">
+      <span class="transport-btn" title="Play / stop"><span class="icon-play" aria-hidden="true"></span></span>
+      <span class="readout-value">001.1</span>
+      <span class="readout-value">120 <small>BPM</small></span>
+      <span class="readout-value">4/4</span>
+      <div class="mini-meter" aria-hidden="true"><i></i><i></i></div>
+    </div>
+    <div class="top-actions">
+      <span class="nav-icon" aria-label="Undo" title="Undo">
+        <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16">
+          <path d="M9 7H5v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M5 11c1.5-3.5 4.5-5 8-4 3 .8 5 3 5 6 0 3.5-3 6-7 6H8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </span>
+      <div class="mode-switch" role="group" aria-label="Mode">
+        <span class="mode-option">Bar</span>
+        <span class="mode-option">Song</span>
+      </div>
+      <nav class="screen-nav" aria-label="Screens">
+        <span class="nav-icon" aria-label="Rec" data-tip="Rec" title="Rec">
+          <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16"><circle cx="12" cy="12" r="7" fill="currentColor" /></svg>
+        </span>
+        <span class="nav-icon active" aria-label="Lib" data-tip="Lib" title="Lib">
+          <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
+            <rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" />
+            <rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" />
+          </svg>
+        </span>
+        <span class="nav-icon" aria-label="Settings" data-tip="Settings" title="Settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </span>
+      </nav>
+    </div>
+  </header>
+      <main class="lib-screen">
+        <input class="state" type="radio" name="lib-tab" id="tab-audios" checked />
+        <input class="state" type="radio" name="lib-tab" id="tab-sounds" />
+        <input class="state" type="radio" name="lib-tab" id="tab-soundbanks" />
+        <input class="state" type="radio" name="sb-filter" id="sb-all" checked />
+        <input class="state" type="radio" name="sb-filter" id="sb-beats" />
+        <input class="state" type="radio" name="sb-filter" id="sb-pads" />
+        <input class="state" type="radio" name="preview" id="preview-none" checked />
+        <input class="state" type="radio" name="preview" id="item-take-1" />
+        <input class="state" type="radio" name="preview" id="item-take-2" />
+        <input class="state" type="radio" name="preview" id="item-take-3" />
+        <input class="state" type="radio" name="preview" id="item-rain-loop" />
+        <input class="state" type="radio" name="preview" id="item-vocal-hum" />
+        <input class="state" type="radio" name="preview" id="item-drum-bus" />
+        <input class="state" type="radio" name="preview" id="item-guitar-sketch" />
+        <input class="state" type="radio" name="preview" id="item-rust-kick" />
+        <input class="state" type="radio" name="preview" id="item-rust-snare" />
+        <input class="state" type="radio" name="preview" id="item-rust-hat" />
+        <input class="state" type="radio" name="preview" id="item-glass-bell" />
+        <input class="state" type="radio" name="preview" id="item-moss-chord" />
+        <input class="state" type="radio" name="preview" id="item-ember-drone" />
+        <input class="state" type="radio" name="preview" id="item-field-snare" />
+        <input class="state" type="radio" name="preview" id="item-rust-kit" />
+        <input class="state" type="radio" name="preview" id="item-glass-kit" />
+        <input class="state" type="radio" name="preview" id="item-deep-kit" />
+        <input class="state" type="radio" name="preview" id="item-break-kit" />
+        <input class="state" type="radio" name="preview" id="item-moss-pad" />
+        <input class="state" type="radio" name="preview" id="item-ember-pad" />
+        <input class="state" type="radio" name="preview" id="item-night-pad" />
+        <input class="state" type="radio" name="preview" id="item-dust-pad" />
+        <input class="state" type="checkbox" id="confirm-take-1" />
+        <input class="state" type="checkbox" id="confirm-take-2" />
+        <input class="state" type="checkbox" id="confirm-take-3" />
+        <input class="state" type="checkbox" id="confirm-rain-loop" />
+        <input class="state" type="checkbox" id="confirm-vocal-hum" />
+        <input class="state" type="checkbox" id="confirm-drum-bus" />
+        <input class="state" type="checkbox" id="confirm-guitar-sketch" />
+        <input class="state" type="checkbox" id="confirm-rust-kick" />
+        <input class="state" type="checkbox" id="confirm-rust-snare" />
+        <input class="state" type="checkbox" id="confirm-rust-hat" />
+        <input class="state" type="checkbox" id="confirm-glass-bell" />
+        <input class="state" type="checkbox" id="confirm-moss-chord" />
+        <input class="state" type="checkbox" id="confirm-ember-drone" />
+        <input class="state" type="checkbox" id="confirm-field-snare" />
+        <input class="state" type="checkbox" id="confirm-rust-kit" />
+        <input class="state" type="checkbox" id="confirm-glass-kit" />
+        <input class="state" type="checkbox" id="confirm-deep-kit" />
+        <input class="state" type="checkbox" id="confirm-break-kit" />
+        <input class="state" type="checkbox" id="confirm-moss-pad" />
+        <input class="state" type="checkbox" id="confirm-ember-pad" />
+        <input class="state" type="checkbox" id="confirm-night-pad" />
+        <input class="state" type="checkbox" id="confirm-dust-pad" />
+        <input class="state" type="checkbox" id="delete-take-1" />
+        <input class="state" type="checkbox" id="delete-take-2" />
+        <input class="state" type="checkbox" id="delete-take-3" />
+        <input class="state" type="checkbox" id="delete-rain-loop" />
+        <input class="state" type="checkbox" id="delete-vocal-hum" />
+        <input class="state" type="checkbox" id="delete-drum-bus" />
+        <input class="state" type="checkbox" id="delete-guitar-sketch" />
+        <input class="state" type="checkbox" id="delete-rust-kick" />
+        <input class="state" type="checkbox" id="delete-rust-snare" />
+        <input class="state" type="checkbox" id="delete-rust-hat" />
+        <input class="state" type="checkbox" id="delete-glass-bell" />
+        <input class="state" type="checkbox" id="delete-moss-chord" />
+        <input class="state" type="checkbox" id="delete-ember-drone" />
+        <input class="state" type="checkbox" id="delete-field-snare" />
+        <input class="state" type="checkbox" id="delete-rust-kit" />
+        <input class="state" type="checkbox" id="delete-glass-kit" />
+        <input class="state" type="checkbox" id="delete-deep-kit" />
+        <input class="state" type="checkbox" id="delete-break-kit" />
+        <input class="state" type="checkbox" id="delete-moss-pad" />
+        <input class="state" type="checkbox" id="delete-ember-pad" />
+        <input class="state" type="checkbox" id="delete-night-pad" />
+        <input class="state" type="checkbox" id="delete-dust-pad" />
+        <input class="state" type="file" id="import-audios" accept="audio/*" />
+        <input class="state" type="file" id="import-sounds" accept="audio/*" />
+
+        <div class="lib-panel">
+          <header class="lib-panel-head">
+            <nav class="lib-tabs" role="tablist" aria-label="Library flow">
+              <label class="lib-tab" for="tab-audios" role="tab">Audio <span class="count">7</span></label>
+              <label class="lib-tab" for="tab-sounds" role="tab">Sounds <span class="count">7</span></label>
+              <label class="lib-tab" for="tab-soundbanks" role="tab">Soundbank <span class="count">8</span></label>
+            </nav>
+          </header>
+
+          <div class="lib-tools">
+            <label class="search-box">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+              <input type="search" placeholder="Search by name or tag" aria-label="Search library" />
+            </label>
+            <div class="tag-list tags-audios"><button type="button" class="tag-chip">recorded</button><button type="button" class="tag-chip">loop</button><button type="button" class="tag-chip">bass</button><button type="button" class="tag-chip">vocal</button><button type="button" class="tag-chip">guitar</button></div>
+            <div class="tag-list tags-sounds"><button type="button" class="tag-chip">acoustic</button><button type="button" class="tag-chip">electronic</button><button type="button" class="tag-chip">one-shot</button><button type="button" class="tag-chip">pad</button><button type="button" class="tag-chip">warm</button></div>
+            <div class="tag-list tags-soundbanks"><button type="button" class="tag-chip">drums</button><button type="button" class="tag-chip">electronic</button><button type="button" class="tag-chip">warm</button><button type="button" class="tag-chip">dark</button><button type="button" class="tag-chip">break</button></div>
+            <div class="sb-filter" role="group" aria-label="Soundbank filter">
+              <label for="sb-all">All</label>
+              <label for="sb-beats">Beats</label>
+              <label for="sb-pads">Pads</label>
+            </div>
+            <span class="lib-count"></span>
+          </div>
+
+          <div class="lib-grid-wrap">
+            <section class="lib-grid grid-audios" aria-label="Audios">
+        <article class="cell cell-take-1 audio-cell">
+          <a class="cell-hit" href="rec-placeholder.html" aria-label="Edit Take 1">
+            <div class="cell-tags"><span class="cell-tag">bass</span><span class="cell-tag">recorded</span></div>
+            <div class="cell-media">
+            <svg class="wave" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 12 L8 6 L15 17 L23 4 L31 18 L39 8 L47 16 L55 5 L63 19 L71 9 L79 15 L87 4 L95 18 L103 8 L111 16 L120 11" /></svg>
+            <span class="cell-duration">0:12</span>
+            </div>
+            <div class="cell-title"><span class="cell-name">Take 1</span></div>
+          </a>
+  <div class="cell-actions">
+    <label class="icon-btn preview-btn play-btn" for="item-take-1" title="Preview" aria-label="Preview Take 1">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+    </label>
+    <label class="icon-btn preview-btn stop-btn" for="preview-none" title="Stop preview" aria-label="Stop preview Take 1">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+    </label>
+    <label class="icon-btn danger" for="confirm-take-1" title="Delete" aria-label="Delete Take 1">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+    </label>
+  </div>
+        </article>
+        <article class="cell cell-take-2 audio-cell">
+          <a class="cell-hit" href="rec-placeholder.html" aria-label="Edit Take 2">
+            <div class="cell-tags"><span class="cell-tag">bass</span><span class="cell-tag">recorded</span></div>
+            <div class="cell-media">
+            <svg class="wave" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 14 L10 10 L20 16 L30 8 L40 18 L50 11 L60 15 L70 7 L80 17 L90 12 L100 16 L110 9 L120 13" /></svg>
+            <span class="cell-duration">0:08</span>
+            </div>
+            <div class="cell-title"><span class="cell-name">Take 2</span></div>
+          </a>
+  <div class="cell-actions">
+    <label class="icon-btn preview-btn play-btn" for="item-take-2" title="Preview" aria-label="Preview Take 2">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+    </label>
+    <label class="icon-btn preview-btn stop-btn" for="preview-none" title="Stop preview" aria-label="Stop preview Take 2">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+    </label>
+    <label class="icon-btn danger" for="confirm-take-2" title="Delete" aria-label="Delete Take 2">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+    </label>
+  </div>
+        </article>
+        <article class="cell cell-take-3 audio-cell">
+          <a class="cell-hit" href="rec-placeholder.html" aria-label="Edit Take 3">
+            <div class="cell-tags"><span class="cell-tag">bass</span><span class="cell-tag">recorded</span><span class="cell-tag">loop</span></div>
+            <div class="cell-media">
+            <svg class="wave" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 12 L6 12 L10 4 L16 20 L22 12 L30 12 L34 6 L40 18 L46 12 L60 12 L66 8 L72 16 L78 12 L120 12" /></svg>
+            <span class="cell-duration">0:16</span>
+            </div>
+            <div class="cell-title"><span class="cell-name">Take 3</span></div>
+          </a>
+  <div class="cell-actions">
+    <label class="icon-btn preview-btn play-btn" for="item-take-3" title="Preview" aria-label="Preview Take 3">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+    </label>
+    <label class="icon-btn preview-btn stop-btn" for="preview-none" title="Stop preview" aria-label="Stop preview Take 3">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+    </label>
+    <label class="icon-btn danger" for="confirm-take-3" title="Delete" aria-label="Delete Take 3">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+    </label>
+  </div>
+        </article>
+        <article class="cell cell-rain-loop audio-cell">
+          <a class="cell-hit" href="rec-placeholder.html" aria-label="Edit Rain Loop">
+            <div class="cell-tags"><span class="cell-tag">outdoor</span><span class="cell-tag">loop</span></div>
+            <div class="cell-media">
+            <svg class="wave" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 9 L9 14 L18 7 L27 17 L36 10 L45 15 L54 6 L63 18 L72 11 L81 16 L90 8 L99 15 L108 10 L120 12" /></svg>
+            <span class="cell-duration">0:30</span>
+            </div>
+            <div class="cell-title"><span class="cell-name">Rain Loop</span></div>
+          </a>
+  <div class="cell-actions">
+    <label class="icon-btn preview-btn play-btn" for="item-rain-loop" title="Preview" aria-label="Preview Rain Loop">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+    </label>
+    <label class="icon-btn preview-btn stop-btn" for="preview-none" title="Stop preview" aria-label="Stop preview Rain Loop">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+    </label>
+    <label class="icon-btn danger" for="confirm-rain-loop" title="Delete" aria-label="Delete Rain Loop">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+    </label>
+  </div>
+        </article>
+        <article class="cell cell-vocal-hum audio-cell">
+          <a class="cell-hit" href="rec-placeholder.html" aria-label="Edit Vocal Hum">
+            <div class="cell-tags"><span class="cell-tag">vocal</span><span class="cell-tag">recorded</span></div>
+            <div class="cell-media">
+            <svg class="wave" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 11 L7 7 L14 15 L21 5 L28 18 L35 9 L42 14 L49 6 L56 17 L63 10 L70 15 L77 8 L84 16 L91 7 L98 14 L105 9 L112 16 L120 11" /></svg>
+            <span class="cell-duration">0:09</span>
+            </div>
+            <div class="cell-title"><span class="cell-name">Vocal Hum</span></div>
+          </a>
+  <div class="cell-actions">
+    <label class="icon-btn preview-btn play-btn" for="item-vocal-hum" title="Preview" aria-label="Preview Vocal Hum">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+    </label>
+    <label class="icon-btn preview-btn stop-btn" for="preview-none" title="Stop preview" aria-label="Stop preview Vocal Hum">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+    </label>
+    <label class="icon-btn danger" for="confirm-vocal-hum" title="Delete" aria-label="Delete Vocal Hum">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+    </label>
+  </div>
+        </article>
+        <article class="cell cell-drum-bus audio-cell">
+          <a class="cell-hit" href="rec-placeholder.html" aria-label="Edit Drum Bus">
+            <div class="cell-tags"><span class="cell-tag">drums</span><span class="cell-tag">loop</span></div>
+            <div class="cell-media">
+            <svg class="wave" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 13 L12 9 L24 15 L36 5 L48 18 L60 10 L72 14 L84 7 L96 17 L108 11 L120 13" /></svg>
+            <span class="cell-duration">0:14</span>
+            </div>
+            <div class="cell-title"><span class="cell-name">Drum Bus</span></div>
+          </a>
+  <div class="cell-actions">
+    <label class="icon-btn preview-btn play-btn" for="item-drum-bus" title="Preview" aria-label="Preview Drum Bus">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+    </label>
+    <label class="icon-btn preview-btn stop-btn" for="preview-none" title="Stop preview" aria-label="Stop preview Drum Bus">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+    </label>
+    <label class="icon-btn danger" for="confirm-drum-bus" title="Delete" aria-label="Delete Drum Bus">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+    </label>
+  </div>
+        </article>
+        <article class="cell cell-guitar-sketch audio-cell">
+          <a class="cell-hit" href="rec-placeholder.html" aria-label="Edit Guitar Sketch">
+            <div class="cell-tags"><span class="cell-tag">guitar</span><span class="cell-tag">recorded</span></div>
+            <div class="cell-media">
+            <svg class="wave" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 10 L10 13 L20 6 L30 16 L40 9 L50 14 L60 5 L70 17 L80 10 L90 15 L100 8 L110 16 L120 11" /></svg>
+            <span class="cell-duration">0:11</span>
+            </div>
+            <div class="cell-title"><span class="cell-name">Guitar Sketch</span></div>
+          </a>
+  <div class="cell-actions">
+    <label class="icon-btn preview-btn play-btn" for="item-guitar-sketch" title="Preview" aria-label="Preview Guitar Sketch">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+    </label>
+    <label class="icon-btn preview-btn stop-btn" for="preview-none" title="Stop preview" aria-label="Stop preview Guitar Sketch">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+    </label>
+    <label class="icon-btn danger" for="confirm-guitar-sketch" title="Delete" aria-label="Delete Guitar Sketch">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+    </label>
+  </div>
+        </article>
+
+        <label class="cell cell-add" for="import-audios">
+          <span class="add-inner">
+            <span class="add-plus" aria-hidden="true">+</span>
+            <span class="add-label">Import audio</span>
+            <span class="add-hint">from hard drive</span>
+          </span>
+        </label>
+            </section>
+            <section class="lib-grid grid-sounds" aria-label="Sounds">
+        <article class="cell cell-rust-kick sound-cell">
+          <a class="cell-hit" href="soundbank-placeholder.html" aria-label="Edit Rust Kick">
+            <div class="cell-tags"><span class="cell-tag">kick</span><span class="cell-tag">acoustic</span><span class="cell-tag">one-shot</span></div>
+            <div class="cell-media">
+            <svg class="wave wave-sound" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 12 L6 12 L10 4 L16 20 L22 12 L30 12 L34 6 L40 18 L46 12 L60 12 L66 8 L72 16 L78 12 L120 12" /></svg>
+            <span class="cell-badge"><i class="kit-dot" style="background:#e07a5f"></i>Rust Kit</span>
+            </div>
+            <div class="cell-title"><span class="cell-name">Rust Kick</span></div>
+          </a>
+  <div class="cell-actions">
+    <label class="icon-btn preview-btn play-btn" for="item-rust-kick" title="Preview" aria-label="Preview Rust Kick">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+    </label>
+    <label class="icon-btn preview-btn stop-btn" for="preview-none" title="Stop preview" aria-label="Stop preview Rust Kick">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+    </label>
+    <label class="icon-btn danger" for="confirm-rust-kick" title="Delete" aria-label="Delete Rust Kick">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+    </label>
+  </div>
+        </article>
+        <article class="cell cell-rust-snare sound-cell">
+          <a class="cell-hit" href="soundbank-placeholder.html" aria-label="Edit Rust Snare">
+            <div class="cell-tags"><span class="cell-tag">snare</span><span class="cell-tag">acoustic</span></div>
+            <div class="cell-media">
+            <svg class="wave wave-sound" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 9 L9 14 L18 7 L27 17 L36 10 L45 15 L54 6 L63 18 L72 11 L81 16 L90 8 L99 15 L108 10 L120 12" /></svg>
+            <span class="cell-badge"><i class="kit-dot" style="background:#e07a5f"></i>Rust Kit</span>
+            </div>
+            <div class="cell-title"><span class="cell-name">Rust Snare</span></div>
+          </a>
+  <div class="cell-actions">
+    <label class="icon-btn preview-btn play-btn" for="item-rust-snare" title="Preview" aria-label="Preview Rust Snare">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+    </label>
+    <label class="icon-btn preview-btn stop-btn" for="preview-none" title="Stop preview" aria-label="Stop preview Rust Snare">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+    </label>
+    <label class="icon-btn danger" for="confirm-rust-snare" title="Delete" aria-label="Delete Rust Snare">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+    </label>
+  </div>
+        </article>
+        <article class="cell cell-rust-hat sound-cell">
+          <a class="cell-hit" href="soundbank-placeholder.html" aria-label="Edit Rust Hat">
+            <div class="cell-tags"><span class="cell-tag">hat</span><span class="cell-tag">acoustic</span><span class="cell-tag">one-shot</span></div>
+            <div class="cell-media">
+            <svg class="wave wave-sound" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 11 L7 7 L14 15 L21 5 L28 18 L35 9 L42 14 L49 6 L56 17 L63 10 L70 15 L77 8 L84 16 L91 7 L98 14 L105 9 L112 16 L120 11" /></svg>
+            <span class="cell-badge"><i class="kit-dot" style="background:#e07a5f"></i>Rust Kit</span>
+            </div>
+            <div class="cell-title"><span class="cell-name">Rust Hat</span></div>
+          </a>
+  <div class="cell-actions">
+    <label class="icon-btn preview-btn play-btn" for="item-rust-hat" title="Preview" aria-label="Preview Rust Hat">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+    </label>
+    <label class="icon-btn preview-btn stop-btn" for="preview-none" title="Stop preview" aria-label="Stop preview Rust Hat">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+    </label>
+    <label class="icon-btn danger" for="confirm-rust-hat" title="Delete" aria-label="Delete Rust Hat">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+    </label>
+  </div>
+        </article>
+        <article class="cell cell-glass-bell sound-cell">
+          <a class="cell-hit" href="soundbank-placeholder.html" aria-label="Edit Glass Bell">
+            <div class="cell-tags"><span class="cell-tag">bell</span><span class="cell-tag">electronic</span></div>
+            <div class="cell-media">
+            <svg class="wave wave-sound" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 13 L12 9 L24 15 L36 5 L48 18 L60 10 L72 14 L84 7 L96 17 L108 11 L120 13" /></svg>
+            <span class="cell-badge"><i class="kit-dot" style="background:#9b8ce8"></i>Glass Kit</span>
+            </div>
+            <div class="cell-title"><span class="cell-name">Glass Bell</span></div>
+          </a>
+  <div class="cell-actions">
+    <label class="icon-btn preview-btn play-btn" for="item-glass-bell" title="Preview" aria-label="Preview Glass Bell">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+    </label>
+    <label class="icon-btn preview-btn stop-btn" for="preview-none" title="Stop preview" aria-label="Stop preview Glass Bell">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+    </label>
+    <label class="icon-btn danger" for="confirm-glass-bell" title="Delete" aria-label="Delete Glass Bell">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+    </label>
+  </div>
+        </article>
+        <article class="cell cell-moss-chord sound-cell">
+          <a class="cell-hit" href="soundbank-placeholder.html" aria-label="Edit Moss Chord">
+            <div class="cell-tags"><span class="cell-tag">chords</span><span class="cell-tag">warm</span><span class="cell-tag">pad</span></div>
+            <div class="cell-media">
+            <svg class="wave wave-sound" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 10 L10 13 L20 6 L30 16 L40 9 L50 14 L60 5 L70 17 L80 10 L90 15 L100 8 L110 16 L120 11" /></svg>
+            <span class="cell-badge"><i class="kit-dot" style="background:#9fbfa9"></i>Moss Pad</span>
+            </div>
+            <div class="cell-title"><span class="cell-name">Moss Chord</span></div>
+          </a>
+  <div class="cell-actions">
+    <label class="icon-btn preview-btn play-btn" for="item-moss-chord" title="Preview" aria-label="Preview Moss Chord">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+    </label>
+    <label class="icon-btn preview-btn stop-btn" for="preview-none" title="Stop preview" aria-label="Stop preview Moss Chord">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+    </label>
+    <label class="icon-btn danger" for="confirm-moss-chord" title="Delete" aria-label="Delete Moss Chord">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+    </label>
+  </div>
+        </article>
+        <article class="cell cell-ember-drone sound-cell">
+          <a class="cell-hit" href="soundbank-placeholder.html" aria-label="Edit Ember Drone">
+            <div class="cell-tags"><span class="cell-tag">drone</span><span class="cell-tag">dark</span><span class="cell-tag">pad</span></div>
+            <div class="cell-media">
+            <svg class="wave wave-sound" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 12 L8 6 L15 17 L23 4 L31 18 L39 8 L47 16 L55 5 L63 19 L71 9 L79 15 L87 4 L95 18 L103 8 L111 16 L120 11" /></svg>
+            <span class="cell-badge"><i class="kit-dot" style="background:#e8b86a"></i>Ember Pad</span>
+            </div>
+            <div class="cell-title"><span class="cell-name">Ember Drone</span></div>
+          </a>
+  <div class="cell-actions">
+    <label class="icon-btn preview-btn play-btn" for="item-ember-drone" title="Preview" aria-label="Preview Ember Drone">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+    </label>
+    <label class="icon-btn preview-btn stop-btn" for="preview-none" title="Stop preview" aria-label="Stop preview Ember Drone">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+    </label>
+    <label class="icon-btn danger" for="confirm-ember-drone" title="Delete" aria-label="Delete Ember Drone">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+    </label>
+  </div>
+        </article>
+        <article class="cell cell-field-snare sound-cell">
+          <a class="cell-hit" href="soundbank-placeholder.html" aria-label="Edit Field Snare">
+            <div class="cell-tags"><span class="cell-tag">snare</span><span class="cell-tag">one-shot</span></div>
+            <div class="cell-media">
+            <svg class="wave wave-sound" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 14 L10 10 L20 16 L30 8 L40 18 L50 11 L60 15 L70 7 L80 17 L90 12 L100 16 L110 9 L120 13" /></svg>
+            <span class="cell-badge unassigned">Unassigned</span>
+            </div>
+            <div class="cell-title"><span class="cell-name">Field Snare</span></div>
+          </a>
+  <div class="cell-actions">
+    <label class="icon-btn preview-btn play-btn" for="item-field-snare" title="Preview" aria-label="Preview Field Snare">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+    </label>
+    <label class="icon-btn preview-btn stop-btn" for="preview-none" title="Stop preview" aria-label="Stop preview Field Snare">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+    </label>
+    <label class="icon-btn danger" for="confirm-field-snare" title="Delete" aria-label="Delete Field Snare">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+    </label>
+  </div>
+        </article>
+
+        <label class="cell cell-add" for="import-sounds">
+          <span class="add-inner">
+            <span class="add-plus" aria-hidden="true">+</span>
+            <span class="add-label">Import sound</span>
+            <span class="add-hint">from hard drive</span>
+          </span>
+        </label>
+            </section>
+            <section class="lib-grid grid-soundbanks" aria-label="Soundbanks">
+        <article class="cell cell-rust-kit bank-cell bank-beat">
+          <a class="cell-hit" href="soundbank-placeholder.html" aria-label="Edit Rust Kit">
+            <div class="cell-tags"><span class="cell-tag">drums</span><span class="cell-tag">acoustic</span></div>
+            <div class="cell-bank-top">
+            <span class="bank-color" style="background:#e07a5f"></span>
+            <span class="type-badge beat">Beat</span>
+            <span class="cell-count">3 sounds</span>
+            </div>
+            <div class="cell-title"><span class="cell-name">Rust Kit</span></div>
+          </a>
+  <div class="cell-actions">
+    <label class="icon-btn preview-btn play-btn" for="item-rust-kit" title="Preview" aria-label="Preview Rust Kit">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+    </label>
+    <label class="icon-btn preview-btn stop-btn" for="preview-none" title="Stop preview" aria-label="Stop preview Rust Kit">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+    </label>
+    <label class="icon-btn danger" for="confirm-rust-kit" title="Delete" aria-label="Delete Rust Kit">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+    </label>
+  </div>
+        </article>
+        <article class="cell cell-glass-kit bank-cell bank-beat">
+          <a class="cell-hit" href="soundbank-placeholder.html" aria-label="Edit Glass Kit">
+            <div class="cell-tags"><span class="cell-tag">drums</span><span class="cell-tag">electronic</span></div>
+            <div class="cell-bank-top">
+            <span class="bank-color" style="background:#9b8ce8"></span>
+            <span class="type-badge beat">Beat</span>
+            <span class="cell-count">2 sounds</span>
+            </div>
+            <div class="cell-title"><span class="cell-name">Glass Kit</span></div>
+          </a>
+  <div class="cell-actions">
+    <label class="icon-btn preview-btn play-btn" for="item-glass-kit" title="Preview" aria-label="Preview Glass Kit">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+    </label>
+    <label class="icon-btn preview-btn stop-btn" for="preview-none" title="Stop preview" aria-label="Stop preview Glass Kit">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+    </label>
+    <label class="icon-btn danger" for="confirm-glass-kit" title="Delete" aria-label="Delete Glass Kit">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+    </label>
+  </div>
+        </article>
+        <article class="cell cell-deep-kit bank-cell bank-beat">
+          <a class="cell-hit" href="soundbank-placeholder.html" aria-label="Edit Deep Kit">
+            <div class="cell-tags"><span class="cell-tag">drums</span><span class="cell-tag">deep</span></div>
+            <div class="cell-bank-top">
+            <span class="bank-color" style="background:#4fb8a6"></span>
+            <span class="type-badge beat">Beat</span>
+            <span class="cell-count">2 sounds</span>
+            </div>
+            <div class="cell-title"><span class="cell-name">Deep Kit</span></div>
+          </a>
+  <div class="cell-actions">
+    <label class="icon-btn preview-btn play-btn" for="item-deep-kit" title="Preview" aria-label="Preview Deep Kit">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+    </label>
+    <label class="icon-btn preview-btn stop-btn" for="preview-none" title="Stop preview" aria-label="Stop preview Deep Kit">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+    </label>
+    <label class="icon-btn danger" for="confirm-deep-kit" title="Delete" aria-label="Delete Deep Kit">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+    </label>
+  </div>
+        </article>
+        <article class="cell cell-break-kit bank-cell bank-beat">
+          <a class="cell-hit" href="soundbank-placeholder.html" aria-label="Edit Break Kit">
+            <div class="cell-tags"><span class="cell-tag">drums</span><span class="cell-tag">break</span></div>
+            <div class="cell-bank-top">
+            <span class="bank-color" style="background:#6aa7e8"></span>
+            <span class="type-badge beat">Beat</span>
+            <span class="cell-count">3 sounds</span>
+            </div>
+            <div class="cell-title"><span class="cell-name">Break Kit</span></div>
+          </a>
+  <div class="cell-actions">
+    <label class="icon-btn preview-btn play-btn" for="item-break-kit" title="Preview" aria-label="Preview Break Kit">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+    </label>
+    <label class="icon-btn preview-btn stop-btn" for="preview-none" title="Stop preview" aria-label="Stop preview Break Kit">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+    </label>
+    <label class="icon-btn danger" for="confirm-break-kit" title="Delete" aria-label="Delete Break Kit">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+    </label>
+  </div>
+        </article>
+        <article class="cell cell-moss-pad bank-cell bank-pad">
+          <a class="cell-hit" href="soundbank-placeholder.html" aria-label="Edit Moss Pad">
+            <div class="cell-tags"><span class="cell-tag">pad</span><span class="cell-tag">warm</span></div>
+            <div class="cell-bank-top">
+            <span class="bank-color" style="background:#9fbfa9"></span>
+            <span class="type-badge pad">Pad</span>
+            <span class="cell-count">1 sound</span>
+            </div>
+            <div class="cell-title"><span class="cell-name">Moss Pad</span></div>
+          </a>
+  <div class="cell-actions">
+    <label class="icon-btn preview-btn play-btn" for="item-moss-pad" title="Preview" aria-label="Preview Moss Pad">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+    </label>
+    <label class="icon-btn preview-btn stop-btn" for="preview-none" title="Stop preview" aria-label="Stop preview Moss Pad">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+    </label>
+    <label class="icon-btn danger" for="confirm-moss-pad" title="Delete" aria-label="Delete Moss Pad">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+    </label>
+  </div>
+        </article>
+        <article class="cell cell-ember-pad bank-cell bank-pad">
+          <a class="cell-hit" href="soundbank-placeholder.html" aria-label="Edit Ember Pad">
+            <div class="cell-tags"><span class="cell-tag">pad</span><span class="cell-tag">dark</span></div>
+            <div class="cell-bank-top">
+            <span class="bank-color" style="background:#e8b86a"></span>
+            <span class="type-badge pad">Pad</span>
+            <span class="cell-count">1 sound</span>
+            </div>
+            <div class="cell-title"><span class="cell-name">Ember Pad</span></div>
+          </a>
+  <div class="cell-actions">
+    <label class="icon-btn preview-btn play-btn" for="item-ember-pad" title="Preview" aria-label="Preview Ember Pad">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+    </label>
+    <label class="icon-btn preview-btn stop-btn" for="preview-none" title="Stop preview" aria-label="Stop preview Ember Pad">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+    </label>
+    <label class="icon-btn danger" for="confirm-ember-pad" title="Delete" aria-label="Delete Ember Pad">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+    </label>
+  </div>
+        </article>
+        <article class="cell cell-night-pad bank-cell bank-pad">
+          <a class="cell-hit" href="soundbank-placeholder.html" aria-label="Edit Night Pad">
+            <div class="cell-tags"><span class="cell-tag">pad</span><span class="cell-tag">dark</span></div>
+            <div class="cell-bank-top">
+            <span class="bank-color" style="background:#8e8ea8"></span>
+            <span class="type-badge pad">Pad</span>
+            <span class="cell-count">1 sound</span>
+            </div>
+            <div class="cell-title"><span class="cell-name">Night Pad</span></div>
+          </a>
+  <div class="cell-actions">
+    <label class="icon-btn preview-btn play-btn" for="item-night-pad" title="Preview" aria-label="Preview Night Pad">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+    </label>
+    <label class="icon-btn preview-btn stop-btn" for="preview-none" title="Stop preview" aria-label="Stop preview Night Pad">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+    </label>
+    <label class="icon-btn danger" for="confirm-night-pad" title="Delete" aria-label="Delete Night Pad">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+    </label>
+  </div>
+        </article>
+        <article class="cell cell-dust-pad bank-cell bank-pad">
+          <a class="cell-hit" href="soundbank-placeholder.html" aria-label="Edit Dust Pad">
+            <div class="cell-tags"><span class="cell-tag">pad</span><span class="cell-tag">dusty</span></div>
+            <div class="cell-bank-top">
+            <span class="bank-color" style="background:#c9a87c"></span>
+            <span class="type-badge pad">Pad</span>
+            <span class="cell-count">1 sound</span>
+            </div>
+            <div class="cell-title"><span class="cell-name">Dust Pad</span></div>
+          </a>
+  <div class="cell-actions">
+    <label class="icon-btn preview-btn play-btn" for="item-dust-pad" title="Preview" aria-label="Preview Dust Pad">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+    </label>
+    <label class="icon-btn preview-btn stop-btn" for="preview-none" title="Stop preview" aria-label="Stop preview Dust Pad">
+      <svg class="fill-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+    </label>
+    <label class="icon-btn danger" for="confirm-dust-pad" title="Delete" aria-label="Delete Dust Pad">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+    </label>
+  </div>
+        </article>
+            </section>
+          </div>
+        </div>
+
+        <div class="preview-toast" aria-live="polite">
+          <span class="preview-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span class="preview-item preview-take-1"><span class="preview-text"><small>Previewing</small><strong>Take 1</strong></span></span>
+          <span class="preview-item preview-take-2"><span class="preview-text"><small>Previewing</small><strong>Take 2</strong></span></span>
+          <span class="preview-item preview-take-3"><span class="preview-text"><small>Previewing</small><strong>Take 3</strong></span></span>
+          <span class="preview-item preview-rain-loop"><span class="preview-text"><small>Previewing</small><strong>Rain Loop</strong></span></span>
+          <span class="preview-item preview-vocal-hum"><span class="preview-text"><small>Previewing</small><strong>Vocal Hum</strong></span></span>
+          <span class="preview-item preview-drum-bus"><span class="preview-text"><small>Previewing</small><strong>Drum Bus</strong></span></span>
+          <span class="preview-item preview-guitar-sketch"><span class="preview-text"><small>Previewing</small><strong>Guitar Sketch</strong></span></span>
+          <span class="preview-item preview-rust-kick"><span class="preview-text"><small>Previewing</small><strong>Rust Kick</strong></span></span>
+          <span class="preview-item preview-rust-snare"><span class="preview-text"><small>Previewing</small><strong>Rust Snare</strong></span></span>
+          <span class="preview-item preview-rust-hat"><span class="preview-text"><small>Previewing</small><strong>Rust Hat</strong></span></span>
+          <span class="preview-item preview-glass-bell"><span class="preview-text"><small>Previewing</small><strong>Glass Bell</strong></span></span>
+          <span class="preview-item preview-moss-chord"><span class="preview-text"><small>Previewing</small><strong>Moss Chord</strong></span></span>
+          <span class="preview-item preview-ember-drone"><span class="preview-text"><small>Previewing</small><strong>Ember Drone</strong></span></span>
+          <span class="preview-item preview-field-snare"><span class="preview-text"><small>Previewing</small><strong>Field Snare</strong></span></span>
+          <span class="preview-item preview-rust-kit"><span class="preview-text"><small>Previewing</small><strong>Rust Kit</strong></span></span>
+          <span class="preview-item preview-glass-kit"><span class="preview-text"><small>Previewing</small><strong>Glass Kit</strong></span></span>
+          <span class="preview-item preview-deep-kit"><span class="preview-text"><small>Previewing</small><strong>Deep Kit</strong></span></span>
+          <span class="preview-item preview-break-kit"><span class="preview-text"><small>Previewing</small><strong>Break Kit</strong></span></span>
+          <span class="preview-item preview-moss-pad"><span class="preview-text"><small>Previewing</small><strong>Moss Pad</strong></span></span>
+          <span class="preview-item preview-ember-pad"><span class="preview-text"><small>Previewing</small><strong>Ember Pad</strong></span></span>
+          <span class="preview-item preview-night-pad"><span class="preview-text"><small>Previewing</small><strong>Night Pad</strong></span></span>
+          <span class="preview-item preview-dust-pad"><span class="preview-text"><small>Previewing</small><strong>Dust Pad</strong></span></span>
+          <label class="toast-close" for="preview-none" title="Close preview" aria-label="Close preview">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+          </label>
+        </div>
+
+        <div class="modals">
+    <div class="modal-confirm modal-confirm-take-1" role="dialog" aria-modal="true" aria-label="Delete Take 1">
+      <div class="modal-card">
+        <h2>Delete “Take 1”?</h2>
+        <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+        <div class="modal-actions">
+          <label class="btn" for="confirm-take-1">Cancel</label>
+          <label class="btn danger" for="delete-take-1">Delete</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-confirm modal-confirm-take-2" role="dialog" aria-modal="true" aria-label="Delete Take 2">
+      <div class="modal-card">
+        <h2>Delete “Take 2”?</h2>
+        <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+        <div class="modal-actions">
+          <label class="btn" for="confirm-take-2">Cancel</label>
+          <label class="btn danger" for="delete-take-2">Delete</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-confirm modal-confirm-take-3" role="dialog" aria-modal="true" aria-label="Delete Take 3">
+      <div class="modal-card">
+        <h2>Delete “Take 3”?</h2>
+        <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+        <div class="modal-actions">
+          <label class="btn" for="confirm-take-3">Cancel</label>
+          <label class="btn danger" for="delete-take-3">Delete</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-confirm modal-confirm-rain-loop" role="dialog" aria-modal="true" aria-label="Delete Rain Loop">
+      <div class="modal-card">
+        <h2>Delete “Rain Loop”?</h2>
+        <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+        <div class="modal-actions">
+          <label class="btn" for="confirm-rain-loop">Cancel</label>
+          <label class="btn danger" for="delete-rain-loop">Delete</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-confirm modal-confirm-vocal-hum" role="dialog" aria-modal="true" aria-label="Delete Vocal Hum">
+      <div class="modal-card">
+        <h2>Delete “Vocal Hum”?</h2>
+        <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+        <div class="modal-actions">
+          <label class="btn" for="confirm-vocal-hum">Cancel</label>
+          <label class="btn danger" for="delete-vocal-hum">Delete</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-confirm modal-confirm-drum-bus" role="dialog" aria-modal="true" aria-label="Delete Drum Bus">
+      <div class="modal-card">
+        <h2>Delete “Drum Bus”?</h2>
+        <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+        <div class="modal-actions">
+          <label class="btn" for="confirm-drum-bus">Cancel</label>
+          <label class="btn danger" for="delete-drum-bus">Delete</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-confirm modal-confirm-guitar-sketch" role="dialog" aria-modal="true" aria-label="Delete Guitar Sketch">
+      <div class="modal-card">
+        <h2>Delete “Guitar Sketch”?</h2>
+        <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+        <div class="modal-actions">
+          <label class="btn" for="confirm-guitar-sketch">Cancel</label>
+          <label class="btn danger" for="delete-guitar-sketch">Delete</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-confirm modal-confirm-rust-kick" role="dialog" aria-modal="true" aria-label="Delete Rust Kick">
+      <div class="modal-card">
+        <h2>Delete “Rust Kick”?</h2>
+        <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+        <div class="modal-actions">
+          <label class="btn" for="confirm-rust-kick">Cancel</label>
+          <label class="btn danger" for="delete-rust-kick">Delete</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-confirm modal-confirm-rust-snare" role="dialog" aria-modal="true" aria-label="Delete Rust Snare">
+      <div class="modal-card">
+        <h2>Delete “Rust Snare”?</h2>
+        <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+        <div class="modal-actions">
+          <label class="btn" for="confirm-rust-snare">Cancel</label>
+          <label class="btn danger" for="delete-rust-snare">Delete</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-confirm modal-confirm-rust-hat" role="dialog" aria-modal="true" aria-label="Delete Rust Hat">
+      <div class="modal-card">
+        <h2>Delete “Rust Hat”?</h2>
+        <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+        <div class="modal-actions">
+          <label class="btn" for="confirm-rust-hat">Cancel</label>
+          <label class="btn danger" for="delete-rust-hat">Delete</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-confirm modal-confirm-glass-bell" role="dialog" aria-modal="true" aria-label="Delete Glass Bell">
+      <div class="modal-card">
+        <h2>Delete “Glass Bell”?</h2>
+        <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+        <div class="modal-actions">
+          <label class="btn" for="confirm-glass-bell">Cancel</label>
+          <label class="btn danger" for="delete-glass-bell">Delete</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-confirm modal-confirm-moss-chord" role="dialog" aria-modal="true" aria-label="Delete Moss Chord">
+      <div class="modal-card">
+        <h2>Delete “Moss Chord”?</h2>
+        <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+        <div class="modal-actions">
+          <label class="btn" for="confirm-moss-chord">Cancel</label>
+          <label class="btn danger" for="delete-moss-chord">Delete</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-confirm modal-confirm-ember-drone" role="dialog" aria-modal="true" aria-label="Delete Ember Drone">
+      <div class="modal-card">
+        <h2>Delete “Ember Drone”?</h2>
+        <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+        <div class="modal-actions">
+          <label class="btn" for="confirm-ember-drone">Cancel</label>
+          <label class="btn danger" for="delete-ember-drone">Delete</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-confirm modal-confirm-field-snare" role="dialog" aria-modal="true" aria-label="Delete Field Snare">
+      <div class="modal-card">
+        <h2>Delete “Field Snare”?</h2>
+        <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+        <div class="modal-actions">
+          <label class="btn" for="confirm-field-snare">Cancel</label>
+          <label class="btn danger" for="delete-field-snare">Delete</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-confirm modal-confirm-rust-kit" role="dialog" aria-modal="true" aria-label="Delete Rust Kit">
+      <div class="modal-card">
+        <h2>Delete “Rust Kit”?</h2>
+        <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+        <div class="modal-actions">
+          <label class="btn" for="confirm-rust-kit">Cancel</label>
+          <label class="btn danger" for="delete-rust-kit">Delete</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-confirm modal-confirm-glass-kit" role="dialog" aria-modal="true" aria-label="Delete Glass Kit">
+      <div class="modal-card">
+        <h2>Delete “Glass Kit”?</h2>
+        <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+        <div class="modal-actions">
+          <label class="btn" for="confirm-glass-kit">Cancel</label>
+          <label class="btn danger" for="delete-glass-kit">Delete</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-confirm modal-confirm-deep-kit" role="dialog" aria-modal="true" aria-label="Delete Deep Kit">
+      <div class="modal-card">
+        <h2>Delete “Deep Kit”?</h2>
+        <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+        <div class="modal-actions">
+          <label class="btn" for="confirm-deep-kit">Cancel</label>
+          <label class="btn danger" for="delete-deep-kit">Delete</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-confirm modal-confirm-break-kit" role="dialog" aria-modal="true" aria-label="Delete Break Kit">
+      <div class="modal-card">
+        <h2>Delete “Break Kit”?</h2>
+        <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+        <div class="modal-actions">
+          <label class="btn" for="confirm-break-kit">Cancel</label>
+          <label class="btn danger" for="delete-break-kit">Delete</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-confirm modal-confirm-moss-pad" role="dialog" aria-modal="true" aria-label="Delete Moss Pad">
+      <div class="modal-card">
+        <h2>Delete “Moss Pad”?</h2>
+        <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+        <div class="modal-actions">
+          <label class="btn" for="confirm-moss-pad">Cancel</label>
+          <label class="btn danger" for="delete-moss-pad">Delete</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-confirm modal-confirm-ember-pad" role="dialog" aria-modal="true" aria-label="Delete Ember Pad">
+      <div class="modal-card">
+        <h2>Delete “Ember Pad”?</h2>
+        <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+        <div class="modal-actions">
+          <label class="btn" for="confirm-ember-pad">Cancel</label>
+          <label class="btn danger" for="delete-ember-pad">Delete</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-confirm modal-confirm-night-pad" role="dialog" aria-modal="true" aria-label="Delete Night Pad">
+      <div class="modal-card">
+        <h2>Delete “Night Pad”?</h2>
+        <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+        <div class="modal-actions">
+          <label class="btn" for="confirm-night-pad">Cancel</label>
+          <label class="btn danger" for="delete-night-pad">Delete</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-confirm modal-confirm-dust-pad" role="dialog" aria-modal="true" aria-label="Delete Dust Pad">
+      <div class="modal-card">
+        <h2>Delete “Dust Pad”?</h2>
+        <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+        <div class="modal-actions">
+          <label class="btn" for="confirm-dust-pad">Cancel</label>
+          <label class="btn danger" for="delete-dust-pad">Delete</label>
+        </div>
+      </div>
+    </div>
+        </div>
+      </main>
+    </div>
+  </body>
+</html>
