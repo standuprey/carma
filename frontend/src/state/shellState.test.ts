@@ -88,18 +88,18 @@ describe("shell state", () => {
     expect(state.mode).toBe("bar");
     expect(state.fixtures.beats).toHaveLength(4);
     const newBeat = state.fixtures.beats[3];
-    expect(newBeat.name).toBe("New beat");
+    expect(newBeat.name).toBe("Beat D");
     expect(state.selection.beat).toBe(newBeat.id);
 
     state = reducer(state, { type: "createPad" });
     const newPad = state.fixtures.pads[3];
-    expect(newPad.name).toBe("New pad");
+    expect(newPad.name).toBe("Pad D");
     expect(state.selection.pad).toBe(newPad.id);
 
     state = reducer(state, { type: "addBass", name: "session.wav" });
     const newTake = state.fixtures.bassTakes[3];
     expect(newTake.name).toBe("session.wav");
-    expect(newTake.label).toBe("T4");
+    expect(newTake.label).toBe("D");
     expect(state.selection.bass).toBe(newTake.id);
 
     state = reducer(state, { type: "reset" });

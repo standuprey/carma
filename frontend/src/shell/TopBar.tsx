@@ -6,6 +6,8 @@ interface TopBarProps {
   screen: Screen;
   playing: boolean;
   bar: number;
+  bars?: number;
+  divisions?: number;
   onTogglePlay: () => void;
   onMode: (mode: Mode) => void;
   onScreen: (screen: Screen) => void;
@@ -15,6 +17,8 @@ export default function TopBar({
   screen,
   playing,
   bar,
+  bars = 4,
+  divisions = 16,
   onTogglePlay,
   onMode,
   onScreen,
@@ -26,6 +30,18 @@ export default function TopBar({
           <CarmaMark size={24} />
         </div>
         <span className="wordmark">carma</span>
+        {screen === "bar" && (
+          <div className="topbar-meta">
+            <div className="bars-control">
+              <span className="control-label"># of bars</span>
+              <span className="seg active">{bars}</span>
+            </div>
+            <div className="divisions-control">
+              <span className="control-label"># of divisions per bar</span>
+              <span className="seg active">{divisions}</span>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="transport" aria-label="Transport">
@@ -40,6 +56,12 @@ export default function TopBar({
       </div>
 
       <div className="top-actions">
+        <button type="button" className="nav-icon undo-btn" aria-label="Undo" title="Undo">
+          <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16">
+            <path d="M9 7H5v4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M5 11c1.5-3.5 4.5-5 8-4 3 .8 5 3 5 6 0 3.5-3 6-7 6H8" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
         <div className="mode-switch" role="group" aria-label="Mode">
           <button type="button" className={`mode-option${screen === "bar" ? " active" : ""}`} aria-pressed={screen === "bar"} onClick={() => onMode("bar")}>
             Bar

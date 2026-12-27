@@ -1,0 +1,588 @@
+import { useState, type Dispatch } from "react";
+import { cloneRows, nextItemLabel, type BeatPattern, type Fixtures, type PadPattern, type Section, type TimelineRow } from "../state/fixtures";
+import type { ShellAction, ShellState } from "../state/shellState";
+import "./barRows.css";
+
+const INSTRUMENTS = ["Kick", "Snare", "Hat", "Perc"];
+const NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const CHORDS = [
+  ["—", "none"],
+  ["maj", "maj"],
+  ["min", "min"],
+  ["dim", "dim"],
+  ["aug", "aug"],
+  ["sus2", "sus2"],
+  ["sus4", "sus4"],
+  ["6", "6"],
+  ["7", "7"],
+  ["maj7", "maj7"],
+  ["min7", "min7"],
+  ["m6", "m6"],
+] as const;
+const OCTAVES = [0, 1, 2, 3, 4, 5];
+const BEAT_KITS = ["rust", "moss", "rust", "glass"];
+const PAD_KITS = ["glass", "moss", "glass", "rust"];
+
+interface SectionMeta {
+  mute: boolean;
+  solo: boolean;
+  gain: number;
+  pan: number;
+}
+
+interface BarWorkspaceProps {
+  state: ShellState;
+  dispatch: Dispatch<ShellAction>;
+  timelineLength: number;
+}
+
+function normalizedRow(row: TimelineRow, index: number, variant: "beat" | "pad"): TimelineRow {
+  return {
+    ...row,
+    kitId: row.kitId ?? (variant === "beat" ? BEAT_KITS[index % 4] : PAD_KITS[index % 4]),
+    pan: row.pan ?? 0,
+    chord: row.chord ?? "none",
+    octave: row.octave ?? 4,
+  };
+}
+
+function instrumentOptions() {
+  return INSTRUMENTS;
+}
+
+function kitById(fixtures: Fixtures, id: string) {
+  return (
+    fixtures.soundbanks.find((bank) => bank.id === id) ??
+    fixtures.clapInstruments.find((item) => item.id === id) ??
+    fixtures.soundbanks[0]
+  );
+}
+
+function displayNote(row: TimelineRow): string {
+  const chord = row.chord && row.chord !== "none" ? row.chord : "";
+  return `${row.label}${chord}`;
+}
+
+export default function BarWorkspace({ state, dispatch, timelineLength }: BarWorkspaceProps) {
+  const { fixtures, selection } = state;
+  const [edits, setEdits] = useState<Record<string, TimelineRow[]>>({});
+  const [meta, setMeta] = useState<Record<Section, SectionMeta>>({
+    beat: { mute: false, solo: false, gain: 9, pan: 0 },
+    pad: { mute: false, solo: false, gain: 7, pan: 0 },
+    bass: { mute: false, solo: false, gain: 10, pan: 0 },
+  });
+  const [openPicker, setOpenPicker] = useState<string | null>(null);
+
+  const beat = fixtures.beats.find((item) => item.id === selection.beat) ?? fixtures.beats[0];
+  const pad = fixtures.pads.find((item) => item.id === selection.pad) ?? fixtures.pads[0];
+  const bass = fixtures.bassTakes.find((item) => item.id === selection.bass) ?? fixtures.bassTakes[0];
+  const sections: { section: Section; title: string }[] = [
+    { section: "beat", title: "Beats" },
+    { section: "pad", title: "Pads" },
+    { section: "bass", title: "Bass" },
+  ];
+
+  const rowsFor = (variant: "beat" | "pad"): TimelineRow[] => {
+    const item = variant === "beat" ? beat : pad;
+    const key = `${variant}:${item.id}`;
+    const base = variant === "beat" ? (beat as BeatPattern).notes : (pad as PadPattern).rows;
+    return (edits[key] ?? base).map((row, index) => normalizedRow(row, index, variant));
+  };
+
+  const setRows = (variant: "beat" | "pad", rows: TimelineRow[]) => {
+    const item = variant === "beat" ? beat : pad;
+    setEdits((current) => ({ ...current, [`${variant}:${item.id}`]: rows }));
+  };
+
+  const clearRows = (variant: "beat" | "pad") => {
+    const item = variant === "beat" ? beat : pad;
+    setEdits((current) => {
+      const key = `${variant}:${item.id}`;
+      if (!(key in current)) return current;
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const updateRow = (variant: "beat" | "pad", index: number, update: (row: TimelineRow) => TimelineRow) => {
+    const rows = rowsFor(variant);
+    setRows(
+      variant,
+      rows.map((row, rowIndex) => (rowIndex === index ? update(row) : row)),
+    );
+  };
+
+  const addRowAfter = (variant: "beat" | "pad", index: number) => {
+    const rows = rowsFor(variant);
+    const prev = rows[index];
+    if (!prev) return;
+    let label: string;
+    if (variant === "beat") {
+      const next = (INSTRUMENTS.indexOf(prev.label) + 1) % INSTRUMENTS.length;
+      label = instrumentOptions()[next];
+    } else {
+      const next = (NOTES.indexOf(prev.label) + 1) % NOTES.length;
+      label = NOTES[next];
+    }
+    const nextRow: TimelineRow = {
+      label,
+      steps: [],
+      kitId: prev.kitId,
+      pan: prev.pan ?? 0,
+      chord: variant === "pad" ? prev.chord ?? "none" : "none",
+      octave: prev.octave ?? 4,
+    };
+    setRows(variant, [...rows.slice(0, index + 1), nextRow, ...rows.slice(index + 1)]);
+  };
+
+  const toggleMute = (section: Section) =>
+    setMeta((current) => ({ ...current, [section]: { ...current[section], mute: !current[section].mute } }));
+  const toggleSolo = (section: Section) =>
+    setMeta((current) => ({ ...current, [section]: { ...current[section], solo: !current[section].solo } }));
+  const setGain = (section: Section, gain: number) =>
+    setMeta((current) => ({ ...current, [section]: { ...current[section], gain } }));
+  const setPan = (section: Section, pan: number) =>
+    setMeta((current) => ({ ...current, [section]: { ...current[section], pan } }));
+
+  const togglePicker = (key: string) => {
+    setOpenPicker((current) => (current === key ? null : key));
+  };
+
+  const selectKits = (variant: "pad" | "beat") =>
+    variant === "pad" ? [...fixtures.soundbanks, ...fixtures.clapInstruments] : fixtures.soundbanks;
+
+  const saveBeat = () => {
+    dispatch({ type: "saveBeat", beat: { ...beat, notes: cloneRows(rowsFor("beat")) } });
+    clearRows("beat");
+  };
+  const saveBeatAsNew = () => {
+    const slot = nextItemLabel(fixtures.beats);
+    dispatch({ type: "addNamedBeat", name: `Beat ${slot}`, notes: cloneRows(rowsFor("beat")) });
+    clearRows("beat");
+  };
+  const savePad = () => {
+    dispatch({ type: "savePad", pad: { ...pad, rows: cloneRows(rowsFor("pad")) } });
+    clearRows("pad");
+  };
+  const savePadAsNew = () => {
+    const slot = nextItemLabel(fixtures.pads);
+    dispatch({ type: "addNamedPad", name: `Pad ${slot}`, rows: cloneRows(rowsFor("pad")) });
+    clearRows("pad");
+  };
+
+  const openBassInRec = (id: string) => {
+    dispatch({ type: "select", section: "bass", id });
+    dispatch({ type: "openScreen", screen: "rec" });
+  };
+
+  const stepLabels = Array.from({ length: timelineLength }, (_, index) => `${Math.floor(index / 4) + 1}.${(index % 4) + 1}`);
+
+  const renderLibrary = (section: Section, items: { id: string; label: string; name: string }[]) => (
+    <div className="lib-list" role="group" aria-label={`Saved ${section === "beat" ? "beats" : section === "pad" ? "pad patterns" : "bass takes"}`}>
+      {items.map((item) => (
+        <div className="library-row" key={item.id}>
+          <button
+            type="button"
+            className={`library-item${item.id === selection[section] ? " selected" : ""}`}
+            aria-pressed={item.id === selection[section]}
+            onClick={() => dispatch({ type: "select", section, id: item.id })}
+            onDoubleClick={section === "bass" ? () => openBassInRec(item.id) : undefined}
+          >
+            <span className="badge">{item.label}</span>
+            <span className="lib-name">{item.name}</span>
+          </button>
+          <button
+            type="button"
+            className="lib-delete"
+            aria-label={`Delete ${item.name}`}
+            title={`Delete ${item.name}`}
+            onClick={() =>
+              dispatch(
+                section === "beat"
+                  ? { type: "deleteBeat", id: item.id }
+                  : section === "pad"
+                    ? { type: "deletePad", id: item.id }
+                    : { type: "deleteBass", id: item.id },
+              )
+            }
+          >
+            ×
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+
+  const renderHeader = (
+    section: Section,
+    variant: "beat" | "pad" | "bass",
+    slot: string,
+    nextSlot: string,
+    name: string,
+    onName: (name: string) => void,
+  ) => (
+    <header className="row-head">
+      <input
+        className="section-name"
+        type="text"
+        value={name}
+        aria-label={`${sections.find((entry) => entry.section === section)?.title} section name`}
+        onChange={(event) => onName(event.currentTarget.value)}
+      />
+      <div className="row-actions">
+        {variant !== "bass" && (
+          <>
+            <button
+              type="button"
+              className="action-btn slot-btn"
+              aria-label={`Save to slot ${slot}`}
+              title={`Save to slot ${slot}`}
+              onClick={variant === "beat" ? saveBeat : savePad}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h13" /><path d="M13 8l4 4-4 4" /></svg>
+              <span className="slot-badge">{slot}</span>
+            </button>
+            <button
+              type="button"
+              className="action-btn slot-btn"
+              aria-label={`Save as new in slot ${nextSlot}`}
+              title={`Save as new in slot ${nextSlot}`}
+              onClick={variant === "beat" ? saveBeatAsNew : savePadAsNew}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h13" /><path d="M13 8l4 4-4 4" /></svg>
+              <span className="slot-badge">{nextSlot}</span>
+            </button>
+          </>
+        )}
+        {variant === "bass" && (
+          <>
+            <button type="button" className="record-btn" aria-label="Record bass take">
+              <span className="rec-dot" aria-hidden="true" />Rec
+            </button>
+            <label className="metro-toggle">
+              <input type="checkbox" />
+              Metronome
+            </label>
+          </>
+        )}
+        <button
+          type="button"
+          className={`toggle mute-btn${meta[section].mute ? " active" : ""}`}
+          aria-label={`Mute ${section}`}
+          aria-pressed={meta[section].mute}
+          onClick={() => toggleMute(section)}
+        >
+          M
+        </button>
+        <button
+          type="button"
+          className={`toggle solo-btn${meta[section].solo ? " active" : ""}`}
+          aria-label={`Solo ${section}`}
+          aria-pressed={meta[section].solo}
+          onClick={() => toggleSolo(section)}
+        >
+          S
+        </button>
+      </div>
+    </header>
+  );
+
+  const renderStrip = (section: Section, showPan: boolean) => (
+    <div className="section-strip">
+      {showPan && (
+        <label className="pan section-pan" title={`${section} section pan`}>
+          <span className="sr-only">{section} section pan</span>
+          <input
+            type="range"
+            min={-100}
+            max={100}
+            value={meta[section].pan}
+            aria-label={`${section} pan`}
+            onChange={(event) => setPan(section, Number(event.currentTarget.value))}
+          />
+          <span className="pan-knob" aria-hidden="true" />
+        </label>
+      )}
+      <label className="gain-knob" title="Gain 0–11">
+        <span className="sr-only">{section} gain</span>
+        <input
+          type="range"
+          min={0}
+          max={11}
+          value={meta[section].gain}
+          aria-label={`${section} gain`}
+          onChange={(event) => setGain(section, Number(event.currentTarget.value))}
+        />
+        <span className="pan-knob" aria-hidden="true" />
+      </label>
+      <span className="meter" aria-hidden="true"><i /><i /></span>
+    </div>
+  );
+
+  const renderNoteRow = (variant: "beat" | "pad", row: TimelineRow, index: number) => {
+    const pickerBase = `${variant}:${variant === "beat" ? beat.id : pad.id}:${index}`;
+    const kit = kitById(fixtures, row.kitId ?? "");
+    const kits = selectKits(variant);
+    const noteDisplay = variant === "pad" ? displayNote(row) : row.label;
+    const notePickerKey = `${pickerBase}:note`;
+    const kitPickerKey = `${pickerBase}:kit`;
+    const noteOpen = openPicker === notePickerKey;
+    const kitOpen = openPicker === kitPickerKey;
+    const rowName = variant === "pad" ? `Pad note ${noteDisplay}${row.octave}` : `Beat instrument ${row.label}`;
+
+    return (
+      <div className="grid-row note-row" role="row" key={`${index}-${row.label}`}>
+        <div className="note-cell">
+          <div className={`note-picker${noteOpen ? " open" : ""}`}>
+            <button
+              type="button"
+              className="note-label"
+              aria-label={rowName}
+              aria-expanded={noteOpen}
+              onClick={() => togglePicker(notePickerKey)}
+            >
+              <span className="note-name note-display">
+                {variant === "pad" ? (
+                  <>
+                    {row.label}
+                    {row.chord && row.chord !== "none" ? row.chord : ""}
+                    <span className="octave-option">{row.octave}</span>
+                  </>
+                ) : (
+                  row.label
+                )}
+              </span>
+            </button>
+            {noteOpen && (
+              <div className="picker-pop note-pop three-col" role="group" aria-label={`${rowName} options`}>
+                {variant === "beat" ? (
+                  <div className="picker-col">
+                    <div className="picker-col-title">Instrument</div>
+                    {INSTRUMENTS.map((instrument) => (
+                      <button
+                        key={instrument}
+                        type="button"
+                        className={`picker-item${row.label === instrument ? " selected" : ""}`}
+                        onClick={() => updateRow("beat", index, (current) => ({ ...current, label: instrument }))}
+                      >
+                        <span className="picker-name">{instrument}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <>
+                    <div className="picker-col">
+                      <div className="picker-col-title">Note</div>
+                      {NOTES.map((note) => (
+                        <button
+                          key={note}
+                          type="button"
+                          className={`picker-item${row.label === note ? " selected" : ""}`}
+                          onClick={() => updateRow("pad", index, (current) => ({ ...current, label: note }))}
+                        >
+                          <span className="picker-name">{note}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <div className="picker-col">
+                      <div className="picker-col-title">Chord</div>
+                      {CHORDS.map(([label, slug]) => (
+                        <button
+                          key={slug}
+                          type="button"
+                          className={`picker-item${(row.chord ?? "none") === slug ? " selected" : ""}`}
+                          onClick={() => updateRow("pad", index, (current) => ({ ...current, chord: slug }))}
+                        >
+                          <span className="picker-name">{label}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <div className="picker-col">
+                      <div className="picker-col-title">Octave</div>
+                      {OCTAVES.map((octave) => (
+                        <button
+                          key={octave}
+                          type="button"
+                          className={`picker-item${row.octave === octave ? " selected" : ""}`}
+                          onClick={() => {
+                            updateRow("pad", index, (current) => ({ ...current, octave }));
+                            setOpenPicker(null);
+                          }}
+                        >
+                          <span className="picker-name">{octave}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+          <div className={`note-picker${kitOpen ? " open" : ""}`}>
+            <button
+              type="button"
+              className="note-label"
+              aria-label={`${row.label} kit ${kit.name}`}
+              aria-expanded={kitOpen}
+              onClick={() => togglePicker(kitPickerKey)}
+            >
+              <span className="pills">
+                <span className="pill" style={{ background: kit.color }}>{kit.name}</span>
+              </span>
+            </button>
+            {kitOpen && (
+              <div className="picker-pop" role="group" aria-label={`${row.label} kit options`}>
+                {kits.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`picker-item${kit.id === item.id ? " selected" : ""}`}
+                    onClick={() => updateRow(variant, index, (current) => ({ ...current, kitId: item.id }))}
+                  >
+                    <span className="swatch" style={{ background: item.color }} />
+                    <span className="picker-name">{item.name}</span>
+                    <span className="picker-tick">{kit.id === item.id ? "✓" : ""}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          {variant === "beat" && (
+            <label className="pan" title={`${row.label} pan`}>
+              <span className="sr-only">{row.label} pan</span>
+              <input
+                type="range"
+                min={-100}
+                max={100}
+                value={row.pan ?? 0}
+                aria-label={`${row.label} pan`}
+                onChange={(event) => updateRow("beat", index, (current) => ({ ...current, pan: Number(event.currentTarget.value) }))}
+              />
+              <span className="pan-knob" aria-hidden="true" />
+            </label>
+          )}
+        </div>
+        <div className="cells">
+          {Array.from({ length: timelineLength }, (_, step) => (
+            <input
+              key={step}
+              type="checkbox"
+              className="bar-step"
+              aria-label={`${row.label} step ${step + 1}`}
+              checked={row.steps.includes(step)}
+              onChange={() =>
+                updateRow(variant, index, (current) => ({
+                  ...current,
+                  steps: current.steps.includes(step)
+                    ? current.steps.filter((value) => value !== step)
+                    : [...current.steps, step].sort((left, right) => left - right),
+                }))
+              }
+            />
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  const renderSection = (
+    section: Section,
+    variant: "beat" | "pad" | "bass",
+    title: string,
+    slot: string,
+    nextSlot: string,
+    name: string,
+    onName: (name: string) => void,
+    libraryItems: { id: string; label: string; name: string }[],
+  ) => (
+    <section className={`row ${variant}-row`} aria-label={`${title} section`} key={section}>
+      <aside className={`row-library ${variant}`} aria-label={`${title} library`}>
+        <div className="lib-head">
+          <i className={`dot ${variant}`} aria-hidden="true" />
+          <h2>{title}</h2>
+        </div>
+        {renderLibrary(section, libraryItems)}
+      </aside>
+      <div className="row-main">
+        {renderHeader(section, variant, slot, nextSlot, name, onName)}
+        <div className="row-body">
+          {renderStrip(section, variant !== "beat")}
+          {variant === "bass" ? (
+            <div
+              className="row-content bass-content"
+              onDoubleClick={() => openBassInRec(bass.id)}
+              aria-label={`Bass track ${bass.label} ${bass.name}`}
+            >
+              <svg className="wave" viewBox="0 0 400 60" preserveAspectRatio="none" aria-hidden="true">
+                <path d={bass.waveform} />
+              </svg>
+            </div>
+          ) : (
+            <div className="row-content">
+              {rowsFor(variant).map((row, index) => (
+                <div key={`${index}-${row.label}`}>
+                  {renderNoteRow(variant, row, index)}
+                  <button
+                    type="button"
+                    className="insert-row"
+                    aria-label={`Add row after ${row.label}`}
+                    onClick={() => addRowAfter(variant, index)}
+                  >
+                    <span className="insert-pill">+</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+
+  return (
+    <main className="bar-screen bar-rows" aria-label="Bar screen">
+      <div className="ruler">
+        <span className="ruler-title">Steps</span>
+        <div className="ruler-numbers" aria-hidden="true">
+          {stepLabels.map((label) => (
+            <span key={label}>{label}</span>
+          ))}
+        </div>
+      </div>
+      <div className="rows">
+        {renderSection(
+          "beat",
+          "beat",
+          "Beats",
+          beat.label,
+          nextItemLabel(fixtures.beats),
+          beat.name,
+          (name) => dispatch({ type: "renameBeat", id: beat.id, name }),
+          fixtures.beats,
+        )}
+        {renderSection(
+          "pad",
+          "pad",
+          "Pads",
+          pad.label,
+          nextItemLabel(fixtures.pads),
+          pad.name,
+          (name) => dispatch({ type: "renamePad", id: pad.id, name }),
+          fixtures.pads,
+        )}
+        {renderSection(
+          "bass",
+          "bass",
+          "Bass",
+          bass.label,
+          "",
+          bass.name,
+          (name) => dispatch({ type: "renameBass", id: bass.id, name }),
+          fixtures.bassTakes,
+        )}
+      </div>
+      {sections.length === 0 && null}
+    </main>
+  );
+}
