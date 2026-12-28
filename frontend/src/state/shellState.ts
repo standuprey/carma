@@ -21,9 +21,26 @@ import {
   importLibrarySound,
   resolveSoundbankTarget,
   type LibrarySelection,
+  type LibrarySoundbank,
   type LibraryState,
   type LibraryTarget,
+  type SoundbankType,
 } from "./library";
+import {
+  DEFAULT_PLUGIN_SLOTS,
+  PAD_KEY_NOTES,
+  addBankEditorEntries,
+  collectBankSoundIds,
+  createInitialSoundbankEditor,
+  defaultSoundbankName,
+  detectSoundPitch,
+  emptyKeyAssignments,
+  emptyPadAssignments,
+  nextPluginSlotName,
+  uniqueNewBankId,
+  type SoundbankAssignmentTarget,
+  type SoundbankEditorState,
+} from "./soundbank";
 
 export { STEPS_PER_BAR, TICK_MS } from "./fixtures";
 
@@ -36,6 +53,7 @@ export interface QueueState {
 export interface ShellState {
   fixtures: Fixtures;
   library: LibraryState;
+  soundbank: SoundbankEditorState;
   librarySelection: LibrarySelection;
   selection: Record<Section, string>;
   screen: Screen;
@@ -59,6 +77,17 @@ export type ShellAction =
   | { type: "deleteLibraryAudio"; id: string }
   | { type: "deleteLibrarySound"; id: string }
   | { type: "deleteLibrarySoundbank"; id: string }
+  | { type: "selectSoundbank"; id: string }
+  | { type: "renameSound"; id: string; name: string }
+  | { type: "renameSoundbank"; name: string }
+  | { type: "setSoundbankType"; bankType: SoundbankType }
+  | { type: "assignSound"; target: SoundbankAssignmentTarget; soundId: string }
+  | { type: "clearAssignment"; target: SoundbankAssignmentTarget }
+  | { type: "unassignSelectedSound" }
+  | { type: "detectPitch"; soundId: string }
+  | { type: "assignSelectedSoundToAllNotes" }
+  | { type: "addPluginSlot" }
+  | { type: "submitPrompt"; prompt: string }
   | { type: "togglePlay" }
   | { type: "tick" }
   | { type: "createBeat" }
@@ -81,9 +110,11 @@ function emptyQueue(): QueueState {
 }
 
 export function createInitialState(): ShellState {
+  const library = createInitialLibrary();
   return {
     fixtures: createInitialFixtures(),
-    library: createInitialLibrary(),
+    library,
+    soundbank: createInitialSoundbankEditor(library),
     librarySelection: { soundId: null, soundbankId: null, audioId: null },
     selection: { beat: "beat-a", pad: "pad-a", bass: "bass-1" },
     screen: "bar",
@@ -271,6 +302,240 @@ function tick(state: ShellState): ShellState {
   return { ...state, step, bar, fixtures, queued };
 }
 
+function ensureCurrentBank(state: ShellState): ShellState {
+  const currentId = state.librarySelection.soundbankId;
+  const current = currentId
+    ? state.library.soundbanks.soundbanks.find((bank) => bank.id === currentId) ?? null
+    : null;
+  if (current) {
+    if (!state.soundbank.keysByBank[current.id]) {
+      return { ...state, soundbank: addBankEditorEntries(state.soundbank, current.id) };
+    }
+    return state;
+  }
+
+  const id = uniqueNewBankId(state.library.soundbanks.soundbanks);
+  const bank: LibrarySoundbank = {
+    id,
+    name: defaultSoundbankName("pad"),
+    type: "pad",
+    color: "#6aa7e8",
+    soundIds: [],
+    tags: ["pad"],
+  };
+  const library: LibraryState = {
+    ...state.library,
+    soundbanks: {
+      ...state.library.soundbanks,
+      soundbanks: [...state.library.soundbanks.soundbanks, bank],
+    },
+  };
+  return {
+    ...state,
+    library,
+    soundbank: addBankEditorEntries(state.soundbank, id),
+    librarySelection: { ...state.librarySelection, soundbankId: id },
+  };
+}
+
+function syncBankSoundIds(state: ShellState, bankId: string): ShellState {
+  const keys = state.soundbank.keysByBank[bankId] ?? emptyKeyAssignments();
+  const pads = state.soundbank.padsByBank[bankId] ?? emptyPadAssignments();
+  const soundIds = collectBankSoundIds(keys, pads);
+  return {
+    ...state,
+    library: {
+      ...state.library,
+      soundbanks: {
+        ...state.library.soundbanks,
+        soundbanks: state.library.soundbanks.soundbanks.map((bank) =>
+          bank.id === bankId ? { ...bank, soundIds } : bank,
+        ),
+      },
+    },
+  };
+}
+
+function renameSound(state: ShellState, id: string, name: string): ShellState {
+  return {
+    ...state,
+    library: {
+      ...state.library,
+      sounds: {
+        ...state.library.sounds,
+        sounds: state.library.sounds.sounds.map((sound) => (sound.id === id ? { ...sound, name } : sound)),
+      },
+    },
+  };
+}
+
+function renameSoundbank(state: ShellState, name: string): ShellState {
+  const ensured = ensureCurrentBank(state);
+  const bankId = ensured.librarySelection.soundbankId;
+  if (!bankId) return ensured;
+  return {
+    ...ensured,
+    library: {
+      ...ensured.library,
+      soundbanks: {
+        ...ensured.library.soundbanks,
+        soundbanks: ensured.library.soundbanks.soundbanks.map((bank) =>
+          bank.id === bankId ? { ...bank, name } : bank,
+        ),
+      },
+    },
+  };
+}
+
+function setSoundbankType(state: ShellState, bankType: SoundbankType): ShellState {
+  const ensured = ensureCurrentBank(state);
+  const bankId = ensured.librarySelection.soundbankId;
+  if (!bankId) return ensured;
+  return {
+    ...ensured,
+    library: {
+      ...ensured.library,
+      soundbanks: {
+        ...ensured.library.soundbanks,
+        soundbanks: ensured.library.soundbanks.soundbanks.map((bank) => {
+          if (bank.id !== bankId) return bank;
+          const name = bank.name === defaultSoundbankName(bank.type) ? defaultSoundbankName(bankType) : bank.name;
+          const tags = bank.name === defaultSoundbankName(bank.type) ? (bankType === "pad" ? ["pad"] : ["drums"]) : bank.tags;
+          return { ...bank, type: bankType, name, tags };
+        }),
+      },
+    },
+  };
+}
+
+function assignSound(state: ShellState, target: SoundbankAssignmentTarget, soundId: string): ShellState {
+  const ensured = ensureCurrentBank(state);
+  const bankId = ensured.librarySelection.soundbankId;
+  if (!bankId) return ensured;
+  let editor = ensured.soundbank;
+  if (target.kind === "key") {
+    editor = {
+      ...editor,
+      keysByBank: {
+        ...editor.keysByBank,
+        [bankId]: { ...(editor.keysByBank[bankId] ?? emptyKeyAssignments()), [target.note]: soundId },
+      },
+    };
+  } else {
+    editor = {
+      ...editor,
+      padsByBank: {
+        ...editor.padsByBank,
+        [bankId]: { ...(editor.padsByBank[bankId] ?? emptyPadAssignments()), [String(target.index)]: soundId },
+      },
+    };
+  }
+  return syncBankSoundIds({ ...ensured, soundbank: editor }, bankId);
+}
+
+function clearAssignment(state: ShellState, target: SoundbankAssignmentTarget): ShellState {
+  const bankId = state.librarySelection.soundbankId;
+  if (!bankId) return state;
+  let editor = state.soundbank;
+  if (target.kind === "key") {
+    editor = {
+      ...editor,
+      keysByBank: {
+        ...editor.keysByBank,
+        [bankId]: { ...(editor.keysByBank[bankId] ?? emptyKeyAssignments()), [target.note]: null },
+      },
+    };
+  } else {
+    editor = {
+      ...editor,
+      padsByBank: {
+        ...editor.padsByBank,
+        [bankId]: { ...(editor.padsByBank[bankId] ?? emptyPadAssignments()), [String(target.index)]: null },
+      },
+    };
+  }
+  return syncBankSoundIds({ ...state, soundbank: editor }, bankId);
+}
+
+function unassignSelectedSound(state: ShellState): ShellState {
+  const bankId = state.librarySelection.soundbankId;
+  const soundId = state.librarySelection.soundId;
+  if (!bankId || !soundId) return state;
+  const keys = state.soundbank.keysByBank[bankId] ?? emptyKeyAssignments();
+  const pads = state.soundbank.padsByBank[bankId] ?? emptyPadAssignments();
+  const clearedKeys = Object.fromEntries(
+    Object.entries(keys).map(([note, assigned]) => [note, assigned === soundId ? null : assigned]),
+  );
+  const clearedPads = Object.fromEntries(
+    Object.entries(pads).map(([index, assigned]) => [index, assigned === soundId ? null : assigned]),
+  );
+  const editor: SoundbankEditorState = {
+    ...state.soundbank,
+    keysByBank: { ...state.soundbank.keysByBank, [bankId]: clearedKeys },
+    padsByBank: { ...state.soundbank.padsByBank, [bankId]: clearedPads },
+  };
+  return syncBankSoundIds({ ...state, soundbank: editor }, bankId);
+}
+
+function detectPitch(state: ShellState, soundId: string): ShellState {
+  const sound = state.library.sounds.sounds.find((item) => item.id === soundId);
+  if (!sound) return state;
+  return {
+    ...state,
+    soundbank: {
+      ...state.soundbank,
+      pitchBySound: { ...state.soundbank.pitchBySound, [soundId]: detectSoundPitch(sound) },
+    },
+  };
+}
+
+function assignSelectedSoundToAllNotes(state: ShellState): ShellState {
+  const soundId = state.librarySelection.soundId;
+  if (!soundId) return state;
+  if (!state.soundbank.pitchBySound[soundId]) return state;
+  const ensured = ensureCurrentBank(state);
+  const bankId = ensured.librarySelection.soundbankId;
+  if (!bankId) return ensured;
+  const bank = ensured.library.soundbanks.soundbanks.find((item) => item.id === bankId);
+  if (!bank || bank.type !== "pad") return ensured;
+  const keys = Object.fromEntries(PAD_KEY_NOTES.map((note) => [note, soundId]));
+  const editor: SoundbankEditorState = {
+    ...ensured.soundbank,
+    keysByBank: { ...ensured.soundbank.keysByBank, [bankId]: keys },
+  };
+  return syncBankSoundIds({ ...ensured, soundbank: editor }, bankId);
+}
+
+function addPluginSlot(state: ShellState): ShellState {
+  const ensured = ensureCurrentBank(state);
+  const bankId = ensured.librarySelection.soundbankId;
+  if (!bankId) return ensured;
+  const slots = ensured.soundbank.pluginSlotsByBank[bankId] ?? [...DEFAULT_PLUGIN_SLOTS];
+  const updated = [...slots, nextPluginSlotName(slots)];
+  return {
+    ...ensured,
+    soundbank: {
+      ...ensured.soundbank,
+      pluginSlotsByBank: { ...ensured.soundbank.pluginSlotsByBank, [bankId]: updated },
+    },
+  };
+}
+
+function submitPrompt(state: ShellState, prompt: string): ShellState {
+  const trimmed = prompt.trim();
+  if (!trimmed) return state;
+  const ensured = ensureCurrentBank(state);
+  const bankId = ensured.librarySelection.soundbankId;
+  if (!bankId) return ensured;
+  return {
+    ...ensured,
+    soundbank: {
+      ...ensured.soundbank,
+      pendingPromptByBank: { ...ensured.soundbank.pendingPromptByBank, [bankId]: trimmed },
+    },
+  };
+}
+
 export function reducer(state: ShellState, action: ShellAction): ShellState {
   switch (action.type) {
     case "select":
@@ -334,6 +599,31 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
           : state.librarySelection;
       return { ...state, library, librarySelection };
     }
+    case "selectSoundbank": {
+      const bank = state.library.soundbanks.soundbanks.find((item) => item.id === action.id);
+      if (!bank) return state;
+      return { ...state, librarySelection: { ...state.librarySelection, soundbankId: bank.id } };
+    }
+    case "renameSound":
+      return renameSound(state, action.id, action.name);
+    case "renameSoundbank":
+      return renameSoundbank(state, action.name);
+    case "setSoundbankType":
+      return setSoundbankType(state, action.bankType);
+    case "assignSound":
+      return assignSound(state, action.target, action.soundId);
+    case "clearAssignment":
+      return clearAssignment(state, action.target);
+    case "unassignSelectedSound":
+      return unassignSelectedSound(state);
+    case "detectPitch":
+      return detectPitch(state, action.soundId);
+    case "assignSelectedSoundToAllNotes":
+      return assignSelectedSoundToAllNotes(state);
+    case "addPluginSlot":
+      return addPluginSlot(state);
+    case "submitPrompt":
+      return submitPrompt(state, action.prompt);
     case "togglePlay":
       if (state.screen !== "bar" && state.screen !== "song") return state;
       if (state.playing) return stopPlayback(state);

@@ -13,3 +13,5 @@ The screen reuses the app shell top bar without the `Bar`/`Song` mode toggle, an
 - **Sound picker modal:** in-memory library sounds with search, tags, waveform and soundbank badge; picking a card assigns it to the clicked pad/key.
 
 Prototype states are reachable with URL fragments: `#pad` (default), `#drum`, `#empty`, `#assign`, `#picker`, `#prompt`. Screenshots are under `screenshots/` at 1440×900 plus 1100×700 and 846×564. Nothing is audible, persisted or connected to a daemon or file.
+
+Implementation captures from the React screen are retained as `09-implementation-soundbank-pad-1440x900.png` and `10-implementation-soundbank-plugin-prompt-1440x900.png`.

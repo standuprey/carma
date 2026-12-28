@@ -3,7 +3,7 @@ import SongRuler from "./shell/SongRuler";
 import SongRow from "./shell/SongRow";
 import PlaceholderScreen from "./shell/PlaceholderScreen";
 import LibraryScreen from "./library/LibraryScreen";
-import SoundbankPlaceholder from "./library/SoundbankPlaceholder";
+import SoundbankScreen from "./soundbank/SoundbankScreen";
 import BarWorkspace from "./design/BarWorkspace";
 import { TIMELINE_LENGTHS } from "./design/timeline";
 import { useBarWorkspace } from "./design/useBarWorkspace";
@@ -118,13 +118,7 @@ export default function App() {
 
       {state.screen === "rec" && <PlaceholderScreen {...placeholders.rec} />}
       {state.screen === "lib" && <LibraryScreen state={state} dispatch={dispatch} />}
-      {state.screen === "soundbank" && (
-        <SoundbankPlaceholder
-          library={state.library}
-          selection={state.librarySelection}
-          onBack={() => dispatch({ type: "openScreen", screen: "lib" })}
-        />
-      )}
+      {state.screen === "soundbank" && <SoundbankScreen state={state} dispatch={dispatch} />}
       {state.screen === "settings" && <PlaceholderScreen {...placeholders.settings} />}
     </div>
   );
