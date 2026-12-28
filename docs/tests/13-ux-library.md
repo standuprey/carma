@@ -18,7 +18,7 @@ missing hardware, never a silent skip.
 - From the repo root: `cargo build --release` produces
   `target/release/carma` and `target/release/libtest_clap.so`; put
   `target/release` on `PATH` or use `carma` from there.
-- Frontend dependencies installed (`npm --prefix frontend install`) and a
+- Frontend dependencies installed (`pnpm --dir frontend install`) and a
   browser able to open <http://localhost:1420>.
 - `ffmpeg`/`ffprobe` for the quick WAV checks.
 - Part C only: PipeWire running with a Focusrite Scarlett Solo attached.
@@ -28,7 +28,7 @@ missing hardware, never a silent skip.
 Start Vite from the repo root:
 
 ```sh
-npm --prefix frontend run dev      # http://localhost:1420
+pnpm --dir frontend run dev      # http://localhost:1420
 ```
 
 The accepted prototypes under `frontend/prototypes/` are the visual
