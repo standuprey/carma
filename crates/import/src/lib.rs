@@ -25,6 +25,9 @@ use recorder::WavRecorder;
 use serde_json::{json, Value};
 use wav::{decode_wav_frames, is_wav_container, parse_wav, validate_coding};
 
+mod split;
+pub use split::{chop_sound, split_project, split_standalone};
+
 /// Half-width of the windowed-sinc resampling kernel in input samples at the
 /// source rate. 32 taps either side (65 total) keeps the impulse short enough
 /// for an offline one-shot conversion; quality beyond this kernel is

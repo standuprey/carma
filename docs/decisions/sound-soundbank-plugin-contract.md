@@ -253,6 +253,8 @@ Library commands are global (no `-c`); project commands take `-c`:
   `carma sound set <id> [--name] [--gain] [--note <0..127>|--clear-note]`,
   `carma sound list|show <id>|remove <id>`,
   `carma sound chop <audio-id> <name> --start <frame> --end <frame> [--id <sound-id>]`.
+- Audio split: `carma audio split <input> --bar <n> [--bpm <bpm>] [-c <project.json>]`;
+  `carma bass list [-c]`.
 - Soundbanks: `carma soundbank add <name> --type drum|pad [--id] [--color]`,
   `set`, `duplicate`, `remove`, `list`, `show`,
   `assign <bank> <key> <sound> [--gain]`, `unassign <bank> <key>`.
@@ -264,32 +266,41 @@ Library commands are global (no `-c`); project commands take `-c`:
   `prompt message <id> --role user|assistant <content>`,
   `prompt edit <id> [--name] [--ui]`, `prompt list|show <id>|remove <id>`,
   `prompt apply <id> --artifact <path.clap>`; compact JSON outputs.
-- Bass takes: `carma bass list [-c]`, `carma send record --bass [-c]`;
-  standalone `carma record` remains a plain file take; `--bass`/`--track` are
-  mutually exclusive.
+- Bass takes: `carma bass list [-c]`; `carma audio split` creates them in
+  project scope. `send record --bass` is not part of this surface; standalone
+  `carma record` remains a plain file take.
 
-## Bass takes and chop
+## Audio split and chop
 
-- Bass takes are the only project-specific audio assets and never enter the
-  global library. `send record --bass` records an audio take; at stop it is
-  split at musical bar boundaries from the project tempo/meter maps with
-  capture frame 0 = beat 0 (same click-grid arithmetic; final partial bar
-  included; sub-bar take -> `:0`). Naming is
-  `<date>_take_<index>:<bar_index>` with UTC stop date `YYYY-MM-DD`, smallest
-  unused positive `index` per date, 0-based `bar_index`.
-- Each slice is written to `<project>/media/bass/<name>.wav` (temp+rename) and
-  registered in project `sources[]` as `{id, path, sample_rate, channels,
-  frames, kind:"bass_take", name, recording:"<date>_take_<index>",
-  bar_index}`; slice id is the name with `:` -> `_` deduped. All slices commit
-  in one project-lock save, then the unsplit file is removed; on failure keep
-  the original and register it as a plain project-local source best-effort
-  while announcing the error. `carma bass list` prints bass-take sources.
-- Chop: `carma sound chop <audio-id> <name> --start <frame> --end <frame>` reads
-  the 48 kHz global audio, requires `0 <= start < end <= frames`, writes the
-  exact frame region as a new 48 kHz/24-bit WAV under `lib/sounds/` (temp+rename,
-  never in place), and registers a new global `sounds[]` entry (`gain:1.0`, no
-  detected note) pointing at it. Invalid source or region fails naming it and
-  leaves catalogs and media untouched.
+- `carma audio split <input> --bar <n> [--bpm <bpm>] [-c <project.json>]`
+  splits a WAV into per-bar slices (`--bar` = positive integer bars per slice,
+  default 1). Input/global audio is never modified.
+- Project scope applies when `-c` is given or `project.json` exists in cwd.
+  `<input>` accepts a WAV path or a global audio id; bar boundaries come from
+  the project tempo/meter maps with frame 0 = beat 0 (same click-grid
+  arithmetic; final partial bar included). Slices write to
+  `<project>/media/bass/<date>_take_<index>_bar_x_to_y.wav` (temp+fsync+rename),
+  with UTC split date `YYYY-MM-DD`, smallest positive `index` unused by
+  existing bass takes for that date, and 1-based inclusive `x`/`y`. Each slice
+  is registered in project `sources[]` as `{id, path, sample_rate, channels,
+  frames, kind:"bass_take", name:"<date>_take_<index>_bar_x_to_y",
+  recording:"<date>_take_<index>", bar_start:x, bar_end:y}`; slice id is the
+  deduped name. All sources commit in one project-lock save; failure cleans new
+  slice files and leaves input/document untouched. Output is
+  `{"sources":[...]}`. `carma bass list [-c]` prints bass-take sources as
+  `{"sources":[...]}` in document order.
+- Standalone outside a project: `<input>` is a WAV file; grid is 4/4 at 120
+  BPM by default with `--bpm <bpm>` override (`--bpm` rejected in project
+  scope); slices write beside the input as `<stem>_bar_x_to_y.wav` with
+  1-based inclusive bar range and final partial bar included; existing targets
+  are refused; output is `{"files":[...]}`.
+- Chop: `carma sound chop <audio-id> <name> --start <frame> --end <frame>
+  [--id <sound-id>]` reads the 48 kHz global audio, requires
+  `0 <= start < end <= frames`, writes the exact frame region as a new
+  48 kHz/24-bit WAV under `lib/sounds/` (temp+rename, basename dedup, never in
+  place), and registers a new global `sounds[]` entry (`path` inside
+  `lib/sounds/`, `gain:1.0`, no `note`) pointing at it. Invalid source or region
+  fails naming it and leaves catalogs and media untouched.
 
 ## Frontend fixture mapping
 
@@ -316,9 +327,10 @@ Library commands are global (no `-c`); project commands take `-c`:
   source choice `channel.soundbank` or project `channel.instrument` CLAP;
   staged edits at plan/`reload`; missing assets/instruments fail naming entry;
   deterministic byte-identical render/live tests.
-- Takes and chop: project-local bass take split/naming/sources and `carma bass
-  list`; `carma sound chop` writes a new WAV in `lib/sounds/` + new global
-  sound without touching source audio.
+- Audio split and chop: `carma audio split` project-local bass take
+  split/naming/sources and standalone `_bar_x_to_y` files; `carma bass list`;
+  `carma sound chop` writes a new WAV in `lib/sounds/` + new global sound
+  without touching source audio.
 - Plugins and drafts: global plugin catalog + duplicate, fixed 240×160 UI
   manifest (continuous knob, selector knob, monitor), plugin instance slots
   with `state:loading|failed|ready|activated` and enable/disable/refresh, host

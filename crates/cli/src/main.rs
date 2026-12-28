@@ -36,9 +36,11 @@ COMMANDS:
                                 inspect or move through project snapshots
     import <file>...            convert audio files into the global library and
                                 append project source references
-    audio add|list|show|remove  manage global audio files
-    sound add|set|list|show|remove
+    audio add|split|list|show|remove
+                                manage global audio files and split by bars
+    sound add|set|chop|list|show|remove
                                 manage global playable sounds
+    bass list                   list project-local bass takes
     soundbank add|set|duplicate|remove|list|show|assign|unassign
                                 manage global soundbanks
     instrument add|list         register an external CLAP library into a project
@@ -665,7 +667,11 @@ fn help_for(parts: &[&str]) -> Option<&'static str> {
         ["history", "redo"] => Some(HISTORY_REDO_HELP),
         ["import"] => Some(IMPORT_HELP),
         ["audio"] => libcli::help_page("audio"),
+        ["audio", "split"] => libcli::help_page("audio_split"),
         ["sound"] => libcli::help_page("sound"),
+        ["sound", "chop"] => libcli::help_page("sound_chop"),
+        ["bass"] => libcli::help_page("bass"),
+        ["bass", "list"] => libcli::help_page("bass_list"),
         ["soundbank"] => libcli::help_page("soundbank"),
         ["instrument"] => Some(INSTRUMENT_HELP),
         ["instrument", "add"] => Some(INSTRUMENT_ADD_HELP),
@@ -744,7 +750,8 @@ _carma() {
       'config:read or write project JSON values'
       'history:inspect or move through project snapshots'
       'import:register media files as sources'
-      'audio:manage global audio files'
+      'audio:manage global audio files and split by bars'
+      'bass:list project-local bass takes'
       'sound:manage global playable sounds'
       'soundbank:manage global soundbanks'
       'render:render the timeline non-realtime to files'
@@ -788,6 +795,21 @@ _carma() {
       esac ;;
     completions)
       if (( CURRENT == 3 )); then _values 'shell' zsh bash fish; return; fi ;;
+    audio)
+      if (( CURRENT == 3 )); then _values 'subcommand' add split list show remove; return; fi
+      case "${words[3]}" in
+        split) opts=(--bar --bpm -c --config) ;;
+        *) opts=(--id) ;;
+      esac ;;
+    sound)
+      if (( CURRENT == 3 )); then _values 'subcommand' add set chop list show remove; return; fi
+      case "${words[3]}" in
+        chop) opts=(--start --end --id) ;;
+        *) opts=(--id --gain --note --name --clear-note) ;;
+      esac ;;
+    bass)
+      if (( CURRENT == 3 )); then _values 'subcommand' list; return; fi
+      opts=(-c --config) ;;
     record)
       opts=(-p --port --input-port -o --output --out -c --config) ;;
     metronome)
@@ -814,7 +836,7 @@ _carma() {
   cmd="${COMP_WORDS[1]}"
 
   if (( COMP_CWORD == 1 )); then
-    COMPREPLY=( $(compgen -W 'devices port create record metronome config history import audio sound soundbank render instrument daemon synth vkey status send help completions' -- "$cur") )
+    COMPREPLY=( $(compgen -W 'devices port create record metronome config history import audio bass sound soundbank render instrument daemon synth vkey status send help completions' -- "$cur") )
     return
   fi
 
@@ -860,6 +882,30 @@ _carma() {
         COMPREPLY=( $(compgen -W 'zsh bash fish' -- "$cur") )
         return
       fi ;;
+    audio)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W 'add split list show remove' -- "$cur") )
+        return
+      fi
+      case "${COMP_WORDS[2]}" in
+        split) opts='--bar --bpm -c --config' ;;
+        *) opts='--id' ;;
+      esac ;;
+    sound)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W 'add set chop list show remove' -- "$cur") )
+        return
+      fi
+      case "${COMP_WORDS[2]}" in
+        chop) opts='--start --end --id' ;;
+        *) opts='--id --gain --note --name --clear-note' ;;
+      esac ;;
+    bass)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W 'list' -- "$cur") )
+        return
+      fi
+      opts='-c --config' ;;
     record) opts='-p --port --input-port -o --output --out -c --config' ;;
     metronome) opts='--bpm --bars -c --config' ;;
     render) opts='--from --to --bars --format --output-dir -c --config' ;;
@@ -884,7 +930,8 @@ complete -c carma -n '__fish_use_subcommand' -a 'metronome' -d 'play the metrono
 complete -c carma -n '__fish_use_subcommand' -a 'config' -d 'read or write project JSON values'
 complete -c carma -n '__fish_use_subcommand' -a 'history' -d 'project snapshot timeline'
 complete -c carma -n '__fish_use_subcommand' -a 'import' -d 'register media files as sources'
-complete -c carma -n '__fish_use_subcommand' -a 'audio' -d 'manage global audio files'
+complete -c carma -n '__fish_use_subcommand' -a 'audio' -d 'manage global audio files and split by bars'
+complete -c carma -n '__fish_use_subcommand' -a 'bass' -d 'list project-local bass takes'
 complete -c carma -n '__fish_use_subcommand' -a 'sound' -d 'manage global playable sounds'
 complete -c carma -n '__fish_use_subcommand' -a 'soundbank' -d 'manage global soundbanks'
 complete -c carma -n '__fish_use_subcommand' -a 'render' -d 'render the timeline non-realtime to files'
@@ -905,11 +952,19 @@ complete -c carma -n '__fish_seen_subcommand_from config; and test (count (comma
 complete -c carma -n '__fish_seen_subcommand_from history; and test (count (commandline -opc)) -le 2' -a 'list restore undo redo'
 complete -c carma -n '__fish_seen_subcommand_from port; and test (count (commandline -opc)) -le 2' -a 'list bind unbind'
 complete -c carma -n '__fish_seen_subcommand_from completions; and test (count (commandline -opc)) -le 2' -a 'zsh bash fish'
+complete -c carma -n '__fish_seen_subcommand_from audio; and test (count (commandline -opc)) -le 2' -a 'add split list show remove'
+complete -c carma -n '__fish_seen_subcommand_from sound; and test (count (commandline -opc)) -le 2' -a 'add set chop list show remove'
+complete -c carma -n '__fish_seen_subcommand_from bass; and test (count (commandline -opc)) -le 2' -a 'list'
 
 # Per-command options.
 complete -c carma -n '__fish_seen_subcommand_from record' -s p -l port -l input-port -d 'input alias or output alias for its monitor'
 complete -c carma -n '__fish_seen_subcommand_from record' -s o -l output -l out -r -d 'output wav'
-complete -c carma -n '__fish_seen_subcommand_from record; or __fish_seen_subcommand_from metronome; or __fish_seen_subcommand_from render; or __fish_seen_subcommand_from config; or __fish_seen_subcommand_from history; or __fish_seen_subcommand_from send; or __fish_seen_subcommand_from import' -s c -l config -rF -d 'project file'
+complete -c carma -n '__fish_seen_subcommand_from record; or __fish_seen_subcommand_from metronome; or __fish_seen_subcommand_from render; or __fish_seen_subcommand_from config; or __fish_seen_subcommand_from history; or __fish_seen_subcommand_from send; or __fish_seen_subcommand_from import; or __fish_seen_subcommand_from audio; or __fish_seen_subcommand_from bass' -s c -l config -rF -d 'project file'
+complete -c carma -n '__fish_seen_subcommand_from audio; and __fish_seen_subcommand_from split' -l bar -r -d 'bars per slice'
+complete -c carma -n '__fish_seen_subcommand_from audio; and __fish_seen_subcommand_from split' -l bpm -r -d 'standalone tempo override'
+complete -c carma -n '__fish_seen_subcommand_from sound; and __fish_seen_subcommand_from chop' -l start -r -d 'first frame'
+complete -c carma -n '__fish_seen_subcommand_from sound; and __fish_seen_subcommand_from chop' -l end -r -d 'frame after region'
+complete -c carma -n '__fish_seen_subcommand_from sound; and __fish_seen_subcommand_from chop' -l id -r -d 'explicit sound id'
 complete -c carma -n '__fish_seen_subcommand_from metronome' -l bpm -r -d 'tempo override'
 complete -c carma -n '__fish_seen_subcommand_from metronome' -l bars -r -d 'stop after this many bars'
 complete -c carma -n '__fish_seen_subcommand_from render' -l from -r -d 'start position'
@@ -1017,6 +1072,7 @@ fn main() -> ExitCode {
         "history" => history(args),
         "import" => import_audio(args),
         "audio" => libcli::audio(args),
+        "bass" => libcli::bass(args),
         "sound" => libcli::sound(args),
         "soundbank" => libcli::soundbank(args),
         "render" => render(args),
