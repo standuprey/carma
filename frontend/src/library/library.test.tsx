@@ -133,6 +133,6 @@ describe("Lib screen", () => {
     openLib();
     fireEvent.click(screen.getByRole("button", { name: "Edit Take 1" }));
     expect(screen.getByRole("heading", { name: "Rec" })).toBeInTheDocument();
-    expect(screen.getByText(/Selected audio: Take 1/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Audio name")).toHaveValue("Take 1");
   });
 });

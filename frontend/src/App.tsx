@@ -4,6 +4,7 @@ import SongRow from "./shell/SongRow";
 import PlaceholderScreen from "./shell/PlaceholderScreen";
 import LibraryScreen from "./library/LibraryScreen";
 import SoundbankScreen from "./soundbank/SoundbankScreen";
+import RecScreen from "./rec/RecScreen";
 import BarWorkspace from "./design/BarWorkspace";
 import { TIMELINE_LENGTHS } from "./design/timeline";
 import { useBarWorkspace } from "./design/useBarWorkspace";
@@ -14,16 +15,13 @@ import { useKeyboardShortcuts } from "./input/useKeyboardShortcuts";
 import { useMidiControl } from "./input/useMidiControl";
 import "./shell/shell.css";
 import "./design/bar.css";
+import "./rec/rec.css";
 
 export default function App() {
   const { state, dispatch } = useShellState();
   const { timelineLength, setTimelineLength, cycleRowSize } = useBarWorkspace();
 
   const queued = Boolean(state.queued.beat || state.queued.pad || state.queued.bass);
-  const selectedBass = state.fixtures.bassTakes.find((take) => take.id === state.selection.bass) ?? state.fixtures.bassTakes[0];
-  const selectedLibraryAudio = state.librarySelection.audioId
-    ? state.library.audios.audios.find((audio) => audio.id === state.librarySelection.audioId) ?? null
-    : null;
 
   const sections: { section: Section; title: string; items: { id: string; label: string; name: string }[] }[] = [
     { section: "beat", title: "Beat", items: state.fixtures.beats },
@@ -32,12 +30,6 @@ export default function App() {
   ];
 
   const placeholders = {
-    rec: {
-      title: "Rec",
-      description: selectedLibraryAudio
-        ? `Selected audio: ${selectedLibraryAudio.name} · ${selectedLibraryAudio.media}`
-        : `Recording is coming soon. Selected take: ${selectedBass?.name ?? ""}`,
-    },
     settings: { title: "Settings", description: "Settings are coming soon." },
   } as const;
 
@@ -90,6 +82,9 @@ export default function App() {
         onTogglePlay={() => dispatch({ type: "togglePlay" })}
         onMode={(mode) => dispatch({ type: "setMode", mode })}
         onScreen={(screen) => dispatch({ type: "openScreen", screen })}
+        onUndo={() => {
+          if (state.screen === "rec") dispatch({ type: "recUndo" });
+        }}
       />
 
       {activeScreen === "bar" && (
@@ -116,7 +111,7 @@ export default function App() {
         </main>
       )}
 
-      {state.screen === "rec" && <PlaceholderScreen {...placeholders.rec} />}
+      {state.screen === "rec" && <RecScreen state={state} dispatch={dispatch} />}
       {state.screen === "lib" && <LibraryScreen state={state} dispatch={dispatch} />}
       {state.screen === "soundbank" && <SoundbankScreen state={state} dispatch={dispatch} />}
       {state.screen === "settings" && <PlaceholderScreen {...placeholders.settings} />}

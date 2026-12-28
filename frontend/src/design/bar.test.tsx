@@ -59,10 +59,10 @@ describe("Bar rows", () => {
     expect(screen.getByRole("button", { name: "D kit Test Counter" })).toBeInTheDocument();
   });
 
-  it("double-clicking a bass take opens Rec with that take selected", () => {
+  it("keeps bass takes in Bar when double-clicked", () => {
     render(<App />);
     fireEvent.doubleClick(screen.getByRole("button", { name: "B Take 2" }));
-    expect(screen.getByRole("heading", { name: "Rec" })).toBeInTheDocument();
-    expect(screen.getByText(/Selected take: Take 2/)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Rec" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Bass section")).toBeInTheDocument();
   });
 });

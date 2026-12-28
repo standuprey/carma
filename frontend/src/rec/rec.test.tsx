@@ -1,0 +1,98 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import App from "../App";
+
+function openLibAudio(name: string) {
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Lib" }));
+  fireEvent.click(screen.getByRole("button", { name: `Edit ${name}` }));
+}
+
+describe("Rec screen", () => {
+  it("opens empty from the top nav and creates or imports in-memory audio", () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Rec" }));
+
+    expect(screen.getByRole("heading", { name: "Rec" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Audio name")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Duplicate" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Chop" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add plugin slot" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Start recording" }));
+    expect(screen.getByLabelText("Audio name")).toHaveValue("Rec 1");
+    expect(screen.getByRole("button", { name: "Stop recording" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
+    expect(screen.getByRole("button", { name: "Start recording" })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Import audio file"), {
+      target: { files: [new File(["audio"], "vocal-take.wav", { type: "audio/wav" })] },
+    });
+    expect(screen.getByLabelText("Audio name")).toHaveValue("vocal-take.wav");
+  });
+
+  it("renames, saves, duplicates, adds plugins and records a pending prompt in memory", () => {
+    openLibAudio("Take 1");
+    expect(screen.getByLabelText("Audio name")).toHaveValue("Take 1");
+
+    const name = screen.getByLabelText("Audio name");
+    fireEvent.change(name, { target: { value: "Take 1 Clean" } });
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(screen.getByLabelText("Audio name")).toHaveValue("Take 1");
+
+    fireEvent.change(screen.getByLabelText("Audio name"), { target: { value: "Take 1 Clean" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByText("Saved")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Duplicate" }));
+    expect(screen.getByLabelText("Audio name")).toHaveValue("Take 1 Clean copy");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add plugin slot" }));
+    expect(screen.getByText("plugin4")).toBeInTheDocument();
+
+    const prompt = screen.getByLabelText("AI prompt");
+    fireEvent.change(prompt, { target: { value: "Add gentle saturation" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(prompt).toHaveValue("");
+    expect(screen.getByRole("status")).toHaveTextContent("Add gentle saturation");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Lib" }));
+    expect(screen.getByRole("button", { name: "Edit Take 1 Clean copy" })).toBeInTheDocument();
+  });
+
+  it("edits auto-proposed chop regions and saves selected chops into a filtered Lib Sounds view", () => {
+    openLibAudio("Take 1");
+    fireEvent.click(screen.getByRole("button", { name: "Chop" }));
+
+    expect(screen.getByRole("button", { name: "Duplicate" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Chop" })).toBeDisabled();
+    expect(screen.getByLabelText("Select Chop 1")).toBeChecked();
+    expect(screen.getByLabelText("Select Chop 2")).toBeChecked();
+    expect(screen.getByLabelText("Select Chop 3")).not.toBeChecked();
+
+    const start = screen.getByLabelText("Chop 1 start");
+    fireEvent.change(start, { target: { value: "0:00.5" } });
+    expect(screen.getByLabelText("Chop 1 start")).toHaveValue("0:00.5");
+
+    fireEvent.click(screen.getByRole("button", { name: "+ Add region" }));
+    expect(screen.getByLabelText("Select Chop 4")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Remove Chop 4" }));
+    expect(screen.queryByLabelText("Select Chop 4")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save chops as sounds" }));
+
+    expect(screen.getByRole("tab", { name: /Sounds/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Take 1 chop 1")).toBeInTheDocument();
+    expect(screen.getByText("Take 1 chop 2")).toBeInTheDocument();
+    expect(screen.queryByText("Rust Kick")).not.toBeInTheDocument();
+
+    const filter = screen.getByRole("group", { name: "Active filter" });
+    expect(within(filter).getByText("New chops")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear new chops filter" }));
+    expect(screen.getByText("Rust Kick")).toBeInTheDocument();
+    expect(screen.getByText("Take 1 chop 1")).toBeInTheDocument();
+  });
+});

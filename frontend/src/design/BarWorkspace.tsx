@@ -171,11 +171,6 @@ export default function BarWorkspace({ state, dispatch, timelineLength }: BarWor
     clearRows("pad");
   };
 
-  const openBassInRec = (id: string) => {
-    dispatch({ type: "select", section: "bass", id });
-    dispatch({ type: "openScreen", screen: "rec" });
-  };
-
   const stepLabels = Array.from({ length: timelineLength }, (_, index) => `${Math.floor(index / 4) + 1}.${(index % 4) + 1}`);
 
   const renderLibrary = (section: Section, items: { id: string; label: string; name: string }[]) => (
@@ -187,7 +182,6 @@ export default function BarWorkspace({ state, dispatch, timelineLength }: BarWor
             className={`library-item${item.id === selection[section] ? " selected" : ""}`}
             aria-pressed={item.id === selection[section]}
             onClick={() => dispatch({ type: "select", section, id: item.id })}
-            onDoubleClick={section === "bass" ? () => openBassInRec(item.id) : undefined}
           >
             <span className="badge">{item.label}</span>
             <span className="lib-name">{item.name}</span>
@@ -509,11 +503,7 @@ export default function BarWorkspace({ state, dispatch, timelineLength }: BarWor
         <div className="row-body">
           {renderStrip(section, variant !== "beat")}
           {variant === "bass" ? (
-            <div
-              className="row-content bass-content"
-              onDoubleClick={() => openBassInRec(bass.id)}
-              aria-label={`Bass track ${bass.label} ${bass.name}`}
-            >
+            <div className="row-content bass-content" aria-label={`Bass track ${bass.label} ${bass.name}`}>
               <svg className="wave" viewBox="0 0 400 60" preserveAspectRatio="none" aria-hidden="true">
                 <path d={bass.waveform} />
               </svg>

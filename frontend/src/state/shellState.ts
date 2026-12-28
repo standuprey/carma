@@ -14,6 +14,7 @@ import {
 } from "./fixtures";
 import {
   createInitialLibrary,
+  createInitialLibraryView,
   deleteLibraryAudio,
   deleteLibrarySound,
   deleteLibrarySoundbank,
@@ -24,8 +25,30 @@ import {
   type LibrarySoundbank,
   type LibraryState,
   type LibraryTarget,
+  type LibraryTab,
+  type LibraryViewState,
   type SoundbankType,
 } from "./library";
+import {
+  addRecPluginSlot,
+  addRecRegion,
+  cancelRecChop,
+  createInitialRecState,
+  duplicateRecAudio,
+  enterRecChop,
+  importRecAudio,
+  recAudioFromLibraryAudio,
+  removeRecRegion,
+  renameRecAudio,
+  saveRecAudio,
+  saveRecChops,
+  submitRecPrompt,
+  toggleRecRecording,
+  undoRecAudio,
+  updateRecRegion,
+  type RecChopRegion,
+  type RecState,
+} from "./rec";
 import {
   DEFAULT_PLUGIN_SLOTS,
   PAD_KEY_NOTES,
@@ -53,7 +76,9 @@ export interface QueueState {
 export interface ShellState {
   fixtures: Fixtures;
   library: LibraryState;
+  libraryView: LibraryViewState;
   soundbank: SoundbankEditorState;
+  rec: RecState;
   librarySelection: LibrarySelection;
   selection: Record<Section, string>;
   screen: Screen;
@@ -88,6 +113,22 @@ export type ShellAction =
   | { type: "assignSelectedSoundToAllNotes" }
   | { type: "addPluginSlot" }
   | { type: "submitPrompt"; prompt: string }
+  | { type: "setLibraryTab"; tab: LibraryTab }
+  | { type: "clearLibrarySoundFilter" }
+  | { type: "recStartOrStop" }
+  | { type: "recImportAudio"; name: string }
+  | { type: "recRename"; name: string }
+  | { type: "recDuplicate" }
+  | { type: "recSave" }
+  | { type: "recUndo" }
+  | { type: "recEnterChop" }
+  | { type: "recCancelChop" }
+  | { type: "recAddRegion" }
+  | { type: "recUpdateRegion"; id: string; patch: Partial<Pick<RecChopRegion, "start" | "end" | "selected">> }
+  | { type: "recRemoveRegion"; id: string }
+  | { type: "recSaveChops" }
+  | { type: "recAddPluginSlot" }
+  | { type: "recSubmitPrompt"; prompt: string }
   | { type: "togglePlay" }
   | { type: "tick" }
   | { type: "createBeat" }
@@ -114,7 +155,9 @@ export function createInitialState(): ShellState {
   return {
     fixtures: createInitialFixtures(),
     library,
+    libraryView: createInitialLibraryView(),
     soundbank: createInitialSoundbankEditor(library),
+    rec: createInitialRecState(),
     librarySelection: { soundId: null, soundbankId: null, audioId: null },
     selection: { beat: "beat-a", pad: "pad-a", bass: "bass-1" },
     screen: "bar",
@@ -553,9 +596,15 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
       if (action.screen === "bar" || action.screen === "song") {
         return reducer(state, { type: "setMode", mode: action.screen });
       }
-      const librarySelection =
-        action.screen === "rec" ? { ...state.librarySelection, audioId: null } : state.librarySelection;
-      return { ...stopPlayback(state), screen: action.screen, librarySelection };
+      if (action.screen === "rec") {
+        return {
+          ...stopPlayback(state),
+          screen: "rec",
+          rec: createInitialRecState(),
+          librarySelection: { ...state.librarySelection, audioId: null },
+        };
+      }
+      return { ...stopPlayback(state), screen: action.screen };
     }
     case "openLibrarySoundbank": {
       const target = resolveSoundbankTarget(state.library, action.target);
@@ -565,12 +614,17 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
         librarySelection: { ...target, audioId: null },
       };
     }
-    case "openLibraryAudio":
+    case "openLibraryAudio": {
+      const audio = state.library.audios.audios.find((item) => item.id === action.id);
       return {
         ...stopPlayback(state),
         screen: "rec",
+        rec: audio
+          ? { audio: recAudioFromLibraryAudio(audio), saved: true, history: [] }
+          : createInitialRecState(),
         librarySelection: { ...state.librarySelection, audioId: action.id },
       };
+    }
     case "importLibraryAudio":
       return { ...state, library: importLibraryAudio(state.library, action.name).library };
     case "importLibrarySound":
@@ -624,6 +678,62 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
       return addPluginSlot(state);
     case "submitPrompt":
       return submitPrompt(state, action.prompt);
+    case "setLibraryTab":
+      return {
+        ...state,
+        libraryView: {
+          ...state.libraryView,
+          tab: action.tab,
+          soundIdFilter: action.tab === state.libraryView.tab ? state.libraryView.soundIdFilter : null,
+          filterLabel: action.tab === state.libraryView.tab ? state.libraryView.filterLabel : null,
+        },
+      };
+    case "clearLibrarySoundFilter":
+      return {
+        ...state,
+        libraryView: { ...state.libraryView, soundIdFilter: null, filterLabel: null },
+      };
+    case "recStartOrStop":
+      return { ...state, rec: toggleRecRecording(state.rec, state.library) };
+    case "recImportAudio": {
+      const result = importRecAudio(state.rec, state.library, action.name);
+      return { ...state, rec: result.rec, library: result.library };
+    }
+    case "recRename":
+      return { ...state, rec: renameRecAudio(state.rec, action.name) };
+    case "recDuplicate":
+      return { ...state, rec: duplicateRecAudio(state.rec, state.library) };
+    case "recSave": {
+      const result = saveRecAudio(state.rec, state.library);
+      return { ...state, rec: result.rec, library: result.library };
+    }
+    case "recUndo":
+      return { ...state, rec: undoRecAudio(state.rec) };
+    case "recEnterChop":
+      return { ...state, rec: enterRecChop(state.rec) };
+    case "recCancelChop":
+      return { ...state, rec: cancelRecChop(state.rec) };
+    case "recAddRegion":
+      return { ...state, rec: addRecRegion(state.rec) };
+    case "recUpdateRegion":
+      return { ...state, rec: updateRecRegion(state.rec, action.id, action.patch) };
+    case "recRemoveRegion":
+      return { ...state, rec: removeRecRegion(state.rec, action.id) };
+    case "recSaveChops": {
+      const result = saveRecChops(state.rec, state.library);
+      if (result.soundIds.length === 0) return state;
+      return {
+        ...stopPlayback(state),
+        rec: result.rec,
+        library: result.library,
+        screen: "lib",
+        libraryView: { tab: "sounds", soundIdFilter: result.soundIds, filterLabel: "New chops" },
+      };
+    }
+    case "recAddPluginSlot":
+      return { ...state, rec: addRecPluginSlot(state.rec) };
+    case "recSubmitPrompt":
+      return { ...state, rec: submitRecPrompt(state.rec, action.prompt) };
     case "togglePlay":
       if (state.screen !== "bar" && state.screen !== "song") return state;
       if (state.playing) return stopPlayback(state);

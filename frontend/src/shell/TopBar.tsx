@@ -11,6 +11,7 @@ interface TopBarProps {
   onTogglePlay: () => void;
   onMode: (mode: Mode) => void;
   onScreen: (screen: Screen) => void;
+  onUndo?: () => void;
 }
 
 export default function TopBar({
@@ -22,6 +23,7 @@ export default function TopBar({
   onTogglePlay,
   onMode,
   onScreen,
+  onUndo,
 }: TopBarProps) {
   return (
     <header className="topbar">
@@ -56,7 +58,7 @@ export default function TopBar({
       </div>
 
       <div className="top-actions">
-        <button type="button" className="nav-icon undo-btn" aria-label="Undo" title="Undo">
+        <button type="button" className="nav-icon undo-btn" aria-label="Undo" title="Undo" onClick={onUndo}>
           <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16">
             <path d="M9 7H5v4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
             <path d="M5 11c1.5-3.5 4.5-5 8-4 3 .8 5 3 5 6 0 3.5-3 6-7 6H8" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
