@@ -166,7 +166,8 @@ fn resolve_clips(
                     .map_err(|e| format!("clip {label} fade_in: {e}"))?,
                 None => 0,
             };
-            let wav = WavSource::open(&base.join(&src.path))?;
+            let path = config.resolve_source_path(&src, base)?;
+            let wav = WavSource::open(&path)?;
             let avail = wav.frames().saturating_sub(source_offset);
             let line = ClipLine {
                 source: wav,

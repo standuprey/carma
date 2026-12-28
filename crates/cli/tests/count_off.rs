@@ -139,6 +139,19 @@ fn media_wav_count(dir: &Path) -> usize {
         .count()
 }
 
+/// Resolves the last registered take source's global audio file.
+fn source_audio_file(dir: &Path) -> PathBuf {
+    let doc: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("project.json")).unwrap()).unwrap();
+    let audio_id = doc["sources"]
+        .as_array()
+        .and_then(|s| s.last())
+        .and_then(|s| s["audio"].as_str())
+        .expect("take source has an audio ref");
+    let audio = config::library::get_audio(audio_id).expect("global audio entry");
+    config::library::audio_file(&audio)
+}
+
 /// Pumps `carma status` until `state` matches, or fails after the deadline.
 fn wait_for_state(dir: &Path, runtime: &Path, state: &str) -> serde_json::Value {
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -195,10 +208,14 @@ fn count_off_take_reports_count_off_then_recording_and_finalizes_one_wav() {
     let stp = send(&dir, &runtime, "stop");
     assert!(stp.get("written_frames").and_then(|f| f.as_u64()).is_some());
     assert_eq!(status_value(&dir, &runtime)["state"], "idle");
+    assert!(
+        source_audio_file(&dir).exists(),
+        "a completed take finalizes its WAV in the global library"
+    );
     assert_eq!(
         media_wav_count(&dir),
-        1,
-        "a completed take finalizes its WAV"
+        0,
+        "the registered take moves out of project media"
     );
 
     kill_int(&mut child);

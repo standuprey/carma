@@ -297,6 +297,19 @@ fn wav_samples(path: &Path) -> Vec<f32> {
     out
 }
 
+/// Resolves the last registered take source's global audio file.
+fn source_audio_file(dir: &Path) -> PathBuf {
+    let doc: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("project.json")).unwrap()).unwrap();
+    let audio_id = doc["sources"]
+        .as_array()
+        .and_then(|s| s.last())
+        .and_then(|s| s["audio"].as_str())
+        .expect("take source has an audio ref");
+    let audio = config::library::get_audio(audio_id).expect("global audio entry");
+    config::library::audio_file(&audio)
+}
+
 #[test]
 fn send_play_plays_and_stop_reports_the_position_and_idle() {
     ensure_catalog();
@@ -701,14 +714,14 @@ fn take_with_metronome_and_clip_keeps_the_wav_pure_input() {
     assert!(rec.status.success(), "send record must exit 0");
     let rec_json: serde_json::Value =
         serde_json::from_str(String::from_utf8_lossy(&rec.stdout).trim()).unwrap();
-    let out_path = rec_json["out"].as_str().expect("record result carries out");
+    let _out_path = rec_json["out"].as_str().expect("record result carries out");
     std::thread::sleep(Duration::from_millis(500));
     let stop = carma(&dir, &runtime, &["send", "stop"]);
     assert!(stop.status.success(), "send stop must exit 0");
 
     // The take's WAV holds only the captured 1 kHz input: the clip and the
     // click go to the output sink and must never leak into the recording.
-    let samples = wav_samples(&dir.join(out_path));
+    let samples = wav_samples(&source_audio_file(&dir));
     assert!(samples.len() > 1000, "take must capture frames");
     for (f, samp) in samples.iter().enumerate() {
         let frame = (f / 2) as f64;

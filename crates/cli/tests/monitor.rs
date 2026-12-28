@@ -34,6 +34,19 @@ fn media_wavs(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Resolves the last registered take source's global audio file.
+fn source_audio_file(dir: &Path) -> PathBuf {
+    let doc: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("project.json")).unwrap()).unwrap();
+    let audio_id = doc["sources"]
+        .as_array()
+        .and_then(|s| s.last())
+        .and_then(|s| s["audio"].as_str())
+        .expect("take source has an audio ref");
+    let audio = config::library::get_audio(audio_id).expect("global audio entry");
+    config::library::audio_file(&audio)
+}
+
 /// Decodes the 24-bit PCM body of a WAV as interleaved stereo f32.
 fn wav_samples(path: &Path) -> Vec<f32> {
     let bytes = std::fs::read(path).unwrap();
@@ -324,9 +337,13 @@ fn daemon_send_record_accepts_an_output_alias_monitor() {
         String::from_utf8_lossy(&stop.stderr)
     );
 
-    let wavs = media_wavs(&dir);
-    assert_eq!(wavs.len(), 1, "daemon monitor take must write one WAV");
-    let samples = wav_samples(&wavs[0]);
+    let wav = source_audio_file(&dir);
+    assert!(wav.exists(), "daemon monitor take must write one WAV");
+    assert!(
+        media_wavs(&dir).is_empty(),
+        "registered take moves out of project media"
+    );
+    let samples = wav_samples(&wav);
     assert!(!samples.is_empty(), "daemon monitor take must not be empty");
     assert!(
         samples.iter().all(|s| (s - 0.125).abs() < 1e-4),

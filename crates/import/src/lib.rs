@@ -212,9 +212,12 @@ fn write_48k(target: &Path, samples: &[f32], channels: u16) -> Result<(), String
 
 /// One file produced by [`import_audio`].
 pub struct ImportResult {
-    /// Path of the converted file relative to the project folder (e.g.
-    /// `media/beats.wav`).
+    /// Library path of the converted file (e.g. `lib/audios/beats.wav`).
     pub path: String,
+    /// Project `sources[]` id of the appended `{id, audio}` reference.
+    pub source_id: String,
+    /// Global `audios[]` id of the registered library item.
+    pub audio_id: String,
     /// Sample rate of the input file, before conversion.
     pub input_rate: u32,
     /// Sample rate of the converted file (always 48000).
@@ -228,125 +231,83 @@ pub struct ImportResult {
     pub converted: bool,
 }
 
-/// Converts each `files` entry into `<project>/media/` as a 48 kHz / 24-bit
-/// PCM WAV and appends its `sources[]` entry to the project document. WAV
-/// inputs at any supported coding/rate (16/24-bit PCM, 32-bit float) and
-/// compressed inputs (mp3, ogg/vorbis, flac, aiff) are decoded and resampled
-/// with a one-shot windowed-sinc kernel; an input that already is a
-/// 48k/24-bit PCM WAV is copied byte-for-byte. Names keep the input
-/// basename (`-1`, `-2` … on collision; `-48k` when the input already lives
-/// in `media/`). Every input is validated up front, and the document is
-/// written only after all conversions succeeded, so a bad file fails the
-/// whole import with a concrete message and leaves the document untouched.
-/// Import is an explicit CLI action; the daemon never runs it.
-pub fn import_audio(config_path: &Path, files: &[PathBuf]) -> Result<Vec<ImportResult>, String> {
-    use std::collections::HashSet;
+static STAGE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-    // Early validation: the path must be a loadable project before any media
-    // file is written. The document itself is re-read under the lock in phase 4.
-    let _config = FileConfig::open(config_path).map_err(|e| format!("not a project: {e}"))?;
-    let project_dir = config_path.parent().unwrap_or(Path::new("."));
-    let media_dir = project_dir.join("media");
+enum Prepared {
+    Wav(wav::WavFile),
+    Compressed,
+}
 
-    enum Input {
-        /// A WAV container with validated coding (any rate).
-        Wav(wav::WavFile),
-        /// A non-WAV container symphonia must decode.
-        Compressed,
+struct Staged {
+    temp: PathBuf,
+    facts: config::library::LibraryFacts,
+    input_rate: u32,
+    converted: bool,
+}
+
+fn prepare_input(input: &Path) -> Result<Prepared, String> {
+    if is_wav_container(input)? {
+        let wav = parse_wav(input)?;
+        validate_coding(input, &wav)?;
+        Ok(Prepared::Wav(wav))
+    } else {
+        probe_compressed(input)?;
+        Ok(Prepared::Compressed)
     }
+}
 
-    // Phase 1 — route and validate every input before anything is written.
-    let inputs: Vec<(PathBuf, Input)> = files
-        .iter()
-        .map(|input| {
-            let kind = if is_wav_container(input)? {
-                let wav = parse_wav(input)?;
-                validate_coding(input, &wav)?;
-                Input::Wav(wav)
-            } else {
-                // A quick symphonia probe catches an undecodable container
-                // here, so a corrupt file aborts before any media file exists.
-                probe_compressed(input)?;
-                Input::Compressed
-            };
-            Ok((input.clone(), kind))
-        })
-        .collect::<Result<Vec<_>, String>>()?;
+fn sync_file(path: &Path) -> Result<(), String> {
+    std::fs::File::open(path)
+        .and_then(|f| f.sync_all())
+        .map_err(|e| format!("sync {}: {e}", path.display()))
+}
 
-    // Phase 2 — resolve the target names: basename preserved, `-1`/`-2` … on
-    // collision, `-48k` when the input already is the media file (the
-    // original then keeps its bytes).
-    let mut targets: Vec<PathBuf> = Vec::with_capacity(inputs.len());
-    let mut planned: HashSet<PathBuf> = HashSet::with_capacity(inputs.len());
-    for (input, _) in &inputs {
-        let stem = input
-            .file_stem()
-            .ok_or_else(|| format!("cannot import {}: no file name", input.display()))?
-            .to_string_lossy()
-            .to_string();
-        let mut base = stem.clone();
-        let input_abs = std::fs::canonicalize(input)
-            .map_err(|e| format!("cannot open source file {}: {e}", input.display()))?;
-        if std::fs::canonicalize(media_dir.join(format!("{base}.wav")))
-            .map(|t| t == input_abs)
-            .unwrap_or(false)
-        {
-            base = format!("{base}-48k");
-        }
-        let mut target = media_dir.join(format!("{base}.wav"));
-        let mut n = 0;
-        while target.exists() || planned.contains(&target) {
-            n += 1;
-            target = media_dir.join(format!("{base}-{n}.wav"));
-        }
-        planned.insert(target.clone());
-        targets.push(target);
-    }
+fn stage_temp(dir: &Path) -> PathBuf {
+    let seq = STAGE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    dir.join(format!(".incoming.{}.{seq}.wav", std::process::id()))
+}
 
-    // Phase 3 — convert or copy each input.
-    let mut results: Vec<ImportResult> = Vec::with_capacity(inputs.len());
-    for ((input, kind), target) in inputs.iter().zip(&targets) {
-        let result = match kind {
-            // Already on the 48 kHz / 24-bit timeline: copy, never re-encode.
-            Input::Wav(wav)
+fn write_staged(input: &Path, prepared: &Prepared, target: &Path) -> Result<Staged, String> {
+    let written = (|| -> Result<(config::library::LibraryFacts, u32, bool), String> {
+        match prepared {
+            Prepared::Wav(wav)
                 if wav.format == 1 && wav.bits == 24 && wav.sample_rate == SAMPLE_RATE =>
             {
-                write_target_cleanup(&media_dir, target, || {
-                    std::fs::copy(input, target)
-                        .map(|_| ())
-                        .map_err(|e| format!("cannot write {}: {e}", target.display()))
-                })?;
-                ImportResult {
-                    path: rel_media_path(project_dir, target),
-                    input_rate: wav.sample_rate,
-                    sample_rate: SAMPLE_RATE,
-                    channels: wav.channels,
-                    frames: wav.data_bytes / (u64::from(wav.channels) * u64::from(wav.bits / 8)),
-                    converted: false,
-                }
+                std::fs::copy(input, target)
+                    .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
+                sync_file(target)?;
+                let frames = wav.data_bytes / (u64::from(wav.channels) * u64::from(wav.bits / 8));
+                Ok((
+                    config::library::LibraryFacts {
+                        sample_rate: SAMPLE_RATE,
+                        channels: wav.channels,
+                        frames,
+                    },
+                    wav.sample_rate,
+                    false,
+                ))
             }
-            Input::Wav(wav) => {
+            Prepared::Wav(wav) => {
                 let samples = decode_wav_frames(input, wav)?;
-                // Explicit `&[f32]`: the resampler takes a slice, not an owned buffer.
                 let converted = resample_frames(
                     samples.as_slice(),
                     usize::from(wav.channels),
                     wav.sample_rate,
                 );
                 let frames = converted.len() / usize::from(wav.channels);
-                write_target_cleanup(&media_dir, target, || {
-                    write_48k(target, converted.as_slice(), wav.channels)
-                })?;
-                ImportResult {
-                    path: rel_media_path(project_dir, target),
-                    input_rate: wav.sample_rate,
-                    sample_rate: SAMPLE_RATE,
-                    channels: wav.channels,
-                    frames: frames as u64,
-                    converted: true,
-                }
+                write_48k(target, converted.as_slice(), wav.channels)?;
+                sync_file(target)?;
+                Ok((
+                    config::library::LibraryFacts {
+                        sample_rate: SAMPLE_RATE,
+                        channels: wav.channels,
+                        frames: frames as u64,
+                    },
+                    wav.sample_rate,
+                    true,
+                ))
             }
-            Input::Compressed => {
+            Prepared::Compressed => {
                 let (rate, channels, samples) = decode_compressed_frames(input)?;
                 if channels != 1 && channels != 2 {
                     return Err(format!(
@@ -356,28 +317,168 @@ pub fn import_audio(config_path: &Path, files: &[PathBuf]) -> Result<Vec<ImportR
                 }
                 let converted = resample_frames(samples.as_slice(), channels, rate);
                 let frames = converted.len() / channels;
-                write_target_cleanup(&media_dir, target, || {
-                    write_48k(target, converted.as_slice(), channels as u16)
-                })?;
-                ImportResult {
-                    path: rel_media_path(project_dir, target),
-                    input_rate: rate,
-                    sample_rate: SAMPLE_RATE,
-                    channels: channels as u16,
-                    frames: frames as u64,
-                    converted: true,
-                }
+                write_48k(target, converted.as_slice(), channels as u16)?;
+                sync_file(target)?;
+                Ok((
+                    config::library::LibraryFacts {
+                        sample_rate: SAMPLE_RATE,
+                        channels: channels as u16,
+                        frames: frames as u64,
+                    },
+                    rate,
+                    true,
+                ))
+            }
+        }
+    })();
+    match written {
+        Ok((facts, input_rate, converted)) => Ok(Staged {
+            temp: target.to_path_buf(),
+            facts,
+            input_rate,
+            converted,
+        }),
+        Err(e) => {
+            let _ = std::fs::remove_file(target);
+            Err(e)
+        }
+    }
+}
+
+fn stage_into(input: &Path, prepared: &Prepared, dir: &Path) -> Result<Staged, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    let temp = stage_temp(dir);
+    write_staged(input, prepared, &temp)
+}
+
+fn input_stem(input: &Path) -> Result<String, String> {
+    input
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(str::to_string)
+        .ok_or_else(|| format!("cannot import {}: no file name", input.display()))
+}
+
+/// Adds one external audio file to the global audio library under `name`,
+/// converting/copying it to 48 kHz / 24-bit PCM WAV and preserving the input
+/// file stem with `-1`/`-2` dedup.
+pub fn add_audio(
+    name: &str,
+    input: &Path,
+    explicit_id: Option<&str>,
+) -> Result<(config::library::AudioEntry, ImportResult), String> {
+    let prepared = prepare_input(input)?;
+    let stem = input_stem(input)?;
+    let dir = config::audios_dir();
+    let staged = stage_into(input, &prepared, &dir)?;
+    let desired = format!("{stem}.wav");
+    let entry = config::library::add_audio_from_temp(
+        name,
+        explicit_id,
+        &staged.temp,
+        &desired,
+        staged.facts,
+    );
+    let entry = match entry {
+        Ok(entry) => entry,
+        Err(e) => {
+            let _ = std::fs::remove_file(&staged.temp);
+            return Err(e.to_string());
+        }
+    };
+    let result = ImportResult {
+        path: format!("lib/audios/{}", entry.path),
+        source_id: String::new(),
+        audio_id: entry.id.clone(),
+        input_rate: staged.input_rate,
+        sample_rate: u32::from(staged.facts.sample_rate),
+        channels: staged.facts.channels,
+        frames: staged.facts.frames,
+        converted: staged.converted,
+    };
+    Ok((entry, result))
+}
+
+/// Adds one sound to the global sound library under `name`, converting/copying
+/// its input WAV to 48 kHz / 24-bit PCM and preserving the input stem with
+/// `-1`/`-2` dedup.
+pub fn add_sound(
+    name: &str,
+    input: &Path,
+    explicit_id: Option<&str>,
+    gain: f64,
+    note: Option<u8>,
+) -> Result<config::library::SoundEntry, String> {
+    let prepared = prepare_input(input)?;
+    let stem = input_stem(input)?;
+    let dir = config::sounds_dir();
+    let staged = stage_into(input, &prepared, &dir)?;
+    let desired = format!("{stem}.wav");
+    match config::library::add_sound_from_temp(
+        name,
+        explicit_id,
+        &staged.temp,
+        &desired,
+        staged.facts,
+        gain,
+        note,
+    ) {
+        Ok(entry) => Ok(entry),
+        Err(e) => {
+            let _ = std::fs::remove_file(&staged.temp);
+            Err(e.to_string())
+        }
+    }
+}
+
+/// Converts each `files` entry into the global audio library as a 48 kHz /
+/// 24-bit PCM WAV and appends one `{id, audio}` reference per file to the
+/// project's `sources[]`. Every input is validated up front; a failure after
+/// registration rolls the newly added library entries and files back, so a
+/// bad import leaves both the library and the project untouched.
+pub fn import_audio(config_path: &Path, files: &[PathBuf]) -> Result<Vec<ImportResult>, String> {
+    // Early validation: the path must be a loadable project before any media
+    // file is written.
+    let _config = FileConfig::open(config_path).map_err(|e| format!("not a project: {e}"))?;
+
+    // Phase 1 — route and validate every input before anything is written.
+    let prepared: Vec<Prepared> = files
+        .iter()
+        .map(|input| prepare_input(input))
+        .collect::<Result<Vec<_>, String>>()?;
+    let stems: Vec<String> = files
+        .iter()
+        .map(|input| input_stem(input))
+        .collect::<Result<Vec<_>, String>>()?;
+
+    // Phase 2 — convert into global audios and register catalog entries.
+    let dir = config::audios_dir();
+    let mut added: Vec<(Staged, config::library::AudioEntry)> = Vec::new();
+    for ((input, prepared), stem) in files.iter().zip(&prepared).zip(&stems) {
+        let staged = match stage_into(input, prepared, &dir) {
+            Ok(staged) => staged,
+            Err(e) => {
+                rollback_audio_entries(&added);
+                return Err(e);
             }
         };
-        results.push(result);
+        let desired = format!("{stem}.wav");
+        match config::library::add_audio_from_temp(stem, None, &staged.temp, &desired, staged.facts)
+        {
+            Ok(entry) => added.push((staged, entry)),
+            Err(e) => {
+                let _ = std::fs::remove_file(&staged.temp);
+                rollback_audio_entries(&added);
+                return Err(e.to_string());
+            }
+        }
     }
 
-    // Phase 4 — append one `sources[]` entry per imported file and persist the
-    // document (only now, once every conversion succeeded), under the project
-    // lock so a concurrent `config set` or the daemon's take-source write-back
-    // is never lost. Sources are re-read fresh under the lock.
-    config::with_project_lock(config_path, |config| {
-        let existing: HashSet<String> = config
+    // Phase 3 — append one `{id, audio}` reference per imported file and
+    // persist the document under the project lock. On failure, roll back the
+    // global entries and files added by this import.
+    let append_result = config::with_project_lock(config_path, |config| {
+        let existing: std::collections::HashSet<String> = config
             .get("sources")
             .and_then(Value::as_array)
             .map(|arr| {
@@ -386,65 +487,53 @@ pub fn import_audio(config_path: &Path, files: &[PathBuf]) -> Result<Vec<ImportR
                     .collect()
             })
             .unwrap_or_default();
-        let mut known = existing.clone();
+        let mut known = existing;
         let mut sources = config.get("sources").cloned().unwrap_or_else(|| json!([]));
         let arr = sources
             .as_array_mut()
             .ok_or_else(|| ConfigError::InvalidJson("sources is not an array".to_string()))?;
-        for ((input, _), result) in inputs.iter().zip(&results) {
-            let stem = input
-                .file_stem()
-                .ok_or_else(|| {
-                    ConfigError::InvalidJson(format!(
-                        "cannot import {}: no file name",
-                        input.display()
-                    ))
-                })?
-                .to_string_lossy();
-            let id = config::dedup_id(&config::slugify(&stem), |c| known.contains(c));
+        let mut assigned = Vec::with_capacity(added.len());
+        for (stem, (_, entry)) in stems.iter().zip(&added) {
+            let id = config::dedup_id(&config::slugify(stem), |c| known.contains(c));
             known.insert(id.clone());
-            arr.push(json!({
-                "id": id,
-                "path": result.path,
-                "sample_rate": result.sample_rate,
-                "channels": result.channels,
-                "frames": result.frames,
-            }));
+            assigned.push(id.clone());
+            arr.push(json!({ "id": id, "audio": entry.id }));
         }
-        config.set("sources", sources)
-    })
-    .map_err(|e| match e {
-        ConfigError::Save(msg) => format!("cannot save the project: {msg}"),
-        // Message already names the failure (bad id, missing file name, …).
-        ConfigError::InvalidJson(msg) => msg,
-        e => format!("cannot update the project: {e}"),
-    })?;
+        config.set("sources", sources)?;
+        Ok(assigned)
+    });
+    let source_ids = match append_result {
+        Ok(ids) => ids,
+        Err(e) => {
+            rollback_audio_entries(&added);
+            return Err(match e {
+                ConfigError::Save(msg) => format!("cannot save the project: {msg}"),
+                ConfigError::InvalidJson(msg) => msg,
+                e => format!("cannot update the project: {e}"),
+            });
+        }
+    };
+
+    let mut results = Vec::with_capacity(added.len());
+    for (source_id, (staged, entry)) in source_ids.into_iter().zip(added) {
+        results.push(ImportResult {
+            path: format!("lib/audios/{}", entry.path),
+            source_id,
+            audio_id: entry.id,
+            input_rate: staged.input_rate,
+            sample_rate: u32::from(staged.facts.sample_rate),
+            channels: staged.facts.channels,
+            frames: staged.facts.frames,
+            converted: staged.converted,
+        });
+    }
     Ok(results)
 }
 
-/// The project-relative path of a converted file (`media/beats.wav`).
-fn rel_media_path(project_dir: &Path, target: &Path) -> String {
-    target
-        .strip_prefix(project_dir)
-        .unwrap_or(target)
-        .to_string_lossy()
-        .to_string()
-}
-
-/// Runs a conversion that writes `target`, removing the half-written file
-/// when it fails so a future import does not trip over a stale collision.
-fn write_target_cleanup(
-    media_dir: &Path,
-    target: &Path,
-    write: impl FnOnce() -> Result<(), String>,
-) -> Result<(), String> {
-    std::fs::create_dir_all(media_dir).map_err(|e| format!("media: {e}"))?;
-    match write() {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let _ = std::fs::remove_file(target);
-            Err(e)
-        }
+fn rollback_audio_entries(added: &[(Staged, config::library::AudioEntry)]) {
+    for (staged, entry) in added {
+        let _ = std::fs::remove_file(&staged.temp);
+        let _ = config::library::delete_audio_entry(&entry.id);
     }
 }
 
@@ -519,9 +608,14 @@ mod tests {
         std::fs::write(path, out).unwrap();
     }
 
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn resampler_converts_a_44100_tone_to_48k_preserving_pitch() {
+        let _guard = ENV_LOCK.lock().unwrap();
         let dir = temp("pitch");
+        let data = dir.join("data");
+        std::env::set_var("CARMA_DATA_DIR", &data);
         std::fs::create_dir_all(dir.join("proj")).unwrap();
         std::fs::write(
             dir.join("proj/project.json"),
@@ -542,14 +636,16 @@ mod tests {
 
         let imported = import_audio(&dir.join("proj/project.json"), &[source]).unwrap();
         assert_eq!(imported.len(), 1);
-        assert_eq!(imported[0].path, "media/test.wav");
+        assert_eq!(imported[0].path, "lib/audios/test.wav");
+        assert_eq!(imported[0].source_id, "test");
+        assert_eq!(imported[0].audio_id, "test");
 
         // The windowed-sinc conversion keeps the 1 kHz pitch: a 0.1 s window
         // of the 48 kHz file holds 100 cycles, i.e. ~200 zero crossings (the
         // half-open window begins and ends on a zero, so the boundary
         // crossings fall outside and 199 is exact). A shifted frequency (e.g.
         // 950 Hz) would give ~190, far outside the tolerance.
-        let media = dir.join("proj/media/test.wav");
+        let media = data.join("lib/audios/test.wav");
         let wav = parse_wav(&media).unwrap();
         assert_eq!(wav.sample_rate, 48_000);
         let samples = decode_wav_frames(&media, &wav).unwrap();
@@ -572,7 +668,10 @@ mod tests {
 
     #[test]
     fn batch_import_with_same_basename_dedupes_targets_without_overwriting() {
+        let _guard = ENV_LOCK.lock().unwrap();
         let dir = temp("batch_collision");
+        let data = dir.join("data");
+        std::env::set_var("CARMA_DATA_DIR", &data);
         std::fs::create_dir_all(dir.join("proj")).unwrap();
         std::fs::write(
             dir.join("proj/project.json"),
@@ -587,15 +686,15 @@ mod tests {
 
         let imported = import_audio(&dir.join("proj/project.json"), &[src_a, src_b]).unwrap();
         assert_eq!(imported.len(), 2);
-        assert_eq!(imported[0].path, "media/kick.wav");
-        assert_eq!(imported[1].path, "media/kick-1.wav");
+        assert_eq!(imported[0].path, "lib/audios/kick.wav");
+        assert_eq!(imported[1].path, "lib/audios/kick-1.wav");
 
-        let wav_a = parse_wav(&dir.join("proj/media/kick.wav")).unwrap();
-        let samples_a = decode_wav_frames(&dir.join("proj/media/kick.wav"), &wav_a).unwrap();
+        let wav_a = parse_wav(&data.join("lib/audios/kick.wav")).unwrap();
+        let samples_a = decode_wav_frames(&data.join("lib/audios/kick.wav"), &wav_a).unwrap();
         assert!((samples_a[0] - 0.25).abs() < 1e-4, "first file preserved");
 
-        let wav_b = parse_wav(&dir.join("proj/media/kick-1.wav")).unwrap();
-        let samples_b = decode_wav_frames(&dir.join("proj/media/kick-1.wav"), &wav_b).unwrap();
+        let wav_b = parse_wav(&data.join("lib/audios/kick-1.wav")).unwrap();
+        let samples_b = decode_wav_frames(&data.join("lib/audios/kick-1.wav"), &wav_b).unwrap();
         assert!((samples_b[0] - 0.75).abs() < 1e-4, "second file preserved");
 
         std::fs::remove_dir_all(&dir).ok();

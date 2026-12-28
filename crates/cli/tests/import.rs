@@ -1,8 +1,8 @@
 //! Command-boundary scenarios for `carma import`: converting WAV and
-//! compressed audio files into `<project>/media/` as 48 kHz / 24-bit PCM WAV,
-//! appending `sources[]` entries, the copy-cheap path for already-48k/24-bit
-//! files, the `-1`/`-48k` naming rules, and the fail-fast corrupt-input path
-//! that leaves the document untouched. Every scenario runs `carma` as a
+//! compressed audio files into the global `lib/audios/` library as 48 kHz /
+//! 24-bit PCM WAV, appending project `{id, audio}` source refs, the copy-cheap
+//! path for already-48k/24-bit files, `-1`/`-2` media dedup, and the fail-fast
+//! corrupt-input path that leaves the library and document untouched. Every scenario runs `carma` as a
 //! subprocess with `CARMA_CAPTURE=fake`, so no PipeWire device or daemon is
 //! needed (except the `send play` step, which spawns the daemon like
 //! `play.rs`).
@@ -105,6 +105,10 @@ fn carma(dir: &Path, args: &[&str]) -> std::process::Output {
         .expect("carma must run")
 }
 
+fn data_root() -> PathBuf {
+    PathBuf::from(std::env::var("CARMA_DATA_DIR").unwrap())
+}
+
 fn sources_of(config: &Path) -> serde_json::Value {
     use interfaces::Config;
     let cfg = config::FileConfig::open(config).unwrap();
@@ -144,29 +148,30 @@ fn import_converts_mixed_formats_into_media_and_registers_sources() {
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("imported media/beats.wav (converted: 44100 Hz -> 48000 Hz"),
+        stdout.contains("imported lib/audios/beats.wav (converted: 44100 Hz -> 48000 Hz"),
         "converted line names the target and rates: {stdout}"
     );
     assert!(
-        stdout.contains("imported media/tone44.wav"),
+        stdout.contains("imported lib/audios/tone44.wav"),
         "mp3 import line: {stdout}"
     );
     assert!(
-        stdout.contains("imported media/percussion.wav"),
+        stdout.contains("imported lib/audios/percussion.wav"),
         "flac import line: {stdout}"
     );
 
     // Header facts of every converted file: 48 kHz / 24-bit stereo. The WAV
     // converts exactly (1 s @ 44.1k -> 48000 frames); mp3 frame padding keeps
     // the decoded length near, not exactly, 11025 frames.
-    let (rate, channels, bits, beats_frames) = wav_header(&dir.join("media/beats.wav"));
+    let data = data_root();
+    let (rate, channels, bits, beats_frames) = wav_header(&data.join("lib/audios/beats.wav"));
     assert_eq!((rate, channels, bits), (48_000, 2, 24));
     assert_eq!(
         beats_frames, 48_000,
         "44.1k 1s converts to exactly 48000 frames"
     );
     for file in ["tone44.wav", "percussion.wav"] {
-        let (rate, channels, bits, got) = wav_header(&dir.join("media").join(file));
+        let (rate, channels, bits, got) = wav_header(&data.join("lib/audios").join(file));
         assert_eq!((rate, channels, bits), (48_000, 2, 24), "{file} header");
         assert!(
             (got as i64 - 12_000).abs() <= 600,
@@ -174,17 +179,21 @@ fn import_converts_mixed_formats_into_media_and_registers_sources() {
         );
     }
 
-    // project.json gained one sources[] entry per import, matching the files.
+    // project.json gained one `{id, audio}` ref per import; the global
+    // audio catalog holds their metadata.
     let sources = sources_of(&config);
     let arr = sources.as_array().unwrap();
     assert_eq!(arr.len(), 3, "one entry per imported file: {sources}");
     let beats_entry = arr
         .iter()
-        .find(|s| s.get("path") == Some(&serde_json::json!("media/beats.wav")))
+        .find(|s| s.get("audio") == Some(&serde_json::json!("beats")))
         .expect("beats entry present");
-    assert_eq!(beats_entry["sample_rate"], 48_000);
-    assert_eq!(beats_entry["channels"], 2);
-    assert_eq!(beats_entry["frames"], 48_000);
+    assert_eq!(beats_entry["id"], "beats");
+    assert!(beats_entry.get("path").is_none(), "library ref has no path");
+    let audio = config::library::get_audio("beats").unwrap();
+    assert_eq!(audio.sample_rate, 48_000);
+    assert_eq!(audio.channels, 2);
+    assert_eq!(audio.frames, 48_000);
 
     // A following session resolves the imported source: `send play` starts a
     // one-line playback session against the daemon.
@@ -234,7 +243,7 @@ fn import_copies_an_already_48k_24bit_wav_without_reencoding() {
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("imported media/already.wav (copied:"),
+        stdout.contains("imported lib/audios/already.wav (copied:"),
         "the copy path must say copied: {stdout}"
     );
     assert!(
@@ -242,7 +251,7 @@ fn import_copies_an_already_48k_24bit_wav_without_reencoding() {
         "a 48k/24-bit input must not be re-encoded: {stdout}"
     );
 
-    let target = dir.join("proj/media/already.wav");
+    let target = data_root().join("lib/audios/already.wav");
     assert_eq!(
         std::fs::read(&target).unwrap(),
         original,
@@ -250,7 +259,8 @@ fn import_copies_an_already_48k_24bit_wav_without_reencoding() {
     );
     let sources = sources_of(&config);
     assert_eq!(sources.as_array().unwrap().len(), 1);
-    assert_eq!(sources[0]["frames"], 960);
+    assert_eq!(sources[0]["audio"], "already");
+    assert_eq!(config::library::get_audio("already").unwrap().frames, 960);
 
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -280,7 +290,8 @@ fn import_dedupes_colliding_names_and_protects_media_originals() {
         "first import: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let first = std::fs::read(dir.join("proj/media/loop.wav")).unwrap();
+    let data = data_root();
+    let first = std::fs::read(data.join("lib/audios/loop.wav")).unwrap();
 
     // A second file with the same basename gets the -1 suffix.
     let loop_b = dir.join("b/loop.wav");
@@ -301,35 +312,35 @@ fn import_dedupes_colliding_names_and_protects_media_originals() {
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("imported media/loop-1.wav"),
+        stdout.contains("imported lib/audios/loop-1.wav"),
         "a colliding name gets -1: {stdout}"
     );
 
-    // Importing a file that already lives in media/ converts next to it and
-    // keeps the original byte-for-byte.
+    // Importing the library file itself copies it to the next deduped name
+    // and leaves the original byte-for-byte.
     let out = carma(
         &dir,
         &[
             "import",
-            dir.join("proj/media/loop.wav").to_str().unwrap(),
+            data.join("lib/audios/loop.wav").to_str().unwrap(),
             "-c",
             config.to_str().unwrap(),
         ],
     );
     assert!(
         out.status.success(),
-        "media-original import: {}",
+        "library-original import: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("imported media/loop-48k.wav"),
-        "an input already in media/ gets -48k: {stdout}"
+        stdout.contains("imported lib/audios/loop-2.wav"),
+        "a third colliding name gets -2: {stdout}"
     );
     assert_eq!(
-        std::fs::read(dir.join("proj/media/loop.wav")).unwrap(),
+        std::fs::read(data.join("lib/audios/loop.wav")).unwrap(),
         first,
-        "the media original is preserved"
+        "the library original is preserved"
     );
 
     let sources = sources_of(&config);
@@ -377,6 +388,11 @@ fn import_a_corrupt_input_fails_and_leaves_the_document_untouched() {
     assert!(
         !dir.join("proj/media").exists(),
         "no media file may be written for a corrupt input"
+    );
+    assert!(
+        !data_root().join("lib/audios/broken.wav").exists()
+            && !data_root().join("lib/audios/.incoming").exists(),
+        "no library file may be written for a corrupt input"
     );
 
     std::fs::remove_dir_all(&dir).ok();

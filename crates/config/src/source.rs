@@ -465,6 +465,56 @@ pub fn append_take_source(
     })
 }
 
+/// Appends one `{id, audio}` library reference to `sources[]` under the
+/// project lock, deduping the local source id against existing ids.
+pub fn append_audio_source(
+    config_path: &Path,
+    base_id: &str,
+    audio_id: &str,
+) -> Result<(String, usize), ConfigError> {
+    with_project_lock(config_path, |config| {
+        append_audio_source_entry(config, base_id, audio_id)
+    })
+}
+
+fn append_audio_source_entry(
+    config: &mut FileConfig,
+    base_id: &str,
+    audio_id: &str,
+) -> Result<(String, usize), ConfigError> {
+    let mut sources = config.get("sources").cloned().unwrap_or_else(|| json!([]));
+    let arr = sources
+        .as_array_mut()
+        .ok_or_else(|| ConfigError::InvalidJson("sources is not an array".into()))?;
+    let taken: Vec<String> = arr
+        .iter()
+        .filter_map(|s| s.get("id").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    let id = dedup_id(&slugify(base_id), |c| taken.iter().any(|t| t == c));
+    let index = arr.len();
+    arr.push(json!({ "id": id, "audio": audio_id }));
+    config.set("sources", sources)?;
+    Ok((id, index))
+}
+
+/// Appends a library source reference and its audio clip in one project-lock
+/// critical section for record-into-track takes.
+pub fn append_audio_source_and_clip(
+    config_path: &Path,
+    base_id: &str,
+    audio_id: &str,
+    track_id: &str,
+    position_ticks: u64,
+    length_ticks: u64,
+) -> Result<(String, usize, String), ConfigError> {
+    with_project_lock(config_path, |config| {
+        let (source_id, source_index) = append_audio_source_entry(config, base_id, audio_id)?;
+        let clip_key =
+            append_audio_clip_to_track(config, track_id, &source_id, position_ticks, length_ticks)?;
+        Ok((source_id, source_index, clip_key))
+    })
+}
+
 /// Appends the `sources[]` entry for `source` (deduped against the document's
 /// existing ids) and returns `(id, index)`. Must be called under the shared
 /// project lock: it is the payload of [`append_take_source`] and the first
@@ -623,11 +673,20 @@ pub fn append_audio_track(
                     .iter()
                     .find(|s| s.get("id").and_then(Value::as_str) == Some(src))
                     .ok_or_else(|| ConfigError::InvalidJson(format!("no source with id {src}")))?;
-                let frames = entry.get("frames").and_then(Value::as_u64).ok_or_else(|| {
-                    ConfigError::InvalidJson(format!(
-                        "source {src} has no frames; a playable clip needs its length"
-                    ))
-                })?;
+                let frames = match entry.get("frames").and_then(Value::as_u64) {
+                    Some(frames) => frames,
+                    None => {
+                        let audio_id =
+                            entry.get("audio").and_then(Value::as_str).ok_or_else(|| {
+                                ConfigError::InvalidJson(format!(
+                                    "source {src} has no frames; a playable clip needs its length"
+                                ))
+                            })?;
+                        crate::library::get_audio(audio_id)
+                            .map_err(|e| ConfigError::InvalidJson(e.to_string()))?
+                            .frames
+                    }
+                };
                 // The source already lives on the 48 kHz timeline (both writers
                 // — import and take source registration — store 48k), so its
                 // length converts under the document's own tick grid.

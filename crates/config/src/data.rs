@@ -40,3 +40,33 @@ pub fn instruments_store_dir() -> PathBuf {
 pub fn ports_catalog_path() -> PathBuf {
     data_root().join("devices").join("ports.json")
 }
+
+/// The user-global library root: `<root>/lib`.
+pub fn library_root() -> PathBuf {
+    data_root().join("lib")
+}
+
+/// Global audio directory: `<root>/lib/audios`.
+pub fn audios_dir() -> PathBuf {
+    library_root().join("audios")
+}
+
+/// Global audio catalog: `<root>/lib/audios/audios.json`.
+pub fn audios_catalog_path() -> PathBuf {
+    audios_dir().join("audios.json")
+}
+
+/// Global sound directory: `<root>/lib/sounds`.
+pub fn sounds_dir() -> PathBuf {
+    library_root().join("sounds")
+}
+
+/// Global sound catalog: `<root>/lib/sounds/sounds.json`.
+pub fn sounds_catalog_path() -> PathBuf {
+    sounds_dir().join("sounds.json")
+}
+
+/// Global soundbank catalog: `<root>/lib/soundbanks/soundbanks.json`.
+pub fn soundbanks_catalog_path() -> PathBuf {
+    library_root().join("soundbanks").join("soundbanks.json")
+}
