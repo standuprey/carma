@@ -20,9 +20,7 @@ export default function RecScreen({ state, dispatch }: RecScreenProps) {
     <main className="rec-screen" aria-label="Rec screen">
       <div className="rec-shell">
         <div className="rec-header">
-          <h1 className="rec-screen-title" aria-label="Rec">
-            Rec <small aria-hidden="true">audio editor</small>
-          </h1>
+          <h1 className="rec-screen-title">Rec</h1>
           {audio ? (
             audio.recording ? (
               <span className="recording-pill">

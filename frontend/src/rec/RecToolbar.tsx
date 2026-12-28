@@ -14,7 +14,6 @@ export default function RecToolbar({ audio, chopping, dispatch }: RecToolbarProp
   return (
     <header className="rec-toolbar">
       <label className="name-field">
-        <span className="field-label">Audio name</span>
         <input
           className="name-input"
           type="text"

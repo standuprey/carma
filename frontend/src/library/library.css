@@ -26,7 +26,6 @@
   gap: 16px;
   padding: 12px 18px;
   border-bottom: 1px solid var(--border);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.018), transparent);
 }
 
 .lib-tabs {
@@ -527,6 +526,7 @@
 }
 
 .add-plus {
+  position: relative;
   display: grid;
   place-items: center;
   width: 28px;
@@ -534,9 +534,30 @@
   border: 1px solid var(--border-strong);
   border-radius: 50%;
   color: var(--sage);
-  font-size: 18px;
+  font-size: 0;
   font-weight: 400;
   line-height: 1;
+}
+
+.cell-add .add-plus::before,
+.cell-add .add-plus::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  border-radius: 1px;
+  background: currentColor;
+  content: "";
+  transform: translate(-50%, -50%);
+}
+
+.cell-add .add-plus::before {
+  width: 10px;
+  height: 1.5px;
+}
+
+.cell-add .add-plus::after {
+  width: 1.5px;
+  height: 10px;
 }
 
 .add-label {
@@ -803,6 +824,8 @@
   border-radius: 50%;
   background: rgba(79, 184, 166, 0.18);
   color: var(--bass, #4fb8a6);
-  font-size: 11px;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1;
   cursor: pointer;
 }
