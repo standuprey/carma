@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>carma · Rec screen prototype</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <svg class="mark" viewBox="0 0 512 512" aria-hidden="true">
+            <rect width="512" height="512" rx="112" fill="#1E2B3A" />
+            <path d="M317.62 363.6 A124 124 0 1 1 317.62 148.4" fill="none" stroke="#F3EFE6" stroke-width="44" stroke-linecap="round" />
+            <circle cx="256" cy="256" r="40" fill="#9FBFA9" />
+          </svg>
+          <span class="wordmark">carma</span>
+        </div>
+        <div class="transport" aria-label="Transport">
+          <span class="transport-btn" title="Play / stop"><span class="icon-play" aria-hidden="true"></span></span>
+          <span class="readout-value">001.1</span>
+          <span class="readout-value">120 <small>BPM</small></span>
+          <span class="readout-value">4/4</span>
+          <div class="mini-meter" aria-hidden="true"><i></i><i></i></div>
+        </div>
+        <div class="top-actions">
+          <span class="nav-icon undo-btn" aria-label="Undo" title="Undo">
+            <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16">
+              <path d="M9 7H5v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M5 11c1.5-3.5 4.5-5 8-4 3 .8 5 3 5 6 0 3.5-3 6-7 6H8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          <div class="mode-switch" role="group" aria-label="Mode">
+            <a class="mode-option" href="../bar-rows/index.html">Bar</a>
+            <a class="mode-option" href="../screens/index.html#song">Song</a>
+          </div>
+          <nav class="screen-nav" aria-label="Screens">
+            <a class="nav-icon active" aria-label="Rec" aria-pressed="true" data-tip="Rec" title="Rec" href="index.html">
+              <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16"><circle cx="12" cy="12" r="7" fill="currentColor" /></svg>
+            </a>
+            <a class="nav-icon" aria-label="Lib" data-tip="Lib" title="Lib" href="../library/index.html">
+              <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
+                <rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" />
+                <rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" />
+              </svg>
+            </a>
+            <a class="nav-icon" aria-label="Settings" data-tip="Settings" title="Settings" href="#">
+              <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+            </a>
+          </nav>
+        </div>
+      </header>
+
+      <main class="rec-screen" aria-label="Rec screen">
+        <span id="audio"></span>
+        <span id="recording"></span>
+        <span id="chop"></span>
+        <span id="saved"></span>
+        <span id="working"></span>
+
+        <!-- Empty state: Rec opened without a Lib audio -->
+        <section class="rec-view" id="view-empty" aria-label="Rec empty state">
+          <div class="rec-shell">
+            <div class="rec-header">
+              <div class="screen-title">Rec <small>audio editor</small></div>
+              <span class="state-pill empty">No audio selected</span>
+            </div>
+
+            <section class="panel rec-panel">
+              <header class="rec-toolbar">
+                <label class="name-field">
+                  <span class="field-label">Audio name</span>
+                  <input class="name-input" type="text" placeholder="No audio selected" aria-label="Audio name" disabled />
+                </label>
+                <div class="toolbar" role="group" aria-label="Audio toolbar">
+                  <button class="tool-btn" type="button" disabled>Duplicate</button>
+                  <button class="tool-btn" type="button" disabled>Save</button>
+                  <button class="tool-btn chop" type="button" disabled>Chop</button>
+                </div>
+              </header>
+
+              <div class="capture-bar">
+                <div class="inputs-row">
+                  <span class="bar-label">Inputs</span>
+                  <label class="input-chip"><input class="state" type="checkbox" checked /> Input 1 · Scarlett Solo</label>
+                  <label class="input-chip"><input class="state" type="checkbox" /> Input 2 · Scarlett Solo</label>
+                  <span class="monitor-chip">Monitor · Output 1-2</span>
+                  <button class="btn ghost small" type="button">+ Monitor</button>
+                </div>
+                <div class="capture-actions">
+                  <a class="record-btn" href="#recording" aria-label="Start recording"><span class="rec-dot" aria-hidden="true"></span>Rec</a>
+                  <label class="btn import-btn">
+                    <input class="state" type="file" accept="audio/*" aria-label="Import audio file" />
+                    Import
+                  </label>
+                </div>
+              </div>
+
+              <div class="wave-stage empty">
+                <div class="wave-box empty">
+                  <div class="empty-wave-copy">
+                    <strong>No audio selected</strong>
+                    <span>Open an audio from Lib, press Rec to create a new take, or import a file.</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="edit-strip disabled" aria-disabled="true">
+                <label class="field-label" for="empty-prompt">AI prompt</label>
+                <div class="prompt-row">
+                  <input id="empty-prompt" class="text-input" type="text" placeholder="Modify waveform or create a plugin…" aria-label="AI prompt" disabled />
+                  <button class="btn" type="button" disabled>Send</button>
+                </div>
+                <p class="hint">Visible in-memory state only. No audio or model call.</p>
+              </div>
+
+              <section class="plugin-rack disabled" aria-label="Plugin slots" aria-disabled="true">
+                <header class="rack-head">
+                  <span class="field-label">Plugin slots</span>
+                  <span class="hint">Select an audio to add plugins</span>
+                </header>
+                <div class="plugin-row">
+                  <div class="plugin-slot"><div class="plugin-head"><span class="plugin-name">plugin1</span></div><div class="plugin-body"><span class="plugin-empty">Empty slot</span></div></div>
+                  <div class="plugin-slot"><div class="plugin-head"><span class="plugin-name">plugin2</span></div><div class="plugin-body"><span class="plugin-empty">Empty slot</span></div></div>
+                  <div class="plugin-slot"><div class="plugin-head"><span class="plugin-name">plugin3</span></div><div class="plugin-body"><span class="plugin-empty">Empty slot</span></div></div>
+                  <span class="plugin-slot add disabled" aria-label="Add plugin slot"><span class="add-plus">+</span><span class="plugin-add-label">Add plugin</span></span>
+                </div>
+              </section>
+            </section>
+          </div>
+        </section>
+
+        <!-- Opened audio state -->
+        <section class="rec-view" id="view-audio" aria-label="Rec audio editor">
+          <div class="rec-shell">
+            <div class="rec-header">
+              <div class="screen-title">Rec <small>audio editor</small></div>
+              <span class="state-pill">Opened from Lib</span>
+              <span class="saved-pill"><i></i>Saved</span>
+            </div>
+
+            <section class="panel rec-panel">
+              <header class="rec-toolbar">
+                <label class="name-field">
+                  <span class="field-label">Audio name</span>
+                  <input class="name-input" type="text" value="Take 1" aria-label="Audio name" />
+                </label>
+                <div class="toolbar" role="group" aria-label="Audio toolbar">
+                  <a class="tool-btn" href="#working">Duplicate</a>
+                  <a class="tool-btn" href="#saved">Save</a>
+                  <a class="tool-btn chop" href="#chop">Chop</a>
+                </div>
+              </header>
+
+              <div class="capture-bar">
+                <div class="inputs-row">
+                  <span class="bar-label">Inputs</span>
+                  <label class="input-chip"><input class="state" type="checkbox" checked /> Input 1 · Scarlett Solo</label>
+                  <label class="input-chip"><input class="state" type="checkbox" /> Input 2 · Scarlett Solo</label>
+                  <span class="monitor-chip">Monitor · Output 1-2</span>
+                  <button class="btn ghost small" type="button">+ Monitor</button>
+                </div>
+                <div class="capture-actions">
+                  <a class="record-btn" href="#recording" aria-label="Start recording"><span class="rec-dot" aria-hidden="true"></span>Rec</a>
+                  <label class="btn import-btn">
+                    <input class="state" type="file" accept="audio/*" aria-label="Import audio file" />
+                    Import
+                  </label>
+                </div>
+              </div>
+
+              <div class="wave-stage">
+                <div class="wave-ruler" aria-hidden="true">
+                  <span>0:00</span><span>0:03</span><span>0:06</span><span>0:09</span><span>0:12</span>
+                </div>
+                <div class="wave-box">
+                  <svg class="waveform" viewBox="0 0 900 160" preserveAspectRatio="none" aria-hidden="true">
+                    <path class="wave-fill" d="M0 82 L20 58 L32 106 L48 42 L64 92 L82 50 L98 112 L116 38 L136 88 L154 62 L172 114 L190 44 L210 84 L228 68 L246 104 L264 36 L284 80 L302 54 L320 108 L338 46 L358 94 L376 64 L394 118 L414 40 L432 86 L450 72 L470 110 L488 42 L508 94 L526 56 L544 112 L562 46 L582 88 L600 60 L618 104 L636 34 L656 86 L674 58 L692 114 L712 44 L732 92 L750 68 L770 108 L788 40 L808 84 L826 52 L846 104 L864 42 L884 78 L900 66" />
+                    <path class="wave-line" d="M0 82 L20 58 L32 106 L48 42 L64 92 L82 50 L98 112 L116 38 L136 88 L154 62 L172 114 L190 44 L210 84 L228 68 L246 104 L264 36 L284 80 L302 54 L320 108 L338 46 L358 94 L376 64 L394 118 L414 40 L432 86 L450 72 L470 110 L488 42 L508 94 L526 56 L544 112 L562 46 L582 88 L600 60 L618 104 L636 34 L656 86 L674 58 L692 114 L712 44 L732 92 L750 68 L770 108 L788 40 L808 84 L826 52 L846 104 L864 42 L884 78 L900 66" />
+                  </svg>
+                  <span class="wave-duration">0:12</span>
+                </div>
+              </div>
+
+              <form class="edit-strip" onsubmit="return false">
+                <label class="field-label" for="rec-prompt">AI prompt</label>
+                <div class="prompt-row">
+                  <input id="rec-prompt" class="text-input" type="text" placeholder="Modify waveform or create a plugin…" aria-label="AI prompt" />
+                  <a class="btn" href="#working">Send</a>
+                </div>
+                <p class="hint">Visible in-memory state only. No audio or model call.</p>
+              </form>
+
+              <section class="plugin-rack" aria-label="Plugin slots">
+                <header class="rack-head">
+                  <span class="field-label">Plugin slots</span>
+                  <span class="hint">Visible in-memory chain</span>
+                </header>
+                <div class="plugin-row">
+                  <div class="plugin-slot"><div class="plugin-head"><span class="plugin-name">plugin1</span></div><div class="plugin-body"><span class="plugin-empty">Empty slot</span><span class="plugin-hint">Load a CLAP plugin</span></div></div>
+                  <div class="plugin-slot"><div class="plugin-head"><span class="plugin-name">plugin2</span></div><div class="plugin-body"><span class="plugin-empty">Empty slot</span><span class="plugin-hint">Load a CLAP plugin</span></div></div>
+                  <div class="plugin-slot"><div class="plugin-head"><span class="plugin-name">plugin3</span></div><div class="plugin-body"><span class="plugin-empty">Empty slot</span><span class="plugin-hint">Load a CLAP plugin</span></div></div>
+                  <a class="plugin-slot add" href="#working" aria-label="Add plugin slot"><span class="add-plus">+</span><span class="plugin-add-label">Add plugin</span></a>
+                </div>
+              </section>
+            </section>
+          </div>
+        </section>
+
+        <!-- Recording state -->
+        <section class="rec-view" id="view-recording" aria-label="Rec recording state">
+          <div class="rec-shell">
+            <div class="rec-header">
+              <div class="screen-title">Rec <small>audio editor</small></div>
+              <span class="recording-pill"><i></i>Recording · 0:00</span>
+            </div>
+
+            <section class="panel rec-panel recording">
+              <header class="rec-toolbar">
+                <label class="name-field">
+                  <span class="field-label">Audio name</span>
+                  <input class="name-input" type="text" value="Rec 1" aria-label="Audio name" />
+                </label>
+                <div class="toolbar" role="group" aria-label="Audio toolbar">
+                  <button class="tool-btn" type="button">Duplicate</button>
+                  <button class="tool-btn" type="button">Save</button>
+                  <button class="tool-btn chop" type="button">Chop</button>
+                </div>
+              </header>
+
+              <div class="capture-bar">
+                <div class="inputs-row">
+                  <span class="bar-label">Inputs</span>
+                  <label class="input-chip"><input class="state" type="checkbox" checked /> Input 1 · Scarlett Solo</label>
+                  <label class="input-chip"><input class="state" type="checkbox" /> Input 2 · Scarlett Solo</label>
+                  <span class="monitor-chip">Monitor · Output 1-2</span>
+                  <button class="btn ghost small" type="button">+ Monitor</button>
+                </div>
+                <div class="capture-actions">
+                  <a class="record-btn active" href="#audio" aria-label="Stop recording"><span class="rec-dot" aria-hidden="true"></span>Stop</a>
+                  <label class="btn import-btn">
+                    <input class="state" type="file" accept="audio/*" aria-label="Import audio file" />
+                    Import
+                  </label>
+                </div>
+              </div>
+
+              <div class="wave-stage recording">
+                <div class="wave-ruler" aria-hidden="true">
+                  <span>0:00</span><span>0:03</span><span>0:06</span><span>0:09</span><span>0:12</span>
+                </div>
+                <div class="wave-box recording">
+                  <svg class="waveform" viewBox="0 0 900 160" preserveAspectRatio="none" aria-hidden="true">
+                    <path class="wave-fill" d="M0 82 L20 68 L36 98 L52 64 L70 90 L90 72 L108 96 L130 68 L154 86 L180 74 L210 92 L240 70 L270 84 L300 76 L328 94 L352 70 L372 82 L372 82" />
+                    <path class="wave-line" d="M0 82 L20 68 L36 98 L52 64 L70 90 L90 72 L108 96 L130 68 L154 86 L180 74 L210 92 L240 70 L270 84 L300 76 L328 94 L352 70 L372 82" />
+                  </svg>
+                  <span class="rec-cursor" aria-hidden="true"></span>
+                  <span class="wave-duration">0:04</span>
+                </div>
+              </div>
+
+              <form class="edit-strip" onsubmit="return false">
+                <label class="field-label" for="recording-prompt">AI prompt</label>
+                <div class="prompt-row">
+                  <input id="recording-prompt" class="text-input" type="text" placeholder="Modify waveform or create a plugin…" aria-label="AI prompt" />
+                  <button class="btn" type="button">Send</button>
+                </div>
+                <p class="hint">Simulated capture only. No audio device or file is touched.</p>
+              </form>
+
+              <section class="plugin-rack" aria-label="Plugin slots">
+                <header class="rack-head">
+                  <span class="field-label">Plugin slots</span>
+                  <span class="hint">Visible in-memory chain</span>
+                </header>
+                <div class="plugin-row">
+                  <div class="plugin-slot"><div class="plugin-head"><span class="plugin-name">plugin1</span></div><div class="plugin-body"><span class="plugin-empty">Empty slot</span></div></div>
+                  <div class="plugin-slot"><div class="plugin-head"><span class="plugin-name">plugin2</span></div><div class="plugin-body"><span class="plugin-empty">Empty slot</span></div></div>
+                  <div class="plugin-slot"><div class="plugin-head"><span class="plugin-name">plugin3</span></div><div class="plugin-body"><span class="plugin-empty">Empty slot</span></div></div>
+                  <a class="plugin-slot add" href="#working" aria-label="Add plugin slot"><span class="add-plus">+</span><span class="plugin-add-label">Add plugin</span></a>
+                </div>
+              </section>
+            </section>
+          </div>
+        </section>
+
+        <!-- Chop mode with auto-proposed editable regions -->
+        <section class="rec-view" id="view-chop" aria-label="Rec chop mode">
+          <div class="rec-shell">
+            <div class="rec-header">
+              <div class="screen-title">Rec <small>chop mode</small></div>
+              <span class="state-pill">Take 1 · 0:12</span>
+            </div>
+
+            <section class="panel rec-panel">
+              <header class="rec-toolbar">
+                <label class="name-field">
+                  <span class="field-label">Audio name</span>
+                  <input class="name-input" type="text" value="Take 1" aria-label="Audio name" />
+                </label>
+                <div class="toolbar" role="group" aria-label="Audio toolbar">
+                  <button class="tool-btn" type="button" disabled>Duplicate</button>
+                  <button class="tool-btn" type="button" disabled>Save</button>
+                  <button class="tool-btn chop active" type="button" disabled>Chop</button>
+                </div>
+              </header>
+
+              <div class="chop-hint">
+                <strong>Chop mode</strong>
+                <span>Auto-selected 2 regions best effort. Drag boundaries, add or remove regions, then save selected chops as sounds.</span>
+              </div>
+
+              <div class="wave-stage chopping">
+                <div class="wave-ruler" aria-hidden="true">
+                  <span>0:00</span><span>0:03</span><span>0:06</span><span>0:09</span><span>0:12</span>
+                </div>
+                <div class="wave-box chop-box">
+                  <svg class="waveform" viewBox="0 0 900 160" preserveAspectRatio="none" aria-hidden="true">
+                    <path class="wave-line" d="M0 82 L20 58 L32 106 L48 42 L64 92 L82 50 L98 112 L116 38 L136 88 L154 62 L172 114 L190 44 L210 84 L228 68 L246 104 L264 36 L284 80 L302 54 L320 108 L338 46 L358 94 L376 64 L394 118 L414 40 L432 86 L450 72 L470 110 L488 42 L508 94 L526 56 L544 112 L562 46 L582 88 L600 60 L618 104 L636 34 L656 86 L674 58 L692 114 L712 44 L732 92 L750 68 L770 108 L788 40 L808 84 L826 52 L846 104 L864 42 L884 78 L900 66" />
+                  </svg>
+                  <div class="chop-region selected" style="left: 8%; width: 28%;">
+                    <span class="region-tag">Chop 1</span><i class="handle left"></i><i class="handle right"></i>
+                  </div>
+                  <div class="chop-region selected" style="left: 44%; width: 36%;">
+                    <span class="region-tag">Chop 2</span><i class="handle left"></i><i class="handle right"></i>
+                  </div>
+                  <div class="chop-region" style="left: 84%; width: 12%;">
+                    <span class="region-tag">Chop 3</span><i class="handle left"></i><i class="handle right"></i>
+                  </div>
+                </div>
+              </div>
+
+              <div class="chop-panel">
+                <div class="chop-list">
+                  <div class="chop-item selected">
+                    <label class="chop-check"><input class="state" type="checkbox" checked /><span aria-hidden="true"></span></label>
+                    <span class="chop-swatch one"></span>
+                    <span class="chop-name">Chop 1</span>
+                    <label class="time-field"><span>Start</span><input type="text" value="0:01.0" aria-label="Chop 1 start" /></label>
+                    <label class="time-field"><span>End</span><input type="text" value="0:04.4" aria-label="Chop 1 end" /></label>
+                    <button class="icon-btn" type="button" aria-label="Remove Chop 1">×</button>
+                  </div>
+                  <div class="chop-item selected">
+                    <label class="chop-check"><input class="state" type="checkbox" checked /><span aria-hidden="true"></span></label>
+                    <span class="chop-swatch two"></span>
+                    <span class="chop-name">Chop 2</span>
+                    <label class="time-field"><span>Start</span><input type="text" value="0:05.3" aria-label="Chop 2 start" /></label>
+                    <label class="time-field"><span>End</span><input type="text" value="0:09.6" aria-label="Chop 2 end" /></label>
+                    <button class="icon-btn" type="button" aria-label="Remove Chop 2">×</button>
+                  </div>
+                  <div class="chop-item">
+                    <label class="chop-check"><input class="state" type="checkbox" /><span aria-hidden="true"></span></label>
+                    <span class="chop-swatch three"></span>
+                    <span class="chop-name">Chop 3</span>
+                    <label class="time-field"><span>Start</span><input type="text" value="0:10.1" aria-label="Chop 3 start" /></label>
+                    <label class="time-field"><span>End</span><input type="text" value="0:11.5" aria-label="Chop 3 end" /></label>
+                    <button class="icon-btn" type="button" aria-label="Remove Chop 3">×</button>
+                  </div>
+                  <button class="btn ghost add-region" type="button">+ Add region</button>
+                </div>
+                <div class="chop-actions">
+                  <span class="chop-summary">2 selected chops</span>
+                  <a class="btn ghost" href="#audio">Cancel</a>
+                  <a class="btn primary" href="lib-filtered.html">Save chops as sounds</a>
+                </div>
+                <p class="hint">Saving creates in-memory sounds named “Take 1 chop 1”, “Take 1 chop 2” and opens Lib → Sounds filtered to them. Nothing is written to disk.</p>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <!-- Working state: duplicate, plugin added, pending prompt, saved -->
+        <section class="rec-view" id="view-working" aria-label="Rec working state">
+          <div class="rec-shell">
+            <div class="rec-header">
+              <div class="screen-title">Rec <small>audio editor</small></div>
+              <span class="state-pill">Duplicate copy</span>
+              <span class="saved-pill"><i></i>Saved</span>
+            </div>
+
+            <section class="panel rec-panel">
+              <header class="rec-toolbar">
+                <label class="name-field">
+                  <span class="field-label">Audio name</span>
+                  <input class="name-input" type="text" value="Take 1 copy" aria-label="Audio name" />
+                </label>
+                <div class="toolbar" role="group" aria-label="Audio toolbar">
+                  <button class="tool-btn" type="button">Duplicate</button>
+                  <button class="tool-btn" type="button">Save</button>
+                  <a class="tool-btn chop" href="#chop">Chop</a>
+                </div>
+              </header>
+
+              <div class="capture-bar">
+                <div class="inputs-row">
+                  <span class="bar-label">Inputs</span>
+                  <label class="input-chip"><input class="state" type="checkbox" checked /> Input 1 · Scarlett Solo</label>
+                  <label class="input-chip"><input class="state" type="checkbox" /> Input 2 · Scarlett Solo</label>
+                  <span class="monitor-chip">Monitor · Output 1-2</span>
+                  <button class="btn ghost small" type="button">+ Monitor</button>
+                </div>
+                <div class="capture-actions">
+                  <a class="record-btn" href="#recording" aria-label="Start recording"><span class="rec-dot" aria-hidden="true"></span>Rec</a>
+                  <label class="btn import-btn">
+                    <input class="state" type="file" accept="audio/*" aria-label="Import audio file" />
+                    Import
+                  </label>
+                </div>
+              </div>
+
+              <div class="wave-stage">
+                <div class="wave-ruler" aria-hidden="true">
+                  <span>0:00</span><span>0:03</span><span>0:06</span><span>0:09</span><span>0:12</span>
+                </div>
+                <div class="wave-box">
+                  <svg class="waveform" viewBox="0 0 900 160" preserveAspectRatio="none" aria-hidden="true">
+                    <path class="wave-fill" d="M0 82 L20 58 L32 106 L48 42 L64 92 L82 50 L98 112 L116 38 L136 88 L154 62 L172 114 L190 44 L210 84 L228 68 L246 104 L264 36 L284 80 L302 54 L320 108 L338 46 L358 94 L376 64 L394 118 L414 40 L432 86 L450 72 L470 110 L488 42 L508 94 L526 56 L544 112 L562 46 L582 88 L600 60 L618 104 L636 34 L656 86 L674 58 L692 114 L712 44 L732 92 L750 68 L770 108 L788 40 L808 84 L826 52 L846 104 L864 42 L884 78 L900 66" />
+                    <path class="wave-line" d="M0 82 L20 58 L32 106 L48 42 L64 92 L82 50 L98 112 L116 38 L136 88 L154 62 L172 114 L190 44 L210 84 L228 68 L246 104 L264 36 L284 80 L302 54 L320 108 L338 46 L358 94 L376 64 L394 118 L414 40 L432 86 L450 72 L470 110 L488 42 L508 94 L526 56 L544 112 L562 46 L582 88 L600 60 L618 104 L636 34 L656 86 L674 58 L692 114 L712 44 L732 92 L750 68 L770 108 L788 40 L808 84 L826 52 L846 104 L864 42 L884 78 L900 66" />
+                  </svg>
+                  <span class="wave-duration">0:12</span>
+                </div>
+              </div>
+
+              <div class="edit-strip">
+                <label class="field-label" for="working-prompt">AI prompt</label>
+                <div class="prompt-row">
+                  <input id="working-prompt" class="text-input" type="text" placeholder="Modify waveform or create a plugin…" aria-label="AI prompt" />
+                  <button class="btn" type="button">Send</button>
+                </div>
+                <div class="prompt-status"><i></i> Prompt pending: “Add gentle saturation” · visible state only</div>
+                <p class="hint">Visible in-memory state only. No audio or model call.</p>
+              </div>
+
+              <section class="plugin-rack" aria-label="Plugin slots">
+                <header class="rack-head">
+                  <span class="field-label">Plugin slots</span>
+                  <span class="hint">Visible in-memory chain</span>
+                </header>
+                <div class="plugin-row">
+                  <div class="plugin-slot"><div class="plugin-head"><span class="plugin-name">plugin1</span></div><div class="plugin-body"><span class="plugin-empty">Empty slot</span><span class="plugin-hint">Load a CLAP plugin</span></div></div>
+                  <div class="plugin-slot"><div class="plugin-head"><span class="plugin-name">plugin2</span></div><div class="plugin-body"><span class="plugin-empty">Empty slot</span><span class="plugin-hint">Load a CLAP plugin</span></div></div>
+                  <div class="plugin-slot"><div class="plugin-head"><span class="plugin-name">plugin3</span></div><div class="plugin-body"><span class="plugin-empty">Empty slot</span><span class="plugin-hint">Load a CLAP plugin</span></div></div>
+                  <div class="plugin-slot"><div class="plugin-head"><span class="plugin-name">plugin4</span></div><div class="plugin-body"><span class="plugin-empty">Empty slot</span><span class="plugin-hint">Load a CLAP plugin</span></div></div>
+                  <a class="plugin-slot add" href="#working" aria-label="Add plugin slot"><span class="add-plus">+</span><span class="plugin-add-label">Add plugin</span></a>
+                </div>
+              </section>
+            </section>
+          </div>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>

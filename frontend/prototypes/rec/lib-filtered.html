@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>carma · Lib Sounds filtered from Rec chops</title>
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="lib-filtered.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <svg class="mark" viewBox="0 0 512 512" aria-hidden="true">
+            <rect width="512" height="512" rx="112" fill="#1E2B3A" />
+            <path d="M317.62 363.6 A124 124 0 1 1 317.62 148.4" fill="none" stroke="#F3EFE6" stroke-width="44" stroke-linecap="round" />
+            <circle cx="256" cy="256" r="40" fill="#9FBFA9" />
+          </svg>
+          <span class="wordmark">carma</span>
+        </div>
+        <div class="transport" aria-label="Transport">
+          <span class="transport-btn" title="Play / stop"><span class="icon-play" aria-hidden="true"></span></span>
+          <span class="readout-value">001.1</span>
+          <span class="readout-value">120 <small>BPM</small></span>
+          <span class="readout-value">4/4</span>
+          <div class="mini-meter" aria-hidden="true"><i></i><i></i></div>
+        </div>
+        <div class="top-actions">
+          <span class="nav-icon undo-btn" aria-label="Undo" title="Undo">
+            <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16">
+              <path d="M9 7H5v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M5 11c1.5-3.5 4.5-5 8-4 3 .8 5 3 5 6 0 3.5-3 6-7 6H8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          <div class="mode-switch" role="group" aria-label="Mode">
+            <a class="mode-option" href="../bar-rows/index.html">Bar</a>
+            <a class="mode-option" href="#">Song</a>
+          </div>
+          <nav class="screen-nav" aria-label="Screens">
+            <a class="nav-icon" aria-label="Rec" data-tip="Rec" title="Rec" href="index.html#audio">
+              <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16"><circle cx="12" cy="12" r="7" fill="currentColor" /></svg>
+            </a>
+            <a class="nav-icon active" aria-label="Lib" aria-pressed="true" data-tip="Lib" title="Lib" href="lib-filtered.html">
+              <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
+                <rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" />
+                <rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" />
+              </svg>
+            </a>
+            <a class="nav-icon" aria-label="Settings" data-tip="Settings" title="Settings" href="#">
+              <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+            </a>
+          </nav>
+        </div>
+      </header>
+
+      <main class="lib-screen" aria-label="Lib screen">
+        <div class="lib-panel">
+          <header class="lib-panel-head">
+            <nav class="lib-tabs" role="tablist" aria-label="Library flow">
+              <span class="lib-tab" role="tab" aria-selected="false">Audio <span class="count">7</span></span>
+              <span class="lib-tab active" role="tab" aria-selected="true">Sounds <span class="count">9</span></span>
+              <span class="lib-tab" role="tab" aria-selected="false">Soundbank <span class="count">8</span></span>
+            </nav>
+          </header>
+
+          <div class="lib-tools">
+            <label class="search-box">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+              <input type="search" placeholder="Search by name or tag" aria-label="Search library" />
+            </label>
+            <div class="tag-list">
+              <button type="button" class="tag-chip">acoustic</button>
+              <button type="button" class="tag-chip">electronic</button>
+              <button type="button" class="tag-chip">one-shot</button>
+              <button type="button" class="tag-chip">pad</button>
+              <button type="button" class="tag-chip">warm</button>
+            </div>
+            <div class="new-filter" role="group" aria-label="Active filter">
+              <span class="new-filter-label">Filtered</span>
+              <span class="new-filter-chip">New chops <button type="button" aria-label="Clear new chops filter">×</button></span>
+            </div>
+            <span class="lib-count">2 sounds</span>
+          </div>
+
+          <div class="lib-grid-wrap">
+            <section class="lib-grid" aria-label="Sounds items">
+              <article class="cell sound-cell">
+                <button type="button" class="cell-hit" aria-label="Edit Take 1 chop 1">
+                  <div class="cell-tags"><span class="cell-tag">chop</span></div>
+                  <div class="cell-media">
+                    <svg class="wave" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true">
+                      <path d="M0 12 L8 6 L15 17 L23 4 L31 18 L39 8 L47 16 L55 5 L63 19 L71 9 L79 15 L87 4 L95 18 L103 8 L111 16 L120 11" />
+                    </svg>
+                    <span class="cell-badge unassigned">Unassigned</span>
+                  </div>
+                  <div class="cell-title"><span class="cell-name">Take 1 chop 1</span></div>
+                </button>
+                <div class="cell-actions">
+                  <button type="button" class="icon-btn" aria-label="Preview Take 1 chop 1">▶</button>
+                  <button type="button" class="icon-btn" aria-label="Delete Take 1 chop 1">×</button>
+                </div>
+              </article>
+              <article class="cell sound-cell">
+                <button type="button" class="cell-hit" aria-label="Edit Take 1 chop 2">
+                  <div class="cell-tags"><span class="cell-tag">chop</span></div>
+                  <div class="cell-media">
+                    <svg class="wave" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true">
+                      <path d="M0 12 L6 12 L10 4 L16 20 L22 12 L30 12 L34 6 L40 18 L46 12 L60 12 L66 8 L72 16 L78 12 L120 12" />
+                    </svg>
+                    <span class="cell-badge unassigned">Unassigned</span>
+                  </div>
+                  <div class="cell-title"><span class="cell-name">Take 1 chop 2</span></div>
+                </button>
+                <div class="cell-actions">
+                  <button type="button" class="icon-btn" aria-label="Preview Take 1 chop 2">▶</button>
+                  <button type="button" class="icon-btn" aria-label="Delete Take 1 chop 2">×</button>
+                </div>
+              </article>
+              <label class="cell cell-add">
+                <input class="state" type="file" accept="audio/*" aria-label="Import sound file" />
+                <span class="add-inner">
+                  <span class="add-plus">+</span>
+                  <span class="add-label">Import sound</span>
+                  <span class="add-hint">from hard drive</span>
+                </span>
+              </label>
+            </section>
+          </div>
+        </div>
+      </main>
+    </div>
+  </body>
+</html>
