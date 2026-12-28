@@ -250,7 +250,9 @@ function savePad(state: ShellState, pad: PadPattern): ShellState {
 }
 
 function addBass(state: ShellState, name: string): ShellState {
-  const count = state.fixtures.bassTakes.length + 1;
+  let count = state.fixtures.bassTakes.length + 1;
+  const used = new Set(state.fixtures.bassTakes.map((take) => take.id));
+  while (used.has(`bass-${count}`)) count += 1;
   const label = nextItemLabel(state.fixtures.bassTakes);
   const take = { id: `bass-${count}`, label, name, waveform: state.fixtures.bassTakes[0].waveform };
   const withTake = {
@@ -290,34 +292,42 @@ function renameBass(state: ShellState, id: string, name: string): ShellState {
   };
 }
 
-function deleteBeat(state: ShellState, id: string): ShellState {
-  if (state.fixtures.beats.length <= 1) return state;
-  const beats = state.fixtures.beats.filter((item) => item.id !== id);
+function deleteItem(state: ShellState, section: Section, id: string): ShellState {
+  const items = section === "beat" ? state.fixtures.beats : section === "pad" ? state.fixtures.pads : state.fixtures.bassTakes;
+  if (items.length <= 1) return state;
+  const remaining = items.filter((item) => item.id !== id);
+  const replacement = remaining.some((item) => item.id === state.selection[section])
+    ? state.selection[section]
+    : remaining[0].id;
+  const song = {
+    ...state.fixtures.song,
+    [section]: state.fixtures.song[section].map((slot) => (slot === id ? replacement : slot)),
+  };
+  const fixtures =
+    section === "beat"
+      ? { ...state.fixtures, beats: remaining as typeof state.fixtures.beats, song }
+      : section === "pad"
+        ? { ...state.fixtures, pads: remaining as typeof state.fixtures.pads, song }
+        : { ...state.fixtures, bassTakes: remaining as typeof state.fixtures.bassTakes, song };
+  const queued = state.queued[section] === id ? { ...state.queued, [section]: null } : state.queued;
   return {
     ...state,
-    fixtures: { ...state.fixtures, beats },
-    selection: { ...state.selection, beat: state.selection.beat === id ? beats[0].id : state.selection.beat },
+    fixtures,
+    queued,
+    selection: { ...state.selection, [section]: replacement },
   };
+}
+
+function deleteBeat(state: ShellState, id: string): ShellState {
+  return deleteItem(state, "beat", id);
 }
 
 function deletePad(state: ShellState, id: string): ShellState {
-  if (state.fixtures.pads.length <= 1) return state;
-  const pads = state.fixtures.pads.filter((item) => item.id !== id);
-  return {
-    ...state,
-    fixtures: { ...state.fixtures, pads },
-    selection: { ...state.selection, pad: state.selection.pad === id ? pads[0].id : state.selection.pad },
-  };
+  return deleteItem(state, "pad", id);
 }
 
 function deleteBass(state: ShellState, id: string): ShellState {
-  if (state.fixtures.bassTakes.length <= 1) return state;
-  const bassTakes = state.fixtures.bassTakes.filter((item) => item.id !== id);
-  return {
-    ...state,
-    fixtures: { ...state.fixtures, bassTakes },
-    selection: { ...state.selection, bass: state.selection.bass === id ? bassTakes[0].id : state.selection.bass },
-  };
+  return deleteItem(state, "bass", id);
 }
 
 function tick(state: ShellState): ShellState {
@@ -382,9 +392,12 @@ function ensureCurrentBank(state: ShellState): ShellState {
 }
 
 function syncBankSoundIds(state: ShellState, bankId: string): ShellState {
+  const bank = state.library.soundbanks.soundbanks.find((item) => item.id === bankId);
+  if (!bank) return state;
   const keys = state.soundbank.keysByBank[bankId] ?? emptyKeyAssignments();
   const pads = state.soundbank.padsByBank[bankId] ?? emptyPadAssignments();
-  const soundIds = collectBankSoundIds(keys, pads);
+  const soundIds =
+    bank.type === "pad" ? collectBankSoundIds(keys, {}) : collectBankSoundIds({}, pads);
   return {
     ...state,
     library: {
@@ -434,7 +447,7 @@ function setSoundbankType(state: ShellState, bankType: SoundbankType): ShellStat
   const ensured = ensureCurrentBank(state);
   const bankId = ensured.librarySelection.soundbankId;
   if (!bankId) return ensured;
-  return {
+  const updated = {
     ...ensured,
     library: {
       ...ensured.library,
@@ -449,6 +462,7 @@ function setSoundbankType(state: ShellState, bankType: SoundbankType): ShellStat
       },
     },
   };
+  return syncBankSoundIds(updated, bankId);
 }
 
 function assignSound(state: ShellState, target: SoundbankAssignmentTarget, soundId: string): ShellState {
@@ -643,7 +657,20 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
         state.librarySelection.soundId === action.id
           ? { ...state.librarySelection, soundId: null }
           : state.librarySelection;
-      return { ...state, library, librarySelection };
+      const clearSound = (assignments: Record<string, string | null>) =>
+        Object.fromEntries(
+          Object.entries(assignments).map(([key, soundId]) => [key, soundId === action.id ? null : soundId]),
+        );
+      const clearBanks = (banks: Record<string, Record<string, string | null>>) =>
+        Object.fromEntries(Object.entries(banks).map(([bankId, assignments]) => [bankId, clearSound(assignments)]));
+      const { [action.id]: _removedPitch, ...pitchBySound } = state.soundbank.pitchBySound;
+      const soundbank: SoundbankEditorState = {
+        ...state.soundbank,
+        pitchBySound,
+        keysByBank: clearBanks(state.soundbank.keysByBank),
+        padsByBank: clearBanks(state.soundbank.padsByBank),
+      };
+      return { ...state, library, librarySelection, soundbank };
     }
     case "deleteLibrarySoundbank": {
       const library = deleteLibrarySoundbank(state.library, action.id);

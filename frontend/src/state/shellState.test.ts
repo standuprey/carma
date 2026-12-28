@@ -83,6 +83,49 @@ describe("shell state", () => {
     expect(state.mode).toBe("bar");
   });
 
+  it("keeps ids unique after deleting a bass take and replaces deleted song lane slots", () => {
+    let state = createInitialState();
+    state = reducer(state, { type: "deleteBass", id: "bass-2" });
+    state = reducer(state, { type: "addBass", name: "session.wav" });
+    const ids = state.fixtures.bassTakes.map((take) => take.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toHaveLength(3);
+
+    state = reducer(state, { type: "setMode", mode: "song" });
+    state = reducer(state, { type: "togglePlay" });
+    state = reducer(state, { type: "select", section: "beat", id: "beat-c" });
+    expect(state.queued.beat).toBe("beat-c");
+    state = reducer(state, { type: "deleteBeat", id: "beat-c" });
+    expect(state.queued.beat).toBeNull();
+    expect(state.fixtures.song.beat).not.toContain("beat-c");
+    expect(state.fixtures.song.beat.every((id) => state.fixtures.beats.some((beat) => beat.id === id))).toBe(true);
+  });
+
+  it("synchronizes soundbank sound ids with the active Drum or Pad surface on type changes", () => {
+    let state = createInitialState();
+    state = reducer(state, { type: "openLibrarySoundbank", target: { kind: "soundbank", id: "rust-kit" } });
+    expect(state.library.soundbanks.soundbanks.find((bank) => bank.id === "rust-kit")?.soundIds).toEqual([
+      "rust-kick",
+      "rust-snare",
+      "rust-hat",
+    ]);
+
+    state = reducer(state, { type: "setSoundbankType", bankType: "pad" });
+    expect(state.library.soundbanks.soundbanks.find((bank) => bank.id === "rust-kit")?.soundIds).toEqual([]);
+
+    state = reducer(state, { type: "assignSound", target: { kind: "key", note: "D3" }, soundId: "ember-drone" });
+    expect(state.library.soundbanks.soundbanks.find((bank) => bank.id === "rust-kit")?.soundIds).toEqual([
+      "ember-drone",
+    ]);
+
+    state = reducer(state, { type: "setSoundbankType", bankType: "drum" });
+    expect(state.library.soundbanks.soundbanks.find((bank) => bank.id === "rust-kit")?.soundIds).toEqual([
+      "rust-kick",
+      "rust-snare",
+      "rust-hat",
+    ]);
+  });
+
   it("adds in-memory entries and resets to the fixed fixtures", () => {
     let state = reducer(createInitialState(), { type: "createBeat" });
     expect(state.mode).toBe("bar");

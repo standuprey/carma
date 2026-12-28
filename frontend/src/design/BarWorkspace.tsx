@@ -1,6 +1,7 @@
-import { useState, type Dispatch } from "react";
+import type { Dispatch } from "react";
 import { cloneRows, nextItemLabel, type BeatPattern, type Fixtures, type PadPattern, type Section, type TimelineRow } from "../state/fixtures";
 import type { ShellAction, ShellState } from "../state/shellState";
+import type { BarWorkspaceState } from "./useBarWorkspace";
 import "./barRows.css";
 
 const INSTRUMENTS = ["Kick", "Snare", "Hat", "Perc"];
@@ -23,17 +24,10 @@ const OCTAVES = [0, 1, 2, 3, 4, 5];
 const BEAT_KITS = ["rust", "moss", "rust", "glass"];
 const PAD_KITS = ["glass", "moss", "glass", "rust"];
 
-interface SectionMeta {
-  mute: boolean;
-  solo: boolean;
-  gain: number;
-  pan: number;
-}
-
 interface BarWorkspaceProps {
   state: ShellState;
   dispatch: Dispatch<ShellAction>;
-  timelineLength: number;
+  workspace: BarWorkspaceState;
 }
 
 function normalizedRow(row: TimelineRow, index: number, variant: "beat" | "pad"): TimelineRow {
@@ -63,15 +57,9 @@ function displayNote(row: TimelineRow): string {
   return `${row.label}${chord}`;
 }
 
-export default function BarWorkspace({ state, dispatch, timelineLength }: BarWorkspaceProps) {
+export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspaceProps) {
   const { fixtures, selection } = state;
-  const [edits, setEdits] = useState<Record<string, TimelineRow[]>>({});
-  const [meta, setMeta] = useState<Record<Section, SectionMeta>>({
-    beat: { mute: false, solo: false, gain: 9, pan: 0 },
-    pad: { mute: false, solo: false, gain: 7, pan: 0 },
-    bass: { mute: false, solo: false, gain: 10, pan: 0 },
-  });
-  const [openPicker, setOpenPicker] = useState<string | null>(null);
+  const { timelineLength, edits, setEdits, meta, setMeta, openPicker, setOpenPicker } = workspace;
 
   const beat = fixtures.beats.find((item) => item.id === selection.beat) ?? fixtures.beats[0];
   const pad = fixtures.pads.find((item) => item.id === selection.pad) ?? fixtures.pads[0];

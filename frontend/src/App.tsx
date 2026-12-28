@@ -19,7 +19,8 @@ import "./rec/rec.css";
 
 export default function App() {
   const { state, dispatch } = useShellState();
-  const { timelineLength, setTimelineLength, cycleRowSize } = useBarWorkspace();
+  const workspace = useBarWorkspace();
+  const { timelineLength, setTimelineLength, cycleRowSize } = workspace;
 
   const queued = Boolean(state.queued.beat || state.queued.pad || state.queued.bass);
 
@@ -88,7 +89,7 @@ export default function App() {
       />
 
       {activeScreen === "bar" && (
-        <BarWorkspace state={state} dispatch={dispatch} timelineLength={timelineLength} />
+        <BarWorkspace state={state} dispatch={dispatch} workspace={workspace} />
       )}
 
       {activeScreen === "song" && (

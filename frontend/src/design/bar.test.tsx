@@ -59,6 +59,20 @@ describe("Bar rows", () => {
     expect(screen.getByRole("button", { name: "D kit Test Counter" })).toBeInTheDocument();
   });
 
+  it("keeps unsaved edits and section controls across screen navigation", () => {
+    render(<App />);
+    const step = screen.getByLabelText("Kick step 2");
+    expect(step).not.toBeChecked();
+    fireEvent.click(step);
+    const mute = screen.getByRole("button", { name: "Mute beat" });
+    fireEvent.click(mute);
+
+    fireEvent.click(screen.getByRole("button", { name: "Song" }));
+    fireEvent.click(screen.getByRole("button", { name: "Bar" }));
+    expect(screen.getByLabelText("Kick step 2")).toBeChecked();
+    expect(screen.getByRole("button", { name: "Mute beat" })).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("keeps bass takes in Bar when double-clicked", () => {
     render(<App />);
     fireEvent.doubleClick(screen.getByRole("button", { name: "B Take 2" }));

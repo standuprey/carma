@@ -68,6 +68,7 @@ export default function LibraryScreen({ state, dispatch }: LibraryScreenProps) {
     setQuery("");
     setActiveTags([]);
     setSoundbankFilter("all");
+    setPreview(null);
   };
 
   const toggleTag = (tag: string) => {

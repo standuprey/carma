@@ -67,6 +67,22 @@ describe("Lib screen", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Close preview" }));
     expect(screen.queryByRole("status", { name: "Preview" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview Take 1" }));
+    fireEvent.click(screen.getByRole("tab", { name: /Sounds/ }));
+    expect(screen.queryByRole("status", { name: "Preview" })).not.toBeInTheDocument();
+  });
+
+  it("clears soundbank assignments when a library sound is deleted", () => {
+    openLibTab(/Sounds/);
+    fireEvent.click(screen.getByRole("button", { name: "Delete Rust Kick" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Delete Rust Kick?" })).getByRole("button", { name: "Delete" }));
+
+    fireEvent.click(screen.getByRole("tab", { name: /Soundbank/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit Rust Kit" }));
+    expect(screen.getByRole("button", { name: "Assign sound to Pad 1" })).toBeInTheDocument();
+    expect(screen.queryByText("Unknown sound")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("button", { name: "Replace sound on Pad 2" })).getByText("Rust Snare")).toBeInTheDocument();
   });
 
   it("asks for confirmation before deleting and keeps the item on cancel", () => {
