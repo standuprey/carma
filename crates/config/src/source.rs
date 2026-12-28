@@ -9,6 +9,7 @@
 //! the document itself.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use interfaces::{Config, ConfigError};
@@ -401,6 +402,72 @@ mod tests {
     }
 
     #[test]
+    fn commit_bass_takes_picks_smallest_free_index_and_cleans_up_on_failure() {
+        let (_dir, path) = tmp_project(
+            "bass",
+            r#"{"sources":[{"id":"old","path":"media/bass/2026-12-28_take_2_bar_1_to_1.wav","kind":"bass_take","recording":"2026-12-28_take_2","name":"2026-12-28_take_2_bar_1_to_1"}]}"#,
+        );
+        let before = std::fs::read(&path).unwrap();
+        let slices = vec![
+            BassSlice {
+                bar_start: 1,
+                bar_end: 1,
+                sample_rate: 48000,
+                channels: 1,
+                frames: 10,
+            },
+            BassSlice {
+                bar_start: 2,
+                bar_end: 2,
+                sample_rate: 48000,
+                channels: 1,
+                frames: 10,
+            },
+        ];
+        // Failure on the second write removes the first written slice and
+        // leaves the project document byte-identical.
+        let err = commit_bass_takes(&path, "2026-12-28", &slices, |tmp, idx| {
+            std::fs::write(tmp, b"wav").map_err(|e| e.to_string())?;
+            if idx == 1 {
+                return Err("simulated failure".into());
+            }
+            Ok(())
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("simulated failure"), "{err}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let bass_dir = _dir.join("media/bass");
+        let leftovers: Vec<_> = std::fs::read_dir(&bass_dir)
+            .map(|it| it.filter_map(Result::ok).map(|e| e.file_name()).collect())
+            .unwrap_or_default();
+        assert!(leftovers.is_empty(), "leftovers: {leftovers:?}");
+
+        // Success picks index 1 (2 is taken) and records the 1-based bars.
+        let takes = commit_bass_takes(&path, "2026-12-28", &slices, |tmp, _| {
+            std::fs::write(tmp, b"wav").map_err(|e| e.to_string())
+        })
+        .unwrap();
+        assert_eq!(takes.len(), 2);
+        assert_eq!(takes[0].recording, "2026-12-28_take_1");
+        assert_eq!(takes[0].name, "2026-12-28_take_1_bar_1_to_1");
+        assert_eq!(takes[1].id, "2026-12-28_take_1_bar_2_to_2");
+        let cfg = FileConfig::open(&path).unwrap();
+        let sources = cfg.get("sources").and_then(Value::as_array).unwrap();
+        assert_eq!(sources.len(), 3);
+        assert_eq!(sources[1]["kind"], "bass_take");
+        assert_eq!(sources[1]["bar_start"], 1);
+        assert_eq!(sources[1]["bar_end"], 1);
+        assert_eq!(sources[2]["bar_start"], 2);
+        assert_eq!(sources[2]["bar_end"], 2);
+        assert_eq!(
+            list_bass_takes(&path).unwrap().len(),
+            3,
+            "bass list includes all bass_take sources in order"
+        );
+        std::fs::remove_dir_all(&_dir).ok();
+    }
+
+    #[test]
     fn append_midi_track_validates_the_bus_id_like_ports_do() {
         let (_dir, path) = tmp_project(
             "badbus",
@@ -418,6 +485,198 @@ mod tests {
         std::fs::remove_dir_all(&_dir).ok();
         std::fs::remove_dir_all(&_dir2).ok();
     }
+}
+
+static SLICE_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// One slice to commit as a project-local bass take: its 1-based inclusive bar
+/// range and the WAV metadata written alongside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BassSlice {
+    pub bar_start: u64,
+    pub bar_end: u64,
+    pub sample_rate: u64,
+    pub channels: u64,
+    pub frames: u64,
+}
+
+/// One committed bass-take `sources[]` entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BassTake {
+    pub id: String,
+    pub path: String,
+    pub sample_rate: u64,
+    pub channels: u64,
+    pub frames: u64,
+    pub name: String,
+    pub recording: String,
+    pub bar_start: u64,
+    pub bar_end: u64,
+}
+
+impl BassTake {
+    pub fn to_value(&self) -> Value {
+        json!({
+            "id": self.id,
+            "path": self.path,
+            "sample_rate": self.sample_rate,
+            "channels": self.channels,
+            "frames": self.frames,
+            "kind": "bass_take",
+            "name": self.name,
+            "recording": self.recording,
+            "bar_start": self.bar_start,
+            "bar_end": self.bar_end,
+        })
+    }
+}
+
+/// Lists project-local bass-take sources in document order.
+pub fn list_bass_takes(config_path: &Path) -> Result<Vec<Value>, ConfigError> {
+    let config = FileConfig::open(config_path)?;
+    match config.get("sources") {
+        None => Ok(Vec::new()),
+        Some(Value::Array(arr)) => Ok(arr
+            .iter()
+            .filter(|s| s.get("kind").and_then(Value::as_str) == Some("bass_take"))
+            .cloned()
+            .collect()),
+        Some(_) => Err(ConfigError::InvalidJson("sources is not an array".into())),
+    }
+}
+
+/// Writes every slice through `write_temp` (temp path + slice index), syncs and
+/// renames each into `<project>/media/bass/`, registers all slices in
+/// `sources[]` and saves the project under one lock. Naming uses the UTC
+/// `date`, the smallest positive take index unused by existing bass takes for
+/// that date, and 1-based inclusive bar ranges. Any failure removes all new
+/// slice files and leaves the document/input untouched.
+pub fn commit_bass_takes<F>(
+    config_path: &Path,
+    date: &str,
+    slices: &[BassSlice],
+    mut write_temp: F,
+) -> Result<Vec<BassTake>, ConfigError>
+where
+    F: FnMut(&Path, usize) -> Result<(), String>,
+{
+    if slices.is_empty() {
+        return Err(ConfigError::InvalidJson(
+            "split produced no slices: input has no frames".into(),
+        ));
+    }
+    let _lock = lock_open(config_path)?;
+    let mut config = FileConfig::open(config_path)?;
+    let project_dir = config_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+
+    let mut sources = config.get("sources").cloned().unwrap_or_else(|| json!([]));
+    let existing = sources
+        .as_array()
+        .ok_or_else(|| ConfigError::InvalidJson("sources is not an array".into()))?;
+
+    let prefix = format!("{date}_take_");
+    let mut used_indices: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    let mut known_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for entry in existing.iter() {
+        if let Some(id) = entry.get("id").and_then(Value::as_str) {
+            known_ids.insert(id.to_string());
+        }
+        if entry.get("kind").and_then(Value::as_str) != Some("bass_take") {
+            continue;
+        }
+        if let Some(recording) = entry.get("recording").and_then(Value::as_str) {
+            if let Some(rest) = recording.strip_prefix(&prefix) {
+                if let Ok(n) = rest.parse::<u64>() {
+                    if n > 0 {
+                        used_indices.insert(n);
+                    }
+                }
+            }
+        }
+    }
+    let mut index = 1u64;
+    while used_indices.contains(&index) {
+        index += 1;
+    }
+    let recording = format!("{date}_take_{index}");
+
+    let dir = project_dir.join("media").join("bass");
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| ConfigError::Io(format!("create {}: {e}", dir.display())))?;
+
+    let mut created: Vec<PathBuf> = Vec::new();
+    let mut entries: Vec<BassTake> = Vec::with_capacity(slices.len());
+
+    let result: Result<(), ConfigError> = (|| {
+        for (i, slice) in slices.iter().enumerate() {
+            let name = format!("{recording}_bar_{}_to_{}", slice.bar_start, slice.bar_end);
+            let id = dedup_id(&name, |candidate| known_ids.contains(candidate));
+            known_ids.insert(id.clone());
+            let rel_path = format!("media/bass/{name}.wav");
+            let final_path = dir.join(format!("{name}.wav"));
+            if final_path.exists() {
+                return Err(ConfigError::Io(format!(
+                    "slice target {} already exists",
+                    final_path.display()
+                )));
+            }
+            let seq = SLICE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let tmp = dir.join(format!(".{name}.tmp.{}.{seq}", std::process::id()));
+            if let Err(e) = write_temp(&tmp, i) {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(ConfigError::Io(format!("write slice {name}: {e}")));
+            }
+            let synced = std::fs::File::open(&tmp).and_then(|f| f.sync_all());
+            if let Err(e) = synced {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(ConfigError::Io(format!("sync slice {name}: {e}")));
+            }
+            if final_path.exists() {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(ConfigError::Io(format!(
+                    "slice target {} already exists",
+                    final_path.display()
+                )));
+            }
+            if let Err(e) = std::fs::rename(&tmp, &final_path) {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(ConfigError::Io(format!("rename slice {name}: {e}")));
+            }
+            created.push(final_path);
+            entries.push(BassTake {
+                id,
+                path: rel_path,
+                sample_rate: slice.sample_rate,
+                channels: slice.channels,
+                frames: slice.frames,
+                name,
+                recording: recording.clone(),
+                bar_start: slice.bar_start,
+                bar_end: slice.bar_end,
+            });
+        }
+
+        for entry in &entries {
+            sources
+                .as_array_mut()
+                .expect("sources array checked above")
+                .push(entry.to_value());
+        }
+        config.set("sources", sources.clone())?;
+        config.save()?;
+        Ok(())
+    })();
+
+    if let Err(e) = result {
+        for path in &created {
+            let _ = std::fs::remove_file(path);
+        }
+        return Err(e);
+    }
+    Ok(entries)
 }
 
 /// The sidecar lock file path for a document: `<dir>/.<name>.lock`.

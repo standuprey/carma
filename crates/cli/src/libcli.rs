@@ -2,25 +2,80 @@
 //! Arguments and output stay here; catalog/validation/atomic writes live in
 //! `config::library` and media conversion in `import`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use config::library::{self, load_audios, load_soundbanks, load_sounds, BankType, NoteChange};
 use serde_json::{json, Value};
 
 const AUDIO_HELP: &str = "\
-carma audio — manage global audio files
+carma audio — manage global audio files and split audio by bars
 
 USAGE:
     carma audio add <name> <file> [--id <id>]
+    carma audio split <input> [--bar <n>] [--bpm <bpm>] [-c <project.json>]
     carma audio list
     carma audio show <id>
     carma audio remove <id>
 
 Audios live in $CARMA_DATA_DIR/lib/audios/ (default ~/.carma) with
 audios.json. add converts or copies <file> to 48 kHz / 24-bit PCM WAV beside
-the catalog, preserving the file stem with -1/-2 dedup. Outputs are compact
-JSON.
+the catalog, preserving the file stem with -1/-2 dedup. split cuts a 48 kHz
+WAV at bar boundaries: project-scoped (with -c or a cwd project.json) it
+writes project-local bass takes, otherwise it writes <stem>_bar_x_to_y.wav
+files beside the input. Outputs are compact JSON.
+";
+
+const AUDIO_SPLIT_HELP: &str = "\
+carma audio split — split a WAV into per-bar slices
+
+USAGE:
+    carma audio split <input> [--bar <n>] [--bpm <bpm>] [-c <project.json>]
+
+Splits a 48 kHz mono/stereo WAV into slices spanning <n> bars each (default
+1), final partial bar included, and never modifies <input>. Project scope
+applies when -c is given or project.json exists in the current directory:
+<input> is a WAV path or global audio id, bar boundaries come from the
+project tempo/meter maps, and slices are written under
+<project>/media/bass/<date>_take_<index>_bar_x_to_y.wav as project-local
+bass-take sources (1-based inclusive bars; UTC split date; smallest unused
+take index per date; all-or-nothing project commit). Prints {\"sources\":[...]}.
+
+Standalone outside a project: the grid is fixed 4/4 at 120 BPM (override
+with --bpm), and slices are written beside the input as
+<stem>_bar_x_to_y.wav (1-based inclusive); existing targets are refused.
+Prints {\"files\":[...]}.
+
+OPTIONS:
+    --bar <n>             bars per slice (positive integer, default 1)
+    --bpm <bpm>           standalone tempo override (positive, default 120);
+                          rejected in project scope
+    -c, --config <file>   project file for project scope
+    -h, --help            print this help
+";
+
+const BASS_HELP: &str = "\
+carma bass — inspect project-local bass takes
+
+USAGE:
+    carma bass list [-c <project.json>]
+
+Bass takes are project-local sources created by `carma audio split` in
+project scope. `carma bass list` prints them as JSON in document order.
+";
+
+const BASS_LIST_HELP: &str = "\
+carma bass list — print project bass-take sources as JSON
+
+USAGE:
+    carma bass list [-c <project.json>]
+
+Prints {\"sources\":[...]} containing every project source with
+kind \"bass_take\", in document order.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
 ";
 
 const SOUND_HELP: &str = "\
@@ -29,14 +84,35 @@ carma sound — manage global playable sounds
 USAGE:
     carma sound add <name> <file> [--id <id>] [--gain <g>] [--note <0..127>]
     carma sound set <id> [--name <name>] [--gain <g>] [--note <0..127> | --clear-note]
+    carma sound chop <audio-id> <name> --start <frame> --end <frame> [--id <sound-id>]
     carma sound list
     carma sound show <id>
     carma sound remove <id>
 
 Sounds live in $CARMA_DATA_DIR/lib/sounds/ with sounds.json and own their WAV
 files. gain is 0.0..=4.0 (default 1.0); note is an optional native MIDI pitch.
-Removing a sound prunes its key assignments from every global soundbank and
-reports them. Outputs are compact JSON.
+chop cuts a frame region of a global 48 kHz audio into a new sound WAV under
+lib/sounds/ (source unchanged). Removing a sound prunes its key assignments
+from every global soundbank and reports them. Outputs are compact JSON.
+";
+
+const SOUND_CHOP_HELP: &str = "\
+carma sound chop — cut a region of a global audio into a new sound
+
+USAGE:
+    carma sound chop <audio-id> <name> --start <frame> --end <frame> [--id <sound-id>]
+
+Reads the global 48 kHz audio <audio-id>, requires 0 <= start < end <= frames,
+writes the exact frame region as a new 48 kHz/24-bit PCM WAV under
+lib/sounds/ (basename dedup, never in place) and registers a global sound
+with gain 1.0 and no note. The source audio and catalog are untouched;
+invalid audio/region fails with no side effects. Prints the new sound JSON.
+
+OPTIONS:
+    --start <frame>      first frame of the region (inclusive)
+    --end <frame>        frame after the region (exclusive)
+    --id <sound-id>      explicit sound id (default: slugified name)
+    -h, --help           print this help
 ";
 
 const SOUNDBANK_HELP: &str = "\
@@ -97,6 +173,7 @@ pub fn audio(mut args: impl Iterator<Item = String>) -> ExitCode {
     };
     match sub.as_str() {
         "add" => audio_add(args),
+        "split" => audio_split(args),
         "list" => {
             if let Some(extra) = args.next() {
                 return usage(&format!("unexpected argument: {extra}"), hint);
@@ -174,6 +251,7 @@ pub fn sound(mut args: impl Iterator<Item = String>) -> ExitCode {
     match sub.as_str() {
         "add" => sound_add(args),
         "set" => sound_set(args),
+        "chop" => sound_chop(args),
         "list" => {
             if let Some(extra) = args.next() {
                 return usage(&format!("unexpected argument: {extra}"), hint);
@@ -608,12 +686,186 @@ fn soundbank_unassign(mut args: impl Iterator<Item = String>) -> ExitCode {
     }
 }
 
+fn audio_split(mut args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma audio split --help' for usage";
+    let mut bars = 1u64;
+    let mut bpm: Option<f64> = None;
+    let mut project: Option<PathBuf> = None;
+    let mut positional: Vec<String> = Vec::new();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--bar" => match take_value(&arg, &mut args, HINT) {
+                Ok(v) => match v.parse::<u64>() {
+                    Ok(n) if n >= 1 => bars = n,
+                    _ => return usage(&format!("--bar must be a positive integer, got {v}"), HINT),
+                },
+                Err(c) => return c,
+            },
+            "--bpm" => match take_value(&arg, &mut args, HINT) {
+                Ok(v) => match v.parse::<f64>() {
+                    Ok(n) if n.is_finite() && n > 0.0 => bpm = Some(n),
+                    _ => {
+                        return usage(
+                            &format!("--bpm must be a positive finite number, got {v}"),
+                            HINT,
+                        )
+                    }
+                },
+                Err(c) => return c,
+            },
+            "-c" | "--config" => match take_value(&arg, &mut args, HINT) {
+                Ok(v) => project = Some(PathBuf::from(v)),
+                Err(c) => return c,
+            },
+            "--help" | "-h" => {
+                println!("{AUDIO_SPLIT_HELP}");
+                return ExitCode::SUCCESS;
+            }
+            other if other.starts_with('-') => {
+                return usage(&format!("unknown option: {other}"), HINT)
+            }
+            other => positional.push(other.to_string()),
+        }
+    }
+    if positional.len() != 1 {
+        return usage("audio split needs <input>", HINT);
+    }
+    let input = &positional[0];
+    let scope = match project {
+        Some(p) => Some(p),
+        None if Path::new("project.json").is_file() => Some(PathBuf::from("project.json")),
+        None => None,
+    };
+    match scope {
+        Some(config_path) => {
+            if bpm.is_some() {
+                return usage(
+                    "--bpm is standalone-only; project scope uses the project tempo/meter maps",
+                    HINT,
+                );
+            }
+            let date = config::utc_date_now();
+            match import::split_project(&config_path, input, bars, &date) {
+                Ok(takes) => {
+                    let list: Vec<Value> = takes.iter().map(|t| t.to_value()).collect();
+                    print_json(&json!({ "sources": list }))
+                }
+                Err(e) => fail("audio split failed", e),
+            }
+        }
+        None => match import::split_standalone(Path::new(input), bars, bpm.unwrap_or(120.0)) {
+            Ok(files) => {
+                let list: Vec<String> = files.iter().map(|p| p.display().to_string()).collect();
+                print_json(&json!({ "files": list }))
+            }
+            Err(e) => fail("audio split failed", e),
+        },
+    }
+}
+
+fn sound_chop(mut args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma sound chop --help' for usage";
+    let mut start: Option<u64> = None;
+    let mut end: Option<u64> = None;
+    let mut id: Option<String> = None;
+    let mut positional: Vec<String> = Vec::new();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--start" => match take_value(&arg, &mut args, HINT) {
+                Ok(v) => match v.parse::<u64>() {
+                    Ok(n) => start = Some(n),
+                    Err(_) => {
+                        return usage(&format!("--start must be a frame integer, got {v}"), HINT)
+                    }
+                },
+                Err(c) => return c,
+            },
+            "--end" => match take_value(&arg, &mut args, HINT) {
+                Ok(v) => match v.parse::<u64>() {
+                    Ok(n) => end = Some(n),
+                    Err(_) => {
+                        return usage(&format!("--end must be a frame integer, got {v}"), HINT)
+                    }
+                },
+                Err(c) => return c,
+            },
+            "--id" => match take_value(&arg, &mut args, HINT) {
+                Ok(v) => id = Some(v),
+                Err(c) => return c,
+            },
+            "--help" | "-h" => {
+                println!("{SOUND_CHOP_HELP}");
+                return ExitCode::SUCCESS;
+            }
+            other if other.starts_with('-') => {
+                return usage(&format!("unknown option: {other}"), HINT)
+            }
+            other => positional.push(other.to_string()),
+        }
+    }
+    if positional.len() != 2 {
+        return usage("sound chop needs <audio-id> <name>", HINT);
+    }
+    let (Some(start), Some(end)) = (start, end) else {
+        return usage("sound chop needs --start <frame> and --end <frame>", HINT);
+    };
+    match import::chop_sound(&positional[0], &positional[1], start, end, id.as_deref()) {
+        Ok(entry) => print_json(&entry.to_value()),
+        Err(e) => fail("sound chop failed", e),
+    }
+}
+
+/// Entrypoint for `carma bass ...`.
+pub fn bass(mut args: impl Iterator<Item = String>) -> ExitCode {
+    let hint = "\n\ntry 'carma bass --help' for usage";
+    let Some(sub) = args.next() else {
+        return usage("missing bass subcommand", hint);
+    };
+    match sub.as_str() {
+        "list" => bass_list(args),
+        "--help" | "-h" => {
+            println!("{BASS_HELP}");
+            ExitCode::SUCCESS
+        }
+        other => usage(&format!("unknown bass subcommand: {other}"), hint),
+    }
+}
+
+fn bass_list(mut args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma bass list --help' for usage";
+    let mut file = PathBuf::from("project.json");
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-c" | "--config" => match take_value(&arg, &mut args, HINT) {
+                Ok(v) => file = PathBuf::from(v),
+                Err(c) => return c,
+            },
+            "--help" | "-h" => {
+                println!("{BASS_LIST_HELP}");
+                return ExitCode::SUCCESS;
+            }
+            other if other.starts_with('-') => {
+                return usage(&format!("unknown option: {other}"), HINT)
+            }
+            other => return usage(&format!("unexpected argument: {other}"), HINT),
+        }
+    }
+    match config::list_bass_takes(&file) {
+        Ok(list) => print_json(&json!({ "sources": list })),
+        Err(e) => fail("bass list failed", e),
+    }
+}
+
 /// Shared help lookup for `carma help audio|sound|soundbank`.
 pub fn help_page(topic: &str) -> Option<&'static str> {
     match topic {
         "audio" => Some(AUDIO_HELP),
+        "audio_split" => Some(AUDIO_SPLIT_HELP),
         "sound" => Some(SOUND_HELP),
+        "sound_chop" => Some(SOUND_CHOP_HELP),
         "soundbank" => Some(SOUNDBANK_HELP),
+        "bass" => Some(BASS_HELP),
+        "bass_list" => Some(BASS_LIST_HELP),
         _ => None,
     }
 }
