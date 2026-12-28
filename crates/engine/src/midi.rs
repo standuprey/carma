@@ -233,36 +233,124 @@ impl PlaybackSource for MidiLine {
     }
 }
 
-/// Resolves a midi track's referenced instrument from the document registry:
-/// `None` when the track has no `channel.instrument` (the tone double
-/// default), the referenced entry otherwise. A reference to an unknown id or
-/// an entry without a loadable path fails the plan before anything starts —
-/// never a silent fallback to the tone double. The format vocabulary is the
-/// host's: the plan accepts any `format` value (`"clap"` today, a later
-/// `"vst3"` entry too) and the host's session factory refuses what has no
-/// backend. The engine never reads the reference on an audio track; only
-/// midi tracks (playback clips and notes-only take targets) are validated.
-pub(crate) fn resolve_track_instrument(
+/// The voice a midi track resolves to at plan time: the in-process tone
+/// double (no selection), a project `instruments[]` CLAP entry, or a global
+/// Drum/Pad soundbank loaded once per plan.
+pub(crate) enum TrackVoice {
+    Tone,
+    Clap(config::InstrumentConfig),
+    Soundbank(synth::SoundbankInstrument),
+}
+
+impl TrackVoice {
+    fn instrument_config(&self) -> Option<config::InstrumentConfig> {
+        match self {
+            TrackVoice::Clap(entry) => Some(entry.clone()),
+            _ => None,
+        }
+    }
+}
+
+/// Resolves a midi track's voice selection. `channel.soundbank` and
+/// `channel.instrument` are mutually exclusive; a soundbank loads and
+/// validates its bank/sounds/WAVs at plan time, and a project instrument
+/// reference must name a registered entry whose path exists on disk. Unknown
+/// selections and missing files fail the plan naming the entry — never a
+/// silent fallback. Audio tracks are never passed here by the planner.
+pub(crate) fn resolve_track_voice(
     config: &config::FileConfig,
     track: &config::TrackConfig,
-) -> Result<Option<config::InstrumentConfig>, String> {
-    let Some(ref_id) = track.instrument.as_deref() else {
-        return Ok(None);
-    };
+) -> Result<TrackVoice, String> {
     let label = track
         .id
         .as_deref()
         .unwrap_or_else(|| track.name.as_deref().unwrap_or("<unnamed>"));
-    let entry = config
-        .instruments()
-        .into_iter()
-        .find(|i| i.id.as_deref() == Some(ref_id))
-        .ok_or_else(|| format!("midi track {label} references unknown instrument {ref_id}"))?;
-    let path = entry.path.as_deref().unwrap_or("");
-    if path.is_empty() {
-        return Err(format!("instrument {ref_id} has no path"));
+    match (track.soundbank.as_deref(), track.instrument.as_deref()) {
+        (Some(bank), Some(inst)) => Err(format!(
+            "midi track {label} sets both channel.soundbank {bank} and channel.instrument {inst}; choose one"
+        )),
+        (Some(bank), None) => {
+            let instrument = synth::SoundbankInstrument::load(bank)
+                .map_err(|e| format!("midi track {label} references soundbank {bank}: {e}"))?;
+            Ok(TrackVoice::Soundbank(instrument))
+        }
+        (None, Some(ref_id)) => {
+            let entry = config
+                .instruments()
+                .into_iter()
+                .find(|i| i.id.as_deref() == Some(ref_id))
+                .ok_or_else(|| {
+                    format!("midi track {label} references unknown instrument {ref_id}")
+                })?;
+            let path = entry.path.as_deref().unwrap_or("");
+            if path.is_empty() {
+                return Err(format!("instrument {ref_id} has no path"));
+            }
+            if !std::path::Path::new(path).is_file() {
+                return Err(format!(
+                    "instrument {ref_id} path {} does not exist",
+                    path
+                ));
+            }
+            Ok(TrackVoice::Clap(entry))
+        }
+        (None, None) => Ok(TrackVoice::Tone),
     }
-    Ok(Some(entry))
+}
+
+/// Resolves a midi track's `channel.instrument` entry (kept for callers that
+/// only inspect the CLAP selection; plan code uses [`resolve_track_voice`]).
+#[allow(dead_code)]
+pub(crate) fn resolve_track_instrument(
+    config: &config::FileConfig,
+    track: &config::TrackConfig,
+) -> Result<Option<config::InstrumentConfig>, String> {
+    match resolve_track_voice(config, track)? {
+        TrackVoice::Tone | TrackVoice::Soundbank(_) => Ok(None),
+        TrackVoice::Clap(entry) => Ok(Some(entry)),
+    }
+}
+
+/// Builds the instrument for one planned midi line. Soundbanks render through
+/// the shared in-process renderer for both offline and live plans; project
+/// CLAP instruments load in-process offline or bind the live host session
+/// (fake live keeps the tone double when no transport link is wired).
+pub(crate) fn make_voice_instrument(
+    voice: &TrackVoice,
+    config_path: &Path,
+    midi_link: Option<Arc<audio_io::MidiLink>>,
+    offline: bool,
+) -> Result<Box<dyn synth::Instrument>, String> {
+    match voice {
+        TrackVoice::Tone => {
+            if offline {
+                synth::offline_instrument(config_path, None)
+            } else {
+                Ok(audio_io::midi_instrument(midi_link, None))
+            }
+        }
+        TrackVoice::Clap(entry) => {
+            let id = entry.id.as_deref();
+            if offline {
+                synth::offline_instrument(config_path, id)
+            } else {
+                Ok(audio_io::midi_instrument(midi_link, id))
+            }
+        }
+        TrackVoice::Soundbank(instrument) => Ok(Box::new(instrument.clone())),
+    }
+}
+
+/// Builds the live monitor instrument for a notes-only take target, using the
+/// target track's resolved voice (including a selected soundbank).
+pub(crate) fn make_take_instrument(
+    config: &config::FileConfig,
+    config_path: &Path,
+    track: &config::TrackConfig,
+    midi_link: Option<Arc<audio_io::MidiLink>>,
+) -> Result<Box<dyn synth::Instrument>, String> {
+    let voice = resolve_track_voice(config, track)?;
+    make_voice_instrument(&voice, config_path, midi_link, false)
 }
 
 impl crate::CarmaEngine {
@@ -300,17 +388,11 @@ impl crate::CarmaEngine {
         if !has_midi {
             return Ok(built);
         }
-        // Offline rendering binds a track's registered instrument through the
-        // host's session factory in-process (stateful, tail-reporting); live
-        // paths keep the daemon's transport twin or the fake tone double.
-        let make_instrument = |instrument_config: Option<&config::InstrumentConfig>|
-            -> Result<Box<dyn synth::Instrument>, String> {
-            let id = instrument_config.and_then(|c| c.id.as_deref());
-            if offline {
-                synth::offline_instrument(config_path, id)
-            } else {
-                Ok(audio_io::midi_instrument(midi_link.clone(), id))
-            }
+        // Offline rendering binds the track voice in-process (CLAP session or
+        // soundbank renderer); live paths keep the transport twin for CLAP,
+        // the tone double for fake CLAP, and the shared soundbank renderer.
+        let make_instrument = |voice: &TrackVoice| -> Result<Box<dyn synth::Instrument>, String> {
+            make_voice_instrument(voice, config_path, midi_link.clone(), offline)
         };
         // Midi notes bind to frames through the same beat grid as automation
         // curves and the click; a malformed tempo/meter map fails the plan
@@ -363,7 +445,8 @@ impl crate::CarmaEngine {
                 .iter()
                 .find(|(id, _)| bus.id.as_deref() == Some(id.as_str()))
                 .map(|(_, a)| a);
-            let instrument_config = resolve_track_instrument(config, track)?;
+            let voice = resolve_track_voice(config, track)?;
+            let instrument_config = voice.instrument_config();
             let clips = &track.midi_clips;
             if sections.is_empty() {
                 // One line per track, not per clip. A stateful instrument is
@@ -414,7 +497,7 @@ impl crate::CarmaEngine {
                     earliest,
                     content_end.saturating_sub(earliest).max(1),
                     Vec::new(),
-                    make_instrument(instrument_config.as_ref())?,
+                    make_instrument(&voice)?,
                     instrument_config.clone(),
                 );
                 midi_recipes.push(TakeClipRecipe {
@@ -472,7 +555,7 @@ impl crate::CarmaEngine {
                     clip_start,
                     clip_length,
                     sections.to_vec(),
-                    make_instrument(instrument_config.as_ref())?,
+                    make_instrument(&voice)?,
                     instrument_config.clone(),
                 );
                 midi_recipes.push(TakeClipRecipe {

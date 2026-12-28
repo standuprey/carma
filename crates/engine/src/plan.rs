@@ -488,22 +488,19 @@ impl CarmaEngine {
             port = Self::merge_take_port(port, Some(target_port.to_string()))?;
             let mix = playback::ChannelMix::from_automation(target, bus, None, None, None)
                 .map_err(|e| e.to_string())?;
-            // The target track's referenced instrument binds the take monitor
-            // line exactly like a playback line (an unresolvable reference
-            // failed the plan before anything started; here it binds the id
-            // for the transport twin's session, the tone double for fake).
-            let take_instrument = crate::midi::resolve_track_instrument(config, target)
-                .map_err(|e| e.to_string())?
-                .and_then(|c| c.id);
+            // The target track's resolved voice binds the take monitor line
+            // exactly like a playback line (a soundbank uses the same shared
+            // renderer; a CLAP instrument binds the live host, the tone double
+            // for fake runs).
+            let take_instrument =
+                crate::midi::make_take_instrument(config, path, target, self.midi_link.clone())
+                    .map_err(|e| e.to_string())?;
             let state = self
                 .midi_take
                 .clone()
                 .ok_or_else(|| "notes-only take has no episode".to_string())?;
             lines.push(Box::new(playback::LiveMixLine::new(
-                Box::new(crate::midi::LiveMidiNoteLine::new(
-                    state,
-                    audio_io::midi_instrument(self.midi_link.clone(), take_instrument.as_deref()),
-                )),
+                Box::new(crate::midi::LiveMidiNoteLine::new(state, take_instrument)),
                 Arc::new(Mutex::new(mix)),
             )));
         }
@@ -545,7 +542,7 @@ impl CarmaEngine {
         // must resolve before anything starts, exactly like the playback
         // plan (an unknown id or a malformed entry fails the take, never a
         // silent fallback to the tone double).
-        crate::midi::resolve_track_instrument(&config, target).map_err(EngineError::Start)?;
+        crate::midi::resolve_track_voice(&config, target).map_err(EngineError::Start)?;
         let bus_id = target.output_bus.as_deref().ok_or_else(|| {
             EngineError::Start(format!("midi track {track_id} has no output bus"))
         })?;

@@ -16,6 +16,10 @@ use interfaces::{CHANNELS, SAMPLE_RATE};
 
 pub mod wire;
 
+mod soundbank;
+
+pub use soundbank::SoundbankInstrument;
+
 /// The CLAP hosting side of the midi seam. `unsafe_code` is denied across
 /// the crate and allowed only here, where the one unavoidable call — loading
 /// a user-configured CLAP library into the process — lives behind a safe,
