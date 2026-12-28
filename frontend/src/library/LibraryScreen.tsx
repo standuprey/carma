@@ -48,7 +48,9 @@ interface LibraryScreenProps {
 
 export default function LibraryScreen({ state, dispatch }: LibraryScreenProps) {
   const { library } = state;
-  const [tab, setTab] = useState<LibraryTab>("audios");
+  const tab = state.libraryView.tab;
+  const soundIdFilter = state.libraryView.soundIdFilter;
+  const filterLabel = state.libraryView.filterLabel;
   const [query, setQuery] = useState("");
   const [activeTags, setActiveTags] = useState<string[]>([]);
   const [soundbankFilter, setSoundbankFilter] = useState<SoundbankFilter>("all");
@@ -62,7 +64,7 @@ export default function LibraryScreen({ state, dispatch }: LibraryScreenProps) {
   };
 
   const changeTab = (next: LibraryTab) => {
-    setTab(next);
+    dispatch({ type: "setLibraryTab", tab: next });
     setQuery("");
     setActiveTags([]);
     setSoundbankFilter("all");
@@ -247,7 +249,11 @@ export default function LibraryScreen({ state, dispatch }: LibraryScreenProps) {
   };
 
   const audioEntries = filterLibraryEntries(library.audios.audios, query, activeTags);
-  const soundEntries = filterLibraryEntries(library.sounds.sounds, query, activeTags);
+  const filteredSounds = filterLibraryEntries(library.sounds.sounds, query, activeTags);
+  const soundEntries =
+    tab === "sounds" && soundIdFilter
+      ? filteredSounds.filter((sound) => soundIdFilter.includes(sound.id))
+      : filteredSounds;
   const soundbankEntries = filterSoundbanksByType(
     filterLibraryEntries(library.soundbanks.soundbanks, query, activeTags),
     soundbankFilter,
@@ -299,6 +305,21 @@ export default function LibraryScreen({ state, dispatch }: LibraryScreenProps) {
               </button>
             ))}
           </div>
+          {tab === "sounds" && soundIdFilter && (
+            <div className="new-filter" role="group" aria-label="Active filter">
+              <span className="new-filter-label">Filtered</span>
+              <span className="new-filter-chip">
+                {filterLabel ?? "Filtered"}
+                <button
+                  type="button"
+                  aria-label={`Clear ${(filterLabel ?? "filter").toLowerCase()} filter`}
+                  onClick={() => dispatch({ type: "clearLibrarySoundFilter" })}
+                >
+                  ×
+                </button>
+              </span>
+            </div>
+          )}
           {tab === "soundbanks" && (
             <div className="sb-filter" role="group" aria-label="Soundbank filter">
               {(["all", "beats", "pads"] as const).map((filter) => (

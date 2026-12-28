@@ -65,6 +65,16 @@ export interface LibrarySelection {
   audioId: string | null;
 }
 
+export interface LibraryViewState {
+  tab: LibraryTab;
+  soundIdFilter: string[] | null;
+  filterLabel: string | null;
+}
+
+export function createInitialLibraryView(): LibraryViewState {
+  return { tab: "audios", soundIdFilter: null, filterLabel: null };
+}
+
 export type LibraryTarget =
   | { kind: "soundbank"; id: string }
   | { kind: "sound"; id: string };
