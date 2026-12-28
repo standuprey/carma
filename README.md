@@ -44,7 +44,7 @@ Built for one user first; if it serves others, good.
   e.g. `pipewire` / `libpipewire-devel` on most distros). Required for real
   hardware capture and playback. For a Scarlett: connect it, leave the default
   routing alone, and confirm it appears in `carma devices`.
-- **Node/npm** for the web frontend and its tests; a Tauri Linux host also
+- **Node and pnpm** for the web frontend and its tests; a Tauri Linux host also
   needs the Tauri system dependencies (WebKitGTK and friends) for
   `tauri:build`.
 - **`$XDG_RUNTIME_DIR`** (set on any normal session). The daemon binds its
@@ -175,18 +175,18 @@ events); it has no daemon IPC commands.
 Run the frontend in a browser with Vite:
 
 ```sh
-npm --prefix frontend install
-npm --prefix frontend run dev      # http://localhost:1420
-npm --prefix frontend run typecheck
-npm --prefix frontend run build
-npm --prefix frontend run test
+pnpm --dir frontend install
+pnpm --dir frontend run dev      # http://localhost:1420
+pnpm --dir frontend run typecheck
+pnpm --dir frontend run build
+pnpm --dir frontend run test
 ```
 
 The Tauri desktop host sits beside it:
 
 ```sh
-npm --prefix frontend run tauri:dev
-npm --prefix frontend run tauri:build
+pnpm --dir frontend run tauri:dev
+pnpm --dir frontend run tauri:build
 cargo check -p carma-frontend
 ```
 
