@@ -303,3 +303,10 @@ Closed as the first epic of the carma T2 collection (T1 project `render`, PRs #9
 - 01 Capture a sink monitor on the take path: at dd61368: cargo test --workspace green (64 suites); cargo clippy --workspace --all-targets -- -D warnings passed; rustfmt --check on touched files passed; touched-path deviation: crates/engine/src/lib.rs record worker ordering for fake monitor capture
 - 02 Review the system capture epic, document routing, and add the short run sheet: at 86a4719+a0f807a: fake.rs regression fails pre-fix, passes post-fix; cargo test --workspace green (one known engine timing flake on an early run, green on rerun); clippy audio-io+engine+cli -D warnings passed; rustfmt clean on touched files; whole-epic review done, one…
 
+## 12. Portable device ports and bindings (closed 2026-12-22)
+
+- 00 Publish device keys, monitor links, and the binding catalog CLI: at 1b4e11b: cargo test --workspace green; cargo clippy -p config -p audio-io -p engine -p cli --all-targets -- -D warnings passed; rustfmt --check on all touched files passed
+- 01 Route projects through aliased ports resolved from the local catalog: at 0967716: cargo test --workspace green
+- 02 Capture a sink monitor through an output alias: at 195242d: cargo test --workspace green; cargo clippy -p engine -p cli -p daemon --all-targets -- -D warnings passed; rustfmt applied to touched files
+- 03 Review portable port bindings, document them, and add the run sheet: at 31e1921: review complete, no production defects, stale comments fixed; run sheet fake A1-A3 PASS, real Scarlett B1-B4 DEFERRED (not attached); cargo test --workspace green; clippy audio-io/config/engine/cli -D warnings passed; rustfmt --check touched files passed
+
