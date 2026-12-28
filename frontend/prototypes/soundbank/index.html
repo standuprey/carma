@@ -1,0 +1,633 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>carma · Soundbank screen prototype</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <svg class="mark" viewBox="0 0 512 512" aria-hidden="true">
+            <rect width="512" height="512" rx="112" fill="#1E2B3A" />
+            <path d="M317.62 363.6 A124 124 0 1 1 317.62 148.4" fill="none" stroke="#F3EFE6" stroke-width="44" stroke-linecap="round" />
+            <circle cx="256" cy="256" r="40" fill="#9FBFA9" />
+          </svg>
+          <span class="wordmark">carma</span>
+        </div>
+        <div class="transport" aria-label="Transport">
+          <span class="transport-btn" title="Play / stop"><span class="icon-play" aria-hidden="true"></span></span>
+          <span class="readout-value">001.1</span>
+          <span class="readout-value">120 <small>BPM</small></span>
+          <span class="readout-value">4/4</span>
+          <div class="mini-meter" aria-hidden="true"><i></i><i></i></div>
+        </div>
+        <div class="top-actions">
+          <span class="nav-icon" aria-label="Undo" title="Undo">
+            <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16">
+              <path d="M9 7H5v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M5 11c1.5-3.5 4.5-5 8-4 3 .8 5 3 5 6 0 3.5-3 6-7 6H8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          <nav class="screen-nav" aria-label="Screens">
+            <a class="nav-icon" aria-label="Rec" data-tip="Rec" title="Rec" href="../library/rec-placeholder.html">
+              <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16"><circle cx="12" cy="12" r="7" fill="currentColor" /></svg>
+            </a>
+            <a class="nav-icon active" aria-label="Lib" data-tip="Lib" title="Lib" href="../library/index.html">
+              <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
+                <rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" />
+                <rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" />
+              </svg>
+            </a>
+            <a class="nav-icon" aria-label="Settings" data-tip="Settings" title="Settings" href="../screens/index.html">
+              <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+            </a>
+          </nav>
+        </div>
+      </header>
+
+      <main class="sb-screen" aria-label="Soundbank screen">
+        <span id="pad"></span>
+        <span id="drum"></span>
+        <span id="empty"></span>
+        <span id="prompt"></span>
+
+        <div class="sb-header">
+          <a class="back-link" href="../library/index.html">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+            Back to Lib
+          </a>
+          <div class="screen-title">Soundbank</div>
+        </div>
+
+        <div class="sb-shell">
+          <!-- Default state: pad soundbank, selected sound in several banks -->
+          <section class="sb-view" id="view-pad" aria-label="Pad soundbank editor">
+            <div class="sb-columns">
+              <section class="panel sound-panel">
+                <header class="panel-head">
+                  <h1>Selected sound</h1>
+                  <span class="panel-state assigned"><i class="kit-dot" style="background: #9fbfa9"></i> In Moss Pad</span>
+                </header>
+                <div class="sound-wave">
+                  <svg viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true">
+                    <path d="M0 12 L8 6 L15 17 L23 4 L31 18 L39 8 L47 16 L55 5 L63 19 L71 9 L79 15 L87 4 L95 18 L103 8 L111 16 L120 11" />
+                  </svg>
+                </div>
+                <div class="sound-body">
+                  <label class="field">
+                    <span class="field-label">Sound name</span>
+                    <input class="text-input" type="text" value="Moss Chord" aria-label="Sound name" />
+                  </label>
+                  <div class="tags">
+                    <span class="tag-chip">pad</span>
+                    <span class="tag-chip">warm</span>
+                    <span class="tag-chip">chords</span>
+                  </div>
+                  <div class="action-row">
+                    <a class="btn primary" href="#assign">Assign</a>
+                    <button class="btn ghost" type="button">Unassign</button>
+                  </div>
+                  <div class="pitch-block">
+                    <div class="pitch-row">
+                      <div class="pitch-info">
+                        <span class="field-label">Pitch</span>
+                        <span class="pitch-value detected">G3 · detected</span>
+                      </div>
+                      <button class="btn" type="button">Pitch detection</button>
+                    </div>
+                    <button class="btn primary wide" type="button">Assign to all available notes</button>
+                    <p class="hint">Uses pitch + time stretch to fill all 12 keys. Visible state only.</p>
+                  </div>
+                  <div class="prompt-block">
+                    <label class="field-label" for="ai-prompt">AI prompt</label>
+                    <div class="prompt-row">
+                      <input id="ai-prompt" class="text-input" type="text" placeholder="Modify waveform or create a plugin…" />
+                      <a class="btn" href="#prompt">Send</a>
+                    </div>
+                    <p class="hint">Visible in-memory state only. No audio or model call.</p>
+                  </div>
+                </div>
+              </section>
+
+              <section class="panel bank-panel">
+                <header class="bank-head">
+                  <div class="bank-name-row">
+                    <span class="bank-color" style="background: #9fbfa9"></span>
+                    <label class="field grow">
+                      <span class="field-label">Soundbank name</span>
+                      <input class="text-input" type="text" value="Moss Pad" aria-label="Soundbank name" />
+                    </label>
+                  </div>
+                  <div class="type-switch" role="group" aria-label="Soundbank type">
+                    <a class="type-opt" href="#drum">Drum</a>
+                    <span class="type-opt pad active">Pad</span>
+                  </div>
+                </header>
+                <div class="bank-switch-row">
+                  <span class="field-label">Sound lives in</span>
+                  <select class="select" aria-label="Switch soundbank">
+                    <option>Moss Pad (current)</option>
+                    <option>Deep Kit</option>
+                    <option>Dust Pad</option>
+                  </select>
+                  <span class="hint">3 soundbanks contain this sound</span>
+                </div>
+                <div class="surface">
+                  <div class="surface-head">
+                    <h2>Pad keys · C3–B3</h2>
+                    <span>One sound across the whole range · click a key to assign</span>
+                  </div>
+                  <div class="key-grid" role="group" aria-label="Pad keys">
+                    <div class="key white">
+                      <a class="key-hit" href="#picker"><span class="key-note">C3</span><span class="key-sound empty">+ Assign</span></a>
+                    </div>
+                    <div class="key black">
+                      <a class="key-hit" href="#picker"><span class="key-note">C#3</span><span class="key-sound empty">+ Assign</span></a>
+                    </div>
+                    <div class="key white">
+                      <a class="key-hit" href="#picker"><span class="key-note">D3</span><span class="key-sound empty">+ Assign</span></a>
+                    </div>
+                    <div class="key black">
+                      <a class="key-hit" href="#picker"><span class="key-note">D#3</span><span class="key-sound empty">+ Assign</span></a>
+                    </div>
+                    <div class="key white assigned">
+                      <a class="key-hit" href="#picker"><span class="key-note">E3</span><span class="key-sound">Moss Chord</span></a>
+                      <a class="key-clear" href="#picker" aria-label="Clear E3">×</a>
+                    </div>
+                    <div class="key white">
+                      <a class="key-hit" href="#picker"><span class="key-note">F3</span><span class="key-sound empty">+ Assign</span></a>
+                    </div>
+                    <div class="key black">
+                      <a class="key-hit" href="#picker"><span class="key-note">F#3</span><span class="key-sound empty">+ Assign</span></a>
+                    </div>
+                    <div class="key white">
+                      <a class="key-hit" href="#picker"><span class="key-note">G3</span><span class="key-sound empty">+ Assign</span></a>
+                    </div>
+                    <div class="key black">
+                      <a class="key-hit" href="#picker"><span class="key-note">G#3</span><span class="key-sound empty">+ Assign</span></a>
+                    </div>
+                    <div class="key white">
+                      <a class="key-hit" href="#picker"><span class="key-note">A3</span><span class="key-sound empty">+ Assign</span></a>
+                    </div>
+                    <div class="key black">
+                      <a class="key-hit" href="#picker"><span class="key-note">A#3</span><span class="key-sound empty">+ Assign</span></a>
+                    </div>
+                    <div class="key white">
+                      <a class="key-hit" href="#picker"><span class="key-note">B3</span><span class="key-sound empty">+ Assign</span></a>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            <section class="panel plugin-rack">
+              <header class="panel-head">
+                <h2>Plugin slots</h2>
+                <span class="hint">Visible in-memory chain</span>
+              </header>
+              <div class="plugin-row">
+                <div class="plugin-slot">
+                  <div class="plugin-head"><span class="plugin-name">plugin1</span></div>
+                  <div class="plugin-body"><span class="plugin-empty">Empty slot</span><span class="plugin-hint">Load a CLAP plugin</span></div>
+                </div>
+                <div class="plugin-slot">
+                  <div class="plugin-head"><span class="plugin-name">plugin2</span></div>
+                  <div class="plugin-body"><span class="plugin-empty">Empty slot</span><span class="plugin-hint">Load a CLAP plugin</span></div>
+                </div>
+                <div class="plugin-slot">
+                  <div class="plugin-head"><span class="plugin-name">plugin3</span></div>
+                  <div class="plugin-body"><span class="plugin-empty">Empty slot</span><span class="plugin-hint">Load a CLAP plugin</span></div>
+                </div>
+                <a class="plugin-slot add" href="#prompt" aria-label="Add plugin slot"><span class="add-plus">+</span><span class="plugin-add-label">Add plugin</span></a>
+                <div class="plugin-slot extra">
+                  <div class="plugin-head"><span class="plugin-name">plugin4</span></div>
+                  <div class="plugin-body"><span class="plugin-empty">Empty slot</span><span class="plugin-hint">Load a CLAP plugin</span></div>
+                </div>
+              </div>
+              <div class="prompt-status"><i></i> Prompt pending: “Add gentle saturation” · visible state only</div>
+            </section>
+          </section>
+
+          <!-- Drum soundbank: no selected sound, pads surface -->
+          <section class="sb-view" id="view-drum" aria-label="Drum soundbank editor">
+            <div class="sb-columns">
+              <section class="panel sound-panel">
+                <header class="panel-head">
+                  <h1>Selected sound</h1>
+                  <span class="panel-state empty">No sound selected</span>
+                </header>
+                <div class="sound-wave empty">
+                  <svg viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true">
+                    <path d="M0 12 L120 12" />
+                  </svg>
+                </div>
+                <div class="sound-body">
+                  <label class="field">
+                    <span class="field-label">Sound name</span>
+                    <input class="text-input" type="text" placeholder="No sound selected" aria-label="Sound name" disabled />
+                  </label>
+                  <p class="empty-copy">Drum soundbanks select no sound when opened. Open a sound from Lib's Sounds tab, or assign a sound directly from a pad.</p>
+                  <div class="action-row">
+                    <button class="btn primary disabled" type="button">Assign</button>
+                  </div>
+                  <div class="prompt-block">
+                    <label class="field-label" for="ai-prompt-drum">AI prompt</label>
+                    <div class="prompt-row">
+                      <input id="ai-prompt-drum" class="text-input" type="text" placeholder="Create a plugin for this soundbank…" />
+                      <a class="btn" href="#prompt">Send</a>
+                    </div>
+                    <p class="hint">Visible in-memory state only. No audio or model call.</p>
+                  </div>
+                </div>
+              </section>
+
+              <section class="panel bank-panel">
+                <header class="bank-head">
+                  <div class="bank-name-row">
+                    <span class="bank-color" style="background: #e07a5f"></span>
+                    <label class="field grow">
+                      <span class="field-label">Soundbank name</span>
+                      <input class="text-input" type="text" value="Rust Kit" aria-label="Soundbank name" />
+                    </label>
+                  </div>
+                  <div class="type-switch" role="group" aria-label="Soundbank type">
+                    <span class="type-opt drum active">Drum</span>
+                    <a class="type-opt" href="#pad">Pad</a>
+                  </div>
+                </header>
+                <div class="surface">
+                  <div class="surface-head">
+                    <h2>Drum pads</h2>
+                    <span>Each pad holds its own sound · click a pad to assign</span>
+                  </div>
+                  <div class="pad-grid" role="group" aria-label="Drum pads">
+                    <div class="pad-tile assigned">
+                      <a class="pad-hit" href="#picker"><span class="pad-number">Pad 1</span><span class="pad-sound">Rust Kick</span></a>
+                      <a class="pad-clear" href="#picker" aria-label="Clear Pad 1">×</a>
+                    </div>
+                    <div class="pad-tile assigned">
+                      <a class="pad-hit" href="#picker"><span class="pad-number">Pad 2</span><span class="pad-sound">Rust Snare</span></a>
+                      <a class="pad-clear" href="#picker" aria-label="Clear Pad 2">×</a>
+                    </div>
+                    <div class="pad-tile assigned">
+                      <a class="pad-hit" href="#picker"><span class="pad-number">Pad 3</span><span class="pad-sound">Rust Hat</span></a>
+                      <a class="pad-clear" href="#picker" aria-label="Clear Pad 3">×</a>
+                    </div>
+                    <div class="pad-tile empty">
+                      <a class="pad-hit" href="#picker"><span class="pad-number">Pad 4</span><span class="pad-sound">+ Assign</span></a>
+                    </div>
+                    <div class="pad-tile empty">
+                      <a class="pad-hit" href="#picker"><span class="pad-number">Pad 5</span><span class="pad-sound">+ Assign</span></a>
+                    </div>
+                    <div class="pad-tile empty">
+                      <a class="pad-hit" href="#picker"><span class="pad-number">Pad 6</span><span class="pad-sound">+ Assign</span></a>
+                    </div>
+                    <div class="pad-tile empty">
+                      <a class="pad-hit" href="#picker"><span class="pad-number">Pad 7</span><span class="pad-sound">+ Assign</span></a>
+                    </div>
+                    <div class="pad-tile empty">
+                      <a class="pad-hit" href="#picker"><span class="pad-number">Pad 8</span><span class="pad-sound">+ Assign</span></a>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            <section class="panel plugin-rack">
+              <header class="panel-head">
+                <h2>Plugin slots</h2>
+                <span class="hint">Visible in-memory chain</span>
+              </header>
+              <div class="plugin-row">
+                <div class="plugin-slot">
+                  <div class="plugin-head"><span class="plugin-name">plugin1</span></div>
+                  <div class="plugin-body"><span class="plugin-empty">Empty slot</span><span class="plugin-hint">Load a CLAP plugin</span></div>
+                </div>
+                <div class="plugin-slot">
+                  <div class="plugin-head"><span class="plugin-name">plugin2</span></div>
+                  <div class="plugin-body"><span class="plugin-empty">Empty slot</span><span class="plugin-hint">Load a CLAP plugin</span></div>
+                </div>
+                <div class="plugin-slot">
+                  <div class="plugin-head"><span class="plugin-name">plugin3</span></div>
+                  <div class="plugin-body"><span class="plugin-empty">Empty slot</span><span class="plugin-hint">Load a CLAP plugin</span></div>
+                </div>
+                <a class="plugin-slot add" href="#prompt" aria-label="Add plugin slot"><span class="add-plus">+</span><span class="plugin-add-label">Add plugin</span></a>
+                <div class="plugin-slot extra">
+                  <div class="plugin-head"><span class="plugin-name">plugin4</span></div>
+                  <div class="plugin-body"><span class="plugin-empty">Empty slot</span><span class="plugin-hint">Load a CLAP plugin</span></div>
+                </div>
+              </div>
+              <div class="prompt-status"><i></i> Prompt pending: “Add gentle saturation” · visible state only</div>
+            </section>
+          </section>
+
+          <!-- Empty bank after first assignment: suggestion strip -->
+          <section class="sb-view" id="view-empty" aria-label="New soundbank editor">
+            <div class="sb-columns">
+              <section class="panel sound-panel">
+                <header class="panel-head">
+                  <h1>Selected sound</h1>
+                  <span class="panel-state assigned"><i class="kit-dot" style="background: #6aa7e8"></i> In New Pad Bank</span>
+                </header>
+                <div class="sound-wave">
+                  <svg viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true">
+                    <path d="M0 12 L6 12 L10 4 L16 20 L22 12 L30 12 L34 6 L40 18 L46 12 L60 12 L66 8 L72 16 L78 12 L120 12" />
+                  </svg>
+                </div>
+                <div class="sound-body">
+                  <label class="field">
+                    <span class="field-label">Sound name</span>
+                    <input class="text-input" type="text" value="Field Snare" aria-label="Sound name" />
+                  </label>
+                  <div class="tags">
+                    <span class="tag-chip">snare</span>
+                    <span class="tag-chip">one-shot</span>
+                  </div>
+                  <div class="action-row">
+                    <a class="btn primary" href="#assign">Assign</a>
+                    <button class="btn ghost" type="button">Unassign</button>
+                  </div>
+                  <div class="pitch-block">
+                    <div class="pitch-row">
+                      <div class="pitch-info">
+                        <span class="field-label">Pitch</span>
+                        <span class="pitch-value">Not detected</span>
+                      </div>
+                      <button class="btn" type="button">Pitch detection</button>
+                    </div>
+                    <p class="hint">Detect pitch to enable Assign to all available notes.</p>
+                  </div>
+                  <div class="prompt-block">
+                    <label class="field-label" for="ai-prompt-empty">AI prompt</label>
+                    <div class="prompt-row">
+                      <input id="ai-prompt-empty" class="text-input" type="text" placeholder="Modify waveform or create a plugin…" />
+                      <a class="btn" href="#prompt">Send</a>
+                    </div>
+                    <p class="hint">Visible in-memory state only. No audio or model call.</p>
+                  </div>
+                </div>
+              </section>
+
+              <section class="panel bank-panel">
+                <header class="bank-head">
+                  <div class="bank-name-row">
+                    <span class="bank-color" style="background: #6aa7e8"></span>
+                    <label class="field grow">
+                      <span class="field-label">Soundbank name</span>
+                      <input class="text-input" type="text" value="New Pad Bank" aria-label="Soundbank name" />
+                    </label>
+                  </div>
+                  <div class="type-switch" role="group" aria-label="Soundbank type">
+                    <a class="type-opt" href="#drum">Drum</a>
+                    <span class="type-opt pad active">Pad</span>
+                  </div>
+                </header>
+                <div class="surface">
+                  <div class="surface-head">
+                    <h2>Pad keys · C3–B3</h2>
+                    <span>One sound across the whole range · click a key to assign</span>
+                  </div>
+                  <div class="key-grid" role="group" aria-label="Pad keys">
+                    <div class="key white assigned">
+                      <a class="key-hit" href="#picker"><span class="key-note">C3</span><span class="key-sound">Field Snare</span></a>
+                      <a class="key-clear" href="#picker" aria-label="Clear C3">×</a>
+                    </div>
+                    <div class="key black">
+                      <a class="key-hit" href="#picker"><span class="key-note">C#3</span><span class="key-sound empty">+ Assign</span></a>
+                    </div>
+                    <div class="key white">
+                      <a class="key-hit" href="#picker"><span class="key-note">D3</span><span class="key-sound empty">+ Assign</span></a>
+                    </div>
+                    <div class="key black">
+                      <a class="key-hit" href="#picker"><span class="key-note">D#3</span><span class="key-sound empty">+ Assign</span></a>
+                    </div>
+                    <div class="key white">
+                      <a class="key-hit" href="#picker"><span class="key-note">E3</span><span class="key-sound empty">+ Assign</span></a>
+                    </div>
+                    <div class="key white">
+                      <a class="key-hit" href="#picker"><span class="key-note">F3</span><span class="key-sound empty">+ Assign</span></a>
+                    </div>
+                    <div class="key black">
+                      <a class="key-hit" href="#picker"><span class="key-note">F#3</span><span class="key-sound empty">+ Assign</span></a>
+                    </div>
+                    <div class="key white">
+                      <a class="key-hit" href="#picker"><span class="key-note">G3</span><span class="key-sound empty">+ Assign</span></a>
+                    </div>
+                    <div class="key black">
+                      <a class="key-hit" href="#picker"><span class="key-note">G#3</span><span class="key-sound empty">+ Assign</span></a>
+                    </div>
+                    <div class="key white">
+                      <a class="key-hit" href="#picker"><span class="key-note">A3</span><span class="key-sound empty">+ Assign</span></a>
+                    </div>
+                    <div class="key black">
+                      <a class="key-hit" href="#picker"><span class="key-note">A#3</span><span class="key-sound empty">+ Assign</span></a>
+                    </div>
+                    <div class="key white">
+                      <a class="key-hit" href="#picker"><span class="key-note">B3</span><span class="key-sound empty">+ Assign</span></a>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            <section class="panel plugin-rack">
+              <header class="panel-head">
+                <h2>Plugin slots</h2>
+                <span class="hint">Visible in-memory chain</span>
+              </header>
+              <div class="plugin-row">
+                <div class="plugin-slot">
+                  <div class="plugin-head"><span class="plugin-name">plugin1</span></div>
+                  <div class="plugin-body"><span class="plugin-empty">Empty slot</span><span class="plugin-hint">Load a CLAP plugin</span></div>
+                </div>
+                <div class="plugin-slot">
+                  <div class="plugin-head"><span class="plugin-name">plugin2</span></div>
+                  <div class="plugin-body"><span class="plugin-empty">Empty slot</span><span class="plugin-hint">Load a CLAP plugin</span></div>
+                </div>
+                <div class="plugin-slot">
+                  <div class="plugin-head"><span class="plugin-name">plugin3</span></div>
+                  <div class="plugin-body"><span class="plugin-empty">Empty slot</span><span class="plugin-hint">Load a CLAP plugin</span></div>
+                </div>
+                <a class="plugin-slot add" href="#prompt" aria-label="Add plugin slot"><span class="add-plus">+</span><span class="plugin-add-label">Add plugin</span></a>
+                <div class="plugin-slot extra">
+                  <div class="plugin-head"><span class="plugin-name">plugin4</span></div>
+                  <div class="plugin-body"><span class="plugin-empty">Empty slot</span><span class="plugin-hint">Load a CLAP plugin</span></div>
+                </div>
+              </div>
+              <div class="prompt-status"><i></i> Prompt pending: “Add gentle saturation” · visible state only</div>
+            </section>
+          </section>
+        </div>
+
+        <!-- Lib-style soundbank selector modal -->
+        <div class="overlay" id="assign" role="dialog" aria-modal="true" aria-label="Assign Moss Chord to a soundbank">
+          <div class="modal">
+            <div class="modal-head">
+              <div class="modal-title">
+                <h2>Assign Moss Chord to a soundbank</h2>
+                <p>The chosen soundbank becomes the current soundbank. Same view as Lib's Soundbank tab.</p>
+              </div>
+              <a class="close-btn" href="#pad" aria-label="Close soundbank selector">×</a>
+            </div>
+            <div class="lib-tabs" role="tablist" aria-label="Library flow">
+              <span class="lib-tab">Audio <span class="count">7</span></span>
+              <span class="lib-tab">Sounds <span class="count">7</span></span>
+              <span class="lib-tab active">Soundbank <span class="count">8</span></span>
+            </div>
+            <div class="modal-tools">
+              <label class="search-box">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+                <input type="search" placeholder="Search by name or tag" aria-label="Search soundbanks" />
+              </label>
+              <div class="tag-list">
+                <span class="tag-chip">drums</span>
+                <span class="tag-chip">electronic</span>
+                <span class="tag-chip">warm</span>
+                <span class="tag-chip">dark</span>
+                <span class="tag-chip">break</span>
+              </div>
+              <div class="sb-filter" role="group" aria-label="Soundbank filter">
+                <span class="active">All</span><span>Beats</span><span>Pads</span>
+              </div>
+              <span class="modal-count">8 soundbanks</span>
+            </div>
+            <div class="modal-grid">
+              <a class="pick-card" href="#pad">
+                <div class="pick-top"><span class="pick-color" style="background: #e07a5f"></span><span class="type-badge beat">Beat</span><span class="pick-count">3 sounds</span></div>
+                <div class="pick-name">Rust Kit</div>
+                <div class="pick-tags"><span class="pick-tag">drums</span><span class="pick-tag">acoustic</span></div>
+              </a>
+              <a class="pick-card" href="#pad">
+                <div class="pick-top"><span class="pick-color" style="background: #9b8ce8"></span><span class="type-badge beat">Beat</span><span class="pick-count">2 sounds</span></div>
+                <div class="pick-name">Glass Kit</div>
+                <div class="pick-tags"><span class="pick-tag">drums</span><span class="pick-tag">electronic</span></div>
+              </a>
+              <a class="pick-card" href="#pad">
+                <div class="pick-top"><span class="pick-color" style="background: #4fb8a6"></span><span class="type-badge beat">Beat</span><span class="pick-count">2 sounds</span></div>
+                <div class="pick-name">Deep Kit</div>
+                <div class="pick-tags"><span class="pick-tag">drums</span><span class="pick-tag">deep</span></div>
+              </a>
+              <a class="pick-card" href="#pad">
+                <div class="pick-top"><span class="pick-color" style="background: #6aa7e8"></span><span class="type-badge beat">Beat</span><span class="pick-count">3 sounds</span></div>
+                <div class="pick-name">Break Kit</div>
+                <div class="pick-tags"><span class="pick-tag">drums</span><span class="pick-tag">break</span></div>
+              </a>
+              <a class="pick-card current" href="#pad">
+                <div class="pick-top"><span class="pick-color" style="background: #9fbfa9"></span><span class="type-badge pad">Pad</span><span class="pick-count">1 sound</span></div>
+                <div class="pick-name">Moss Pad</div>
+                <div class="pick-current">Current soundbank</div>
+              </a>
+              <a class="pick-card" href="#pad">
+                <div class="pick-top"><span class="pick-color" style="background: #e8b86a"></span><span class="type-badge pad">Pad</span><span class="pick-count">1 sound</span></div>
+                <div class="pick-name">Ember Pad</div>
+                <div class="pick-tags"><span class="pick-tag">pad</span><span class="pick-tag">dark</span></div>
+              </a>
+              <a class="pick-card" href="#pad">
+                <div class="pick-top"><span class="pick-color" style="background: #8e8ea8"></span><span class="type-badge pad">Pad</span><span class="pick-count">1 sound</span></div>
+                <div class="pick-name">Night Pad</div>
+                <div class="pick-tags"><span class="pick-tag">pad</span><span class="pick-tag">dark</span></div>
+              </a>
+              <a class="pick-card" href="#pad">
+                <div class="pick-top"><span class="pick-color" style="background: #c9a87c"></span><span class="type-badge pad">Pad</span><span class="pick-count">1 sound</span></div>
+                <div class="pick-name">Dust Pad</div>
+                <div class="pick-tags"><span class="pick-tag">pad</span><span class="pick-tag">dusty</span></div>
+              </a>
+            </div>
+            <div class="modal-foot">
+              <span>Selecting a card makes it the current soundbank. Unassign is available from the Soundbank screen.</span>
+              <a class="btn ghost" href="#pad">Cancel</a>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sound picker modal for a pad/key -->
+        <div class="overlay" id="picker" role="dialog" aria-modal="true" aria-label="Assign a sound to E3">
+          <div class="modal narrow">
+            <div class="modal-head">
+              <div class="modal-title">
+                <h2>Assign a sound to E3</h2>
+                <p>Pick one in-memory library sound. Choosing it replaces the current key assignment.</p>
+              </div>
+              <a class="close-btn" href="#pad" aria-label="Close sound picker">×</a>
+            </div>
+            <div class="modal-tools">
+              <label class="search-box">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+                <input type="search" placeholder="Search by name or tag" aria-label="Search sounds" />
+              </label>
+              <div class="tag-list">
+                <span class="tag-chip">acoustic</span>
+                <span class="tag-chip">electronic</span>
+                <span class="tag-chip">one-shot</span>
+                <span class="tag-chip">pad</span>
+                <span class="tag-chip">warm</span>
+              </div>
+              <span class="modal-count">7 sounds</span>
+            </div>
+            <div class="modal-grid sounds">
+              <a class="pick-card" href="#pad">
+                <div class="sound-pick-head"><span class="sound-pick-name">Rust Kick</span><span class="bank-badge"><i class="kit-dot" style="background: #e07a5f"></i> Rust Kit</span></div>
+                <div class="sound-pick-media">
+                  <svg class="wave" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 12 L6 12 L10 4 L16 20 L22 12 L30 12 L34 6 L40 18 L46 12 L60 12 L66 8 L72 16 L78 12 L120 12" /></svg>
+                  <span class="pick-tag">kick</span><span class="pick-tag">acoustic</span>
+                </div>
+              </a>
+              <a class="pick-card" href="#pad">
+                <div class="sound-pick-head"><span class="sound-pick-name">Rust Snare</span><span class="bank-badge"><i class="kit-dot" style="background: #e07a5f"></i> Rust Kit</span></div>
+                <div class="sound-pick-media">
+                  <svg class="wave" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 9 L9 14 L18 7 L27 17 L36 10 L45 15 L54 6 L63 18 L72 11 L81 16 L90 8 L99 15 L108 10 L120 12" /></svg>
+                  <span class="pick-tag">snare</span><span class="pick-tag">acoustic</span>
+                </div>
+              </a>
+              <a class="pick-card" href="#pad">
+                <div class="sound-pick-head"><span class="sound-pick-name">Rust Hat</span><span class="bank-badge"><i class="kit-dot" style="background: #e07a5f"></i> Rust Kit</span></div>
+                <div class="sound-pick-media">
+                  <svg class="wave" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 12 L8 6 L15 17 L23 4 L31 18 L39 8 L47 16 L55 5 L63 19 L71 9 L79 15 L87 4 L95 18 L103 8 L111 16 L120 11" /></svg>
+                  <span class="pick-tag">hat</span><span class="pick-tag">one-shot</span>
+                </div>
+              </a>
+              <a class="pick-card" href="#pad">
+                <div class="sound-pick-head"><span class="sound-pick-name">Glass Bell</span><span class="bank-badge"><i class="kit-dot" style="background: #9b8ce8"></i> Glass Kit</span></div>
+                <div class="sound-pick-media">
+                  <svg class="wave" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 14 L10 10 L20 16 L30 8 L40 18 L50 11 L60 15 L70 7 L80 17 L90 12 L100 16 L110 9 L120 13" /></svg>
+                  <span class="pick-tag">bell</span><span class="pick-tag">electronic</span>
+                </div>
+              </a>
+              <a class="pick-card current" href="#pad">
+                <div class="sound-pick-head"><span class="sound-pick-name">Moss Chord</span><span class="bank-badge"><i class="kit-dot" style="background: #9fbfa9"></i> Moss Pad</span></div>
+                <div class="sound-pick-media">
+                  <svg class="wave" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 12 L8 6 L15 17 L23 4 L31 18 L39 8 L47 16 L55 5 L63 19 L71 9 L79 15 L87 4 L95 18 L103 8 L111 16 L120 11" /></svg>
+                  <span class="pick-tag">chords</span><span class="pick-tag">warm</span><span class="pick-current">Assigned to E3</span>
+                </div>
+              </a>
+              <a class="pick-card" href="#pad">
+                <div class="sound-pick-head"><span class="sound-pick-name">Ember Drone</span><span class="bank-badge"><i class="kit-dot" style="background: #e8b86a"></i> Ember Pad</span></div>
+                <div class="sound-pick-media">
+                  <svg class="wave" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 14 L10 10 L20 16 L30 8 L40 18 L50 11 L60 15 L70 7 L80 17 L90 12 L100 16 L110 9 L120 13" /></svg>
+                  <span class="pick-tag">drone</span><span class="pick-tag">dark</span>
+                </div>
+              </a>
+              <a class="pick-card" href="#pad">
+                <div class="sound-pick-head"><span class="sound-pick-name">Field Snare</span><span class="bank-badge unassigned">Unassigned</span></div>
+                <div class="sound-pick-media">
+                  <svg class="wave" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 12 L6 12 L10 4 L16 20 L22 12 L30 12 L34 6 L40 18 L46 12 L60 12 L66 8 L72 16 L78 12 L120 12" /></svg>
+                  <span class="pick-tag">snare</span><span class="pick-tag">one-shot</span>
+                </div>
+              </a>
+            </div>
+            <div class="modal-foot">
+              <span>Picking a sound autosaves the key assignment in memory.</span>
+              <a class="btn ghost" href="#pad">Cancel</a>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </body>
+</html>
