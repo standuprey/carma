@@ -196,7 +196,9 @@ Accepted pure HTML/CSS prototypes are kept under `frontend/prototypes/`:
 the implementation captures for Rec and Soundbank). Open any `index.html`
 directly in a browser; these prototypes also have no audio, file or daemon
 side effects. The tldraw board above is the authoritative layout reference;
-the accepted prototypes record the settled look and feel.
+the accepted prototypes record the settled look and feel. See
+[docs/tests/13-ux-library.md](docs/tests/13-ux-library.md) for the manual
+frontend/library CLI run sheet.
 
 ## The CLI
 
