@@ -1,0 +1,129 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import App from "../App";
+
+function openLib() {
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Lib" }));
+}
+
+function openSoundbankFromSoundbankTab(name: string) {
+  openLib();
+  fireEvent.click(screen.getByRole("tab", { name: /Soundbank/ }));
+  fireEvent.click(screen.getByRole("button", { name: `Edit ${name}` }));
+}
+
+function openSoundbankFromSound(name: string) {
+  openLib();
+  fireEvent.click(screen.getByRole("tab", { name: /Sounds/ }));
+  fireEvent.click(screen.getByRole("button", { name: `Edit ${name}` }));
+}
+
+describe("Soundbank screen", () => {
+  it("renames the sound and soundbank, switches multi-bank soundbanks and keeps edits in memory", () => {
+    openSoundbankFromSoundbankTab("Moss Pad");
+
+    expect(screen.getByRole("heading", { name: "Soundbank" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Sound name")).toHaveValue("Moss Chord");
+    expect(screen.getByLabelText("Soundbank name")).toHaveValue("Moss Pad");
+    expect(screen.getByRole("button", { name: "Pad" })).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.change(screen.getByLabelText("Sound name"), { target: { value: "Moss Chord Wide" } });
+    fireEvent.change(screen.getByLabelText("Soundbank name"), { target: { value: "Moss Pad Wide" } });
+
+    const switcher = screen.getByLabelText("Switch soundbank");
+    expect(switcher).toHaveValue("moss-pad");
+    fireEvent.change(switcher, { target: { value: "dust-pad" } });
+    expect(screen.getByLabelText("Soundbank name")).toHaveValue("Dust Pad");
+
+    fireEvent.change(screen.getByLabelText("Switch soundbank"), { target: { value: "moss-pad" } });
+    expect(screen.getByLabelText("Soundbank name")).toHaveValue("Moss Pad Wide");
+    expect(screen.getByLabelText("Sound name")).toHaveValue("Moss Chord Wide");
+  });
+
+  it("assigns and unassigns the selected sound from the current soundbank", () => {
+    openSoundbankFromSoundbankTab("Moss Pad");
+
+    expect(screen.getByRole("button", { name: "Unassign" })).toBeInTheDocument();
+    expect(within(screen.getByRole("button", { name: "Replace sound on E3" })).getByText("Moss Chord")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Unassign" }));
+    expect(screen.queryByRole("button", { name: "Unassign" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Assign sound to E3" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+    const bankDialog = screen.getByRole("dialog", { name: "Assign Moss Chord to a soundbank" });
+    fireEvent.click(within(bankDialog).getByRole("button", { name: /Night Pad/ }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Soundbank name")).toHaveValue("Night Pad");
+    expect(screen.queryByRole("button", { name: "Unassign" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Assign sound to C3" }));
+    const soundDialog = screen.getByRole("dialog", { name: "Assign a sound to C3" });
+    fireEvent.click(within(soundDialog).getByRole("button", { name: /Moss Chord/ }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("button", { name: "Replace sound on C3" })).getByText("Moss Chord")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Unassign" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear C3" }));
+    expect(screen.getByRole("button", { name: "Assign sound to C3" })).toBeInTheDocument();
+  });
+
+  it("assigns sounds to drum pads and keys and switches the explicit type", () => {
+    openSoundbankFromSoundbankTab("Rust Kit");
+
+    expect(screen.getByRole("button", { name: "Drum" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(screen.getByRole("button", { name: "Replace sound on Pad 1" })).getByText("Rust Kick")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Assign sound to Pad 4" }));
+    const padDialog = screen.getByRole("dialog", { name: "Assign a sound to Pad 4" });
+    fireEvent.click(within(padDialog).getByRole("button", { name: /Glass Bell/ }));
+    expect(within(screen.getByRole("button", { name: "Replace sound on Pad 4" })).getByText("Glass Bell")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Pad" }));
+    expect(screen.getByRole("button", { name: "Pad" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Assign sound to D3" }));
+    const keyDialog = screen.getByRole("dialog", { name: "Assign a sound to D3" });
+    fireEvent.click(within(keyDialog).getByRole("button", { name: /Ember Drone/ }));
+    expect(within(screen.getByRole("button", { name: "Replace sound on D3" })).getByText("Ember Drone")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Drum" }));
+    expect(screen.getByRole("button", { name: "Drum" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Replace sound on Pad 1" })).toBeInTheDocument();
+  });
+
+  it("adds plugin slots and records a pending AI prompt in memory", () => {
+    openSoundbankFromSoundbankTab("Moss Pad");
+
+    expect(screen.getByText("plugin1")).toBeInTheDocument();
+    expect(screen.getByText("plugin3")).toBeInTheDocument();
+    expect(screen.queryByText("plugin4")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Add plugin slot" }));
+    expect(screen.getByText("plugin4")).toBeInTheDocument();
+
+    const prompt = screen.getByLabelText("AI prompt");
+    fireEvent.change(prompt, { target: { value: "Add gentle saturation" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(prompt).toHaveValue("");
+    expect(screen.getByRole("status")).toHaveTextContent("Add gentle saturation");
+  });
+
+  it("detects pitch on the selected sound and assigns that sound to all available notes when pitch is defined", () => {
+    openSoundbankFromSound("Field Snare");
+
+    expect(screen.getByLabelText("Sound name")).toHaveValue("Field Snare");
+    expect(screen.getByText("Not detected")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Assign to all available notes" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Pitch detection" }));
+    expect(screen.queryByText("Not detected")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Assign to all available notes" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Assign to all available notes" }));
+    expect(screen.getAllByRole("button", { name: /^Replace sound on/ })).toHaveLength(12);
+    expect(within(screen.getByRole("button", { name: "Replace sound on C3" })).getByText("Field Snare")).toBeInTheDocument();
+    expect(within(screen.getByRole("button", { name: "Replace sound on B3" })).getByText("Field Snare")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Unassign" })).toBeInTheDocument();
+  });
+});
