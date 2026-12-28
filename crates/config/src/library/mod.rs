@@ -3,6 +3,8 @@
 //! has its own sidecar lock and atomic temp+fsync+rename catalog write.
 
 mod audios;
+mod drafts;
+mod plugins;
 mod soundbanks;
 mod sounds;
 mod store;
@@ -10,17 +12,26 @@ mod store;
 use std::path::{Path, PathBuf};
 
 pub use audios::{
-    add_audio_from_temp, audio_file, delete_audio_entry, get_audio, load_audios, load_audios_at,
-    move_audio_into_library, remove_audio, remove_audio_at, rollback_audio_registration,
-    AudioEntry,
+    AudioEntry, add_audio_from_temp, audio_file, delete_audio_entry, get_audio, load_audios,
+    load_audios_at, move_audio_into_library, remove_audio, remove_audio_at,
+    rollback_audio_registration,
+};
+pub use drafts::{
+    DraftEntry, DraftMessage, append_draft_message, apply_draft, edit_draft, get_draft,
+    load_drafts, remove_draft, start_draft,
+};
+pub use plugins::{
+    PluginEntry, PluginUi, UiControl, duplicate_plugin, get_plugin, load_plugins, plugin_file,
+    remove_plugin, soundbank_plugin_add, soundbank_plugin_refresh, soundbank_plugin_remove,
+    soundbank_plugin_toggle,
 };
 pub use soundbanks::{
-    add_soundbank, assign_key, duplicate_soundbank, get_soundbank, load_soundbanks,
-    remove_soundbank, set_soundbank, unassign_key, BankKey, BankType, SoundbankEntry,
+    BankKey, BankType, SoundbankEntry, add_soundbank, assign_key, duplicate_soundbank,
+    get_soundbank, load_soundbanks, remove_soundbank, set_soundbank, unassign_key,
 };
 pub use sounds::{
-    add_sound_from_temp, get_sound, load_sounds, remove_sound, set_sound, NoteChange,
-    PrunedAssignment, RemoveSoundResult, SoundEntry,
+    NoteChange, PrunedAssignment, RemoveSoundResult, SoundEntry, add_sound_from_temp, get_sound,
+    load_sounds, remove_sound, set_sound,
 };
 
 use crate::data::{

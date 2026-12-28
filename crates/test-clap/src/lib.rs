@@ -34,15 +34,20 @@
 use std::ffi::CStr;
 
 use clack_extensions::audio_ports::{
-    AudioPortFlags, AudioPortInfo, AudioPortInfoWriter, AudioPortType, PluginAudioPortsImpl,
+    AudioPortFlags, AudioPortInfo, AudioPortInfoWriter, AudioPortType, PluginAudioPorts,
+    PluginAudioPortsImpl,
+};
+use clack_extensions::params::{
+    ParamDisplayWriter, ParamInfo, ParamInfoFlags, ParamInfoWriter, PluginAudioProcessorParams,
+    PluginMainThreadParams, PluginParams,
 };
 use clack_extensions::tail::{PluginTail, PluginTailImpl, TailLength};
 use clack_plugin::entry::prelude::*;
-use clack_plugin::events::spaces::{CoreEventSpace, EventSpaceId};
 use clack_plugin::events::Match;
+use clack_plugin::events::spaces::{CoreEventSpace, EventSpaceId};
 use clack_plugin::extensions::prelude::*;
 use clack_plugin::prelude::*;
-use clack_plugin::utils::ClapId;
+use clack_plugin::utils::{ClapId, Cookie};
 
 /// The in-process sample rate the hosts activate at.
 const SAMPLE_RATE: f64 = 48_000.0;
@@ -392,7 +397,8 @@ impl<'a> PluginAudioProcessor<'a, (), OutPortMainThread> for CounterProcessor {
                 *sample = sum as f32;
             }
             self.frames_processed = block_end;
-            self.voices.retain(|v| v.off.is_none_or(|off| off > block_end));
+            self.voices
+                .retain(|v| v.off.is_none_or(|off| off > block_end));
             // The count itself never decays — it is the observable state.
         });
         let _ = rendered;
@@ -462,8 +468,6 @@ impl TailProcessor {
             last_signal_end: 0,
         }
     }
-
-
 
     /// The remaining ring if input stopped now: the frames between the
     /// current processing position and the last scheduled signal end.
@@ -617,6 +621,194 @@ impl Plugin for TailClap {
 }
 
 // ---------------------------------------------------------------------------
+// Stereo audio-effect plugin: configured offset and gain scaler.
+// ---------------------------------------------------------------------------
+
+struct EffectMainThread;
+
+impl PluginMainThread<'_, ()> for EffectMainThread {}
+
+impl PluginAudioPortsImpl for EffectMainThread {
+    fn count(&self, _is_input: bool) -> u32 {
+        1
+    }
+
+    fn get(&self, index: u32, is_input: bool, writer: &mut AudioPortInfoWriter) {
+        if index != 0 {
+            return;
+        }
+        writer.set(&AudioPortInfo {
+            id: ClapId::new(0),
+            name: if is_input { b"in" } else { b"out" },
+            flags: AudioPortFlags::IS_MAIN,
+            channel_count: 2,
+            port_type: Some(AudioPortType::STEREO),
+            in_place_pair: None,
+        });
+    }
+}
+
+impl PluginMainThreadParams for EffectMainThread {
+    fn count(&self) -> u32 {
+        3
+    }
+
+    fn get_info(&self, param_index: u32, info: &mut ParamInfoWriter) {
+        match param_index {
+            0 => info.set(&ParamInfo {
+                id: ClapId::new(1),
+                flags: ParamInfoFlags::IS_AUTOMATABLE,
+                cookie: Cookie::empty(),
+                name: b"offset",
+                module: b"",
+                min_value: 0.0,
+                max_value: 1.0,
+                default_value: 0.0,
+            }),
+            1 => info.set(&ParamInfo {
+                id: ClapId::new(2),
+                flags: ParamInfoFlags::IS_AUTOMATABLE,
+                cookie: Cookie::empty(),
+                name: b"gain",
+                module: b"",
+                min_value: 0.0,
+                max_value: 4.0,
+                default_value: 1.0,
+            }),
+            2 => info.set(&ParamInfo {
+                id: ClapId::new(3),
+                flags: ParamInfoFlags::IS_AUTOMATABLE
+                    | ParamInfoFlags::IS_STEPPED
+                    | ParamInfoFlags::IS_ENUM,
+                cookie: Cookie::empty(),
+                name: b"mode",
+                module: b"",
+                min_value: 0.0,
+                max_value: 1.0,
+                default_value: 0.0,
+            }),
+            _ => {}
+        }
+    }
+
+    fn get_value(&self, param_id: ClapId) -> Option<f64> {
+        if param_id == ClapId::new(1) {
+            Some(0.0)
+        } else if param_id == ClapId::new(2) {
+            Some(1.0)
+        } else if param_id == ClapId::new(3) {
+            Some(0.0)
+        } else {
+            None
+        }
+    }
+
+    fn value_to_text(
+        &self,
+        _param_id: ClapId,
+        value: f64,
+        writer: &mut ParamDisplayWriter,
+    ) -> core::fmt::Result {
+        use core::fmt::Write;
+        write!(writer, "{value}")
+    }
+
+    fn text_to_value(&self, _param_id: ClapId, text: &CStr) -> Option<f64> {
+        text.to_str().ok()?.parse().ok()
+    }
+
+    fn flush(
+        &self,
+        _input_parameter_changes: &InputEvents,
+        _output_parameter_changes: &mut OutputEvents,
+    ) {
+    }
+}
+
+struct EffectProcessor {
+    offset: f64,
+    gain: f64,
+    _mode: f64,
+}
+
+impl<'a> PluginAudioProcessor<'a, (), EffectMainThread> for EffectProcessor {
+    fn activate(
+        _host: HostAudioProcessorHandle<'a>,
+        _main_thread: &EffectMainThread,
+        _shared: &'a (),
+        _config: PluginAudioConfiguration,
+    ) -> Result<Self, PluginError> {
+        Ok(Self {
+            offset: 0.0,
+            gain: 1.0,
+            _mode: 0.0,
+        })
+    }
+
+    fn process(
+        &mut self,
+        _process: Process,
+        mut audio: Audio,
+        events: Events,
+    ) -> Result<ProcessStatus, PluginError> {
+        for event in events.input.iter() {
+            let Some(space) = event.as_event_space(EventSpaceId::core()) else {
+                continue;
+            };
+            if let CoreEventSpace::ParamValue(param) = space {
+                if param.param_id() == Some(ClapId::new(1)) {
+                    self.offset = param.value();
+                } else if param.param_id() == Some(ClapId::new(2)) {
+                    self.gain = param.value();
+                } else if param.param_id() == Some(ClapId::new(3)) {
+                    self._mode = param.value();
+                }
+            }
+        }
+        let offset = self.offset as f32;
+        let gain = self.gain as f32;
+        if let Some(mut port) = audio.port_pair(0) {
+            if let Ok(channels) = port.channels() {
+                if let Some(mut channels) = channels.into_f32() {
+                    for i in 0..channels.channel_pair_count() {
+                        let Some(clack_plugin::prelude::ChannelPair::InputOutput(input, output)) =
+                            channels.channel_pair(i)
+                        else {
+                            continue;
+                        };
+                        for (o, s) in output.iter_mut().zip(input.iter()) {
+                            *o = (*s + offset) * gain;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(ProcessStatus::Continue)
+    }
+}
+
+impl PluginAudioProcessorParams for EffectProcessor {
+    fn flush(
+        &mut self,
+        _input_parameter_changes: &InputEvents,
+        _output_parameter_changes: &mut OutputEvents,
+    ) {
+    }
+}
+
+struct EffectClap;
+impl Plugin for EffectClap {
+    type AudioProcessor<'a> = EffectProcessor;
+    type Shared<'a> = ();
+    type MainThread<'a> = EffectMainThread;
+
+    fn declare_extensions(builder: &mut PluginExtensions<Self>, _shared: Option<&()>) {
+        builder.register::<PluginAudioPorts>();
+        builder.register::<PluginParams>();
+    }
+}
+
+// ---------------------------------------------------------------------------
 // The multi-plugin entry: one library, three descriptors.
 // ---------------------------------------------------------------------------
 
@@ -626,6 +818,8 @@ struct TestClapFactory {
     tone: PluginDescriptor,
     counter: PluginDescriptor,
     tail: PluginDescriptor,
+    offset: PluginDescriptor,
+    gain: PluginDescriptor,
 }
 
 impl TestClapFactory {
@@ -641,13 +835,19 @@ impl TestClapFactory {
             tail: PluginDescriptor::new("dev.carma.test-clap-tail", "Delay Tail")
                 .with_features([SYNTHESIZER, STEREO])
                 .with_version("1.0.0"),
+            offset: PluginDescriptor::new("dev.carma.test-clap-offset", "Test Offset")
+                .with_features([AUDIO_EFFECT, STEREO])
+                .with_version("1.0.0"),
+            gain: PluginDescriptor::new("dev.carma.test-clap-gain", "Test Gain")
+                .with_features([AUDIO_EFFECT, STEREO])
+                .with_version("1.0.0"),
         }
     }
 }
 
 impl PluginFactoryImpl for TestClapFactory {
     fn plugin_count(&self) -> u32 {
-        3
+        5
     }
 
     fn plugin_descriptor(&self, index: u32) -> Option<&PluginDescriptor> {
@@ -655,6 +855,8 @@ impl PluginFactoryImpl for TestClapFactory {
             0 => Some(&self.tone),
             1 => Some(&self.counter),
             2 => Some(&self.tail),
+            3 => Some(&self.offset),
+            4 => Some(&self.gain),
             _ => None,
         }
     }
@@ -684,6 +886,20 @@ impl PluginFactoryImpl for TestClapFactory {
                 &self.tail,
                 |_| Ok(()),
                 |_, _| Ok(OutPortMainThread),
+            ))
+        } else if plugin_id == self.offset.id().unwrap_or_default() {
+            Some(PluginInstance::new::<EffectClap>(
+                host_info,
+                &self.offset,
+                |_| Ok(()),
+                |_, _| Ok(EffectMainThread),
+            ))
+        } else if plugin_id == self.gain.id().unwrap_or_default() {
+            Some(PluginInstance::new::<EffectClap>(
+                host_info,
+                &self.gain,
+                |_| Ok(()),
+                |_, _| Ok(EffectMainThread),
             ))
         } else {
             None

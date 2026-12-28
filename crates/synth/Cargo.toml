@@ -11,7 +11,7 @@ wav.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 clack-host = "0.2.0"
-clack-extensions = { version = "0.2.0", features = ["tail", "clack-host"] }
+clack-extensions = { version = "0.2.0", features = ["audio-ports", "params", "tail", "clack-host"] }
 
 [dev-dependencies]
 test-clap = { path = "../test-clap" }

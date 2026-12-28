@@ -127,10 +127,11 @@ USAGE:
     carma soundbank show <id>
     carma soundbank assign <bank> <key> <sound> [--gain <g>]
     carma soundbank unassign <bank> <key>
+    carma soundbank plugin add|remove|enable|disable|refresh ...
 
 Soundbanks live in $CARMA_DATA_DIR/lib/soundbanks/soundbanks.json. Drum banks
-allow distinct sounds per key with empty bank plugins; Pad banks pitch one
-sound with empty per-key plugins. Outputs are compact JSON.
+allow distinct sounds per key with per-key plugin chains; Pad banks pitch one
+sound with one global plugin chain. Outputs are compact JSON.
 ";
 
 fn print_json(value: &Value) -> ExitCode {
@@ -469,6 +470,7 @@ pub fn soundbank(mut args: impl Iterator<Item = String>) -> ExitCode {
         }
         "assign" => soundbank_assign(args),
         "unassign" => soundbank_unassign(args),
+        "plugin" => crate::plugincli::soundbank_plugin(args),
         "--help" | "-h" => {
             println!("{SOUNDBANK_HELP}");
             ExitCode::SUCCESS

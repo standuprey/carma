@@ -71,6 +71,21 @@ pub fn soundbanks_catalog_path() -> PathBuf {
     library_root().join("soundbanks").join("soundbanks.json")
 }
 
+/// Global plugin directory: `<root>/lib/plugins`.
+pub fn plugins_dir() -> PathBuf {
+    library_root().join("plugins")
+}
+
+/// Global plugin catalog: `<root>/lib/plugins/plugins.json`.
+pub fn plugins_catalog_path() -> PathBuf {
+    plugins_dir().join("plugins.json")
+}
+
+/// Global plugin draft catalog: `<root>/lib/plugins/drafts.json`.
+pub fn drafts_catalog_path() -> PathBuf {
+    plugins_dir().join("drafts.json")
+}
+
 /// Current UTC calendar date as `YYYY-MM-DD` (no locale or timezone data).
 pub fn utc_date_now() -> String {
     let secs = std::time::SystemTime::now()
