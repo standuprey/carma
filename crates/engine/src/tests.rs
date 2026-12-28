@@ -3510,6 +3510,7 @@ fn midi_clip_renders_tone_for_exactly_its_gate() {
 /// `instruments_json` (`None` leaves the track without a reference).
 fn write_instrument_project(dir: &Path, instruments_json: &str, ref_id: Option<&str>) {
     std::fs::create_dir_all(dir).unwrap();
+    let instruments_json = instruments_json.replace("{DIR}", &dir.display().to_string());
     let instrument = match ref_id {
         Some(id) => format!("\"instrument\": \"{id}\", "),
         None => String::new(),
@@ -3553,9 +3554,12 @@ fn write_instrument_project(dir: &Path, instruments_json: &str, ref_id: Option<&
 fn a_valid_reference_resolves_to_its_registry_entry_and_none_without_one() {
     ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_inst_res_{}", std::process::id()));
+    let plugin_path = dir.join("plugins/ivory.clap");
+    std::fs::create_dir_all(plugin_path.parent().unwrap()).unwrap();
+    std::fs::write(&plugin_path, b"").unwrap();
     write_instrument_project(
         &dir,
-        r#"[ { "id": "ivory", "format": "clap", "path": "plugins/ivory.clap" } ]"#,
+        r#"[ { "id": "ivory", "format": "clap", "path": "{DIR}/plugins/ivory.clap" } ]"#,
         Some("ivory"),
     );
     let cfg = config::FileConfig::open(&dir.join("project.json")).unwrap();
@@ -3569,7 +3573,10 @@ fn a_valid_reference_resolves_to_its_registry_entry_and_none_without_one() {
         .expect("a referenced instrument must resolve to its registry entry");
     assert_eq!(resolved.id.as_deref(), Some("ivory"));
     assert_eq!(resolved.format.as_deref(), Some("clap"));
-    assert_eq!(resolved.path.as_deref(), Some("plugins/ivory.clap"));
+    assert_eq!(
+        resolved.path.as_deref(),
+        Some(plugin_path.to_string_lossy().as_ref())
+    );
     std::fs::remove_dir_all(&dir).ok();
 
     // A track without a reference keeps the tone double default (None), even
@@ -3600,9 +3607,12 @@ fn a_valid_reference_resolves_to_its_registry_entry_and_none_without_one() {
 fn a_referenced_instrument_plans_and_renders_like_the_tone_double() {
     ensure_catalog();
     let dir = std::env::temp_dir().join(format!("carma_inst_ok_{}", std::process::id()));
+    let plugin_path = dir.join("plugins/ivory.clap");
+    std::fs::create_dir_all(plugin_path.parent().unwrap()).unwrap();
+    std::fs::write(&plugin_path, b"").unwrap();
     write_instrument_project(
         &dir,
-        r#"[ { "id": "ivory", "format": "clap", "path": "plugins/ivory.clap" } ]"#,
+        r#"[ { "id": "ivory", "format": "clap", "path": "{DIR}/plugins/ivory.clap" } ]"#,
         Some("ivory"),
     );
     // A valid reference resolves and the line carries it, but this change
@@ -3643,28 +3653,35 @@ fn an_unknown_instrument_reference_fails_the_plan_before_start() {
 #[test]
 fn an_instrument_without_a_loadable_path_fails_the_plan_but_the_format_is_the_hosts() {
     ensure_catalog();
-    // The engine checks the reference resolves; the format vocabulary is the
-    // host's (a `vst3` entry — or one without a format at all — plans, and
-    // the host's session factory refuses what has no backend). Only an entry
-    // with nothing to load fails before start.
-    for (label, entry, expected) in [
+    // The engine checks the reference resolves and its path exists; the
+    // format vocabulary is the host's (a `vst3` entry — or one without a
+    // format at all — plans, and the host's session factory refuses what has
+    // no backend). An entry with nothing to load fails before start.
+    for (label, file, entry, expected) in [
         (
             "vst3",
-            r#"[ { "id": "ivory", "format": "vst3", "path": "ivory.vst3" } ]"#,
+            Some("ivory.vst3"),
+            r#"[ { "id": "ivory", "format": "vst3", "path": "{DIR}/ivory.vst3" } ]"#,
             true,
         ),
         (
             "nofmt",
-            r#"[ { "id": "ivory", "path": "ivory.clap" } ]"#,
+            Some("ivory.clap"),
+            r#"[ { "id": "ivory", "path": "{DIR}/ivory.clap" } ]"#,
             true,
         ),
         (
             "nopath",
+            None,
             r#"[ { "id": "ivory", "format": "clap" } ]"#,
             false,
         ),
     ] {
         let dir = std::env::temp_dir().join(format!("carma_inst_{}_{}", label, std::process::id()));
+        if let Some(name) = file {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(name), b"").unwrap();
+        }
         write_instrument_project(&dir, entry, Some("ivory"));
         if expected {
             assert!(
@@ -5498,4 +5515,470 @@ fn output_alias_monitor_resolution_uses_keys_and_errors_explicitly() {
     );
 
     std::fs::remove_dir_all(&dir).ok();
+}
+
+// --- Soundbank playback (Drum/Pad through the instrument seam) ---
+
+/// Serializes tests that rewrite the shared global sound/soundbank catalogs
+/// under the test data root.
+fn library_lock() -> std::sync::MutexGuard<'static, ()> {
+    use std::sync::{Mutex, OnceLock};
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// Replaces the global sound and soundbank catalogs (and sound WAV files)
+/// with the given JSON and fixtures.
+fn write_library(sounds: &str, soundbanks: &str, wavs: &[(&str, usize, f32)]) {
+    let root = config::library_root();
+    let sounds_dir = config::sounds_dir();
+    let banks_dir = root.join("soundbanks");
+    let _ = std::fs::remove_dir_all(&sounds_dir);
+    let _ = std::fs::remove_dir_all(&banks_dir);
+    std::fs::create_dir_all(&sounds_dir).unwrap();
+    std::fs::create_dir_all(&banks_dir).unwrap();
+    for &(name, frames, value) in wavs {
+        write_constant_wav(&sounds_dir.join(name), frames, value);
+    }
+    std::fs::write(sounds_dir.join("sounds.json"), sounds).unwrap();
+    std::fs::write(banks_dir.join("soundbanks.json"), soundbanks).unwrap();
+}
+
+/// Writes a midi project with the given channel fragment (already comma
+/// terminated if non-empty), instrument registry JSON and notes JSON.
+fn write_voice_project(
+    dir: &Path,
+    channel_extra: &str,
+    instruments_json: &str,
+    notes_json: &str,
+) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join("project.json");
+    std::fs::write(
+        &path,
+        format!(
+            r#"{{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": {{ "outputs": [ {{ "alias": "out-main" }} ] }},
+  "tempo": [ {{ "at": {{ "beats": 0 }}, "bpm": 120.0 }} ],
+  "meter": [ {{ "at": {{ "beats": 0 }}, "numerator": 4, "denominator": 4 }} ],
+  "instruments": {instruments_json},
+  "tracks": [
+    {{
+      "id": "trk-1",
+      "name": "Source",
+      "type": "midi",
+      "channel": {{ {channel_extra}"output": {{ "bus": "bus-master" }} }},
+      "clips": [
+        {{
+          "id": "clip-1",
+          "position": {{ "beats": 0.0 }},
+          "content": {{ "type": "midi", "notes": {notes_json} }}
+        }}
+      ]
+    }}
+  ],
+  "buses": [
+    {{ "id": "bus-master", "name": "Master", "channel": {{ "output": {{ "port": "out-main" }} }} }}
+  ]
+}}"#
+        ),
+    )
+    .unwrap();
+    path
+}
+
+/// Renders the same windows through the offline plan and the fake live plan.
+fn render_offline_and_fake_live(
+    project: &Path,
+    windows: &[(u64, usize)],
+) -> (Vec<Vec<f32>>, Vec<Vec<f32>>) {
+    let mut offline = CarmaEngine::plan_offline(project).unwrap();
+    let mut offline_audio = Vec::new();
+    for &(pos, frames) in windows {
+        let mut out = vec![0.0f32; frames * CHANNELS];
+        offline.render_window(pos, &mut out);
+        offline_audio.push(out);
+    }
+    let plan = CarmaEngine::plan_playback(project, true, None).unwrap();
+    let mut engine = engine_with_lines(plan);
+    let mut live_audio = Vec::new();
+    for &(pos, frames) in windows {
+        let mut out = vec![0.0f32; frames * CHANNELS];
+        engine.render_quantum(pos, &mut out);
+        live_audio.push(out);
+    }
+    (offline_audio, live_audio)
+}
+
+fn first_window_peak_bytes(audio: &[Vec<f32>]) -> f32 {
+    audio[0].iter().fold(0.0f32, |a, s| a.max(s.abs()))
+}
+
+#[test]
+fn drum_soundbank_plays_one_shot_byte_identically_live_and_offline() {
+    ensure_catalog();
+    let _lock = library_lock();
+    let dir = std::env::temp_dir().join(format!("carma_drum_play_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    // 1000-frame constant kick: sound gain 0.5, key gain 0.5 -> peak 0.1.
+    write_library(
+        r#"{"sounds":[{"id":"kick","name":"Kick","path":"kick.wav","gain":0.5,"note":36}]}"#,
+        r#"{"soundbanks":[{"id":"kit-a","name":"Kit A","type":"drum","color":"blue",
+            "keys":[{"key":36,"sound":"kick","gain":0.5,"plugins":[]}],"plugins":[]}]}"#,
+        &[("kick.wav", 1000, 0.4)],
+    );
+    // Gate is only 0.01 beat = 240 frames: the 1000-frame sound must still
+    // play one-shot past the note's gate and the clip's content end.
+    let project = write_voice_project(
+        &dir,
+        r#""soundbank": "kit-a", "#,
+        "[]",
+        r#"[{"at":{"beats":0.0},"pitch":36,"velocity":100,"gate":{"beats":0.01}},
+            {"at":{"beats":2.0},"pitch":60,"velocity":100,"gate":{"beats":0.01}}]"#,
+    );
+    let windows: Vec<(u64, usize)> = (0..=1200).step_by(200).map(|p| (p, 200)).collect();
+    let (offline, live) = render_offline_and_fake_live(&project, &windows);
+    assert_eq!(
+        offline, live,
+        "offline and fake live must be byte-identical"
+    );
+    let (offline_again, _) = render_offline_and_fake_live(&project, &windows);
+    assert_eq!(offline, offline_again, "reruns must be byte-identical");
+
+    let p0 = first_window_peak_bytes(&offline);
+    assert!((p0 - 0.1).abs() < 0.01, "sound x key gain, got {p0}");
+    // frame 800 is well past the 240-frame gate and still carries the sample.
+    assert!(
+        offline[4].iter().any(|s| s.abs() > 0.05),
+        "one-shot sample must ring past its note gate"
+    );
+    // frame 1000+ is exactly silent.
+    assert!(
+        offline[5].iter().all(|s| *s == 0.0) && offline[6].iter().all(|s| *s == 0.0),
+        "sample must end at its own length"
+    );
+    // Unassigned key 60 at beat 2 is silent, not an error.
+    let (silent, _) = render_offline_and_fake_live(&project, &[(48_000, 256)]);
+    assert!(
+        silent[0].iter().all(|s| *s == 0.0),
+        "an unassigned drum key must be silent"
+    );
+
+    // Velocity is ignored: the same key at velocity 1 has the same peak.
+    let quiet_project = write_voice_project(
+        &dir,
+        r#""soundbank": "kit-a", "#,
+        "[]",
+        r#"[{"at":{"beats":0.0},"pitch":36,"velocity":1,"gate":{"beats":0.01}}]"#,
+    );
+    let (quiet, _) = render_offline_and_fake_live(&quiet_project, &[(0, 200)]);
+    assert!(
+        (first_window_peak_bytes(&quiet) - p0).abs() < 0.005,
+        "velocity must not scale soundbank playback"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn pad_soundbank_pitches_by_key_against_its_detected_or_default_note() {
+    ensure_catalog();
+    let _lock = library_lock();
+    let dir = std::env::temp_dir().join(format!("carma_pad_play_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    write_library(
+        r#"{"sounds":[
+            {"id":"vox","name":"Vox","path":"vox.wav","gain":0.5,"note":48},
+            {"id":"plain","name":"Plain","path":"plain.wav","gain":1.0}]}"#,
+        r#"{"soundbanks":[
+            {"id":"pad-detected","name":"Pad Detected","type":"pad","color":"blue",
+             "keys":[{"key":48,"sound":"vox","gain":1.0,"plugins":[]},
+                     {"key":60,"sound":"vox","gain":0.5,"plugins":[]},
+                     {"key":72,"sound":"vox","gain":1.0,"plugins":[]}],
+             "plugins":[]},
+            {"id":"pad-default","name":"Pad Default","type":"pad","color":"blue",
+             "keys":[{"key":60,"sound":"plain","gain":1.0,"plugins":[]},
+                     {"key":67,"sound":"plain","gain":1.0,"plugins":[]},
+                     {"key":72,"sound":"plain","gain":1.0,"plugins":[]}],
+             "plugins":[]}]}"#,
+        &[("vox.wav", 1000, 0.5), ("plain.wav", 1000, 0.5)],
+    );
+    let detected = write_voice_project(
+        &dir,
+        r#""soundbank": "pad-detected", "#,
+        "[]",
+        r#"[{"at":{"beats":0.0},"pitch":48,"velocity":100,"gate":{"beats":0.01}},
+            {"at":{"beats":1.0},"pitch":60,"velocity":100,"gate":{"beats":0.01}},
+            {"at":{"beats":2.0},"pitch":72,"velocity":100,"gate":{"beats":0.01}}]"#,
+    );
+    let span = |pos: u64| -> (usize, f32) {
+        let (audio, _) = render_offline_and_fake_live(&detected, &[(pos, 1024)]);
+        let samples = &audio[0];
+        let nonzero = samples
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .filter(|f| f[0] != 0.0)
+            .count();
+        (nonzero, samples.iter().fold(0.0f32, |a, s| a.max(s.abs())))
+    };
+    // key 48 with native note 48: 1000 frames at 0.5 * 0.5 * 1.0 = 0.25.
+    let (n48, p48) = span(0);
+    assert_eq!(n48, 1000, "native key plays the whole sound");
+    assert!((p48 - 0.25).abs() < 0.01, "native amplitude {p48}");
+    // key 60 against note 48 is +12 semitones: half length, assignment gain .5.
+    let (n60, p60) = span(24_000);
+    assert_eq!(n60, 500, "octave up halves the sample length");
+    assert!(
+        (p60 - 0.125).abs() < 0.01,
+        "key gain scales amplitude {p60}"
+    );
+    // key 72 against note 48 is +24 semitones: quarter length.
+    let (n72, _) = span(48_000);
+    assert_eq!(n72, 250, "two octaves up quarters the length");
+
+    let default_note = write_voice_project(
+        &dir,
+        r#""soundbank": "pad-default", "#,
+        "[]",
+        r#"[{"at":{"beats":0.0},"pitch":60,"velocity":100,"gate":{"beats":0.01}},
+            {"at":{"beats":1.0},"pitch":67,"velocity":100,"gate":{"beats":0.01}},
+            {"at":{"beats":2.0},"pitch":72,"velocity":100,"gate":{"beats":0.01}}]"#,
+    );
+    let default_span = |pos: u64| -> usize {
+        let (audio, _) = render_offline_and_fake_live(&default_note, &[(pos, 1024)]);
+        audio[0]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .filter(|f| f[0] != 0.0)
+            .count()
+    };
+    assert_eq!(default_span(0), 1000, "missing note defaults to 60");
+    let expected_67 = (1000.0f64 / 2f64.powf(7.0 / 12.0)).ceil() as usize;
+    assert_eq!(
+        default_span(24_000),
+        expected_67,
+        "7 semitones scales by ratio"
+    );
+    assert_eq!(default_span(48_000), 500, "octave against default note");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn pad_clap_instrument_source_loads_and_renders() {
+    ensure_catalog();
+    let dir = std::env::temp_dir().join(format!("carma_pad_clap_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let plugin = dir.join("plugins/tone.clap");
+    std::fs::create_dir_all(plugin.parent().unwrap()).unwrap();
+    std::fs::copy(plugin_library("test_clap"), &plugin).unwrap();
+    let instruments = format!(
+        r#"[{{"id":"tone","format":"clap","path":"{}"}}]"#,
+        plugin.display()
+    );
+    let project = write_voice_project(
+        &dir,
+        r#""instrument": "tone", "#,
+        &instruments,
+        r#"[{"at":{"beats":0.0},"pitch":60,"velocity":100,"gate":{"beats":0.5}}]"#,
+    );
+    let mut offline = CarmaEngine::plan_offline(&project).unwrap();
+    let mut out = vec![0.0f32; 1024 * CHANNELS];
+    offline.render_window(0, &mut out);
+    assert!(
+        out.iter().fold(0.0f32, |a, s| a.max(s.abs())) > 0.01,
+        "a pad source selecting a project CLAP instrument must load and sound"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn soundbank_and_instrument_selection_failures_name_the_entry() {
+    ensure_catalog();
+    let _lock = library_lock();
+    let dir = std::env::temp_dir().join(format!("carma_sb_fail_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    write_library(
+        r#"{"sounds":[{"id":"kick","name":"Kick","path":"kick.wav","gain":1.0}]}"#,
+        r#"{"soundbanks":[{"id":"kit-a","name":"Kit A","type":"drum","color":"gray",
+            "keys":[{"key":36,"sound":"kick","gain":1.0,"plugins":[]}],"plugins":[]}]}"#,
+        &[("kick.wav", 100, 0.5)],
+    );
+
+    // Unknown soundbank fails the plan naming the id.
+    let unknown = write_voice_project(
+        &dir.join("unknown"),
+        r#""soundbank": "missing-bank", "#,
+        "[]",
+        r#"[{"at":{"beats":0.0},"pitch":36,"velocity":100,"gate":{"beats":0.5}}]"#,
+    );
+    let err = match CarmaEngine::plan_playback(&unknown, true, None) {
+        Ok(_) => panic!("unknown soundbank must fail the plan"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        err.contains("missing-bank") && err.to_lowercase().contains("soundbank"),
+        "unknown soundbank error: {err}"
+    );
+
+    // channel.soundbank and channel.instrument are mutually exclusive.
+    let both = write_voice_project(
+        &dir.join("both"),
+        r#""soundbank": "kit-a", "instrument": "tone", "#,
+        r#"[{"id":"tone","format":"clap","path":"/tmp/tone.clap"}]"#,
+        r#"[{"at":{"beats":0.0},"pitch":36,"velocity":100,"gate":{"beats":0.5}}]"#,
+    );
+    let err = match CarmaEngine::plan_playback(&both, true, None) {
+        Ok(_) => panic!("both selections must fail the plan"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        err.contains("kit-a") && err.contains("tone") && err.contains("channel"),
+        "mutual exclusion error: {err}"
+    );
+
+    // A project instrument whose file is missing fails the plan naming the id.
+    let missing_inst = write_voice_project(
+        &dir.join("missing_inst"),
+        r#""instrument": "tone", "#,
+        r#"[{"id":"tone","format":"clap","path":"/definitely/missing/tone.clap"}]"#,
+        r#"[{"at":{"beats":0.0},"pitch":60,"velocity":100,"gate":{"beats":0.5}}]"#,
+    );
+    let err = match CarmaEngine::plan_playback(&missing_inst, true, None) {
+        Ok(_) => panic!("missing instrument file must fail the plan"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        err.contains("tone") && err.contains("/definitely/missing/tone.clap"),
+        "missing instrument error: {err}"
+    );
+
+    // Missing sound asset fails naming bank, sound and path.
+    std::fs::remove_file(config::sounds_dir().join("kick.wav")).unwrap();
+    let missing_asset = write_voice_project(
+        &dir.join("missing_asset"),
+        r#""soundbank": "kit-a", "#,
+        "[]",
+        r#"[{"at":{"beats":0.0},"pitch":36,"velocity":100,"gate":{"beats":0.5}}]"#,
+    );
+    let err = match CarmaEngine::plan_offline(&missing_asset) {
+        Ok(_) => panic!("missing sound asset must fail the plan"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        err.contains("kit-a") && err.contains("kick") && err.contains("kick.wav"),
+        "missing asset error must name bank/sound/path: {err}"
+    );
+
+    // Invalid WAV fails naming the path.
+    std::fs::write(config::sounds_dir().join("kick.wav"), b"not a wav").unwrap();
+    let err = match CarmaEngine::plan_playback(&missing_asset, true, None) {
+        Ok(_) => panic!("invalid sound WAV must fail the plan"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        err.contains("kick") && err.contains("kick.wav"),
+        "invalid WAV error must name bank/sound/path: {err}"
+    );
+
+    // Malformed soundbank catalog fails naming the collection/entry.
+    std::fs::write(
+        config::library_root().join("soundbanks/soundbanks.json"),
+        r#"{"soundbanks":[{"id":"broken","name":"Broken","type":"bogus","keys":[],"plugins":[]}]}"#,
+    )
+    .unwrap();
+    let err = match CarmaEngine::plan_offline(&missing_asset) {
+        Ok(_) => panic!("malformed bank catalog must fail the plan"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        err.contains("soundbanks") && err.contains("type"),
+        "malformed catalog error: {err}"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn soundbank_edits_apply_at_the_next_reload_and_audio_tracks_stay_unread() {
+    ensure_catalog();
+    let _lock = library_lock();
+    let dir = std::env::temp_dir().join(format!("carma_sb_reload_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    write_library(
+        r#"{"sounds":[{"id":"kick","name":"Kick","path":"kick.wav","gain":1.0}]}"#,
+        r#"{"soundbanks":[{"id":"kit-a","name":"Kit A","type":"drum","color":"gray",
+            "keys":[{"key":36,"sound":"kick","gain":1.0,"plugins":[]}],"plugins":[]}]}"#,
+        &[("kick.wav", 200, 0.25)],
+    );
+    let project = write_voice_project(
+        &dir,
+        r#""soundbank": "kit-a", "#,
+        "[]",
+        r#"[{"at":{"beats":0.0},"pitch":36,"velocity":100,"gate":{"beats":0.5}}]"#,
+    );
+    let plan = CarmaEngine::plan_playback(&project, true, None).unwrap();
+    let mut engine = engine_with_lines(plan);
+    let before = render_peak(&mut engine, 0, 128);
+    assert!(
+        (before.0 - 0.25).abs() < 0.01,
+        "first plan peaks 0.25: {before:?}"
+    );
+
+    // Edit the sound asset and key gain after planning: the running plan
+    // keeps its staged copy until reload/replan, then picks up both changes.
+    write_constant_wav(&config::sounds_dir().join("kick.wav"), 200, 0.5);
+    write_library_banks(
+        r#"{"soundbanks":[{"id":"kit-a","name":"Kit A","type":"drum","color":"gray",
+            "keys":[{"key":36,"sound":"kick","gain":2.0,"plugins":[]}],"plugins":[]}]}"#,
+    );
+    let staged = render_peak(&mut engine, 0, 128);
+    assert!(
+        (staged.0 - 0.25).abs() < 0.01,
+        "edits must not apply mid-plan: {staged:?}"
+    );
+    engine.replan_session().unwrap();
+    let after = render_peak(&mut engine, 0, 128);
+    assert!(
+        (after.0 - 1.0).abs() < 0.02,
+        "reload applies new sample (0.5) x new key gain (2.0) = 1.0: {after:?}"
+    );
+
+    // An audio track carrying either selection field remains unread: both an
+    // unknown soundbank and an unknown instrument do not fail the plan.
+    let audio_dir = dir.join("audio");
+    std::fs::create_dir_all(&audio_dir).unwrap();
+    let audio_project = audio_dir.join("project.json");
+    std::fs::write(
+        &audio_project,
+        r#"{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": { "outputs": [ { "alias": "out-main" } ] },
+  "tracks": [
+    { "id": "trk-a", "channel": { "soundbank": "missing-bank", "instrument": "missing-inst",
+      "output": { "bus": "bus-master" } } }
+  ],
+  "buses": [
+    { "id": "bus-master", "channel": { "output": { "port": "out-main" } } }
+  ]
+}"#,
+    )
+    .unwrap();
+    assert!(
+        CarmaEngine::plan_playback(&audio_project, true, None).is_ok(),
+        "audio tracks carrying soundbank/instrument stay unread"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+fn write_library_banks(soundbanks: &str) {
+    std::fs::write(
+        config::library_root().join("soundbanks/soundbanks.json"),
+        soundbanks,
+    )
+    .unwrap();
 }

@@ -480,6 +480,7 @@ mod tests {
             mute,
             output_bus: Some("bus-master".into()),
             instrument: None,
+            soundbank: None,
             clips: vec![],
             midi_clips: vec![],
         }

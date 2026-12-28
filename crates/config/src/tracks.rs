@@ -144,6 +144,9 @@ pub struct TrackConfig {
     /// Only midi tracks plan it; an audio track may carry one but it is
     /// never read by the engine.
     pub instrument: Option<String>,
+    /// The track's `channel.soundbank` reference (a global `soundbanks[]` id),
+    /// mutually exclusive with `instrument`. Only midi tracks plan it.
+    pub soundbank: Option<String>,
     pub clips: Vec<ClipConfig>,
     pub midi_clips: Vec<MidiClipConfig>,
 }
@@ -379,6 +382,11 @@ impl FileConfig {
                 instrument: e
                     .get("channel")
                     .and_then(|c| c.get("instrument"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                soundbank: e
+                    .get("channel")
+                    .and_then(|c| c.get("soundbank"))
                     .and_then(Value::as_str)
                     .map(str::to_string),
                 clips,
@@ -699,6 +707,7 @@ mod tests {
                 mute: None,
                 output_bus: Some("bus-master".into()),
                 instrument: None,
+                soundbank: None,
                 clips: vec![ClipConfig {
                     id: Some("clip-1".into()),
                     position_ticks: 282_240_000,
