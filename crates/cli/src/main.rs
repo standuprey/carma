@@ -8,6 +8,7 @@ use std::process::ExitCode;
 use engine::CarmaEngine;
 use interfaces::{Engine, SAMPLE_RATE};
 
+mod libcli;
 mod vkey;
 
 /// Top-level help: the command index. Every command routes `--help`/`-h` to its
@@ -33,8 +34,13 @@ COMMANDS:
     config get|set              read or write a project JSON value
     history list|restore|undo|redo
                                 inspect or move through project snapshots
-    import <file>...            convert audio files into media/ and register them
-                                as sources
+    import <file>...            convert audio files into the global library and
+                                append project source references
+    audio add|list|show|remove  manage global audio files
+    sound add|set|list|show|remove
+                                manage global playable sounds
+    soundbank add|set|duplicate|remove|list|show|assign|unassign
+                                manage global soundbanks
     instrument add|list         register an external CLAP library into a project
                                 and list the registered instruments
     daemon                      run the daemon until SIGINT/SIGTERM
@@ -211,16 +217,17 @@ OPTIONS:
 ";
 
 const IMPORT_HELP: &str = "\
-carma import <file>... — convert audio files into media/ and register them as sources
+carma import <file>... — convert audio files into the global library and project
 
 USAGE:
     carma import <file>... [-c <project.json>]
 
 Converts each input audio file — a WAV at any supported coding/rate, or a
-compressed format (mp3, ogg/vorbis, flac, aiff) — into <project>/media/ as a
-48 kHz / 24-bit PCM WAV and appends one sources[] entry per file. An input
-that already is a 48k/24-bit WAV is copied without re-encoding. A corrupt or
-undecodable input fails the whole import and the document stays untouched.
+compressed format (mp3, ogg/vorbis, flac, aiff) — into the global audio
+library as a 48 kHz / 24-bit PCM WAV and appends one {id, audio} sources[]
+reference per file. An input that already is a 48k/24-bit WAV is copied
+without re-encoding. A corrupt or undecodable input fails the whole import
+and leaves both the library and the document untouched.
 
 OPTIONS:
     -c, --config <file>   project file (default: project.json)
@@ -657,6 +664,9 @@ fn help_for(parts: &[&str]) -> Option<&'static str> {
         ["history", "undo"] => Some(HISTORY_UNDO_HELP),
         ["history", "redo"] => Some(HISTORY_REDO_HELP),
         ["import"] => Some(IMPORT_HELP),
+        ["audio"] => libcli::help_page("audio"),
+        ["sound"] => libcli::help_page("sound"),
+        ["soundbank"] => libcli::help_page("soundbank"),
         ["instrument"] => Some(INSTRUMENT_HELP),
         ["instrument", "add"] => Some(INSTRUMENT_ADD_HELP),
         ["instrument", "list"] => Some(INSTRUMENT_LIST_HELP),
@@ -734,6 +744,9 @@ _carma() {
       'config:read or write project JSON values'
       'history:inspect or move through project snapshots'
       'import:register media files as sources'
+      'audio:manage global audio files'
+      'sound:manage global playable sounds'
+      'soundbank:manage global soundbanks'
       'render:render the timeline non-realtime to files'
       'instrument:register CLAP instrument libraries'
       'daemon:run the daemon until SIGINT/SIGTERM'
@@ -801,7 +814,7 @@ _carma() {
   cmd="${COMP_WORDS[1]}"
 
   if (( COMP_CWORD == 1 )); then
-    COMPREPLY=( $(compgen -W 'devices port create record metronome config history import render instrument daemon synth vkey status send help completions' -- "$cur") )
+    COMPREPLY=( $(compgen -W 'devices port create record metronome config history import audio sound soundbank render instrument daemon synth vkey status send help completions' -- "$cur") )
     return
   fi
 
@@ -871,6 +884,9 @@ complete -c carma -n '__fish_use_subcommand' -a 'metronome' -d 'play the metrono
 complete -c carma -n '__fish_use_subcommand' -a 'config' -d 'read or write project JSON values'
 complete -c carma -n '__fish_use_subcommand' -a 'history' -d 'project snapshot timeline'
 complete -c carma -n '__fish_use_subcommand' -a 'import' -d 'register media files as sources'
+complete -c carma -n '__fish_use_subcommand' -a 'audio' -d 'manage global audio files'
+complete -c carma -n '__fish_use_subcommand' -a 'sound' -d 'manage global playable sounds'
+complete -c carma -n '__fish_use_subcommand' -a 'soundbank' -d 'manage global soundbanks'
 complete -c carma -n '__fish_use_subcommand' -a 'render' -d 'render the timeline non-realtime to files'
 complete -c carma -n '__fish_use_subcommand' -a 'instrument' -d 'register CLAP instrument libraries'
 complete -c carma -n '__fish_use_subcommand' -a 'daemon' -d 'run the daemon'
@@ -1000,6 +1016,9 @@ fn main() -> ExitCode {
         "config" => config(args),
         "history" => history(args),
         "import" => import_audio(args),
+        "audio" => libcli::audio(args),
+        "sound" => libcli::sound(args),
+        "soundbank" => libcli::soundbank(args),
         "render" => render(args),
         "instrument" => instrument(args),
         "daemon" => daemon(args),

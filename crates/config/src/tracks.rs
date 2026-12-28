@@ -27,7 +27,22 @@ pub struct DocTiming {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SourceConfig {
     pub id: Option<String>,
-    pub path: String,
+    /// Project-relative path for legacy path-only entries and bass takes.
+    pub path: Option<String>,
+    /// Global library audio id for `{id, audio}` reference entries.
+    pub audio: Option<String>,
+    pub sample_rate: Option<u64>,
+    pub channels: Option<u64>,
+    pub frames: Option<u64>,
+}
+
+/// One project source resolved to a file on disk, with library metadata
+/// filled in when it references a global audio.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedSource {
+    pub id: String,
+    pub path: std::path::PathBuf,
+    pub audio: Option<String>,
     pub sample_rate: Option<u64>,
     pub channels: Option<u64>,
     pub frames: Option<u64>,
@@ -221,9 +236,62 @@ impl FileConfig {
         Ok((num / den) as u64)
     }
 
-    /// Reads `sources[]`; entries without a `path` are dropped.
+    /// Reads `sources[]`; entries without an `id` and either a `path` or an
+    /// `audio` library reference are dropped.
     pub fn sources(&self) -> Vec<SourceConfig> {
         self.at_array("sources", SourceConfig::from_value)
+    }
+
+    /// Resolves one source to its file on disk: a `{id, audio}` reference
+    /// through the global audio catalog, a project-local entry against
+    /// `base`. Unknown library audios error naming the source id.
+    pub fn resolve_source_path(
+        &self,
+        source: &SourceConfig,
+        base: &std::path::Path,
+    ) -> Result<std::path::PathBuf, String> {
+        let sid = source.id.as_deref().unwrap_or("<unnamed>");
+        if let Some(audio_id) = &source.audio {
+            let audio = crate::library::get_audio(audio_id)
+                .map_err(|e| format!("source {sid} references unknown audio {audio_id}: {e}"))?;
+            return Ok(crate::library::audio_file(&audio));
+        }
+        match &source.path {
+            Some(path) => Ok(base.join(path)),
+            None => Err(format!(
+                "source {sid} has neither a path nor an audio reference"
+            )),
+        }
+    }
+
+    /// Export-friendly source list: every `sources[]` entry resolved to a
+    /// concrete file, with global audio metadata filled in.
+    pub fn resolved_sources(&self, base: &std::path::Path) -> Result<Vec<ResolvedSource>, String> {
+        let mut out = Vec::new();
+        for source in self.sources() {
+            let id = source.id.clone().unwrap_or_default();
+            let path = self.resolve_source_path(&source, base)?;
+            let (sample_rate, channels, frames) = if let Some(audio_id) = &source.audio {
+                let audio = crate::library::get_audio(audio_id)
+                    .map_err(|e| format!("source {id} references unknown audio {audio_id}: {e}"))?;
+                (
+                    Some(u64::from(audio.sample_rate)),
+                    Some(u64::from(audio.channels)),
+                    Some(audio.frames),
+                )
+            } else {
+                (source.sample_rate, source.channels, source.frames)
+            };
+            out.push(ResolvedSource {
+                id,
+                path,
+                audio: source.audio,
+                sample_rate,
+                channels,
+                frames,
+            });
+        }
+        Ok(out)
     }
 
     /// Reads `instruments[]`; entries without an `id` are dropped (they
@@ -376,12 +444,24 @@ fn id_of(entry: &Value) -> Option<String> {
 impl SourceConfig {
     fn from_value(entry: &Value) -> Option<SourceConfig> {
         // A source without an id cannot be referenced by a clip's
-        // `content.source`; one without a path has no file. Either is
-        // dropped by the reader.
+        // `content.source`; one without either a path or a library audio
+        // reference has no file and is dropped by the reader.
         let id = id_of(entry)?;
+        let path = entry
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let audio = entry
+            .get("audio")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if path.is_none() && audio.is_none() {
+            return None;
+        }
         Some(SourceConfig {
             id: Some(id),
-            path: entry.get("path").and_then(Value::as_str)?.to_string(),
+            path,
+            audio,
             sample_rate: entry.get("sample_rate").and_then(Value::as_u64),
             channels: entry.get("channels").and_then(Value::as_u64),
             frames: entry.get("frames").and_then(Value::as_u64),
@@ -600,7 +680,8 @@ mod tests {
             cfg.sources(),
             vec![SourceConfig {
                 id: Some("src-1".into()),
-                path: "media/drums.wav".into(),
+                path: Some("media/drums.wav".into()),
+                audio: None,
                 sample_rate: Some(44100),
                 channels: Some(2),
                 frames: Some(441_000),

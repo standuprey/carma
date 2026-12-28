@@ -393,6 +393,19 @@ fn media_wavs(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Resolves the last registered take source's global audio file.
+fn source_audio_file(dir: &Path) -> PathBuf {
+    let doc: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("project.json")).unwrap()).unwrap();
+    let audio_id = doc["sources"]
+        .as_array()
+        .and_then(|s| s.last())
+        .and_then(|s| s["audio"].as_str())
+        .expect("take source has an audio ref");
+    let audio = config::library::get_audio(audio_id).expect("global audio entry");
+    config::library::audio_file(&audio)
+}
+
 /// Decodes the 24-bit PCM body of a WAV as interleaved stereo f32.
 fn wav_samples(path: &Path) -> Vec<f32> {
     let bytes = std::fs::read(path).unwrap();
@@ -472,8 +485,14 @@ fn send_record_stop_round_trip_with_growing_position() {
         .expect("stop reports frames");
     assert!(frames > 1000, "take must capture real frames, got {frames}");
 
-    // The WAV is valid 48 kHz stereo 24-bit and matches the reported frames.
-    let h = read_wav_header(&dir.join(&out_path)).unwrap();
+    // The WAV moved into the global audio library, is valid 48 kHz stereo
+    // 24-bit and matches the reported frames.
+    let library_wav = source_audio_file(&dir);
+    assert!(
+        !dir.join(&out_path).exists(),
+        "the registered take moves out of project media"
+    );
+    let h = read_wav_header(&library_wav).unwrap();
     assert_eq!(h.sample_rate, 48_000);
     assert_eq!(h.channels, 2);
     assert_eq!(h.bits_per_sample, 24);
@@ -496,10 +515,11 @@ fn send_record_stop_round_trip_with_growing_position() {
         serde_json::from_slice(&std::fs::read(dir.join("project.json")).unwrap()).unwrap();
     let sources = after["sources"].as_array().expect("sources array");
     assert_eq!(sources.len(), 1, "one take source appended");
-    assert_eq!(sources[0]["path"], out_path.as_str());
-    assert_eq!(sources[0]["sample_rate"], 48000);
-    assert_eq!(sources[0]["channels"], 2);
-    assert_eq!(sources[0]["frames"], frames);
+    assert!(sources[0].get("path").is_none(), "library ref has no path");
+    let audio = config::library::get_audio(sources[0]["audio"].as_str().unwrap()).unwrap();
+    assert_eq!(audio.sample_rate, 48000);
+    assert_eq!(audio.channels, 2);
+    assert_eq!(audio.frames, frames);
     // Every other top-level key is byte-for-byte unchanged.
     let before: serde_json::Value = serde_json::from_slice(&project_bytes).unwrap();
     for k in before.as_object().unwrap().keys() {
@@ -574,7 +594,7 @@ fn send_record_accepts_an_input_port_override() {
         "send stop must exit 0: {}",
         String::from_utf8_lossy(&stop.stderr)
     );
-    let samples = wav_samples(&dir.join(out_path));
+    let samples = wav_samples(&source_audio_file(&dir));
     assert!(
         samples.chunks(2).any(|frame| frame[1].abs() > 0.5),
         "the requested stereo input must not record a silent right channel"
@@ -720,9 +740,11 @@ fn metronome_click_stays_out_of_the_wav_via_the_daemon() {
 
     // The WAV holds only the captured 1 kHz input sine: the click goes to the
     // output sink and must never leak into the recording, also via the daemon.
-    let wavs = media_wavs(&dir);
-    assert_eq!(wavs.len(), 1, "one take, got: {wavs:?}");
-    let samples = wav_samples(&wavs[0]);
+    assert!(
+        media_wavs(&dir).is_empty(),
+        "registered take left project media"
+    );
+    let samples = wav_samples(&source_audio_file(&dir));
     for (f, samp) in samples.iter().enumerate() {
         let frame = (f / 2) as f64;
         let expected = (2.0 * std::f64::consts::PI * 1000.0 * frame / 48_000.0).sin() as f32;
@@ -771,9 +793,7 @@ fn metronome_count_off_pre_roll_is_cut_from_the_take() {
         elapsed.as_secs_f64()
     );
 
-    let wavs = media_wavs(&dir);
-    assert_eq!(wavs.len(), 1, "one take, got: {wavs:?}");
-    let h = read_wav_header(&wavs[0]).unwrap();
+    let h = read_wav_header(&source_audio_file(&dir)).unwrap();
     assert_eq!(
         u64::from(h.num_frames),
         frames,

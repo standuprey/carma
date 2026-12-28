@@ -597,39 +597,47 @@ pub fn session_stop(shared: &ServerState) -> StopResult {
     }
 }
 
-/// Registers a finalized take's WAV as one `sources[]` entry: the file must
-/// live inside the project's `media/` folder (an `-o` override pointing
-/// elsewhere registers nothing — the recording still finalizes, it is just not
-/// added to the project). The write goes through the shared project lock so a
-/// concurrent `config set`/`import` write is never lost; a failure to append is
-/// announced as an `error` event stating the file was saved but not added, and
-/// never fails the stop that already finalized the take.
+/// Registers a finalized non-bass take's WAV in the global audio library and
+/// appends a `{id, audio}` source reference to the project. The file must live
+/// inside the project's `media/` folder (an `-o` override pointing elsewhere
+/// registers nothing — the recording still finalizes, it is just not added).
+/// A registration failure moves the take back and announces an `error` event
+/// stating the file was saved but not added, never failing the stop.
 pub(crate) fn register_take_source(shared: &ServerState, out_path: &std::path::Path, frames: u64) {
     use interfaces::{CHANNELS, SAMPLE_RATE};
 
     let Some(project_dir) = shared.config_path.parent() else {
         return;
     };
-    // Only outward to `media/`: a take written outside it (via `-o`) is skipped.
     let media_dir = project_dir.join("media");
-    let Ok(rel) = out_path.strip_prefix(&media_dir) else {
-        // Outside `media/`: silent skip.
+    if out_path.strip_prefix(&media_dir).is_err() {
         return;
-    };
+    }
     let Some(stem) = out_path.file_stem().and_then(|s| s.to_str()) else {
         return;
     };
-    let source = config::TakeSource {
-        path: format!("media/{}", rel.display()),
-        sample_rate: SAMPLE_RATE.into(),
-        channels: CHANNELS as u64,
+    let facts = config::library::LibraryFacts {
+        sample_rate: SAMPLE_RATE,
+        channels: CHANNELS as u16,
         frames,
     };
-    match config::append_take_source(&shared.config_path, &config::slugify(stem), &source) {
+    let entry = match config::library::move_audio_into_library(stem, out_path, facts) {
+        Ok(entry) => entry,
+        Err(e) => {
+            broadcast(
+                shared,
+                &Message::Error {
+                    error: format!(
+                        "take saved {} but not registered in audios: {e}",
+                        out_path.display()
+                    ),
+                },
+            );
+            return;
+        }
+    };
+    match config::append_audio_source(&shared.config_path, &config::slugify(stem), &entry.id) {
         Ok((_id, index)) => {
-            // Announce the append like any document write the daemon could not
-            // apply (sources is not a live key): `Staged`, never an engine
-            // replan.
             broadcast(
                 shared,
                 &Message::Config {
@@ -639,14 +647,16 @@ pub(crate) fn register_take_source(shared: &ServerState, out_path: &std::path::P
             );
         }
         Err(e) => {
-            // Append failure: the take file was saved and finalized, but it
-            // did not make it into the project. Report loudly; the stop
-            // already succeeded.
+            let rollback = config::library::rollback_audio_registration(&entry, out_path);
+            let suffix = match rollback {
+                Ok(()) => String::new(),
+                Err(re) => format!(" (rollback failed: {re})"),
+            };
             broadcast(
                 shared,
                 &Message::Error {
                     error: format!(
-                        "take saved {} but not added to the project: {e}",
+                        "take saved {} but not added to the project: {e}{suffix}",
                         out_path.display()
                     ),
                 },
@@ -655,16 +665,11 @@ pub(crate) fn register_take_source(shared: &ServerState, out_path: &std::path::P
     }
 }
 
-/// Registers a record-into-track take's finalized WAV as a `sources[]` entry
-/// AND places its clip on the target audio track in one project-lock critical
-/// section — the stop half of `send record --track <audio-id>`, the audio twin
-/// of [`merge_session_notes`]. The clip is anchored at `position.audio` 0 —
-/// the WAV already begins at capture, so like a midi take the count-off never
-/// becomes arrangement space — with `length` the recorded frame span in
-/// ticks, referencing the source registered in the same critical section. A
-/// failure is announced as an `error` event and never fails the stop that
-/// already finalized the take; outside `media/` the take is skipped like any
-/// plain take.
+/// Registers a record-into-track non-bass take's finalized WAV in the global
+/// audio library and appends its `{id, audio}` source plus clip on the target
+/// audio track. The clip is anchored at audio position 0 with length the
+/// recorded frame span in ticks. A failure moves the take back, announces an
+/// `error` event and never fails the stop; outside `media/` it is skipped.
 pub(crate) fn register_take_into_track(
     shared: &ServerState,
     out_path: &std::path::Path,
@@ -676,22 +681,16 @@ pub(crate) fn register_take_into_track(
     let Some(project_dir) = shared.config_path.parent() else {
         return;
     };
-    // Only outward to `media/`: a take written outside it (via `-o`) is skipped.
     let media_dir = project_dir.join("media");
-    let Ok(rel) = out_path.strip_prefix(&media_dir) else {
+    if out_path.strip_prefix(&media_dir).is_err() {
         return;
-    };
+    }
     let Some(stem) = out_path.file_stem().and_then(|s| s.to_str()) else {
         return;
     };
     let position_length = (|| -> Result<(u64, u64), String> {
         let config = config::FileConfig::open(&shared.config_path)
             .map_err(|e| format!("read project: {e}"))?;
-        // The take is anchored at the project start: the WAV already begins
-        // at capture (the count-off end when one pre-rolled), so its clip
-        // sits at position 0 and the recorded material starts the arrangement
-        // wherever it was actually played — the count-off is a performer cue,
-        // never arrangement space.
         let position = 0;
         let length = config.frame_to_tick(frames).map_err(|e| e.to_string())?;
         Ok((position, length))
@@ -708,25 +707,35 @@ pub(crate) fn register_take_into_track(
             return;
         }
     };
-    let source = config::TakeSource {
-        path: format!("media/{}", rel.display()),
-        sample_rate: SAMPLE_RATE.into(),
-        channels: CHANNELS as u64,
+    let facts = config::library::LibraryFacts {
+        sample_rate: SAMPLE_RATE,
+        channels: CHANNELS as u16,
         frames,
     };
-    match config::append_take_source_and_audio_clip(
+    let entry = match config::library::move_audio_into_library(stem, out_path, facts) {
+        Ok(entry) => entry,
+        Err(e) => {
+            broadcast(
+                shared,
+                &Message::Error {
+                    error: format!(
+                        "take saved {} but not registered in audios: {e}",
+                        out_path.display()
+                    ),
+                },
+            );
+            return;
+        }
+    };
+    match config::append_audio_source_and_clip(
         &shared.config_path,
         &config::slugify(stem),
-        &source,
+        &entry.id,
         track_id,
         position,
         length,
     ) {
         Ok((_source_id, source_index, clip_key)) => {
-            // Both appends landed in the same critical section; announce each
-            // like any document write the daemon could not apply live
-            // (`sources` and a take's clip are not live keys): `Staged`,
-            // never an engine replan.
             broadcast(
                 shared,
                 &Message::Config {
@@ -743,13 +752,16 @@ pub(crate) fn register_take_into_track(
             );
         }
         Err(e) => {
-            // Append failure: neither side made it into the project. Report
-            // loudly; the stop already succeeded.
+            let rollback = config::library::rollback_audio_registration(&entry, out_path);
+            let suffix = match rollback {
+                Ok(()) => String::new(),
+                Err(re) => format!(" (rollback failed: {re})"),
+            };
             broadcast(
                 shared,
                 &Message::Error {
                     error: format!(
-                        "take saved {} but its source and clip were not added to the project: {e}",
+                        "take saved {} but its source and clip were not added to the project: {e}{suffix}",
                         out_path.display()
                     ),
                 },
