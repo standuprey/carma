@@ -219,6 +219,27 @@ fn drafts_store_edit_and_apply_only_with_a_valid_artifact() {
     let still = ok_json(&carma(&dir, &data, &["prompt", "show", "draft-2"]));
     assert_eq!(still["state"], "discussing");
 
+    // A non-.clap artifact is refused with no catalog or draft state change.
+    let wrong_ext = dir.join("effect.so");
+    std::fs::copy(test_clap_library(), &wrong_ext).unwrap();
+    let err = fail(&carma(
+        &dir,
+        &data,
+        &[
+            "prompt",
+            "apply",
+            "draft-2",
+            "--artifact",
+            wrong_ext.to_str().unwrap(),
+        ],
+    ));
+    assert!(err.contains("draft-2") && err.contains(".clap"), "{err}");
+    assert!(!data.join("lib/plugins/plugins.json").exists());
+    assert_eq!(
+        ok_json(&carma(&dir, &data, &["prompt", "show", "draft-2"]))["state"],
+        "discussing"
+    );
+
     // UI geometry and param errors fail before any catalog write.
     let bad_ui = serde_json::json!({
         "width": 240, "height": 160,

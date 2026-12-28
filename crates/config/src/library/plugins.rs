@@ -6,10 +6,10 @@
 use std::path::Path;
 
 use interfaces::ConfigError;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::soundbanks::{
-    BankType, SoundbankEntry, load_banks_structural, validate_all, write_banks,
+    load_banks_structural, validate_all, write_banks, BankType, SoundbankEntry,
 };
 use super::store::{
     check_id, check_media_path, check_name, entry_err, lock_open, read_entries, write_entries,
@@ -517,6 +517,12 @@ pub(super) fn copy_artifact(
             src.display()
         )));
     }
+    if Path::new(src).extension().and_then(|e| e.to_str()) != Some("clap") {
+        return Err(ConfigError::InvalidJson(format!(
+            "artifact {} must be a .clap file",
+            src.display()
+        )));
+    }
     let dir = plugins_dir();
     std::fs::create_dir_all(&dir)
         .map_err(|e| ConfigError::Io(format!("create {}: {e}", dir.display())))?;
@@ -851,7 +857,11 @@ where
     let state = if !artifact.is_file() {
         "loading"
     } else if validate(&artifact, &plugin.ui).is_ok() {
-        if bypass { "ready" } else { "activated" }
+        if bypass {
+            "ready"
+        } else {
+            "activated"
+        }
     } else {
         "failed"
     };
