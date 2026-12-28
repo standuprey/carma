@@ -819,6 +819,27 @@ _carma() {
         chop) opts=(--start --end --id) ;;
         *) opts=(--id --gain --note --name --clear-note) ;;
       esac ;;
+    soundbank)
+      if (( CURRENT == 3 )); then _values 'subcommand' add set duplicate remove list show assign unassign plugin; return; fi
+      case "${words[3]}" in
+        add) opts=(--type --id --color) ;;
+        set) opts=(--name --type --color) ;;
+        duplicate) opts=(--name --new-id) ;;
+        assign) opts=(--gain) ;;
+        plugin)
+          if (( CURRENT == 4 )); then _values 'subcommand' add remove enable disable refresh; return; fi
+          case "${words[4]}" in
+            add) opts=(--plugin --key --slot --bypass) ;;
+            remove|enable|disable|refresh) opts=(--key) ;;
+          esac ;;
+        *) opts=() ;;
+      esac ;;
+    plugin)
+      if (( CURRENT == 3 )); then _values 'subcommand' list show remove duplicate; return; fi
+      opts=(--name --new-id) ;;
+    prompt)
+      if (( CURRENT == 3 )); then _values 'subcommand' start message edit list show remove apply; return; fi
+      opts=(--name --base-plugin --ui --role --artifact) ;;
     bass)
       if (( CURRENT == 3 )); then _values 'subcommand' list; return; fi
       opts=(-c --config) ;;
@@ -912,6 +933,39 @@ _carma() {
         chop) opts='--start --end --id' ;;
         *) opts='--id --gain --note --name --clear-note' ;;
       esac ;;
+    soundbank)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W 'add set duplicate remove list show assign unassign plugin' -- "$cur") )
+        return
+      fi
+      case "${COMP_WORDS[2]}" in
+        add) opts='--type --id --color' ;;
+        set) opts='--name --type --color' ;;
+        duplicate) opts='--name --new-id' ;;
+        assign) opts='--gain' ;;
+        plugin)
+          if (( COMP_CWORD == 3 )); then
+            COMPREPLY=( $(compgen -W 'add remove enable disable refresh' -- "$cur") )
+            return
+          fi
+          case "${COMP_WORDS[3]}" in
+            add) opts='--plugin --key --slot --bypass' ;;
+            *) opts='--key' ;;
+          esac ;;
+        *) opts='' ;;
+      esac ;;
+    plugin)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W 'list show remove duplicate' -- "$cur") )
+        return
+      fi
+      opts='--name --new-id' ;;
+    prompt)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W 'start message edit list show remove apply' -- "$cur") )
+        return
+      fi
+      opts='--name --base-plugin --ui --role --artifact' ;;
     bass)
       if (( COMP_CWORD == 2 )); then
         COMPREPLY=( $(compgen -W 'list' -- "$cur") )
@@ -980,6 +1034,8 @@ complete -c carma -n '__fish_seen_subcommand_from port; and test (count (command
 complete -c carma -n '__fish_seen_subcommand_from completions; and test (count (commandline -opc)) -le 2' -a 'zsh bash fish'
 complete -c carma -n '__fish_seen_subcommand_from audio; and test (count (commandline -opc)) -le 2' -a 'add split list show remove'
 complete -c carma -n '__fish_seen_subcommand_from sound; and test (count (commandline -opc)) -le 2' -a 'add set chop list show remove'
+complete -c carma -n '__fish_seen_subcommand_from soundbank; and test (count (commandline -opc)) -le 2' -a 'add set duplicate remove list show assign unassign plugin'
+complete -c carma -n '__fish_seen_subcommand_from soundbank; and __fish_seen_subcommand_from plugin; and test (count (commandline -opc)) -le 3' -a 'add remove enable disable refresh'
 complete -c carma -n '__fish_seen_subcommand_from bass; and test (count (commandline -opc)) -le 2' -a 'list'
 complete -c carma -n '__fish_seen_subcommand_from plugin; and test (count (commandline -opc)) -le 2' -a 'list show remove duplicate'
 complete -c carma -n '__fish_seen_subcommand_from prompt; and test (count (commandline -opc)) -le 2' -a 'start message edit list show remove apply'
@@ -1004,6 +1060,17 @@ complete -c carma -n '__fish_seen_subcommand_from create; and __fish_seen_subcom
 complete -c carma -n '__fish_seen_subcommand_from create; and __fish_seen_subcommand_from midi-track audio-track' -l output -r -d 'bus id'
 complete -c carma -n '__fish_seen_subcommand_from port; and __fish_seen_subcommand_from bind' -l device -r -d 'device key, name or description'
 complete -c carma -n '__fish_seen_subcommand_from port; and __fish_seen_subcommand_from bind' -l channels -r -d 'comma-separated 1-based channels'
+complete -c carma -n '__fish_seen_subcommand_from soundbank; and __fish_seen_subcommand_from add' -l type -r -a 'drum pad' -d 'soundbank type'
+complete -c carma -n '__fish_seen_subcommand_from soundbank; and __fish_seen_subcommand_from add set' -l color -r -d 'palette color token'
+complete -c carma -n '__fish_seen_subcommand_from soundbank; and __fish_seen_subcommand_from assign' -l gain -r -d 'key gain 0..4'
+complete -c carma -n '__fish_seen_subcommand_from soundbank; and __fish_seen_subcommand_from plugin; and __fish_seen_subcommand_from add' -l plugin -r -d 'global plugin id'
+complete -c carma -n '__fish_seen_subcommand_from soundbank; and __fish_seen_subcommand_from plugin' -l slot -r -d 'chain slot name'
+complete -c carma -n '__fish_seen_subcommand_from soundbank; and __fish_seen_subcommand_from plugin' -l key -r -d 'MIDI key 0..127'
+complete -c carma -n '__fish_seen_subcommand_from soundbank; and __fish_seen_subcommand_from plugin; and __fish_seen_subcommand_from add' -l bypass -d 'add the slot ready/bypassed'
+complete -c carma -n '__fish_seen_subcommand_from prompt; and __fish_seen_subcommand_from start edit' -l ui -r -d 'UI manifest file or JSON'
+complete -c carma -n '__fish_seen_subcommand_from prompt; and __fish_seen_subcommand_from message' -l role -r -a 'user assistant' -d 'message role'
+complete -c carma -n '__fish_seen_subcommand_from prompt; and __fish_seen_subcommand_from apply' -l artifact -r -d '.clap artifact path'
+complete -c carma -n '__fish_seen_subcommand_from plugin; and __fish_seen_subcommand_from duplicate' -l new-id -r -d 'new plugin id'
 "##;
 
 /// `carma completions [<zsh|bash|fish>]`: prints the completion script for the

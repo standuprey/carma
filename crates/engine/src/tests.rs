@@ -5975,6 +5975,65 @@ fn soundbank_edits_apply_at_the_next_reload_and_audio_tracks_stay_unread() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+#[test]
+fn clipless_midi_track_selection_is_validated_at_plan() {
+    ensure_catalog();
+    let _lock = library_lock();
+    let dir = std::env::temp_dir().join(format!("carma_clipless_midi_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    write_library(r#"{"sounds":[]}"#, r#"{"soundbanks":[]}"#, &[]);
+    let project = dir.join("project.json");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        &project,
+        r#"{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": { "outputs": [ { "alias": "out-main" } ] },
+  "tempo": [ { "at": { "beats": 0 }, "bpm": 120.0 } ],
+  "meter": [ { "at": { "beats": 0 }, "numerator": 4, "denominator": 4 } ],
+  "tracks": [
+    { "id": "trk-m", "type": "midi", "channel": { "soundbank": "missing-bank", "output": { "bus": "bus-master" } }, "clips": [] }
+  ],
+  "buses": [ { "id": "bus-master", "channel": { "output": { "port": "out-main" } } } ]
+}"#,
+    )
+    .unwrap();
+    let err = match CarmaEngine::plan_playback(&project, true, None) {
+        Ok(_) => panic!("a clipless midi track with an unknown soundbank must fail the plan"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        err.contains("trk-m") && err.contains("missing-bank") && err.contains("soundbank"),
+        "clipless midi selection error must name the track and soundbank: {err}"
+    );
+
+    std::fs::write(
+        &project,
+        r#"{
+  "sample_rate": 48000,
+  "ticks_per_second": 282240000,
+  "ports": { "outputs": [ { "alias": "out-main" } ] },
+  "tempo": [ { "at": { "beats": 0 }, "bpm": 120.0 } ],
+  "meter": [ { "at": { "beats": 0 }, "numerator": 4, "denominator": 4 } ],
+  "tracks": [
+    { "id": "trk-m", "type": "midi", "channel": { "soundbank": "missing-bank", "instrument": "tone", "output": { "bus": "bus-master" } }, "clips": [] }
+  ],
+  "buses": [ { "id": "bus-master", "channel": { "output": { "port": "out-main" } } } ]
+}"#,
+    )
+    .unwrap();
+    let err = match CarmaEngine::plan_playback(&project, true, None) {
+        Ok(_) => panic!("mutually exclusive selections must fail even without clips"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        err.contains("trk-m") && err.contains("channel"),
+        "mutual exclusion error must name the track and channel: {err}"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 fn write_library_banks(soundbanks: &str) {
     std::fs::write(
         config::library_root().join("soundbanks/soundbanks.json"),
