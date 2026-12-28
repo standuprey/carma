@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use interfaces::ConfigError;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::sounds::load_sounds;
 use super::store::{check_id, check_name, entry_err, lock_open, read_entries, write_entries};
@@ -74,16 +74,59 @@ fn parse_plugins(
     let arr = value
         .as_array()
         .ok_or_else(|| entry_err(collection, idx, &format!("{field} must be an array")))?;
-    for item in arr {
-        if !item.is_object() {
+    let mut out = Vec::with_capacity(arr.len());
+    let mut seen: Vec<String> = Vec::new();
+    for (si, item) in arr.iter().enumerate() {
+        let obj = item.as_object().ok_or_else(|| {
+            entry_err(collection, idx, &format!("{field}[{si}] must be an object"))
+        })?;
+        let slot = obj
+            .get("slot")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                entry_err(
+                    collection,
+                    idx,
+                    &format!("{field}[{si}].slot must be a non-empty string"),
+                )
+            })?
+            .to_string();
+        if seen.iter().any(|s| s == &slot) {
             return Err(entry_err(
                 collection,
                 idx,
-                &format!("{field} entries must be objects"),
+                &format!("{field}[{si}]: duplicate plugin slot {slot}"),
             ));
         }
+        seen.push(slot.clone());
+        let plugin = obj
+            .get("plugin")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                entry_err(
+                    collection,
+                    idx,
+                    &format!("{field}[{si}].plugin must be a non-empty string"),
+                )
+            })?
+            .to_string();
+        let state = obj
+            .get("state")
+            .and_then(Value::as_str)
+            .filter(|s| matches!(*s, "activated" | "ready" | "loading" | "failed"))
+            .ok_or_else(|| {
+                entry_err(
+                    collection,
+                    idx,
+                    &format!("{field}[{si}].state must be activated, ready, loading or failed"),
+                )
+            })?
+            .to_string();
+        out.push(json!({ "slot": slot, "plugin": plugin, "state": state }));
     }
-    Ok(arr.clone())
+    Ok(out)
 }
 
 impl SoundbankEntry {
@@ -336,7 +379,7 @@ fn sound_ids() -> Result<Vec<String>, ConfigError> {
     Ok(load_sounds()?.into_iter().map(|s| s.id).collect())
 }
 
-fn write_banks(path: &Path, banks: &[SoundbankEntry]) -> Result<(), ConfigError> {
+pub(super) fn write_banks(path: &Path, banks: &[SoundbankEntry]) -> Result<(), ConfigError> {
     let raw: Vec<Value> = banks.iter().map(SoundbankEntry::to_value).collect();
     write_entries(path, "soundbanks", &raw)
 }

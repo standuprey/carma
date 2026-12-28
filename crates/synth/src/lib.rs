@@ -27,6 +27,11 @@ pub use soundbank::SoundbankInstrument;
 #[allow(unsafe_code)]
 pub mod host;
 
+/// Global audio-effect CLAP processing: validates plugin artifacts against a
+/// fixed UI manifest and runs stereo chains.
+#[allow(unsafe_code)]
+pub mod effect;
+
 /// One frame-stamped note: MIDI `pitch`/`velocity` 0–127, `start` on the
 /// session timeline in frames, `gate` the note's length in frames.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -65,7 +65,7 @@ pub fn list_descriptors(path: &Path) -> Result<Vec<(String, String)>, String> {
 /// The host's thread-safe callback state. CLAP hosts implement shared,
 /// main-thread and audio-thread handler types; this host performs no
 /// host-extension calls, so each is a no-op unit.
-struct HostShared;
+pub(crate) struct HostShared;
 
 impl<'a> SharedHandler<'a> for HostShared {
     fn request_restart(&self) {}
@@ -74,7 +74,7 @@ impl<'a> SharedHandler<'a> for HostShared {
 }
 
 /// The [`HostHandlers`] identity of this host.
-struct CarmaHost;
+pub(crate) struct CarmaHost;
 
 impl HostHandlers for CarmaHost {
     type Shared<'a> = HostShared;

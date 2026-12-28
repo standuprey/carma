@@ -33,9 +33,9 @@ pub use automation::{
     Interpolation,
 };
 pub use data::{
-    audios_catalog_path, audios_dir, data_root, default_projects_dir, instruments_store_dir,
-    library_root, ports_catalog_path, soundbanks_catalog_path, sounds_catalog_path, sounds_dir,
-    utc_date_now,
+    audios_catalog_path, audios_dir, data_root, default_projects_dir, drafts_catalog_path,
+    instruments_store_dir, library_root, plugins_catalog_path, plugins_dir, ports_catalog_path,
+    soundbanks_catalog_path, sounds_catalog_path, sounds_dir, utc_date_now,
 };
 pub use file::{get_value, set_value, FileConfig};
 pub use history::{

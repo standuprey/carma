@@ -9,6 +9,7 @@ use engine::CarmaEngine;
 use interfaces::{Engine, SAMPLE_RATE};
 
 mod libcli;
+mod plugincli;
 mod vkey;
 
 /// Top-level help: the command index. Every command routes `--help`/`-h` to its
@@ -43,6 +44,12 @@ COMMANDS:
     bass list                   list project-local bass takes
     soundbank add|set|duplicate|remove|list|show|assign|unassign
                                 manage global soundbanks
+    soundbank plugin add|remove|enable|disable|refresh
+                                manage soundbank effect-plugin chains
+    plugin list|show|remove|duplicate
+                                manage global effect plugins
+    prompt start|message|edit|list|show|remove|apply
+                                manage global multi-turn plugin drafts
     instrument add|list         register an external CLAP library into a project
                                 and list the registered instruments
     daemon                      run the daemon until SIGINT/SIGTERM
@@ -673,6 +680,9 @@ fn help_for(parts: &[&str]) -> Option<&'static str> {
         ["bass"] => libcli::help_page("bass"),
         ["bass", "list"] => libcli::help_page("bass_list"),
         ["soundbank"] => libcli::help_page("soundbank"),
+        ["plugin"] => plugincli::help_page("plugin"),
+        ["prompt"] => plugincli::help_page("prompt"),
+        ["soundbank", "plugin"] => plugincli::help_page("soundbank_plugin"),
         ["instrument"] => Some(INSTRUMENT_HELP),
         ["instrument", "add"] => Some(INSTRUMENT_ADD_HELP),
         ["instrument", "list"] => Some(INSTRUMENT_LIST_HELP),
@@ -754,6 +764,8 @@ _carma() {
       'bass:list project-local bass takes'
       'sound:manage global playable sounds'
       'soundbank:manage global soundbanks'
+      'plugin:manage global effect plugins'
+      'prompt:manage global multi-turn plugin drafts'
       'render:render the timeline non-realtime to files'
       'instrument:register CLAP instrument libraries'
       'daemon:run the daemon until SIGINT/SIGTERM'
@@ -836,7 +848,7 @@ _carma() {
   cmd="${COMP_WORDS[1]}"
 
   if (( COMP_CWORD == 1 )); then
-    COMPREPLY=( $(compgen -W 'devices port create record metronome config history import audio bass sound soundbank render instrument daemon synth vkey status send help completions' -- "$cur") )
+    COMPREPLY=( $(compgen -W 'devices port create record metronome config history import audio bass sound soundbank plugin prompt render instrument daemon synth vkey status send help completions' -- "$cur") )
     return
   fi
 
@@ -906,6 +918,18 @@ _carma() {
         return
       fi
       opts='-c --config' ;;
+    plugin)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W 'list show remove duplicate' -- "$cur") )
+        return
+      fi
+      opts='--name --new-id' ;;
+    prompt)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W 'start message edit list show remove apply' -- "$cur") )
+        return
+      fi
+      opts='--name --base-plugin --ui --role --artifact' ;;
     record) opts='-p --port --input-port -o --output --out -c --config' ;;
     metronome) opts='--bpm --bars -c --config' ;;
     render) opts='--from --to --bars --format --output-dir -c --config' ;;
@@ -934,6 +958,8 @@ complete -c carma -n '__fish_use_subcommand' -a 'audio' -d 'manage global audio 
 complete -c carma -n '__fish_use_subcommand' -a 'bass' -d 'list project-local bass takes'
 complete -c carma -n '__fish_use_subcommand' -a 'sound' -d 'manage global playable sounds'
 complete -c carma -n '__fish_use_subcommand' -a 'soundbank' -d 'manage global soundbanks'
+complete -c carma -n '__fish_use_subcommand' -a 'plugin' -d 'manage global effect plugins'
+complete -c carma -n '__fish_use_subcommand' -a 'prompt' -d 'manage global multi-turn plugin drafts'
 complete -c carma -n '__fish_use_subcommand' -a 'render' -d 'render the timeline non-realtime to files'
 complete -c carma -n '__fish_use_subcommand' -a 'instrument' -d 'register CLAP instrument libraries'
 complete -c carma -n '__fish_use_subcommand' -a 'daemon' -d 'run the daemon'
@@ -955,6 +981,8 @@ complete -c carma -n '__fish_seen_subcommand_from completions; and test (count (
 complete -c carma -n '__fish_seen_subcommand_from audio; and test (count (commandline -opc)) -le 2' -a 'add split list show remove'
 complete -c carma -n '__fish_seen_subcommand_from sound; and test (count (commandline -opc)) -le 2' -a 'add set chop list show remove'
 complete -c carma -n '__fish_seen_subcommand_from bass; and test (count (commandline -opc)) -le 2' -a 'list'
+complete -c carma -n '__fish_seen_subcommand_from plugin; and test (count (commandline -opc)) -le 2' -a 'list show remove duplicate'
+complete -c carma -n '__fish_seen_subcommand_from prompt; and test (count (commandline -opc)) -le 2' -a 'start message edit list show remove apply'
 
 # Per-command options.
 complete -c carma -n '__fish_seen_subcommand_from record' -s p -l port -l input-port -d 'input alias or output alias for its monitor'
@@ -1075,6 +1103,8 @@ fn main() -> ExitCode {
         "bass" => libcli::bass(args),
         "sound" => libcli::sound(args),
         "soundbank" => libcli::soundbank(args),
+        "plugin" => plugincli::plugin(args),
+        "prompt" => plugincli::prompt(args),
         "render" => render(args),
         "instrument" => instrument(args),
         "daemon" => daemon(args),
