@@ -1,5 +1,5 @@
 import { useState, type Dispatch, type FormEvent } from "react";
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, X } from "lucide-react";
 import type { ShellAction, ShellState } from "../state/shellState";
 import {
   DEFAULT_PLUGIN_SLOTS,
@@ -384,6 +384,15 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
               <div className="plugin-slot" key={slot}>
                 <div className="plugin-head">
                   <span className="plugin-name">{slot}</span>
+                  <button
+                    type="button"
+                    className="plugin-slot-delete"
+                    aria-label={`Remove plugin slot ${slot}`}
+                    title={`Remove ${slot}`}
+                    onClick={() => dispatch({ type: "removePluginSlot", slot })}
+                  >
+                    <X size={12} aria-hidden="true" />
+                  </button>
                 </div>
                 <div className="plugin-body">
                   <span className="plugin-empty">Empty slot</span>

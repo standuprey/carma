@@ -858,6 +858,25 @@ body:has(#empty:target) #view-empty {
   font-weight: 600;
 }
 
+.plugin-slot-delete {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.plugin-slot-delete:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
 .plugin-body {
   display: flex;
   flex: 1;

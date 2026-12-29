@@ -400,6 +400,15 @@ export function addRecPluginSlot(rec: RecState): RecState {
   return withAudio(rec, updated);
 }
 
+export function removeRecPluginSlot(rec: RecState, slot: string): RecState {
+  if (!rec.audio || !rec.audio.pluginSlots.includes(slot)) return rec;
+  const updated: RecAudio = {
+    ...rec.audio,
+    pluginSlots: rec.audio.pluginSlots.filter((name) => name !== slot),
+  };
+  return withAudio(rec, updated);
+}
+
 export function submitRecPrompt(rec: RecState, prompt: string): RecState {
   if (!rec.audio) return rec;
   const trimmed = prompt.trim();

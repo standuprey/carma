@@ -883,6 +883,30 @@ body {
   font-size: 9.5px;
 }
 
+.plugin-slot-delete {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.plugin-slot-delete:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.plugin-slot-delete:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
 .plugin-slot.add {
   align-items: center;
   justify-content: center;

@@ -59,6 +59,10 @@ describe("Rec screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add plugin slot" }));
     expect(screen.getByText("plugin4")).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole("button", { name: "Remove plugin slot plugin4" }));
+    expect(screen.queryByText("plugin4")).not.toBeInTheDocument();
+    expect(screen.getByText("plugin1")).toBeInTheDocument();
+
     const prompt = screen.getByLabelText("AI prompt");
     fireEvent.change(prompt, { target: { value: "Add gentle saturation" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));

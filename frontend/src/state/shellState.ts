@@ -38,6 +38,7 @@ import {
   enterRecChop,
   importRecAudio,
   recAudioFromLibraryAudio,
+  removeRecPluginSlot,
   removeRecRegion,
   renameRecAudio,
   saveRecAudio,
@@ -112,6 +113,7 @@ export type ShellAction =
   | { type: "detectPitch"; soundId: string }
   | { type: "assignSelectedSoundToAllNotes" }
   | { type: "addPluginSlot" }
+  | { type: "removePluginSlot"; slot: string }
   | { type: "submitPrompt"; prompt: string }
   | { type: "setLibraryTab"; tab: LibraryTab }
   | { type: "clearLibrarySoundFilter" }
@@ -128,6 +130,7 @@ export type ShellAction =
   | { type: "recRemoveRegion"; id: string }
   | { type: "recSaveChops" }
   | { type: "recAddPluginSlot" }
+  | { type: "recRemovePluginSlot"; slot: string }
   | { type: "recSubmitPrompt"; prompt: string }
   | { type: "togglePlay" }
   | { type: "tick" }
@@ -578,6 +581,24 @@ function addPluginSlot(state: ShellState): ShellState {
   };
 }
 
+function removePluginSlot(state: ShellState, slot: string): ShellState {
+  const ensured = ensureCurrentBank(state);
+  const bankId = ensured.librarySelection.soundbankId;
+  if (!bankId) return ensured;
+  const slots = ensured.soundbank.pluginSlotsByBank[bankId] ?? [...DEFAULT_PLUGIN_SLOTS];
+  if (!slots.includes(slot)) return ensured;
+  return {
+    ...ensured,
+    soundbank: {
+      ...ensured.soundbank,
+      pluginSlotsByBank: {
+        ...ensured.soundbank.pluginSlotsByBank,
+        [bankId]: slots.filter((name) => name !== slot),
+      },
+    },
+  };
+}
+
 function submitPrompt(state: ShellState, prompt: string): ShellState {
   const trimmed = prompt.trim();
   if (!trimmed) return state;
@@ -703,6 +724,8 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
       return assignSelectedSoundToAllNotes(state);
     case "addPluginSlot":
       return addPluginSlot(state);
+    case "removePluginSlot":
+      return removePluginSlot(state, action.slot);
     case "submitPrompt":
       return submitPrompt(state, action.prompt);
     case "setLibraryTab":
@@ -759,6 +782,8 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
     }
     case "recAddPluginSlot":
       return { ...state, rec: addRecPluginSlot(state.rec) };
+    case "recRemovePluginSlot":
+      return { ...state, rec: removeRecPluginSlot(state.rec, action.slot) };
     case "recSubmitPrompt":
       return { ...state, rec: submitRecPrompt(state.rec, action.prompt) };
     case "togglePlay":

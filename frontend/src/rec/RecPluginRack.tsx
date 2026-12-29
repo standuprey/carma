@@ -1,4 +1,5 @@
 import type { Dispatch } from "react";
+import { X } from "lucide-react";
 import { DEFAULT_REC_PLUGIN_SLOTS, type RecAudio } from "../state/rec";
 import type { ShellAction } from "../state/shellState";
 
@@ -22,6 +23,16 @@ export default function RecPluginRack({ audio, dispatch }: RecPluginRackProps) {
           <div className="plugin-slot" key={slot}>
             <div className="plugin-head">
               <span className="plugin-name">{slot}</span>
+              <button
+                type="button"
+                className="plugin-slot-delete"
+                aria-label={`Remove plugin slot ${slot}`}
+                title={`Remove ${slot}`}
+                disabled={disabled}
+                onClick={() => dispatch({ type: "recRemovePluginSlot", slot })}
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
             </div>
             <div className="plugin-body">
               <span className="plugin-empty">Empty slot</span>
