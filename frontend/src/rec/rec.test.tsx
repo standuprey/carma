@@ -32,6 +32,14 @@ describe("Rec screen", () => {
     expect(screen.getByLabelText("Audio name")).toHaveValue("vocal-take.wav");
   });
 
+  it("returns to Lib from an audio opened in the library", () => {
+    openLibAudio("Take 1");
+    expect(screen.getByLabelText("Audio name")).toHaveValue("Take 1");
+    fireEvent.click(screen.getByRole("button", { name: "Back to Lib" }));
+    expect(screen.getByRole("tab", { name: /Audio/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: "Edit Take 1" })).toBeInTheDocument();
+  });
+
   it("renames, saves, duplicates, adds plugins and records a pending prompt in memory", () => {
     openLibAudio("Take 1");
     expect(screen.getByLabelText("Audio name")).toHaveValue("Take 1");

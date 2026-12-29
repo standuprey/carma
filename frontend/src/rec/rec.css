@@ -267,6 +267,27 @@ body {
   margin: 0 auto 12px;
 }
 
+.rec-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rec-back-link:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-3);
+}
+
 .rec-screen-title {
   margin: 0;
   display: flex;

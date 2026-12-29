@@ -1,4 +1,5 @@
 import type { Dispatch } from "react";
+import { ChevronLeft } from "lucide-react";
 import type { ShellAction, ShellState } from "../state/shellState";
 import RecToolbar from "./RecToolbar";
 import RecCaptureBar from "./RecCaptureBar";
@@ -20,6 +21,14 @@ export default function RecScreen({ state, dispatch }: RecScreenProps) {
     <main className="rec-screen" aria-label="Rec screen">
       <div className="rec-shell">
         <div className="rec-header">
+          <button
+            type="button"
+            className="rec-back-link"
+            onClick={() => dispatch({ type: "openScreen", screen: "lib" })}
+          >
+            <ChevronLeft size={13} aria-hidden="true" />
+            Back to Lib
+          </button>
           <h1 className="rec-screen-title">Rec</h1>
           {audio ? (
             audio.recording ? (
