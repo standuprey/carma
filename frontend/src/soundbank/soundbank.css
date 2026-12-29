@@ -810,6 +810,7 @@ body:has(#empty:target) #view-empty {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
+  margin-top: 12px;
   padding: 10px 14px 12px;
 }
 
