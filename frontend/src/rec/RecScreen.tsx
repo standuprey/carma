@@ -31,22 +31,10 @@ export default function RecScreen({ state, dispatch }: RecScreenProps) {
             <ChevronLeft size={13} aria-hidden="true" />
           </button>
           <h1 className="rec-screen-title">Rec</h1>
-          {audio ? (
-            audio.recording ? (
-              <span className="recording-pill">
-                <i aria-hidden="true" />
-                Recording · {audio.duration}
-              </span>
-            ) : (
-              <span className="state-pill">{audio.libraryId ? "Audio selected" : "In-memory audio"}</span>
-            )
-          ) : (
-            <span className="state-pill empty">No audio selected</span>
-          )}
-          {audio && state.rec.saved && !audio.recording && (
-            <span className="saved-pill">
+          {audio?.recording && (
+            <span className="recording-pill">
               <i aria-hidden="true" />
-              Saved
+              Recording · {audio.duration}
             </span>
           )}
         </div>
