@@ -815,14 +815,14 @@ body:has(#empty:target) #view-empty {
 
 .plugin-slot {
   display: flex;
-  flex: 0 0 300px;
+  flex: 0 0 320px;
   flex-direction: column;
-  width: 300px;
-  max-width: 300px;
-  min-width: 300px;
-  height: 300px;
-  min-height: 300px;
-  max-height: 300px;
+  width: 320px;
+  max-width: 320px;
+  min-width: 320px;
+  height: 400px;
+  min-height: 400px;
+  max-height: 400px;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 10px;
