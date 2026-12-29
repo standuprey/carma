@@ -401,7 +401,7 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
               </div>
             )}
           </div>
-          <div className={`note-picker${kitOpen ? " open" : ""}`}>
+          <div className={`note-picker kit-picker${kitOpen ? " open" : ""}`}>
             <button
               type="button"
               className="note-label"

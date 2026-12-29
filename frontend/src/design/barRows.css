@@ -1070,7 +1070,7 @@
 .bar-rows .section-strip { flex-direction: column; }
 .bar-rows .pan { position: relative; display: inline-flex; align-items: center; gap: 3px; height: 22px; flex: none; color: var(--faint); font-size: 7px; font-weight: 600; line-height: 1; cursor: pointer; user-select: none; }
 .bar-rows .note-cell { display: flex; align-items: center; justify-content: flex-start; gap: 16px; min-width: 0; }
-.bar-rows .note-name { display: inline-flex; align-items: baseline; width: 50px; flex: none; color: var(--dim); font-size: 11px; text-align: right; white-space: nowrap; }
+.bar-rows .note-name { display: inline-flex; align-items: baseline; justify-content: flex-end; width: 50px; flex: none; color: var(--dim); font-size: 11px; text-align: right; white-space: nowrap; }
 .bar-rows .pills { display: inline-flex; width: 58px; flex: none; justify-content: flex-start; }
 .bar-rows .pills .pill { padding: 2px 6px; border-radius: 999px; color: #121518; font-size: 8px; font-weight: 700; white-space: nowrap; }
 .bar-rows .note-row .picker-pop { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; background: var(--surface-2); }
@@ -1106,6 +1106,7 @@
 .bar-rows .section-name:hover, .bar-rows .section-name:focus { border-color: var(--border-strong); background: var(--surface-3); }
 .bar-rows .note-label { padding: 3px 4px; border-radius: 5px; cursor: pointer; }
 .bar-rows .note-label:hover, .bar-rows .note-picker.open .note-label { background: var(--surface-3); }
+.bar-rows .kit-picker .note-label:hover, .bar-rows .kit-picker.open .note-label { background: transparent; }
 .bar-rows .meter i { flex: 1; border-radius: 2px; background-image: linear-gradient(to top, transparent 0 76%, rgba(10, 12, 14, 0.72) 76% 100%), repeating-linear-gradient(to top, transparent 0 4px, rgba(10, 12, 14, 0.55) 4px 5px), linear-gradient(to top, #4fb8a6 0 54%, #e8b86a 54% 74%, #e07a5f 74% 100%); }
 .bar-rows .gain-knob, .bar-rows .pan { cursor: pointer; }
 .bar-rows .gain-knob { position: relative; display: inline-grid; place-items: center; width: 22px; height: 22px; flex: none; }
