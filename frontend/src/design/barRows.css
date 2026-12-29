@@ -1089,6 +1089,7 @@
 .bar-rows .picker-item:hover, .bar-rows .picker-item.selected { background: var(--surface-3); }
 .bar-rows .picker-pop { display: block; }
 .bar-rows .three-col { display: grid; grid-template-columns: repeat(3, max-content); gap: 10px; }
+.bar-rows .note-picker .picker-pop.three-col { display: grid; grid-template-columns: repeat(3, max-content); gap: 10px; }
 .bar-rows .picker-col { display: flex; flex-direction: column; }
 .bar-rows .picker-col-title { padding: 2px 5px 4px; color: var(--faint); font-size: 8px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
 .bar-rows .note-picker .picker-pop .picker-item { padding: 2px 5px; font-size: 11px; }
