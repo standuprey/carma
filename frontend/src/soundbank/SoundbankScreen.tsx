@@ -68,9 +68,14 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
   return (
     <main className="sb-screen" aria-label="Soundbank screen">
       <div className="sb-header">
-        <button type="button" className="back-link" onClick={() => dispatch({ type: "openScreen", screen: "lib" })}>
+        <button
+          type="button"
+          className="back-link"
+          aria-label="Back to Lib"
+          title="Back to Lib"
+          onClick={() => dispatch({ type: "openScreen", screen: "lib" })}
+        >
           <ChevronLeft size={13} aria-hidden="true" />
-          Back to Lib
         </button>
         <h1 className="screen-title">Soundbank</h1>
       </div>

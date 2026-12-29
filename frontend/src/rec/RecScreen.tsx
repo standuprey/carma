@@ -24,10 +24,11 @@ export default function RecScreen({ state, dispatch }: RecScreenProps) {
           <button
             type="button"
             className="rec-back-link"
+            aria-label="Back to Lib"
+            title="Back to Lib"
             onClick={() => dispatch({ type: "openScreen", screen: "lib" })}
           >
             <ChevronLeft size={13} aria-hidden="true" />
-            Back to Lib
           </button>
           <h1 className="rec-screen-title">Rec</h1>
           {audio ? (
