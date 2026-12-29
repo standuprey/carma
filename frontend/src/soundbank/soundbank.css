@@ -803,7 +803,7 @@ body:has(#empty:target) #view-empty {
 
 /* Plugin rack: sized to hold real CLAP/VST plugin UIs */
 .plugin-rack {
-  margin-top: 14px;
+  margin-top: 28px;
 }
 
 .plugin-row {
