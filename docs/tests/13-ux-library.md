@@ -42,7 +42,7 @@ reference; this part checks flow and the review fixes, not pixel comparison.
 3. In Song, play and stop; confirm the three lanes (`Beats`, `Pads (= Beats)`,
    `Bass takes`) show sequence blocks and the playhead advances while playing,
    with no Chain mode or mixer dock controls anywhere.
-4. Return to Bar and switch the Step ruler length; confirm the grid updates.
+4. Return to Bar and select `Beat B` from the Beats library: the section name and pattern rows update, and the 16-column `Steps` ruler stays aligned with the grid; the `# of bars` and `# of divisions per bar` readouts show 4 and 16. (There is no clickable ruler-length switcher in the current fixtures; timeline length is only changed by the MIDI `timeline.nextLength` binding.)
 
 ### Step A2 — Lib, soundbank selection and Rec handoff
 
