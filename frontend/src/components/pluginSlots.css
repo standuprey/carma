@@ -124,10 +124,18 @@
   pointer-events: none;
 }
 
-.add-plus {
+.plugin-add-plus {
+  display: inline-grid;
+  place-items: center;
+  width: auto;
+  height: auto;
+  border: 0;
+  border-radius: 0;
+  color: inherit;
   font-size: 32px;
   font-weight: 300;
   line-height: 1;
+  text-align: center;
 }
 
 .plugin-add-label {

@@ -412,7 +412,7 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
               aria-label="Add plugin slot"
               onClick={() => dispatch({ type: "addPluginSlot" })}
             >
-              <span className="add-plus">+</span>
+              <span className="plugin-add-plus">+</span>
               <span className="plugin-add-label">Add plugin</span>
             </button>
           </div>

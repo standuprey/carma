@@ -48,7 +48,7 @@ export default function RecPluginRack({ audio, dispatch }: RecPluginRackProps) {
           disabled={disabled}
           onClick={() => dispatch({ type: "recAddPluginSlot" })}
         >
-          <span className="add-plus" aria-hidden="true">+</span>
+          <span className="plugin-add-plus" aria-hidden="true">+</span>
           <span className="plugin-add-label">Add plugin</span>
         </button>
       </div>
