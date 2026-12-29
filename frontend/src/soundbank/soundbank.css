@@ -822,6 +822,7 @@ body:has(#empty:target) #view-empty {
   min-width: 400px;
   height: 400px;
   min-height: 400px;
+  max-height: 400px;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 10px;
