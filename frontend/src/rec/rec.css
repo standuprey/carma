@@ -811,13 +811,13 @@ body {
 .plugin-slot {
   display: flex;
   flex-direction: column;
-  flex: 0 0 320px;
-  width: 320px;
-  min-width: 320px;
-  max-width: 320px;
-  height: 400px;
-  min-height: 400px;
-  max-height: 400px;
+  flex: 0 0 310px;
+  width: 310px;
+  min-width: 310px;
+  max-width: 310px;
+  height: 350px;
+  min-height: 350px;
+  max-height: 350px;
   border: 1px solid var(--border);
   border-radius: 9px;
   background: var(--surface-2);
