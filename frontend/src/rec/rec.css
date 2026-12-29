@@ -834,11 +834,12 @@ body {
 .plugin-slot {
   display: flex;
   flex-direction: column;
-  flex: 1 1 180px;
-  min-width: 145px;
-  max-width: 240px;
-  min-height: 104px;
-  height: auto;
+  flex: 0 0 500px;
+  width: 500px;
+  min-width: 500px;
+  max-width: 500px;
+  height: 300px;
+  min-height: 300px;
   border: 1px solid var(--border);
   border-radius: 9px;
   background: var(--surface-2);
@@ -1146,10 +1147,6 @@ body {
     align-items: flex-start;
     flex-direction: column;
   }
-
-  .plugin-slot {
-    flex-basis: 160px;
-  }
 }
 
 @media (max-width: 900px) {
@@ -1165,11 +1162,6 @@ body {
     flex-wrap: wrap;
   }
 
-  .plugin-slot {
-    flex-basis: 100%;
-    max-width: none;
-    min-height: 84px;
-  }
 }
 
 .plugin-slot.add:disabled {

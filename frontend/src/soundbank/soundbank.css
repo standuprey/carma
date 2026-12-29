@@ -822,11 +822,13 @@ body:has(#empty:target) #view-empty {
 
 .plugin-slot {
   display: flex;
-  flex: 1 1 200px;
+  flex: 0 0 500px;
   flex-direction: column;
-  max-width: 300px;
-  min-width: 200px;
-  height: 180px;
+  width: 500px;
+  max-width: 500px;
+  min-width: 500px;
+  height: 300px;
+  min-height: 300px;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 10px;
