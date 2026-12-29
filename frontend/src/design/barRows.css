@@ -1148,6 +1148,7 @@
 .bar-rows .row-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .bar-rows .action-btn { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--dim); cursor: pointer; }
 .bar-rows .action-btn:hover { border-color: var(--border); background: var(--surface); color: var(--text); }
+.bar-rows .action-btn.slot-btn { display: inline-flex; align-items: center; justify-content: center; gap: 0; }
 .bar-rows .record-btn, .bar-rows .metro-toggle { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--dim); font-size: 9px; font-weight: 700; cursor: pointer; }
 .bar-rows .record-btn .rec-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--beat); }
 .bar-rows .metro-toggle input { accent-color: var(--sage); }
