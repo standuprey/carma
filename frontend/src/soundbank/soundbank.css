@@ -801,128 +801,13 @@ body:has(#empty:target) #view-empty {
   font-size: 10px;
 }
 
-/* Plugin rack: sized to hold real CLAP/VST plugin UIs */
-.plugin-rack {
+.sb-screen .plugin-rack {
   margin-top: 28px;
+  gap: 0;
 }
 
-.plugin-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 12px;
+.sb-screen .plugin-row {
   padding: 10px 14px 12px;
-}
-
-.plugin-slot {
-  display: flex;
-  flex: 0 0 310px;
-  flex-direction: column;
-  width: 310px;
-  max-width: 310px;
-  min-width: 310px;
-  height: 350px;
-  min-height: 350px;
-  max-height: 350px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-2);
-  color: var(--text);
-  text-decoration: none;
-}
-
-.plugin-slot:hover {
-  border-color: var(--border-strong);
-}
-
-.plugin-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  height: 34px;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--border);
-  background: linear-gradient(180deg, var(--surface-3), var(--surface-2));
-}
-
-.plugin-name {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.plugin-slot-delete {
-  display: inline-grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  margin-left: auto;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--dim);
-  cursor: pointer;
-}
-
-.plugin-slot-delete:hover {
-  background: var(--surface-3);
-  color: var(--text);
-}
-
-.plugin-body {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  min-height: 0;
-  padding: 14px;
-  background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.018) 25%, transparent 25%, transparent 50%, rgba(255, 255, 255, 0.018) 50%, rgba(255, 255, 255, 0.018) 75%, transparent 75%),
-    rgba(0, 0, 0, 0.12);
-  background-size: 18px 18px;
-}
-
-.plugin-empty {
-  color: var(--dim);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.plugin-hint {
-  color: var(--faint);
-  font-size: 10px;
-}
-
-.plugin-slot.add {
-  align-items: center;
-  font-family: inherit;
-  cursor: pointer;
-  justify-content: center;
-  gap: 6px;
-  border-style: dashed;
-  background: rgba(0, 0, 0, 0.12);
-  color: var(--dim);
-}
-
-.plugin-slot.add:hover {
-  border-color: rgba(159, 191, 169, 0.55);
-  color: var(--sage);
-}
-
-.add-plus {
-  font-size: 32px;
-  font-weight: 300;
-  line-height: 1;
-}
-
-.plugin-add-label {
-  font-size: 11.5px;
-  font-weight: 600;
 }
 
 .prompt-status {

@@ -10,6 +10,7 @@ import {
   type SoundbankAssignmentTarget,
 } from "../state/soundbank";
 import { SoundbankAssignModal, SoundPickerModal } from "./SoundbankModals";
+import "../components/pluginSlots.css";
 import "./soundbank.css";
 
 interface SoundbankScreenProps {

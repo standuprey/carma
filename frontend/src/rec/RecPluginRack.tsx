@@ -2,6 +2,7 @@ import type { Dispatch } from "react";
 import { X } from "lucide-react";
 import { DEFAULT_REC_PLUGIN_SLOTS, type RecAudio } from "../state/rec";
 import type { ShellAction } from "../state/shellState";
+import "../components/pluginSlots.css";
 
 interface RecPluginRackProps {
   audio: RecAudio | null;

@@ -781,16 +781,14 @@ body {
   background: var(--sage);
 }
 
-.plugin-rack {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+/* Plugin slot overrides for the Rec rack */
+.rec-screen .plugin-rack {
   margin: 0;
   padding: 10px 14px 14px;
   border-top: 1px solid var(--border);
 }
 
-.plugin-rack.disabled {
+.rec-screen .plugin-rack.disabled {
   opacity: 0.5;
 }
 
@@ -801,125 +799,58 @@ body {
   gap: 10px;
 }
 
-.plugin-row {
-  display: flex;
-  flex-wrap: wrap;
+.rec-screen .plugin-row {
   gap: 8px;
-  margin-top: 12px;
+  margin: 14px;
   padding: 0;
 }
 
-.plugin-slot {
-  display: flex;
-  flex-direction: column;
-  flex: 0 0 310px;
-  width: 310px;
-  min-width: 310px;
-  max-width: 310px;
-  height: 350px;
-  min-height: 350px;
-  max-height: 350px;
-  border: 1px solid var(--border);
+.rec-screen .plugin-slot {
   border-radius: 9px;
-  background: var(--surface-2);
-  overflow: hidden;
 }
 
-.plugin-head {
-  display: flex;
-  align-items: center;
+.rec-screen .plugin-head {
   height: 26px;
   padding: 0 9px;
-  border-bottom: 1px solid var(--border);
   background: rgba(0, 0, 0, 0.18);
 }
 
-.plugin-name {
-  color: var(--text);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+.rec-screen .plugin-name {
   font-size: 10.5px;
-  font-weight: 600;
 }
 
-.plugin-body {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
+.rec-screen .plugin-body {
   gap: 3px;
-  flex: 1;
   padding: 10px;
   background: transparent;
 }
 
-.plugin-empty {
-  color: var(--dim);
+.rec-screen .plugin-empty {
   font-size: 11px;
+  font-weight: 400;
 }
 
-.plugin-hint {
-  color: var(--faint);
+.rec-screen .plugin-hint {
   font-size: 9.5px;
 }
 
-.plugin-slot-delete {
-  display: inline-grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  margin-left: auto;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--dim);
-  cursor: pointer;
-}
-
-.plugin-slot-delete:hover {
-  background: var(--surface-3);
-  color: var(--text);
-}
-
-.plugin-slot-delete:disabled {
-  opacity: 0.42;
-  cursor: default;
-}
-
-.plugin-slot.add {
-  align-items: center;
-  justify-content: center;
+.rec-screen .plugin-slot.add {
   gap: 4px;
-  border-style: dashed;
   background: transparent;
-  color: var(--dim);
-  text-decoration: none;
-  cursor: pointer;
 }
 
-.plugin-slot.add:hover {
+.rec-screen .plugin-slot.add:hover {
   border-color: rgba(159, 191, 169, 0.45);
-  color: var(--text);
   background: rgba(159, 191, 169, 0.06);
 }
 
-.add-plus {
+.rec-screen .add-plus {
   font-size: 20px;
-  line-height: 1;
+  font-weight: 400;
 }
 
-.plugin-slot.add .add-plus {
-  position: static;
-  width: auto;
-  height: auto;
-  border: 0;
-  border-radius: 0;
-  font-size: 20px;
-}
-
-.plugin-add-label {
+.rec-screen .plugin-add-label {
   font-size: 10.5px;
-  font-weight: 600;
 }
 
 /* Chop mode */
@@ -1167,11 +1098,6 @@ body {
 
 }
 
-.plugin-slot.add:disabled {
-  opacity: 0.42;
-  cursor: default;
-  pointer-events: none;
-}
 
 .tool-btn.chop.active:disabled {
   opacity: 0.42;
