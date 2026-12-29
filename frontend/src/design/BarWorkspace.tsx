@@ -164,10 +164,10 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
   const renderLibrary = (section: Section, items: { id: string; label: string; name: string }[]) => (
     <div className="lib-list" role="group" aria-label={`Saved ${section === "beat" ? "beats" : section === "pad" ? "pad patterns" : "bass takes"}`}>
       {items.map((item) => (
-        <div className="library-row" key={item.id}>
+        <div className={`library-row${item.id === selection[section] ? " selected" : ""}`} key={item.id}>
           <button
             type="button"
-            className={`library-item${item.id === selection[section] ? " selected" : ""}`}
+            className="library-item"
             aria-pressed={item.id === selection[section]}
             onClick={() => dispatch({ type: "select", section, id: item.id })}
           >

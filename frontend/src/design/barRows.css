@@ -1058,14 +1058,13 @@
 .bar-rows .pad-row button.note-label { width: auto; }
 .bar-rows button.sound-label { display: inline-flex; align-items: center; gap: 8px; height: 26px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 12px; font-weight: 600; cursor: pointer; }
 .bar-rows .pill { display: inline-flex; }
-.bar-rows .library-item { display: flex; align-items: center; gap: 8px; min-height: 26px; padding: 3px 7px; border: 1px solid transparent; border-radius: 6px; color: var(--dim); font-size: 11px; cursor: pointer; background: transparent; width: 100%; text-align: left; }
-.bar-rows .library-item.selected { border-color: var(--border-strong); background: var(--surface); color: var(--text); }
-.bar-rows .library-item.selected .badge { border-color: var(--sage); color: var(--text); }
-.bar-rows .library-item .lib-delete { display: none; }
-.bar-rows .library-item:hover .lib-delete, .bar-rows .library-item:focus-within .lib-delete { display: grid; }
-.bar-rows .library-row { display: flex; align-items: center; gap: 0; }
-.bar-rows .library-row .library-item { flex: 1; }
-.bar-rows .lib-delete { display: grid; place-items: center; width: 16px; height: 16px; margin-left: auto; border: 0; border-radius: 3px; background: transparent; color: var(--dim); font-size: 13px; line-height: 1; cursor: pointer; }
+.bar-rows .library-row { display: flex; align-items: center; gap: 0; min-height: 26px; padding: 3px 7px; border: 1px solid transparent; border-radius: 6px; color: var(--dim); font-size: 11px; }
+.bar-rows .library-row:hover { background: var(--surface-3); }
+.bar-rows .library-row.selected { border-color: var(--border-strong); background: var(--surface); color: var(--text); }
+.bar-rows .library-row.selected .badge { border-color: var(--sage); color: var(--text); }
+.bar-rows .library-item { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 0; border: 0; color: inherit; font: inherit; cursor: pointer; background: transparent; text-align: left; }
+.bar-rows .lib-delete { display: none; place-items: center; width: 16px; height: 16px; margin-left: auto; border: 0; border-radius: 3px; background: transparent; color: var(--dim); font-size: 13px; line-height: 1; cursor: pointer; }
+.bar-rows .library-row:hover .lib-delete, .bar-rows .library-row:focus-within .lib-delete { display: grid; }
 .bar-rows .meter { width: 14px; height: 84px; flex: none; }
 .bar-rows .section-strip { flex-direction: column; }
 .bar-rows .pan { position: relative; display: inline-flex; align-items: center; gap: 3px; height: 22px; flex: none; color: var(--faint); font-size: 7px; font-weight: 600; line-height: 1; cursor: pointer; user-select: none; }
