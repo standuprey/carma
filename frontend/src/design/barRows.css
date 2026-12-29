@@ -57,7 +57,7 @@
 
 .ruler {
   display: grid;
-  grid-template-columns: 392px 1fr;
+  grid-template-columns: 338px 1fr;
   align-items: center;
   margin-bottom: 8px;
   padding: 0 15px 0 0;
@@ -593,7 +593,7 @@
   display: grid;
   grid-template-columns: var(--label-col) 1fr;
   align-items: center;
-  column-gap: 10px;
+  column-gap: 8px;
   min-height: 33px;
 }
 
@@ -610,7 +610,7 @@
   position: absolute;
   left: 0;
   right: auto;
-  width: calc(var(--label-col) + 10px);
+  width: calc(var(--label-col) + 8px);
   top: 50%;
   height: 2px;
   margin-top: -1px;
@@ -620,7 +620,7 @@
 
 .insert-pill {
   position: absolute;
-  left: calc((var(--label-col) + 10px) / 2);
+  left: calc((var(--label-col) + 8px) / 2);
   transform: translateX(-50%);
   z-index: 1;
   display: none;
@@ -983,7 +983,7 @@
 }
 
 .bass-content {
-  padding: 8px 14px 16px calc(var(--label-col) + 10px);
+  padding: 8px 14px 16px calc(var(--label-col) + 8px);
 }
 
 .wave {
@@ -1048,7 +1048,7 @@
 }
 
 /* React bar rows additions */
-.bar-rows { --label-col: 210px; --strip-col: 40px; }
+.bar-rows { --label-col: 158px; --strip-col: 40px; }
 .bar-rows .topbar-meta { display:flex; align-items:center; gap:14px; margin-left:20px; }
 .bar-rows .note-row { border: none; background: transparent; }
 .bar-rows .note-picker .picker-pop { display: block; }
@@ -1067,7 +1067,7 @@
 .bar-rows .library-row:hover .lib-delete, .bar-rows .library-row:focus-within .lib-delete { display: grid; }
 .bar-rows .meter { width: 14px; height: 84px; flex: none; }
 .bar-rows .section-strip { flex-direction: column; }
-.bar-rows .pan { position: relative; display: inline-flex; align-items: center; gap: 3px; height: 22px; flex: none; color: var(--faint); font-size: 7px; font-weight: 600; line-height: 1; cursor: pointer; user-select: none; }
+.bar-rows .pan { position: relative; display: inline-flex; align-items: center; justify-content: space-between; gap: 0; width: 34px; height: 22px; flex: none; color: var(--faint); font-size: 7px; font-weight: 600; line-height: 1; cursor: pointer; user-select: none; }
 .bar-rows .note-cell { display: flex; align-items: center; justify-content: flex-start; gap: 16px; min-width: 0; }
 .bar-rows .note-name { display: inline-flex; align-items: baseline; justify-content: flex-end; width: 50px; flex: none; color: var(--dim); font-size: 11px; text-align: right; white-space: nowrap; }
 .bar-rows .pills { display: inline-flex; width: 50px; flex: none; justify-content: flex-start; }
@@ -1081,9 +1081,9 @@
 .bar-rows .pad-row .bar-step:checked { border-color: var(--pad); background: var(--pad-dim); }
 .bar-rows .bar-step:focus-visible { outline: 2px solid var(--sage); outline-offset: 1px; }
 .bar-rows .insert-row { position: relative; display: flex; align-items: center; height: 8px; border: 0; background: transparent; padding: 0; width: 100%; cursor: pointer; }
-.bar-rows .insert-row::before { content: ""; position: absolute; left: 0; right: auto; width: calc(var(--label-col) + 10px); top: 50%; height: 2px; margin-top: -1px; background: var(--border-strong); opacity: 0; }
+.bar-rows .insert-row::before { content: ""; position: absolute; left: 0; right: auto; width: calc(var(--label-col) + 8px); top: 50%; height: 2px; margin-top: -1px; background: var(--border-strong); opacity: 0; }
 .bar-rows .insert-row:hover::before, .bar-rows .insert-row:focus-visible::before { opacity: 1; }
-.bar-rows .insert-pill { position: absolute; left: calc((var(--label-col) + 10px) / 2); transform: translateX(-50%); z-index: 1; display: inline-flex; align-items: center; justify-content: center; height: 14px; padding: 0 6px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface-2); color: var(--sage); font-size: 12px; font-weight: 700; line-height: 1; opacity: 0; }
+.bar-rows .insert-pill { position: absolute; left: calc((var(--label-col) + 8px) / 2); transform: translateX(-50%); z-index: 1; display: inline-flex; align-items: center; justify-content: center; height: 14px; padding: 0 6px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface-2); color: var(--sage); font-size: 12px; font-weight: 700; line-height: 1; opacity: 0; }
 .bar-rows .insert-row:hover .insert-pill, .bar-rows .insert-row:focus-visible .insert-pill { opacity: 1; }
 .bar-rows .picker-item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font-family: inherit; font-size: 12px; cursor: pointer; text-align: left; }
 .bar-rows .picker-item:hover, .bar-rows .picker-item.selected { background: var(--surface-3); }
@@ -1120,15 +1120,15 @@
 .bar-rows .note-display .octave-option { margin-left: 3px; color: var(--faint); font-size: 9px; font-weight: 900; opacity: 0.6; }
 .bar-rows .section-strip { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 10px 0; }
 .bar-rows .row-body { display: grid; grid-template-columns: var(--strip-col) 1fr; }
-.bar-rows .grid-row { display: grid; grid-template-columns: var(--label-col) 1fr; align-items: center; column-gap: 10px; min-height: 33px; }
+.bar-rows .grid-row { display: grid; grid-template-columns: var(--label-col) 1fr; align-items: center; column-gap: 8px; min-height: 33px; }
 .bar-rows .row { display: grid; grid-template-columns: auto 1fr; }
 .bar-rows .row-library { width: 130px; }
 .bar-rows .row-content { padding: 8px 14px 10px 0; min-width: 0; }
-.bar-rows .bass-content { padding: 8px 14px 16px calc(var(--label-col) + 10px); display: flex; align-items: center; }
+.bar-rows .bass-content { padding: 8px 14px 16px calc(var(--label-col) + 8px); display: flex; align-items: center; }
 .bar-rows .wave { width: 100%; height: 54px; }
 .bar-rows .wave path { fill: none; stroke: var(--bass); stroke-width: 1.6; vector-effect: non-scaling-stroke; }
 .bar-screen.bar-rows { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px 40px; }
-.bar-rows .ruler { display: grid; grid-template-columns: 392px 1fr; align-items: center; margin-bottom: 8px; padding: 0 15px 0 0; }
+.bar-rows .ruler { display: grid; grid-template-columns: 338px 1fr; align-items: center; margin-bottom: 8px; padding: 0 15px 0 0; }
 .bar-rows .ruler-title { color: var(--faint); font-size: 10px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; }
 .bar-rows .ruler-numbers { display: grid; grid-template-columns: repeat(16, 1fr); gap: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10px; color: var(--faint); text-align: center; }
 .bar-rows .rows { display: flex; flex-direction: column; gap: 8px; }
