@@ -1,4 +1,4 @@
-import type { Dispatch } from "react";
+import { useEffect, type Dispatch } from "react";
 import { cloneRows, nextItemLabel, type BeatPattern, type Fixtures, type PadPattern, type Section, type TimelineRow } from "../state/fixtures";
 import type { ShellAction, ShellState } from "../state/shellState";
 import type { BarWorkspaceState } from "./useBarWorkspace";
@@ -136,6 +136,18 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
   const togglePicker = (key: string) => {
     setOpenPicker((current) => (current === key ? null : key));
   };
+
+  useEffect(() => {
+    if (!openPicker) return;
+    const closeOnOutsideClick = (event: MouseEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (target.closest(".picker-pop") || target.closest(".note-label")) return;
+      setOpenPicker(null);
+    };
+    document.addEventListener("mousedown", closeOnOutsideClick);
+    return () => document.removeEventListener("mousedown", closeOnOutsideClick);
+  }, [openPicker, setOpenPicker]);
 
   const selectKits = (variant: "pad" | "beat") =>
     variant === "pad" ? [...fixtures.soundbanks, ...fixtures.clapInstruments] : fixtures.soundbanks;

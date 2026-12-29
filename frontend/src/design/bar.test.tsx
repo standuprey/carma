@@ -59,6 +59,19 @@ describe("Bar rows", () => {
     expect(screen.getByRole("button", { name: "D kit Test Counter" })).toBeInTheDocument();
   });
 
+  it("closes an open picker when clicking outside it", () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Pad note C4" }));
+    expect(screen.getByRole("group", { name: "Pad note C4 options" })).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByLabelText("Pads section"));
+    expect(screen.queryByRole("group", { name: "Pad note C4 options" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Hat kit Rust Kit" }));
+    expect(screen.getByRole("group", { name: "Hat kit options" })).toBeInTheDocument();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("group", { name: "Hat kit options" })).not.toBeInTheDocument();
+  });
+
   it("keeps unsaved edits and section controls across screen navigation", () => {
     render(<App />);
     const step = screen.getByLabelText("Kick step 2");
