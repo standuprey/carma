@@ -14,7 +14,9 @@ describe("keyboard keymaps", () => {
   it("shows the keybindings help with ? and closes it with Escape", () => {
     render(<App />);
     press("?");
-    expect(screen.getByRole("dialog", { name: "Keybindings" })).toBeInTheDocument();
+    const dialog = screen.getByRole("dialog", { name: "Keybindings" });
+    expect(dialog).toBeInTheDocument();
+    expect(dialog.textContent).not.toContain("/");
     expect(screen.getByText("Toggle step n in the active row (e.g. s 4 t, s 1 2 t)")).toBeInTheDocument();
     press("Escape");
     expect(screen.queryByRole("dialog", { name: "Keybindings" })).not.toBeInTheDocument();

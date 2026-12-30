@@ -20,7 +20,7 @@ Text fields, search boxes and native selects keep their normal typing behavior;
 | Keys | Action |
 | --- | --- |
 | `?` | Show or hide the keybindings help |
-| `Esc` | Cancel a pending sequence or close the active popover/modal |
+| `Esc` | Cancel a pending sequence or close the active popover or modal |
 | `Space` | Play or stop the transport |
 | `n b` | Open Bar |
 | `n s` | Open Song |
@@ -34,10 +34,10 @@ Text fields, search boxes and native selects keep their normal typing behavior;
 
 | Keys | Action |
 | --- | --- |
-| `↑` / `↓` / `←` / `→` | Move through the focused list or picker |
+| `↑` `↓` `←` `→` | Move through the focused list or picker |
 | `Enter` | Activate the focused item or toggle a focused list checkbox |
 | first letter | Jump to the next item whose visible name starts with that letter; press the same letter again to cycle through matching items |
-| `Tab` / `Shift+Tab` | Move focus to the next or previous control |
+| `Tab` `Shift+Tab` | Move focus to the next or previous control |
 | `Esc` | Close the focused picker or leave a text field |
 
 This applies to Bar library lists and note/kit pickers, Lib cards, tags and
@@ -51,8 +51,8 @@ slot lists, and the Song add-clip menu's bar select.
 | `b` | Open the add-clip menu for Beats |
 | `p` | Open the add-clip menu for Pads |
 | `a` | Open the add-clip menu for Bass |
-| `↑` / `↓` | Choose a bar in the add-clip menu |
-| `Tab` / `Enter` | Set the repeat count and add the clip (`Enter` on the repeat field adds) |
+| `↑` `↓` | Choose a bar in the add-clip menu |
+| `Tab` `Enter` | Set the repeat count and add the clip (`Enter` on the repeat field adds) |
 
 ## Bar
 
@@ -62,16 +62,16 @@ slot lists, and the Song add-clip menu's bar select.
 | `p` | Select the Pads section |
 | `a` | Select the Bass section |
 | `1` – `9` | Select row 1–9 in the active beat or pad section |
-| `j` / `k` | Move the active row down or up |
+| `j` `k` | Move the active row down or up |
 | `s <n> t` | Toggle step `n` in the active row (`s 4 t`, `s 1 2 t`) |
 | `r` | Open the note/instrument picker for the active row |
 | `c` | Open the soundbank/kit picker for the active row |
-| `m` / `o` | Mute or solo the active section |
-| `+` / `-` | Raise or lower the active section gain |
-| `>` / `<` | Pan the active section right or left |
-| `[` / `]` | Select the previous or next library item |
+| `m` `o` | Mute or solo the active section |
+| `+` `-` | Raise or lower the active section gain |
+| `>` `<` | Pan the active section right or left |
+| `[` `]` | Select the previous or next library item |
 | `x` | Delete the selected library item |
-| `w` / `v` | Save the active beat/pad to its slot or as a new slot |
+| `w` `v` | Save the active beat/pad to its slot or as a new slot |
 
 Example matching the navigation chain: `n b b 1 s 4 t` opens Bar, selects the
 Beats section, selects row 1, enters step mode, chooses step 4 and toggles it.
@@ -80,8 +80,8 @@ Beats section, selects row 1, enters step mode, chooses step 4 and toggles it.
 
 | Keys | Action |
 | --- | --- |
-| `1` / `2` / `3` | Switch to Audio, Sounds or Soundbank tab |
-| `/` | Focus the library search field |
+| `1` `2` `3` | Switch to Audio, Sounds or Soundbank tab |
+| Slash | Focus the library search field |
 | `i` | Import a file on the Audio or Sounds tab |
 | `f` | Focus the first card |
 | `p` | Preview the focused or first card |
@@ -101,7 +101,8 @@ Beats section, selects row 1, enters step mode, chooses step 4 and toggles it.
 | `u` | Unassign the selected sound from the current soundbank |
 | `p` | Run pitch detection on the selected sound |
 | `t` | Assign the detected sound to all available notes |
-| `o d` / `o p` | Set the soundbank type to Drum or Pad |
+| `o d` | Set the soundbank type to Drum |
+| `o p` | Set the soundbank type to Pad |
 | `i` | Focus the AI prompt |
 | `x` | Clear the assignment on the focused key or pad |
 | `m` | Add a plugin slot |
@@ -116,7 +117,7 @@ Beats section, selects row 1, enters step mode, chooses step 4 and toggles it.
 | `s` | Save the audio, or save selected chops while chopping |
 | `c` | Enter chop mode |
 | `r` | Start or stop recording |
-| `1` / `2` | Toggle Input 1 or Input 2 |
+| `1` `2` | Toggle Input 1 or Input 2 |
 | `m` | Add a monitor |
 | `i` | Import an audio file |
 | `a` | Focus the AI prompt |
