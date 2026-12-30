@@ -14,7 +14,9 @@ function openLibTab(name: RegExp) {
 
 describe("Lib screen", () => {
   it("switches tabs and narrows items with search, tags and the soundbank filter", () => {
-    openLibTab(/Sounds/);
+    openLib();
+    expect(screen.getByRole("heading", { name: "Lib" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /Sounds/ }));
 
     expect(screen.getByText("Rust Kick")).toBeInTheDocument();
     const search = screen.getByLabelText("Search library");

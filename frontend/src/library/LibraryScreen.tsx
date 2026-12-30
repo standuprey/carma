@@ -264,6 +264,9 @@ export default function LibraryScreen({ state, dispatch }: LibraryScreenProps) {
 
   return (
     <main className="lib-screen" aria-label="Lib screen">
+      <div className="lib-header">
+        <h1 className="lib-screen-title">Lib</h1>
+      </div>
       <div className="lib-panel">
         <header className="lib-panel-head">
           <nav className="lib-tabs" role="tablist" aria-label="Library flow">
