@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 
@@ -29,21 +29,12 @@ describe("beat-making shell", () => {
     expect(screen.getByLabelText("Beat song lane")).toBeInTheDocument();
   });
 
-  it("queues a Song selection while playing and takes over on the next bar", () => {
-    vi.useFakeTimers();
+  it("keeps Song free of the available-bar list", () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "Song" }));
-    fireEvent.click(screen.getByRole("button", { name: "Play" }));
-    fireEvent.click(screen.getByRole("button", { name: /Beat C/ }));
-    expect(screen.getByText("queued")).toBeInTheDocument();
-
-    act(() => {
-      vi.advanceTimersByTime(2000);
-    });
-
-    const lane = screen.getByLabelText("Beat song lane");
-    expect(within(lane).getByText("C x 1")).toBeInTheDocument();
-    expect(screen.queryByText("queued")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Available Beat items")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "C Beat C" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Beat song lane")).toBeInTheDocument();
   });
 
   it("starts Song empty and adds repeated clips from the four-bar add button", () => {

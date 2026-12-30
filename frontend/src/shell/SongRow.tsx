@@ -11,7 +11,6 @@ interface SongRowProps {
   selectedId: string;
   playing: boolean;
   bar: number;
-  onSelect: (id: string) => void;
   onAddClip: (itemId: string, repeat: number) => void;
 }
 
@@ -29,7 +28,6 @@ export default function SongRow({
   selectedId,
   playing,
   bar,
-  onSelect,
   onAddClip,
 }: SongRowProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -71,20 +69,6 @@ export default function SongRow({
     <section className={`song-row ${section}`} aria-label={title}>
       <div className="song-row-side">
         <div className="song-label"><span>{title}</span></div>
-        <div className="song-available" aria-label={`Available ${title} items`}>
-          {items.map((item) => (
-            <button
-              type="button"
-              key={item.id}
-              className={`song-pick${selectedId === item.id ? " selected" : ""}`}
-              aria-pressed={selectedId === item.id}
-              onClick={() => onSelect(item.id)}
-            >
-              <b>{item.label}</b>
-              <span>{item.name}</span>
-            </button>
-          ))}
-        </div>
       </div>
       <div
         className="song-sequence"

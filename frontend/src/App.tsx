@@ -110,7 +110,6 @@ export default function App() {
                   selectedId={state.selection[section]}
                   playing={state.playing}
                   bar={state.bar}
-                  onSelect={(id) => dispatch({ type: "select", section, id })}
                   onAddClip={(itemId, repeat) => dispatch({ type: "addSongClip", section, itemId, repeat })}
                 />
               ))}
