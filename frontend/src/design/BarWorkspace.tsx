@@ -2,6 +2,8 @@ import { useEffect, useState, type Dispatch } from "react";
 import { cloneRows, nextItemLabel, type BeatPattern, type PadPattern, type Section, type TimelineRow } from "../state/fixtures";
 import type { ShellAction, ShellState } from "../state/shellState";
 import type { BarWorkspaceState } from "./useBarWorkspace";
+import { useKeymap, type KeyBinding } from "../input/keymap";
+import RovingList from "../input/RovingList";
 import "./barRows.css";
 
 const INSTRUMENTS = ["Kick", "Snare", "Hat", "Perc"];
@@ -54,6 +56,9 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
   const { fixtures, selection, library } = state;
   const { timelineLength, edits, setEdits, meta, setMeta, openPicker, setOpenPicker } = workspace;
   const [pendingRemove, setPendingRemove] = useState<{ variant: "beat" | "pad"; index: number; label: string } | null>(null);
+  const [activeSection, setActiveSection] = useState<Section>("beat");
+  const [activeRow, setActiveRow] = useState(0);
+  const [stepPending, setStepPending] = useState<string | null>(null);
 
   const beat = fixtures.beats.find((item) => item.id === selection.beat) ?? fixtures.beats[0];
   const pad = fixtures.pads.find((item) => item.id === selection.pad) ?? fixtures.pads[0];
@@ -196,15 +201,138 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
     clearRows("pad");
   };
 
+  const activeVariant = activeSection === "pad" ? "pad" : "beat";
+  const libraryItemsFor = (section: Section) =>
+    section === "beat" ? fixtures.beats : section === "pad" ? fixtures.pads : fixtures.bassTakes;
+  const pickerKey = (variant: "beat" | "pad", kind: "note" | "kit") => {
+    const rows = rowsFor(variant);
+    const index = Math.min(activeRow, Math.max(rows.length - 1, 0));
+    return `${variant}:${variant === "beat" ? beat.id : pad.id}:${index}:${kind}`;
+  };
+  const toggleActiveStep = (stepNumber: number) => {
+    if (activeSection === "bass") return;
+    const rows = rowsFor(activeVariant);
+    const index = Math.min(activeRow, Math.max(rows.length - 1, 0));
+    if (!rows[index]) return;
+    const step = stepNumber - 1;
+    if (step < 0 || step >= timelineLength) return;
+    updateRow(activeVariant, index, (current) => ({
+      ...current,
+      steps: current.steps.includes(step)
+        ? current.steps.filter((value) => value !== step)
+        : [...current.steps, step].sort((left, right) => left - right),
+    }));
+  };
+  const selectSection = (section: Section) => {
+    setActiveSection(section);
+    setActiveRow(0);
+  };
+  const moveActiveRow = (delta: number) => {
+    if (activeSection === "bass") {
+      const items = fixtures.bassTakes;
+      const currentIndex = items.findIndex((item) => item.id === selection.bass);
+      const next = items[(currentIndex + delta + items.length) % items.length];
+      if (next) dispatch({ type: "select", section: "bass", id: next.id });
+      return;
+    }
+    const rows = rowsFor(activeVariant);
+    if (rows.length === 0) return;
+    setActiveRow((current) => (Math.min(current, rows.length - 1) + delta + rows.length) % rows.length);
+  };
+  const shiftLibrary = (delta: number) => {
+    const items = libraryItemsFor(activeSection);
+    if (items.length === 0) return;
+    const currentIndex = items.findIndex((item) => item.id === selection[activeSection]);
+    const next = items[(currentIndex + delta + items.length) % items.length];
+    if (next) dispatch({ type: "select", section: activeSection, id: next.id });
+  };
+  const deleteLibrarySelection = () => {
+    const items = libraryItemsFor(activeSection);
+    if (items.length <= 1) return;
+    dispatch(
+      activeSection === "beat"
+        ? { type: "deleteBeat", id: selection.beat }
+        : activeSection === "pad"
+          ? { type: "deletePad", id: selection.pad }
+          : { type: "deleteBass", id: selection.bass },
+    );
+  };
+  const bindings: KeyBinding[] = [];
+  if (openPicker || pendingRemove) {
+    bindings.push({
+      keys: ["escape"],
+      run: () => {
+        setOpenPicker(null);
+        setPendingRemove(null);
+      },
+    });
+  } else if (stepPending !== null) {
+    for (const digit of ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]) {
+      bindings.push({
+        keys: [digit],
+        run: () => setStepPending((current) => (current !== null && current.length < 2 ? `${current}${digit}` : current)),
+      });
+    }
+    bindings.push({
+      keys: ["t"],
+      run: () => {
+        const stepNumber = Number(stepPending);
+        if (stepPending && Number.isFinite(stepNumber)) toggleActiveStep(stepNumber);
+        setStepPending(null);
+      },
+    });
+    bindings.push({ keys: ["escape"], run: () => setStepPending(null) });
+  } else {
+    bindings.push(
+      { keys: ["b"], run: () => selectSection("beat") },
+      { keys: ["p"], run: () => selectSection("pad") },
+      { keys: ["a"], run: () => selectSection("bass") },
+      { keys: ["j"], run: () => moveActiveRow(1) },
+      { keys: ["k"], run: () => moveActiveRow(-1) },
+      { keys: ["s"], run: () => setStepPending("") },
+      { keys: ["r"], run: () => { if (activeSection !== "bass") setOpenPicker(pickerKey(activeVariant, "note")); } },
+      { keys: ["c"], run: () => { if (activeSection !== "bass") setOpenPicker(pickerKey(activeVariant, "kit")); } },
+      { keys: ["m"], run: () => toggleMute(activeSection) },
+      { keys: ["o"], run: () => toggleSolo(activeSection) },
+      { keys: ["+"], run: () => setGain(activeSection, Math.min(11, meta[activeSection].gain + 1)) },
+      { keys: ["-"], run: () => setGain(activeSection, Math.max(0, meta[activeSection].gain - 1)) },
+      { keys: [">"], run: () => setPan(activeSection, Math.min(100, meta[activeSection].pan + 5)) },
+      { keys: ["<"], run: () => setPan(activeSection, Math.max(-100, meta[activeSection].pan - 5)) },
+      { keys: ["["], run: () => shiftLibrary(-1) },
+      { keys: ["]"], run: () => shiftLibrary(1) },
+      { keys: ["x"], run: deleteLibrarySelection },
+      { keys: ["w"], run: () => { if (activeSection === "beat") saveBeat(); else if (activeSection === "pad") savePad(); } },
+      { keys: ["v"], run: () => { if (activeSection === "beat") saveBeatAsNew(); else if (activeSection === "pad") savePadAsNew(); } },
+    );
+    for (let number = 1; number <= 9; number += 1) {
+      bindings.push({
+        keys: [String(number)],
+        run: () => {
+          if (activeSection === "bass") {
+            const items = fixtures.bassTakes;
+            const item = items[number - 1];
+            if (item) dispatch({ type: "select", section: "bass", id: item.id });
+            return;
+          }
+          const rows = rowsFor(activeVariant);
+          if (number <= rows.length) setActiveRow(number - 1);
+        },
+      });
+    }
+  }
+  useKeymap(bindings);
+
   const stepLabels = Array.from({ length: timelineLength }, (_, index) => `${Math.floor(index / 4) + 1}.${(index % 4) + 1}`);
 
   const renderLibrary = (section: Section, items: { id: string; label: string; name: string }[]) => (
-    <div className="lib-list" role="group" aria-label={`Saved ${section === "beat" ? "beats" : section === "pad" ? "pad patterns" : "bass takes"}`}>
+    <RovingList className="lib-list" role="group" aria-label={`Saved ${section === "beat" ? "beats" : section === "pad" ? "pad patterns" : "bass takes"}`}>
       {items.map((item) => (
         <div className={`library-row${item.id === selection[section] ? " selected" : ""}`} key={item.id}>
           <button
             type="button"
             className="library-item"
+            data-list-item
+            data-list-name={`${item.label} ${item.name}`}
             aria-pressed={item.id === selection[section]}
             onClick={() => dispatch({ type: "select", section, id: item.id })}
           >
@@ -230,7 +358,7 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
           </button>
         </div>
       ))}
-    </div>
+    </RovingList>
   );
 
   const renderHeader = (
@@ -357,7 +485,7 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
 
     return (
       <div
-        className={`grid-row note-row${row.muted ? " muted" : ""}`}
+        className={`grid-row note-row${row.muted ? " muted" : ""}${activeSection === variant && activeRow === index ? " key-active" : ""}`}
         data-muted={row.muted ? "true" : "false"}
         role="row"
         key={`${index}-${row.label}`}
@@ -386,13 +514,16 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
             {noteOpen && (
               <div className="picker-pop note-pop three-col" role="group" aria-label={`${rowName} options`}>
                 {variant === "beat" ? (
-                  <div className="picker-col">
+                  <RovingList className="picker-col" aria-label="Instruments">
                     <div className="picker-col-title">Instrument</div>
                     {INSTRUMENTS.map((instrument) => (
                       <button
                         key={instrument}
                         type="button"
                         className={`picker-item${row.label === instrument ? " selected" : ""}`}
+                        data-list-item
+                        data-list-name={instrument}
+                        autoFocus={row.label === instrument}
                         onClick={() => {
                           updateRow("beat", index, (current) => ({ ...current, label: instrument }), true);
                           setOpenPicker(null);
@@ -401,42 +532,49 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
                         <span className="picker-name">{instrument}</span>
                       </button>
                     ))}
-                  </div>
+                  </RovingList>
                 ) : (
                   <>
-                    <div className="picker-col">
+                    <RovingList className="picker-col" aria-label="Notes">
                       <div className="picker-col-title">Note</div>
                       {NOTES.map((note) => (
                         <button
                           key={note}
                           type="button"
                           className={`picker-item${row.label === note ? " selected" : ""}`}
+                          data-list-item
+                          data-list-name={note}
+                          autoFocus={row.label === note}
                           onClick={() => updateRow("pad", index, (current) => ({ ...current, label: note }), true)}
                         >
                           <span className="picker-name">{note}</span>
                         </button>
                       ))}
-                    </div>
-                    <div className="picker-col">
+                    </RovingList>
+                    <RovingList className="picker-col" aria-label="Chords">
                       <div className="picker-col-title">Chord</div>
                       {CHORDS.map(([label, slug]) => (
                         <button
                           key={slug}
                           type="button"
                           className={`picker-item${(row.chord ?? "none") === slug ? " selected" : ""}`}
+                          data-list-item
+                          data-list-name={label}
                           onClick={() => updateRow("pad", index, (current) => ({ ...current, chord: slug }), true)}
                         >
                           <span className="picker-name">{label}</span>
                         </button>
                       ))}
-                    </div>
-                    <div className="picker-col">
+                    </RovingList>
+                    <RovingList className="picker-col" aria-label="Octaves">
                       <div className="picker-col-title">Octave</div>
                       {OCTAVES.map((octave) => (
                         <button
                           key={octave}
                           type="button"
                           className={`picker-item${row.octave === octave ? " selected" : ""}`}
+                          data-list-item
+                          data-list-name={String(octave)}
                           onClick={() => {
                             updateRow("pad", index, (current) => ({ ...current, octave }), true);
                             setOpenPicker(null);
@@ -445,16 +583,17 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
                           <span className="picker-name">{octave}</span>
                         </button>
                       ))}
-                    </div>
+                    </RovingList>
                   </>
                 )}
-                <div className="picker-footer">
-                  <button type="button" className="picker-action" onClick={() => toggleSilenceRow(variant, index)}>
+                <RovingList className="picker-footer" aria-label="Row actions">
+                  <button type="button" className="picker-action" data-list-item onClick={() => toggleSilenceRow(variant, index)}>
                     {row.muted ? "Unsilence" : "Silence"}
                   </button>
                   <button
                     type="button"
                     className="picker-action danger"
+                    data-list-item
                     onClick={() => {
                       setOpenPicker(null);
                       setPendingRemove({ variant, index, label: rowLabel });
@@ -462,7 +601,7 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
                   >
                     Remove
                   </button>
-                </div>
+                </RovingList>
               </div>
             )}
           </div>
@@ -479,12 +618,15 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
               </span>
             </button>
             {kitOpen && (
-              <div className="picker-pop" role="group" aria-label={`${row.label} kit options`}>
+              <RovingList className="picker-pop" role="group" aria-label={`${row.label} kit options`}>
                 {kits.map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     className={`picker-item${kit.id === item.id ? " selected" : ""}`}
+                    data-list-item
+                    data-list-name={item.name}
+                    autoFocus={kit.id === item.id}
                     onClick={() => updateRow(variant, index, (current) => ({ ...current, kitId: item.id }), true)}
                   >
                     <span className="swatch" style={{ background: item.color }} />
@@ -492,7 +634,7 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
                     <span className="picker-tick">{kit.id === item.id ? "✓" : ""}</span>
                   </button>
                 ))}
-              </div>
+              </RovingList>
             )}
           </div>
           {variant === "beat" && (
@@ -543,7 +685,7 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
     onName: (name: string) => void,
     libraryItems: { id: string; label: string; name: string }[],
   ) => (
-    <section className={`row ${variant}-row`} aria-label={`${title} section`} key={section}>
+    <section className={`row ${variant}-row${activeSection === section ? " key-active" : ""}`} aria-label={`${title} section`} key={section}>
       <aside className={`row-library ${variant}`} aria-label={`${title} library`}>
         <div className="lib-head">
           <i className={`dot ${variant}`} aria-hidden="true" />
@@ -587,6 +729,7 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
     <main className="bar-screen bar-rows" aria-label="Bar screen">
       <div className="ruler">
         <span className="ruler-title">Steps</span>
+        {stepPending !== null && <span className="key-step-hint">step {stepPending || "…"} · t toggles</span>}
         <div className="ruler-numbers" aria-hidden="true">
           {stepLabels.map((label) => (
             <span key={label}>{label}</span>
@@ -630,14 +773,14 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
           <div className="modal-card">
             <h2>Remove “{pendingRemove.label}”?</h2>
             <p>This removes the row from the in-memory pattern.</p>
-            <div className="modal-actions">
-              <button type="button" className="btn" onClick={() => setPendingRemove(null)}>
+            <RovingList className="modal-actions">
+              <button type="button" className="btn" data-list-item autoFocus onClick={() => setPendingRemove(null)}>
                 Cancel
               </button>
-              <button type="button" className="btn danger" onClick={confirmRemoveRow}>
+              <button type="button" className="btn danger" data-list-item onClick={confirmRemoveRow}>
                 Remove
               </button>
-            </div>
+            </RovingList>
           </div>
         </div>
       )}

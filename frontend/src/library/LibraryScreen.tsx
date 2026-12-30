@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent, type Dispatch } from "react";
+import { useRef, useState, type ChangeEvent, type Dispatch } from "react";
 import { Play, Search, Square, X } from "lucide-react";
 import {
   LIBRARY_TAGS,
@@ -13,6 +13,8 @@ import {
   type SoundbankFilter,
 } from "../state/library";
 import type { ShellAction, ShellState } from "../state/shellState";
+import { useKeymap } from "../input/keymap";
+import RovingList from "../input/RovingList";
 import "./library.css";
 
 type ItemKind = "audio" | "sound" | "soundbank";
@@ -56,6 +58,7 @@ export default function LibraryScreen({ state, dispatch }: LibraryScreenProps) {
   const [soundbankFilter, setSoundbankFilter] = useState<SoundbankFilter>("all");
   const [preview, setPreview] = useState<PreviewState | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   const counts: Record<LibraryTab, number> = {
     audios: library.audios.audios.length,
@@ -141,6 +144,8 @@ export default function LibraryScreen({ state, dispatch }: LibraryScreenProps) {
       <button
         type="button"
         className="cell-hit"
+        data-list-item
+        data-list-name={audio.name}
         aria-label={`Edit ${audio.name}`}
         onClick={() => dispatch({ type: "openLibraryAudio", id: audio.id })}
       >
@@ -171,6 +176,8 @@ export default function LibraryScreen({ state, dispatch }: LibraryScreenProps) {
         <button
           type="button"
           className="cell-hit"
+          data-list-item
+          data-list-name={sound.name}
           aria-label={`Edit ${sound.name}`}
           onClick={() => dispatch({ type: "openLibrarySoundbank", target: { kind: "sound", id: sound.id } })}
         >
@@ -207,6 +214,8 @@ export default function LibraryScreen({ state, dispatch }: LibraryScreenProps) {
       <button
         type="button"
         className="cell-hit"
+        data-list-item
+        data-list-name={bank.name}
         aria-label={`Edit ${bank.name}`}
         onClick={() => dispatch({ type: "openLibrarySoundbank", target: { kind: "soundbank", id: bank.id } })}
       >
@@ -262,6 +271,50 @@ export default function LibraryScreen({ state, dispatch }: LibraryScreenProps) {
   const visibleCount =
     tab === "audios" ? audioEntries.length : tab === "sounds" ? soundEntries.length : soundbankEntries.length;
 
+  const focusFirstCard = () => {
+    document.querySelector<HTMLElement>(".lib-screen .lib-grid [data-list-item]")?.focus();
+  };
+  const focusedCell = () => {
+    const active = document.activeElement;
+    const current = active instanceof HTMLElement ? active.closest<HTMLElement>(".cell:not(.cell-add)") : null;
+    return current ?? document.querySelector<HTMLElement>(".lib-screen .cell:not(.cell-add)");
+  };
+  useKeymap([
+    { keys: ["1"], run: () => changeTab("audios") },
+    { keys: ["2"], run: () => changeTab("sounds") },
+    { keys: ["3"], run: () => changeTab("soundbanks") },
+    { keys: ["/"], run: () => searchRef.current?.focus() },
+    { keys: ["i"], run: () => { if (tab !== "soundbanks") document.getElementById(`lib-import-${tab}`)?.click(); } },
+    { keys: ["f"], run: focusFirstCard },
+    {
+      keys: ["p"],
+      run: () => focusedCell()?.querySelector<HTMLButtonElement>(".preview-btn")?.click(),
+    },
+    {
+      keys: ["x"],
+      run: () => focusedCell()?.querySelector<HTMLButtonElement>(".icon-btn.danger")?.click(),
+    },
+    { keys: ["t"], run: () => document.querySelector<HTMLElement>(".lib-screen .tag-list [data-list-item]")?.focus() },
+    { keys: ["c"], run: () => { if (soundIdFilter) dispatch({ type: "clearLibrarySoundFilter" }); } },
+    {
+      keys: ["b"],
+      run: () => {
+        if (tab !== "soundbanks") return;
+        const order: SoundbankFilter[] = ["all", "beats", "pads"];
+        setSoundbankFilter(order[(order.indexOf(soundbankFilter) + 1) % order.length]);
+      },
+    },
+    ...(pendingDelete || preview
+      ? [{
+          keys: ["escape"],
+          run: () => {
+            if (pendingDelete) setPendingDelete(null);
+            else if (preview) setPreview(null);
+          },
+        }]
+      : []),
+  ]);
+
   return (
     <main className="lib-screen" aria-label="Lib screen">
       <div className="lib-header">
@@ -289,6 +342,7 @@ export default function LibraryScreen({ state, dispatch }: LibraryScreenProps) {
           <label className="search-box">
             <Search size={14} aria-hidden="true" />
             <input
+              ref={searchRef}
               type="search"
               placeholder="Search by name or tag"
               aria-label="Search library"
@@ -296,19 +350,21 @@ export default function LibraryScreen({ state, dispatch }: LibraryScreenProps) {
               onChange={(event) => setQuery(event.target.value)}
             />
           </label>
-          <div className="tag-list">
+          <RovingList className="tag-list">
             {LIBRARY_TAGS[tab].map((tag) => (
               <button
                 type="button"
                 key={tag}
                 className={`tag-chip${activeTags.includes(tag) ? " active" : ""}`}
+                data-list-item
+                data-list-name={tag}
                 aria-pressed={activeTags.includes(tag)}
                 onClick={() => toggleTag(tag)}
               >
                 {tag}
               </button>
             ))}
-          </div>
+          </RovingList>
           {tab === "sounds" && soundIdFilter && (
             <div className="new-filter" role="group" aria-label="Active filter">
               <span className="new-filter-label">Filtered</span>
@@ -325,19 +381,21 @@ export default function LibraryScreen({ state, dispatch }: LibraryScreenProps) {
             </div>
           )}
           {tab === "soundbanks" && (
-            <div className="sb-filter" role="group" aria-label="Soundbank filter">
+            <RovingList className="sb-filter" role="group" aria-label="Soundbank filter">
               {(["all", "beats", "pads"] as const).map((filter) => (
                 <button
                   type="button"
                   key={filter}
                   className={soundbankFilter === filter ? "active" : ""}
+                  data-list-item
+                  data-list-name={filter === "all" ? "All" : filter === "beats" ? "Beats" : "Pads"}
                   aria-pressed={soundbankFilter === filter}
                   onClick={() => setSoundbankFilter(filter)}
                 >
                   {filter === "all" ? "All" : filter === "beats" ? "Beats" : "Pads"}
                 </button>
               ))}
-            </div>
+            </RovingList>
           )}
           <span className="lib-count">
             {visibleCount} {TAB_NOUNS[tab]}
@@ -348,13 +406,13 @@ export default function LibraryScreen({ state, dispatch }: LibraryScreenProps) {
           {tab === "soundbanks" && soundbankEntries.length === 0 && (
             <p className="lib-empty">No items match.</p>
           )}
-          <section className="lib-grid" aria-label={`${TABS.find((entry) => entry.id === tab)?.label} items`}>
+          <RovingList as="section" className="lib-grid" aria-label={`${TABS.find((entry) => entry.id === tab)?.label} items`}>
             {tab === "audios" && audioEntries.map(audioCard)}
             {tab === "audios" && importCell("audios")}
             {tab === "sounds" && soundEntries.map(soundCard)}
             {tab === "sounds" && importCell("sounds")}
             {tab === "soundbanks" && soundbankEntries.map(soundbankCard)}
-          </section>
+          </RovingList>
         </div>
       </div>
 
@@ -382,10 +440,10 @@ export default function LibraryScreen({ state, dispatch }: LibraryScreenProps) {
           <div className="modal-card">
             <h2>Delete “{pendingDelete.name}”?</h2>
             <p>This removes it from the in-memory library. Nothing is written to disk.</p>
-            <div className="modal-actions">
-              <button type="button" className="btn" onClick={() => setPendingDelete(null)}>Cancel</button>
-              <button type="button" className="btn danger" onClick={confirmDelete}>Delete</button>
-            </div>
+            <RovingList className="modal-actions">
+              <button type="button" className="btn" data-list-item autoFocus onClick={() => setPendingDelete(null)}>Cancel</button>
+              <button type="button" className="btn danger" data-list-item onClick={confirmDelete}>Delete</button>
+            </RovingList>
           </div>
         </div>
       )}

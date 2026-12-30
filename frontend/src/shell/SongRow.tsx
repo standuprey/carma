@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { itemLabel, type Fixtures, type Section, type SongClip } from "../state/fixtures";
+import { useKeymap } from "../input/keymap";
 
 interface SongRowProps {
   section: Section;
@@ -33,6 +34,11 @@ export default function SongRow({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickedId, setPickedId] = useState(selectedId);
   const [repeat, setRepeat] = useState("4");
+  const selectRef = useRef<HTMLSelectElement>(null);
+
+  useEffect(() => {
+    if (pickerOpen) selectRef.current?.focus();
+  }, [pickerOpen]);
 
   let cursor = 0;
   const placed = clips.map((clip) => {
@@ -64,6 +70,13 @@ export default function SongRow({
     onAddClip(pickedId, count);
     setPickerOpen(false);
   };
+
+  const laneKey = section === "beat" ? "b" : section === "pad" ? "p" : "a";
+  useKeymap(
+    pickerOpen
+      ? [{ keys: ["escape"], run: () => setPickerOpen(false) }]
+      : [{ keys: [laneKey], run: togglePicker }],
+  );
 
   return (
     <section className={`song-row ${section}`} aria-label={title}>
@@ -110,6 +123,7 @@ export default function SongRow({
             <label className="song-add-field">
               <span>Bar</span>
               <select
+                ref={selectRef}
                 aria-label={`Choose ${title} bar`}
                 value={pickedId}
                 onChange={(event) => setPickedId(event.target.value)}
@@ -130,6 +144,12 @@ export default function SongRow({
                 max={MAX_REPEAT}
                 value={repeat}
                 onChange={(event) => setRepeat(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    addClip();
+                  }
+                }}
               />
             </label>
             <div className="song-add-actions">

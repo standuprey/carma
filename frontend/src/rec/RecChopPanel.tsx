@@ -1,6 +1,7 @@
 import type { Dispatch } from "react";
 import { formatRecTime, parseRecTime, type RecAudio } from "../state/rec";
 import type { ShellAction } from "../state/shellState";
+import RovingList from "../input/RovingList";
 
 interface RecChopPanelProps {
   audio: RecAudio;
@@ -20,13 +21,16 @@ export default function RecChopPanel({ audio, dispatch }: RecChopPanelProps) {
 
   return (
     <div className="chop-panel">
-      <div className="chop-list">
+      <RovingList className="chop-list">
         {audio.regions.map((region, index) => (
-          <div key={region.id} className={`chop-item${region.selected ? " selected" : ""}`}>
+          <div key={region.id} className={`chop-item${region.selected ? " selected" : ""}`} data-region-id={region.id}>
             <label className="chop-check">
               <input
                 className="state"
                 type="checkbox"
+                data-list-item
+                data-list-name={`Chop ${index + 1}`}
+                autoFocus={index === 0}
                 checked={region.selected}
                 aria-label={`Select Chop ${index + 1}`}
                 onChange={(event) =>
@@ -72,7 +76,7 @@ export default function RecChopPanel({ audio, dispatch }: RecChopPanelProps) {
         <button type="button" className="btn ghost add-region" onClick={() => dispatch({ type: "recAddRegion" })}>
           + Add region
         </button>
-      </div>
+      </RovingList>
       <div className="chop-actions">
         <span className="chop-summary">
           {selectedCount} selected {selectedCount === 1 ? "chop" : "chops"}

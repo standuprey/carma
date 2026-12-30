@@ -29,6 +29,10 @@ Notes start at C2 (36); velocity 0 is ignored as a note off.
 
 ## Keyboard
 
-Native controls are reachable with Tab, Enter and Space. Step grids use roving
+Neovim-style multi-key sequences are registered through `keymap.tsx`, with the
+full reference in `keybindings.md` at the repository root and in the `?`
+overlay. Lists and pickers use `RovingList`: arrows move, Enter activates, and
+typing a first letter jumps to matching items (repeat to cycle). Native
+controls remain reachable with Tab, Enter and Space. Step grids use roving
 tabindex: arrows move between cells, Home/End jump to the row ends, and Space
 toggles the focused step. Space on a non-interactive area toggles play/stop.

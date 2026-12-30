@@ -1089,3 +1089,8 @@ body {
 .tool-btn.chop.active:disabled {
   opacity: 0.42;
 }
+
+.chop-item:focus-within {
+  outline: 2px solid rgba(159, 191, 169, 0.55);
+  outline-offset: 1px;
+}

@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { DEFAULT_REC_PLUGIN_SLOTS, type RecAudio } from "../state/rec";
 import type { ShellAction } from "../state/shellState";
 import "../components/pluginSlots.css";
+import RovingList from "../input/RovingList";
 
 interface RecPluginRackProps {
   audio: RecAudio | null;
@@ -19,7 +20,7 @@ export default function RecPluginRack({ audio, dispatch }: RecPluginRackProps) {
         <span className="field-label">Plugin slots</span>
         <span className="hint">{audio ? "Visible in-memory chain" : "Select an audio to add plugins"}</span>
       </header>
-      <div className="plugin-row">
+      <RovingList className="plugin-row">
         {slots.map((slot) => (
           <div className="plugin-slot" key={slot}>
             <div className="plugin-head">
@@ -27,6 +28,8 @@ export default function RecPluginRack({ audio, dispatch }: RecPluginRackProps) {
               <button
                 type="button"
                 className="plugin-slot-delete"
+                data-list-item
+                data-list-name={slot}
                 aria-label={`Remove plugin slot ${slot}`}
                 title={`Remove ${slot}`}
                 disabled={disabled}
@@ -44,6 +47,8 @@ export default function RecPluginRack({ audio, dispatch }: RecPluginRackProps) {
         <button
           type="button"
           className="plugin-slot add"
+          data-list-item
+          data-list-name="Add plugin"
           aria-label="Add plugin slot"
           disabled={disabled}
           onClick={() => dispatch({ type: "recAddPluginSlot" })}
@@ -51,7 +56,7 @@ export default function RecPluginRack({ audio, dispatch }: RecPluginRackProps) {
           <span className="plugin-add-plus" aria-hidden="true">+</span>
           <span className="plugin-add-label">Add plugin</span>
         </button>
-      </div>
+      </RovingList>
     </section>
   );
 }

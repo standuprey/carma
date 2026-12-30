@@ -10,6 +10,8 @@ import {
   type SoundbankAssignmentTarget,
 } from "../state/soundbank";
 import { SoundbankAssignModal, SoundPickerModal } from "./SoundbankModals";
+import { useKeymap } from "../input/keymap";
+import RovingList from "../input/RovingList";
 import "../components/pluginSlots.css";
 import "./soundbank.css";
 
@@ -65,6 +67,54 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
 
   const closeAssign = () => setAssignOpen(false);
   const closePicker = () => setPickerTarget(null);
+
+  useKeymap([
+    { keys: ["h"], run: () => dispatch({ type: "openScreen", screen: "lib" }) },
+    {
+      keys: ["e"],
+      run: () => {
+        const input = document.querySelector<HTMLInputElement>('.sb-screen input[aria-label="Sound name"]:not(:disabled)');
+        input?.focus();
+      },
+    },
+    { keys: ["b"], run: () => document.querySelector<HTMLInputElement>('.sb-screen input[aria-label="Soundbank name"]')?.focus() },
+    { keys: ["a"], run: () => { if (selectedSound && !assignOpen) setAssignOpen(true); } },
+    { keys: ["u"], run: () => { if (assignedToCurrentBank) dispatch({ type: "unassignSelectedSound" }); } },
+    { keys: ["p"], run: () => { if (selectedSound) dispatch({ type: "detectPitch", soundId: selectedSound.id }); } },
+    {
+      keys: ["t"],
+      run: () => {
+        if (selectedSound && pitch && bankType === "pad") dispatch({ type: "assignSelectedSoundToAllNotes" });
+      },
+    },
+    { keys: ["o", "d"], run: () => dispatch({ type: "setSoundbankType", bankType: "drum" }) },
+    { keys: ["o", "p"], run: () => dispatch({ type: "setSoundbankType", bankType: "pad" }) },
+    { keys: ["i"], run: () => document.querySelector<HTMLInputElement>('.sb-screen input[aria-label="AI prompt"]')?.focus() },
+    {
+      keys: ["x"],
+      run: () => {
+        const active = document.activeElement;
+        if (!(active instanceof HTMLElement)) return;
+        const key = active.closest(".key");
+        if (key) {
+          key.querySelector<HTMLButtonElement>(".key-clear")?.click();
+          return;
+        }
+        const pad = active.closest(".pad-tile");
+        pad?.querySelector<HTMLButtonElement>(".pad-clear")?.click();
+      },
+    },
+    { keys: ["m"], run: () => dispatch({ type: "addPluginSlot" }) },
+    ...(assignOpen || pickerTarget
+      ? [{
+          keys: ["escape"],
+          run: () => {
+            if (assignOpen) closeAssign();
+            else if (pickerTarget) closePicker();
+          },
+        }]
+      : []),
+  ]);
 
   return (
     <main className="sb-screen" aria-label="Soundbank screen">
@@ -298,7 +348,7 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
                     <h2>Pad keys · C3–B3</h2>
                     <span>One sound across the whole range · click a key to assign</span>
                   </div>
-                  <div className="key-grid" role="group" aria-label="Pad keys">
+                  <RovingList className="key-grid" role="group" aria-label="Pad keys">
                     {PAD_KEY_NOTES.map((note: PadKeyNote) => {
                       const soundId = keys[note] ?? null;
                       const assignedName = soundName(soundId);
@@ -311,6 +361,8 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
                           <button
                             type="button"
                             className="key-hit"
+                            data-list-item
+                            data-list-name={note}
                             aria-label={assignedName ? `Replace sound on ${note}` : `Assign sound to ${note}`}
                             onClick={() => setPickerTarget({ kind: "key", note })}
                           >
@@ -332,7 +384,7 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
                         </div>
                       );
                     })}
-                  </div>
+                  </RovingList>
                 </>
               ) : (
                 <>
@@ -340,7 +392,7 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
                     <h2>Drum pads</h2>
                     <span>Each pad holds its own sound · click a pad to assign</span>
                   </div>
-                  <div className="pad-grid" role="group" aria-label="Drum pads">
+                  <RovingList className="pad-grid" role="group" aria-label="Drum pads">
                     {Array.from({ length: DRUM_PAD_COUNT }, (_, index) => {
                       const soundId = pads[String(index)] ?? null;
                       const assignedName = soundName(soundId);
@@ -350,6 +402,8 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
                           <button
                             type="button"
                             className="pad-hit"
+                            data-list-item
+                            data-list-name={`Pad ${padNumber}`}
                             aria-label={
                               assignedName ? `Replace sound on Pad ${padNumber}` : `Assign sound to Pad ${padNumber}`
                             }
@@ -373,7 +427,7 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
                         </div>
                       );
                     })}
-                  </div>
+                  </RovingList>
                 </>
               )}
             </div>
@@ -385,7 +439,7 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
             <h2>Plugin slots</h2>
             <span className="hint">Visible in-memory chain</span>
           </header>
-          <div className="plugin-row">
+          <RovingList className="plugin-row">
             {pluginSlots.map((slot) => (
               <div className="plugin-slot" key={slot}>
                 <div className="plugin-head">
@@ -393,6 +447,8 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
                   <button
                     type="button"
                     className="plugin-slot-delete"
+                    data-list-item
+                    data-list-name={slot}
                     aria-label={`Remove plugin slot ${slot}`}
                     title={`Remove ${slot}`}
                     onClick={() => dispatch({ type: "removePluginSlot", slot })}
@@ -409,13 +465,15 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
             <button
               type="button"
               className="plugin-slot add"
+              data-list-item
+              data-list-name="Add plugin"
               aria-label="Add plugin slot"
               onClick={() => dispatch({ type: "addPluginSlot" })}
             >
               <span className="plugin-add-plus">+</span>
               <span className="plugin-add-label">Add plugin</span>
             </button>
-          </div>
+          </RovingList>
           {pendingPrompt && (
             <div className="prompt-status" role="status">
               <i />

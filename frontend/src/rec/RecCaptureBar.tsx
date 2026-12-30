@@ -1,6 +1,7 @@
 import { useState, type ChangeEvent, type Dispatch } from "react";
 import type { RecAudio } from "../state/rec";
 import type { ShellAction } from "../state/shellState";
+import { useKeymap } from "../input/keymap";
 
 interface RecCaptureBarProps {
   audio: RecAudio | null;
@@ -9,6 +10,18 @@ interface RecCaptureBarProps {
 
 export default function RecCaptureBar({ audio, dispatch }: RecCaptureBarProps) {
   const [monitors, setMonitors] = useState(["Monitor · Output 1-2"]);
+  const [inputs, setInputs] = useState([true, false]);
+
+  const toggleInput = (index: number) =>
+    setInputs((current) => current.map((value, at) => (at === index ? !value : value)));
+  const addMonitor = () =>
+    setMonitors((items) => [...items, `Monitor · Output ${items.length + 1}-${items.length + 2}`]);
+
+  useKeymap([
+    { keys: ["1"], run: () => toggleInput(0) },
+    { keys: ["2"], run: () => toggleInput(1) },
+    { keys: ["m"], run: addMonitor },
+  ]);
 
   const handleImport = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0];
@@ -21,11 +34,23 @@ export default function RecCaptureBar({ audio, dispatch }: RecCaptureBarProps) {
       <div className="inputs-row">
         <span className="bar-label">Inputs</span>
         <label className="input-chip">
-          <input className="state" type="checkbox" defaultChecked aria-label="Input 1" />
+          <input
+            className="state"
+            type="checkbox"
+            checked={inputs[0]}
+            aria-label="Input 1"
+            onChange={() => toggleInput(0)}
+          />
           Input 1 · Scarlett Solo
         </label>
         <label className="input-chip">
-          <input className="state" type="checkbox" aria-label="Input 2" />
+          <input
+            className="state"
+            type="checkbox"
+            checked={inputs[1]}
+            aria-label="Input 2"
+            onChange={() => toggleInput(1)}
+          />
           Input 2 · Scarlett Solo
         </label>
         {monitors.map((monitor) => (
@@ -34,7 +59,7 @@ export default function RecCaptureBar({ audio, dispatch }: RecCaptureBarProps) {
         <button
           type="button"
           className="btn ghost small"
-          onClick={() => setMonitors((items) => [...items, `Monitor · Output ${items.length + 1}-${items.length + 2}`])}
+          onClick={addMonitor}
         >
           + Monitor
         </button>

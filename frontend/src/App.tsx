@@ -11,13 +11,13 @@ import { useBarWorkspace } from "./design/useBarWorkspace";
 import { useShellState } from "./state/useShellState";
 import { songTimelineBars, type Section } from "./state/fixtures";
 import type { Command } from "./input/commands";
-import { useKeyboardShortcuts } from "./input/useKeyboardShortcuts";
 import { useMidiControl } from "./input/useMidiControl";
+import { KeymapProvider, useKeymap } from "./input/keymap";
 import "./shell/shell.css";
 import "./design/bar.css";
 import "./rec/rec.css";
 
-export default function App() {
+function CarmaApp() {
   const { state, dispatch } = useShellState();
   const workspace = useBarWorkspace();
   const { timelineLength, setTimelineLength, cycleRowSize } = workspace;
@@ -69,7 +69,16 @@ export default function App() {
   };
 
   useMidiControl(runCommand);
-  useKeyboardShortcuts(runCommand);
+  useKeymap([
+    { keys: ["space"], run: () => dispatch({ type: "togglePlay" }) },
+    { keys: ["n", "b"], run: () => dispatch({ type: "openScreen", screen: "bar" }) },
+    { keys: ["n", "s"], run: () => dispatch({ type: "openScreen", screen: "song" }) },
+    { keys: ["n", "l"], run: () => dispatch({ type: "openScreen", screen: "lib" }) },
+    { keys: ["n", "k"], run: () => dispatch({ type: "openScreen", screen: "soundbank" }) },
+    { keys: ["n", "r"], run: () => dispatch({ type: "openScreen", screen: "rec" }) },
+    { keys: ["n", "g"], run: () => dispatch({ type: "openScreen", screen: "settings" }) },
+    { keys: ["u"], run: () => { if (state.screen === "rec") dispatch({ type: "recUndo" }); } },
+  ]);
 
   const activeScreen = state.screen === "bar" || state.screen === "song" ? state.screen : null;
 
@@ -123,5 +132,13 @@ export default function App() {
       {state.screen === "soundbank" && <SoundbankScreen state={state} dispatch={dispatch} />}
       {state.screen === "settings" && <PlaceholderScreen {...placeholders.settings} />}
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <KeymapProvider>
+      <CarmaApp />
+    </KeymapProvider>
   );
 }
