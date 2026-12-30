@@ -53,8 +53,13 @@ describe("Bar rows", () => {
     expect(screen.getByRole("button", { name: "Pad note C#min4" })).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole("group", { name: "Pad note C#min4 options" })).getByRole("button", { name: "5" }));
     expect(screen.getByRole("button", { name: "Pad note C#min5" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "D kit Moss Kit" }));
+    fireEvent.click(screen.getByRole("button", { name: "D kit Ember Pad" }));
     const dKitOptions = screen.getByRole("group", { name: "D kit options" });
+    expect(within(dKitOptions).getByRole("button", { name: /Moss Pad/ })).toBeInTheDocument();
+    expect(within(dKitOptions).getByRole("button", { name: /Ember Pad/ })).toBeInTheDocument();
+    expect(within(dKitOptions).getByRole("button", { name: /Night Pad/ })).toBeInTheDocument();
+    expect(within(dKitOptions).getByRole("button", { name: /Dust Pad/ })).toBeInTheDocument();
+    expect(within(dKitOptions).queryByRole("button", { name: /Moss Kit/ })).not.toBeInTheDocument();
     fireEvent.click(within(dKitOptions).getByRole("button", { name: /Test Counter/ }));
     expect(screen.getByRole("button", { name: "D kit Test Counter" })).toBeInTheDocument();
   });

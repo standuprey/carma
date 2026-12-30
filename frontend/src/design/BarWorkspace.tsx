@@ -1,5 +1,5 @@
 import { useEffect, type Dispatch } from "react";
-import { cloneRows, nextItemLabel, type BeatPattern, type Fixtures, type PadPattern, type Section, type TimelineRow } from "../state/fixtures";
+import { cloneRows, nextItemLabel, type BeatPattern, type PadPattern, type Section, type TimelineRow } from "../state/fixtures";
 import type { ShellAction, ShellState } from "../state/shellState";
 import type { BarWorkspaceState } from "./useBarWorkspace";
 import "./barRows.css";
@@ -22,7 +22,7 @@ const CHORDS = [
 ] as const;
 const OCTAVES = [0, 1, 2, 3, 4, 5];
 const BEAT_KITS = ["rust", "moss", "rust", "glass"];
-const PAD_KITS = ["glass", "moss", "glass", "rust"];
+const PAD_KITS = ["moss-pad", "ember-pad", "moss-pad", "night-pad"];
 
 interface BarWorkspaceProps {
   state: ShellState;
@@ -44,21 +44,13 @@ function instrumentOptions() {
   return INSTRUMENTS;
 }
 
-function kitById(fixtures: Fixtures, id: string) {
-  return (
-    fixtures.soundbanks.find((bank) => bank.id === id) ??
-    fixtures.clapInstruments.find((item) => item.id === id) ??
-    fixtures.soundbanks[0]
-  );
-}
-
 function displayNote(row: TimelineRow): string {
   const chord = row.chord && row.chord !== "none" ? row.chord : "";
   return `${row.label}${chord}`;
 }
 
 export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspaceProps) {
-  const { fixtures, selection } = state;
+  const { fixtures, selection, library } = state;
   const { timelineLength, edits, setEdits, meta, setMeta, openPicker, setOpenPicker } = workspace;
 
   const beat = fixtures.beats.find((item) => item.id === selection.beat) ?? fixtures.beats[0];
@@ -150,7 +142,14 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
   }, [openPicker, setOpenPicker]);
 
   const selectKits = (variant: "pad" | "beat") =>
-    variant === "pad" ? [...fixtures.soundbanks, ...fixtures.clapInstruments] : fixtures.soundbanks;
+    variant === "pad"
+      ? [
+          ...library.soundbanks.soundbanks
+            .filter((bank) => bank.type === "pad")
+            .map((bank) => ({ id: bank.id, name: bank.name, color: bank.color })),
+          ...fixtures.clapInstruments,
+        ]
+      : fixtures.soundbanks;
 
   const saveBeat = () => {
     dispatch({ type: "saveBeat", beat: { ...beat, notes: cloneRows(rowsFor("beat")) } });
@@ -316,8 +315,12 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
 
   const renderNoteRow = (variant: "beat" | "pad", row: TimelineRow, index: number) => {
     const pickerBase = `${variant}:${variant === "beat" ? beat.id : pad.id}:${index}`;
-    const kit = kitById(fixtures, row.kitId ?? "");
     const kits = selectKits(variant);
+    const kit = kits.find((item) => item.id === row.kitId) ?? kits[0] ?? {
+      id: "",
+      name: "No soundbank",
+      color: "var(--border-strong)",
+    };
     const noteDisplay = variant === "pad" ? displayNote(row) : row.label;
     const notePickerKey = `${pickerBase}:note`;
     const kitPickerKey = `${pickerBase}:kit`;
