@@ -53,8 +53,6 @@ export default function TopBar({
         </button>
         <span className="readout-value">{String(bar + 1).padStart(3, "0")}.1</span>
         <span className="readout-value">120 <small>BPM</small></span>
-        <span className="readout-value">4/4</span>
-        <div className="mini-meter" aria-hidden="true"><i /><i /></div>
       </div>
 
       <div className="top-actions">

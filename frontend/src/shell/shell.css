@@ -160,29 +160,6 @@ body {
   font-size: 9px;
 }
 
-.mini-meter {
-  display: flex;
-  gap: 2px;
-  height: 24px;
-  align-items: flex-end;
-}
-
-.mini-meter i {
-  width: 3px;
-  height: 30%;
-  border-radius: 2px;
-  background: var(--border-strong);
-}
-
-.app[data-playing="true"] .mini-meter i {
-  background: var(--sage);
-  animation: meter 0.75s ease-in-out infinite alternate;
-}
-
-.app[data-playing="true"] .mini-meter i + i {
-  animation-delay: 0.2s;
-}
-
 .top-actions {
   justify-self: end;
   display: flex;
@@ -888,10 +865,6 @@ body {
     --rail-open: 168px;
     --rail-collapsed: 32px;
     --rail: var(--rail-collapsed);
-  }
-
-  .mini-meter {
-    display: none;
   }
 
   .transport {

@@ -132,20 +132,6 @@ body {
   font-size: 9px;
 }
 
-.mini-meter {
-  display: flex;
-  gap: 2px;
-  height: 24px;
-  align-items: flex-end;
-}
-
-.mini-meter i {
-  width: 3px;
-  height: 30%;
-  border-radius: 2px;
-  background: var(--border-strong);
-}
-
 .top-actions {
   justify-self: end;
   display: flex;
