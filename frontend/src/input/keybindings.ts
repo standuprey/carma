@@ -28,6 +28,7 @@ export const KEYBINDING_GROUPS: KeybindingGroup[] = [
     title: "Lists, pickers and text fields",
     entries: [
       { keys: "↑ ↓ ← →", description: "Move through the focused list or picker" },
+      { keys: "← →", description: "Switch between columns in the note picker" },
       { keys: "Enter", description: "Activate the focused item or toggle a focused list checkbox" },
       { keys: "letter", description: "Jump to the next item starting with that letter; repeat to cycle" },
       { keys: "Tab Shift+Tab", description: "Move focus to the next or previous control" },

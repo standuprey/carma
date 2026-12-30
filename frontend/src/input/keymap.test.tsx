@@ -93,6 +93,20 @@ describe("keyboard keymaps", () => {
     expect(document.activeElement).toHaveAttribute("aria-label", "Edit Take 1");
   });
 
+  it("switches between note picker columns with Left and Right", () => {
+    render(<App />);
+    press("p");
+    press("1");
+    press("r");
+    expect(document.activeElement).toHaveTextContent("C");
+    press("ArrowRight", document.activeElement ?? document.body);
+    expect(document.activeElement).toHaveTextContent("—");
+    press("ArrowRight", document.activeElement ?? document.body);
+    expect(document.activeElement).toHaveTextContent("0");
+    press("ArrowLeft", document.activeElement ?? document.body);
+    expect(document.activeElement).toHaveTextContent("—");
+  });
+
   it("opens the Song add menu from the keyboard", () => {
     render(<App />);
     press("n");

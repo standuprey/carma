@@ -35,6 +35,7 @@ Text fields, search boxes and native selects keep their normal typing behavior;
 | Keys | Action |
 | --- | --- |
 | `↑` `↓` `←` `→` | Move through the focused list or picker |
+| `←` `→` | Switch between columns in the note picker |
 | `Enter` | Activate the focused item or toggle a focused list checkbox |
 | first letter | Jump to the next item whose visible name starts with that letter; press the same letter again to cycle through matching items |
 | `Tab` `Shift+Tab` | Move focus to the next or previous control |

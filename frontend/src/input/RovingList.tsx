@@ -3,7 +3,7 @@ import { isTypingTarget } from "./keymap";
 
 const ITEM_SELECTOR = "[data-list-item]";
 
-export function useRovingList<T extends HTMLElement>() {
+export function useRovingList<T extends HTMLElement>(verticalOnly = false) {
   const ref = useRef<T>(null);
   const repeat = useRef<{ letter: string; index: number }>({ letter: "", index: -1 });
 
@@ -25,6 +25,7 @@ export function useRovingList<T extends HTMLElement>() {
       const current = active ? items.findIndex((item) => item === active || item.contains(active)) : -1;
 
       if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+        if (verticalOnly && event.key === "ArrowRight") return;
         event.preventDefault();
         event.stopPropagation();
         repeat.current = { letter: "", index: -1 };
@@ -32,6 +33,7 @@ export function useRovingList<T extends HTMLElement>() {
         return;
       }
       if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+        if (verticalOnly && event.key === "ArrowLeft") return;
         event.preventDefault();
         event.stopPropagation();
         repeat.current = { letter: "", index: -1 };
@@ -89,10 +91,11 @@ export function useRovingList<T extends HTMLElement>() {
 
 interface RovingListProps extends HTMLAttributes<HTMLElement> {
   as?: "div" | "section" | "nav" | "ul";
+  verticalOnly?: boolean;
 }
 
-export default function RovingList({ as = "div", ...props }: RovingListProps) {
-  const ref = useRovingList<HTMLElement>();
+export default function RovingList({ as = "div", verticalOnly = false, ...props }: RovingListProps) {
+  const ref = useRovingList<HTMLElement>(verticalOnly);
   const Tag = as;
   return <Tag ref={ref as never} {...props} />;
 }

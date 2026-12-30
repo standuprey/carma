@@ -1,4 +1,4 @@
-import { useEffect, useState, type Dispatch } from "react";
+import { useEffect, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { cloneRows, nextItemLabel, type BeatPattern, type PadPattern, type Section, type TimelineRow } from "../state/fixtures";
 import type { ShellAction, ShellState } from "../state/shellState";
 import type { BarWorkspaceState } from "./useBarWorkspace";
@@ -328,6 +328,24 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
     return () => window.clearTimeout(timer);
   }, [stepPending]);
 
+  const handlePickerColumnsKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement)) return;
+    const columns = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(".picker-col"));
+    const columnIndex = columns.findIndex((column) => column.contains(active));
+    if (columnIndex < 0) return;
+    const delta = event.key === "ArrowRight" ? 1 : -1;
+    const nextColumn = columns[(columnIndex + delta + columns.length) % columns.length];
+    const currentItems = Array.from(columns[columnIndex].querySelectorAll<HTMLElement>("[data-list-item]"));
+    const nextItems = Array.from(nextColumn.querySelectorAll<HTMLElement>("[data-list-item]"));
+    if (nextItems.length === 0) return;
+    const itemIndex = Math.max(0, currentItems.indexOf(active));
+    nextItems[Math.min(itemIndex, nextItems.length - 1)]?.focus();
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
   const stepLabels = Array.from({ length: timelineLength }, (_, index) => `${Math.floor(index / 4) + 1}.${(index % 4) + 1}`);
 
   const renderLibrary = (section: Section, items: { id: string; label: string; name: string }[]) => (
@@ -518,7 +536,12 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
               </span>
             </button>
             {noteOpen && (
-              <div className="picker-pop note-pop three-col" role="group" aria-label={`${rowName} options`}>
+              <div
+                className="picker-pop note-pop three-col"
+                role="group"
+                aria-label={`${rowName} options`}
+                onKeyDown={handlePickerColumnsKeyDown}
+              >
                 {variant === "beat" ? (
                   <RovingList className="picker-col" aria-label="Instruments">
                     <div className="picker-col-title">Instrument</div>
@@ -541,7 +564,7 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
                   </RovingList>
                 ) : (
                   <>
-                    <RovingList className="picker-col" aria-label="Notes">
+                    <RovingList className="picker-col" aria-label="Notes" verticalOnly>
                       <div className="picker-col-title">Note</div>
                       {NOTES.map((note) => (
                         <button
@@ -557,7 +580,7 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
                         </button>
                       ))}
                     </RovingList>
-                    <RovingList className="picker-col" aria-label="Chords">
+                    <RovingList className="picker-col" aria-label="Chords" verticalOnly>
                       <div className="picker-col-title">Chord</div>
                       {CHORDS.map(([label, slug]) => (
                         <button
@@ -572,7 +595,7 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
                         </button>
                       ))}
                     </RovingList>
-                    <RovingList className="picker-col" aria-label="Octaves">
+                    <RovingList className="picker-col" aria-label="Octaves" verticalOnly>
                       <div className="picker-col-title">Octave</div>
                       {OCTAVES.map((octave) => (
                         <button
