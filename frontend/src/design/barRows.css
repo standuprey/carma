@@ -1163,3 +1163,41 @@
 .topbar-meta .control-label { margin-right: 4px; color: var(--dim); font-size: 9px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
 .topbar-meta .seg { padding: 3px 7px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface-3); color: var(--text); font-size: 10px; font-weight: 600; }
 .bar-rows .notes-row-wrap { display: block; }
+
+.bar-rows .note-row.muted .note-cell,
+.bar-rows .note-row.muted .cells {
+  opacity: 0.35;
+}
+
+.bar-rows .picker-footer {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.bar-rows .picker-action {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--dim);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bar-rows .picker-action:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.bar-rows .picker-action.danger:hover {
+  border-color: var(--beat);
+  color: var(--beat);
+}

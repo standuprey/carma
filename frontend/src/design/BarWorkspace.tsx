@@ -1,4 +1,4 @@
-import { useEffect, type Dispatch } from "react";
+import { useEffect, useState, type Dispatch } from "react";
 import { cloneRows, nextItemLabel, type BeatPattern, type PadPattern, type Section, type TimelineRow } from "../state/fixtures";
 import type { ShellAction, ShellState } from "../state/shellState";
 import type { BarWorkspaceState } from "./useBarWorkspace";
@@ -37,6 +37,7 @@ function normalizedRow(row: TimelineRow, index: number, variant: "beat" | "pad")
     pan: row.pan ?? 0,
     chord: row.chord ?? "none",
     octave: row.octave ?? 4,
+    muted: row.muted ?? false,
   };
 }
 
@@ -52,6 +53,7 @@ function displayNote(row: TimelineRow): string {
 export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspaceProps) {
   const { fixtures, selection, library } = state;
   const { timelineLength, edits, setEdits, meta, setMeta, openPicker, setOpenPicker } = workspace;
+  const [pendingRemove, setPendingRemove] = useState<{ variant: "beat" | "pad"; index: number; label: string } | null>(null);
 
   const beat = fixtures.beats.find((item) => item.id === selection.beat) ?? fixtures.beats[0];
   const pad = fixtures.pads.find((item) => item.id === selection.pad) ?? fixtures.pads[0];
@@ -140,6 +142,21 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
     document.addEventListener("mousedown", closeOnOutsideClick);
     return () => document.removeEventListener("mousedown", closeOnOutsideClick);
   }, [openPicker, setOpenPicker]);
+
+  const silenceRow = (variant: "beat" | "pad", index: number) => {
+    updateRow(variant, index, (row) => ({ ...row, muted: true }));
+    setOpenPicker(null);
+  };
+
+  const confirmRemoveRow = () => {
+    if (!pendingRemove) return;
+    const rows = rowsFor(pendingRemove.variant);
+    setRows(
+      pendingRemove.variant,
+      rows.filter((_, index) => index !== pendingRemove.index),
+    );
+    setPendingRemove(null);
+  };
 
   const selectKits = (variant: "pad" | "beat") =>
     variant === "pad"
@@ -327,9 +344,15 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
     const noteOpen = openPicker === notePickerKey;
     const kitOpen = openPicker === kitPickerKey;
     const rowName = variant === "pad" ? `Pad note ${noteDisplay}${row.octave}` : `Beat instrument ${row.label}`;
+    const rowLabel = variant === "pad" ? `${noteDisplay}${row.octave}` : row.label;
 
     return (
-      <div className="grid-row note-row" role="row" key={`${index}-${row.label}`}>
+      <div
+        className={`grid-row note-row${row.muted ? " muted" : ""}`}
+        data-muted={row.muted ? "true" : "false"}
+        role="row"
+        key={`${index}-${row.label}`}
+      >
         <div className="note-cell">
           <div className={`note-picker${noteOpen ? " open" : ""}`}>
             <button
@@ -416,6 +439,21 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
                     </div>
                   </>
                 )}
+                <div className="picker-footer">
+                  <button type="button" className="picker-action" onClick={() => silenceRow(variant, index)}>
+                    Silence
+                  </button>
+                  <button
+                    type="button"
+                    className="picker-action danger"
+                    onClick={() => {
+                      setOpenPicker(null);
+                      setPendingRemove({ variant, index, label: rowLabel });
+                    }}
+                  >
+                    Remove
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -578,6 +616,22 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
           fixtures.bassTakes,
         )}
       </div>
+      {pendingRemove && (
+        <div className="modal-confirm" role="dialog" aria-modal="true" aria-label={`Remove ${pendingRemove.label}?`}>
+          <div className="modal-card">
+            <h2>Remove “{pendingRemove.label}”?</h2>
+            <p>This removes the row from the in-memory pattern.</p>
+            <div className="modal-actions">
+              <button type="button" className="btn" onClick={() => setPendingRemove(null)}>
+                Cancel
+              </button>
+              <button type="button" className="btn danger" onClick={confirmRemoveRow}>
+                Remove
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {sections.length === 0 && null}
     </main>
   );

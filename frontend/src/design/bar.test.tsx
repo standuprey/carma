@@ -73,6 +73,70 @@ describe("Bar rows", () => {
     expect(screen.getAllByRole("button", { name: "Beat instrument Snare" })).toHaveLength(2);
   });
 
+  it("silences and removes beat instrument rows from the popover", () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Beat instrument Kick" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Beat instrument Kick options" })).getByRole("button", {
+        name: "Silence",
+      }),
+    );
+    expect(screen.queryByRole("group", { name: "Beat instrument Kick options" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Kick step 1").closest('[role="row"]')).toHaveAttribute("data-muted", "true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Beat instrument Kick" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Beat instrument Kick options" })).getByRole("button", {
+        name: "Remove",
+      }),
+    );
+    let dialog = screen.getByRole("dialog", { name: "Remove Kick?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Beat instrument Kick" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Beat instrument Kick" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Beat instrument Kick options" })).getByRole("button", {
+        name: "Remove",
+      }),
+    );
+    dialog = screen.getByRole("dialog", { name: "Remove Kick?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    expect(screen.queryByRole("button", { name: "Beat instrument Kick" })).not.toBeInTheDocument();
+  });
+
+  it("silences and removes pad rows from the popover", () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Pad note C4" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Pad note C4 options" })).getByRole("button", {
+        name: "Silence",
+      }),
+    );
+    expect(screen.queryByRole("group", { name: "Pad note C4 options" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("C step 1").closest('[role="row"]')).toHaveAttribute("data-muted", "true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Pad note C4" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Pad note C4 options" })).getByRole("button", {
+        name: "Remove",
+      }),
+    );
+    let dialog = screen.getByRole("dialog", { name: "Remove C4?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Pad note C4" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Pad note C4" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Pad note C4 options" })).getByRole("button", {
+        name: "Remove",
+      }),
+    );
+    dialog = screen.getByRole("dialog", { name: "Remove C4?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    expect(screen.queryByRole("button", { name: "Pad note C4" })).not.toBeInTheDocument();
+  });
+
   it("closes an open picker when clicking outside it", () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "Pad note C4" }));

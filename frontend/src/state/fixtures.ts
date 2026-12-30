@@ -9,6 +9,7 @@ export interface TimelineRow {
   pan?: number;
   chord?: string;
   octave?: number;
+  muted?: boolean;
 }
 
 export interface Soundbank {
