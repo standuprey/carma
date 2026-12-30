@@ -87,6 +87,29 @@ describe("Bar rows", () => {
     fireEvent.click(screen.getByRole("button", { name: "Beat instrument Kick" }));
     fireEvent.click(
       within(screen.getByRole("group", { name: "Beat instrument Kick options" })).getByRole("button", {
+        name: "Unsilence",
+      }),
+    );
+    expect(screen.getByLabelText("Kick step 1").closest('[role="row"]')).toHaveAttribute("data-muted", "false");
+
+    fireEvent.click(screen.getByRole("button", { name: "Beat instrument Kick" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Beat instrument Kick options" })).getByRole("button", {
+        name: "Silence",
+      }),
+    );
+    expect(screen.getByLabelText("Kick step 1").closest('[role="row"]')).toHaveAttribute("data-muted", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Beat instrument Kick" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Beat instrument Kick options" })).getByRole("button", {
+        name: "Kick",
+      }),
+    );
+    expect(screen.getByLabelText("Kick step 1").closest('[role="row"]')).toHaveAttribute("data-muted", "false");
+
+    fireEvent.click(screen.getByRole("button", { name: "Beat instrument Kick" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Beat instrument Kick options" })).getByRole("button", {
         name: "Remove",
       }),
     );
@@ -115,6 +138,19 @@ describe("Bar rows", () => {
     );
     expect(screen.queryByRole("group", { name: "Pad note C4 options" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("C step 1").closest('[role="row"]')).toHaveAttribute("data-muted", "true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Pad note C4" }));
+    expect(
+      within(screen.getByRole("group", { name: "Pad note C4 options" })).getByRole("button", {
+        name: "Unsilence",
+      }),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Pad note C4 options" })).getByRole("button", {
+        name: "Unsilence",
+      }),
+    );
+    expect(screen.getByLabelText("C step 1").closest('[role="row"]')).toHaveAttribute("data-muted", "false");
 
     fireEvent.click(screen.getByRole("button", { name: "Pad note C4" }));
     fireEvent.click(

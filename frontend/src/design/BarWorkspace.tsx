@@ -87,11 +87,20 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
     });
   };
 
-  const updateRow = (variant: "beat" | "pad", index: number, update: (row: TimelineRow) => TimelineRow) => {
+  const updateRow = (
+    variant: "beat" | "pad",
+    index: number,
+    update: (row: TimelineRow) => TimelineRow,
+    clearMuted = false,
+  ) => {
     const rows = rowsFor(variant);
     setRows(
       variant,
-      rows.map((row, rowIndex) => (rowIndex === index ? update(row) : row)),
+      rows.map((row, rowIndex) => {
+        if (rowIndex !== index) return row;
+        const next = update(row);
+        return clearMuted ? { ...next, muted: false } : next;
+      }),
     );
   };
 
@@ -143,8 +152,8 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
     return () => document.removeEventListener("mousedown", closeOnOutsideClick);
   }, [openPicker, setOpenPicker]);
 
-  const silenceRow = (variant: "beat" | "pad", index: number) => {
-    updateRow(variant, index, (row) => ({ ...row, muted: true }));
+  const toggleSilenceRow = (variant: "beat" | "pad", index: number) => {
+    updateRow(variant, index, (row) => ({ ...row, muted: !row.muted }));
     setOpenPicker(null);
   };
 
@@ -385,7 +394,7 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
                         type="button"
                         className={`picker-item${row.label === instrument ? " selected" : ""}`}
                         onClick={() => {
-                          updateRow("beat", index, (current) => ({ ...current, label: instrument }));
+                          updateRow("beat", index, (current) => ({ ...current, label: instrument }), true);
                           setOpenPicker(null);
                         }}
                       >
@@ -402,7 +411,7 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
                           key={note}
                           type="button"
                           className={`picker-item${row.label === note ? " selected" : ""}`}
-                          onClick={() => updateRow("pad", index, (current) => ({ ...current, label: note }))}
+                          onClick={() => updateRow("pad", index, (current) => ({ ...current, label: note }), true)}
                         >
                           <span className="picker-name">{note}</span>
                         </button>
@@ -415,7 +424,7 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
                           key={slug}
                           type="button"
                           className={`picker-item${(row.chord ?? "none") === slug ? " selected" : ""}`}
-                          onClick={() => updateRow("pad", index, (current) => ({ ...current, chord: slug }))}
+                          onClick={() => updateRow("pad", index, (current) => ({ ...current, chord: slug }), true)}
                         >
                           <span className="picker-name">{label}</span>
                         </button>
@@ -429,7 +438,7 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
                           type="button"
                           className={`picker-item${row.octave === octave ? " selected" : ""}`}
                           onClick={() => {
-                            updateRow("pad", index, (current) => ({ ...current, octave }));
+                            updateRow("pad", index, (current) => ({ ...current, octave }), true);
                             setOpenPicker(null);
                           }}
                         >
@@ -440,8 +449,8 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
                   </>
                 )}
                 <div className="picker-footer">
-                  <button type="button" className="picker-action" onClick={() => silenceRow(variant, index)}>
-                    Silence
+                  <button type="button" className="picker-action" onClick={() => toggleSilenceRow(variant, index)}>
+                    {row.muted ? "Unsilence" : "Silence"}
                   </button>
                   <button
                     type="button"
@@ -476,7 +485,7 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
                     key={item.id}
                     type="button"
                     className={`picker-item${kit.id === item.id ? " selected" : ""}`}
-                    onClick={() => updateRow(variant, index, (current) => ({ ...current, kitId: item.id }))}
+                    onClick={() => updateRow(variant, index, (current) => ({ ...current, kitId: item.id }), true)}
                   >
                     <span className="swatch" style={{ background: item.color }} />
                     <span className="picker-name">{item.name}</span>
