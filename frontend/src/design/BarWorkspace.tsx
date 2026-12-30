@@ -2,7 +2,7 @@ import { useEffect, useState, type Dispatch } from "react";
 import { cloneRows, nextItemLabel, type BeatPattern, type PadPattern, type Section, type TimelineRow } from "../state/fixtures";
 import type { ShellAction, ShellState } from "../state/shellState";
 import type { BarWorkspaceState } from "./useBarWorkspace";
-import { useKeymap, type KeyBinding } from "../input/keymap";
+import { useKeymap, useKeymapHint, type KeyBinding } from "../input/keymap";
 import RovingList from "../input/RovingList";
 import "./barRows.css";
 
@@ -321,6 +321,12 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
     }
   }
   useKeymap(bindings);
+  useKeymapHint(stepPending !== null ? `step ${stepPending || "…"} · t toggles · Esc cancels` : null);
+  useEffect(() => {
+    if (stepPending === null) return;
+    const timer = window.setTimeout(() => setStepPending(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [stepPending]);
 
   const stepLabels = Array.from({ length: timelineLength }, (_, index) => `${Math.floor(index / 4) + 1}.${(index % 4) + 1}`);
 
@@ -729,7 +735,6 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
     <main className="bar-screen bar-rows" aria-label="Bar screen">
       <div className="ruler">
         <span className="ruler-title">Steps</span>
-        {stepPending !== null && <span className="key-step-hint">step {stepPending || "…"} · t toggles</span>}
         <div className="ruler-numbers" aria-hidden="true">
           {stepLabels.map((label) => (
             <span key={label}>{label}</span>

@@ -1210,11 +1210,3 @@
 .bar-rows .row.key-active > .row-library .lib-head {
   color: var(--sage);
 }
-
-.key-step-hint {
-  margin-left: 8px;
-  color: var(--sage);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 10px;
-  letter-spacing: 0.04em;
-}

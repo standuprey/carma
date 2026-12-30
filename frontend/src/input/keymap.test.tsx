@@ -1,6 +1,10 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 function press(key: string, target: Element = document.body) {
   fireEvent.keyDown(target, { key });
@@ -34,8 +38,31 @@ describe("keyboard keymaps", () => {
     render(<App />);
     const step = screen.getByLabelText("Kick step 4");
     expect(step).not.toBeChecked();
-    for (const key of ["n", "b", "b", "1", "s", "4", "t"]) press(key);
+    for (const key of ["n", "b", "b", "1", "s", "4"]) press(key);
+    expect(screen.getByLabelText("Pending keys")).toHaveTextContent("step 4 · t toggles · Esc cancels");
+    expect(document.querySelector(".key-step-hint")).toBeNull();
+    press("t");
     expect(screen.getByLabelText("Kick step 4")).toBeChecked();
+    expect(screen.queryByLabelText("Pending keys")).not.toBeInTheDocument();
+  });
+
+  it("times out pending key hints after five seconds and clears them with Escape", () => {
+    vi.useFakeTimers();
+    render(<App />);
+    press("n");
+    expect(screen.getByLabelText("Pending keys")).toHaveTextContent("n");
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(screen.queryByLabelText("Pending keys")).not.toBeInTheDocument();
+    press("s");
+    expect(screen.queryByLabelText("Beat song lane")).not.toBeInTheDocument();
+    press("Escape");
+
+    for (const key of ["b", "1", "s", "4"]) press(key);
+    expect(screen.getByLabelText("Pending keys")).toHaveTextContent("step 4");
+    press("Escape");
+    expect(screen.queryByLabelText("Pending keys")).not.toBeInTheDocument();
   });
 
   it("chooses a Bar instrument with arrows and Enter", () => {

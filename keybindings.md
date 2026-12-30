@@ -8,6 +8,9 @@ Beats row and toggles step 4). A small indicator shows the pending prefix;
 Press `?` anywhere outside a text field to show the keybindings overlay, and
 `?` or `Esc` to close it.
 
+Pending sequence hints (and Bar's `step <n>` hint) appear in a toast at the
+bottom right and clear after 5 seconds or with `Esc`.
+
 Text fields, search boxes and native selects keep their normal typing behavior;
 `Esc` leaves the field or closes the enclosing popover/modal. `Tab` and
 `Shift+Tab` move focus between controls.

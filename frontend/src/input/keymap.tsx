@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { KEYBINDING_GROUPS } from "./keybindings";
 import "./keymap.css";
 
@@ -10,6 +10,7 @@ export interface KeyBinding {
 interface KeymapContextValue {
   update: (id: symbol, bindings: KeyBinding[]) => void;
   remove: (id: symbol) => void;
+  setHint: (hint: string | null) => void;
 }
 
 const KeymapContext = createContext<KeymapContextValue | null>(null);
@@ -38,15 +39,37 @@ function normalizeKey(event: KeyboardEvent): string | null {
 export function KeymapProvider({ children }: { children: ReactNode }) {
   const registry = useRef(new Map<symbol, KeyBinding[]>());
   const pendingRef = useRef<string[]>([]);
+  const pendingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [pending, setPending] = useState<string[]>([]);
+  const [hint, setHint] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const helpRef = useRef(helpOpen);
   helpRef.current = helpOpen;
+
+  const contextValue = useMemo<KeymapContextValue>(
+    () => ({
+      update: (id, bindings) => registry.current.set(id, bindings),
+      remove: (id) => registry.current.delete(id),
+      setHint,
+    }),
+    [],
+  );
 
   useEffect(() => {
     const updatePending = (keys: string[]) => {
       pendingRef.current = keys;
       setPending(keys);
+      if (pendingTimer.current) {
+        clearTimeout(pendingTimer.current);
+        pendingTimer.current = null;
+      }
+      if (keys.length > 0) {
+        pendingTimer.current = setTimeout(() => {
+          pendingRef.current = [];
+          setPending([]);
+          pendingTimer.current = null;
+        }, 5000);
+      }
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -113,20 +136,20 @@ export function KeymapProvider({ children }: { children: ReactNode }) {
     };
 
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      if (pendingTimer.current) clearTimeout(pendingTimer.current);
+    };
   }, []);
 
+  const pendingText = hint ?? (pending.length > 0 ? `${pending.join(" ")} · Esc cancels` : null);
+
   return (
-    <KeymapContext.Provider
-      value={{
-        update: (id, bindings) => registry.current.set(id, bindings),
-        remove: (id) => registry.current.delete(id),
-      }}
-    >
+    <KeymapContext.Provider value={contextValue}>
       {children}
-      {pending.length > 0 && (
+      {pendingText && (
         <div className="keymap-pending" role="status" aria-label="Pending keys">
-          {pending.join(" ")}
+          {pendingText}
         </div>
       )}
       {helpOpen && (
@@ -156,6 +179,15 @@ export function KeymapProvider({ children }: { children: ReactNode }) {
       )}
     </KeymapContext.Provider>
   );
+}
+
+export function useKeymapHint(hint: string | null): void {
+  const context = useContext(KeymapContext);
+  useEffect(() => {
+    if (!context) return;
+    context.setHint(hint);
+    return () => context.setHint(null);
+  }, [context, hint]);
 }
 
 export function useKeymap(bindings: KeyBinding[]): void {
