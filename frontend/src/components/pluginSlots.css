@@ -46,18 +46,43 @@
   background: linear-gradient(180deg, var(--surface-3), var(--surface-2));
 }
 
-.plugin-name {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
-  font-weight: 600;
+.plugin-title {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
 }
 
-.plugin-slot-delete {
+.plugin-slot-id {
+  color: var(--faint);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.plugin-name {
+  overflow: hidden;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plugin-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+}
+
+.plugin-slot-delete,
+.plugin-slot-edit {
   display: inline-grid;
   place-items: center;
   width: 20px;
   height: 20px;
-  margin-left: auto;
   padding: 0;
   border: 0;
   border-radius: 4px;
@@ -66,12 +91,18 @@
   cursor: pointer;
 }
 
+.plugin-slot-edit:hover,
 .plugin-slot-delete:hover {
   background: var(--surface-3);
   color: var(--text);
 }
 
-.plugin-slot-delete:disabled {
+.plugin-slot-edit {
+  color: var(--sage);
+}
+
+.plugin-slot-delete:disabled,
+.plugin-slot-edit:disabled {
   opacity: 0.42;
   cursor: default;
 }
@@ -89,6 +120,66 @@
     linear-gradient(135deg, rgba(255, 255, 255, 0.018) 25%, transparent 25%, transparent 50%, rgba(255, 255, 255, 0.018) 50%, rgba(255, 255, 255, 0.018) 75%, transparent 75%),
     rgba(0, 0, 0, 0.12);
   background-size: 18px 18px;
+}
+
+.plugin-components {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.plugin-components-label {
+  color: var(--faint);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.plugin-components ul {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plugin-components li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 10.5px;
+}
+
+.plugin-component-kind {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--surface-3);
+  color: var(--dim);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 8px;
+  text-transform: uppercase;
+}
+
+.plugin-component-kind.knob {
+  color: var(--sage);
+}
+
+.plugin-component-kind.selector {
+  color: var(--pad);
+}
+
+.plugin-component-kind.monitor {
+  color: var(--beat);
 }
 
 .plugin-empty {

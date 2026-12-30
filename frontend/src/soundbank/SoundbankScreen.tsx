@@ -1,5 +1,5 @@
 import { useState, type Dispatch, type FormEvent } from "react";
-import { ChevronLeft, X } from "lucide-react";
+import { ChevronLeft } from "lucide-react";
 import type { ShellAction, ShellState } from "../state/shellState";
 import {
   DEFAULT_PLUGIN_SLOTS,
@@ -10,6 +10,8 @@ import {
   type SoundbankAssignmentTarget,
 } from "../state/soundbank";
 import { SoundbankAssignModal, SoundPickerModal } from "./SoundbankModals";
+import PluginSlotCard from "../components/PluginSlotCard";
+import { pluginForSlot } from "../components/pluginFixtures";
 import { useKeymap } from "../input/keymap";
 import RovingList from "../input/RovingList";
 import AiDiscussionSidebar from "../components/AiDiscussionSidebar";
@@ -28,6 +30,7 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
   const [assignOpen, setAssignOpen] = useState(false);
   const [pickerTarget, setPickerTarget] = useState<SoundbankAssignmentTarget | null>(null);
   const [prompt, setPrompt] = useState("");
+  const [discussionSlot, setDiscussionSlot] = useState<string | null>(null);
 
   const selectedSound = librarySelection.soundId
     ? library.sounds.sounds.find((sound) => sound.id === librarySelection.soundId) ?? null
@@ -58,6 +61,7 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
         ? editor.pendingPromptByBank[bankId] ?? null
         : null;
   const pitch = selectedSound ? editor.pitchBySound[selectedSound.id] ?? null : null;
+  const discussionPlugin = discussionSlot ? pluginForSlot(discussionSlot) : null;
   const assignedToCurrentBank = Boolean(selectedSound && currentBank?.soundIds.includes(selectedSound.id));
   const banksContainingSound = selectedSound
     ? library.soundbanks.soundbanks.filter((bank) => bank.soundIds.includes(selectedSound.id))
@@ -80,6 +84,7 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
     if (!prompt.trim()) return;
     dispatch({ type: "submitPrompt", prompt, scope: pluginScope });
     setPrompt("");
+    setDiscussionSlot(null);
   };
 
   const closeAssign = () => setAssignOpen(false);
@@ -434,26 +439,12 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
           </header>
           <RovingList className="plugin-row">
             {pluginSlots.map((slot) => (
-              <div className="plugin-slot" key={slot}>
-                <div className="plugin-head">
-                  <span className="plugin-name">{slot}</span>
-                  <button
-                    type="button"
-                    className="plugin-slot-delete"
-                    data-list-item
-                    data-list-name={slot}
-                    aria-label={`Remove plugin slot ${slot}`}
-                    title={`Remove ${slot}`}
-                    onClick={() => dispatch({ type: "removePluginSlot", slot, scope: pluginScope })}
-                  >
-                    <X size={12} aria-hidden="true" />
-                  </button>
-                </div>
-                <div className="plugin-body">
-                  <span className="plugin-empty">Empty slot</span>
-                  <span className="plugin-hint">Load a CLAP plugin</span>
-                </div>
-              </div>
+              <PluginSlotCard
+                key={slot}
+                slot={slot}
+                onRemove={(name) => dispatch({ type: "removePluginSlot", slot: name, scope: pluginScope })}
+                onDiscuss={setDiscussionSlot}
+              />
             ))}
             <button
               type="button"
@@ -512,12 +503,15 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
           onClose={closePicker}
         />
       )}
-      {pendingPrompt && (
+      {discussionPlugin ? (
+        <AiDiscussionSidebar messages={discussionPlugin.discussion} onClose={() => setDiscussionSlot(null)} />
+      ) : pendingPrompt ? (
         <AiDiscussionSidebar
-          prompt={pendingPrompt}
+          messages={[{ role: "user", content: pendingPrompt }]}
+          waiting
           onClose={() => dispatch({ type: "clearPrompt", scope: pluginScope })}
         />
-      )}
+      ) : null}
     </main>
   );
 }

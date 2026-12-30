@@ -1,13 +1,15 @@
 import { X } from "lucide-react";
 import { useKeymap } from "../input/keymap";
+import type { DiscussionMessage } from "./pluginFixtures";
 import "./aiSidebar.css";
 
 interface AiDiscussionSidebarProps {
-  prompt: string;
+  messages: DiscussionMessage[];
+  waiting?: boolean;
   onClose: () => void;
 }
 
-export default function AiDiscussionSidebar({ prompt, onClose }: AiDiscussionSidebarProps) {
+export default function AiDiscussionSidebar({ messages, waiting = false, onClose }: AiDiscussionSidebarProps) {
   useKeymap([{ keys: ["escape"], label: "Stop AI assistant", run: onClose }]);
 
   return (
@@ -22,17 +24,21 @@ export default function AiDiscussionSidebar({ prompt, onClose }: AiDiscussionSid
         </button>
       </header>
       <div className="ai-sidebar-messages">
-        <article className="ai-message user">
-          <span className="ai-role">You</span>
-          <p>{prompt}</p>
-        </article>
-        <article className="ai-message assistant pending" aria-live="polite">
-          <span className="ai-role">Assistant</span>
-          <p>
-            Waiting for LLM answer
-            <span className="ai-waiting-dots" aria-hidden="true"><i /><i /><i /></span>
-          </p>
-        </article>
+        {messages.map((message, index) => (
+          <article className={`ai-message ${message.role}`} key={`${message.role}-${index}`}>
+            <span className="ai-role">{message.role === "user" ? "You" : "Assistant"}</span>
+            <p>{message.content}</p>
+          </article>
+        ))}
+        {waiting && (
+          <article className="ai-message assistant pending" aria-live="polite">
+            <span className="ai-role">Assistant</span>
+            <p>
+              Waiting for LLM answer
+              <span className="ai-waiting-dots" aria-hidden="true"><i /><i /><i /></span>
+            </p>
+          </article>
+        )}
       </div>
     </aside>
   );

@@ -1,10 +1,11 @@
 import { useState, type Dispatch, type FormEvent } from "react";
-import { X } from "lucide-react";
 import { DEFAULT_REC_PLUGIN_SLOTS, type RecAudio } from "../state/rec";
 import type { ShellAction } from "../state/shellState";
 import "../components/pluginSlots.css";
 import RovingList from "../input/RovingList";
 import AiDiscussionSidebar from "../components/AiDiscussionSidebar";
+import PluginSlotCard from "../components/PluginSlotCard";
+import { pluginForSlot } from "../components/pluginFixtures";
 
 interface RecPluginRackProps {
   audio: RecAudio | null;
@@ -13,14 +14,17 @@ interface RecPluginRackProps {
 
 export default function RecPluginRack({ audio, dispatch }: RecPluginRackProps) {
   const [prompt, setPrompt] = useState("");
+  const [discussionSlot, setDiscussionSlot] = useState<string | null>(null);
   const slots = audio?.pluginSlots ?? [...DEFAULT_REC_PLUGIN_SLOTS];
   const disabled = !audio;
+  const discussionPlugin = discussionSlot ? pluginForSlot(discussionSlot) : null;
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!audio || !prompt.trim()) return;
     dispatch({ type: "recSubmitPrompt", prompt });
     setPrompt("");
+    setDiscussionSlot(null);
   };
 
   return (
@@ -31,27 +35,13 @@ export default function RecPluginRack({ audio, dispatch }: RecPluginRackProps) {
       </header>
       <RovingList className="plugin-row">
         {slots.map((slot) => (
-          <div className="plugin-slot" key={slot}>
-            <div className="plugin-head">
-              <span className="plugin-name">{slot}</span>
-              <button
-                type="button"
-                className="plugin-slot-delete"
-                data-list-item
-                data-list-name={slot}
-                aria-label={`Remove plugin slot ${slot}`}
-                title={`Remove ${slot}`}
-                disabled={disabled}
-                onClick={() => dispatch({ type: "recRemovePluginSlot", slot })}
-              >
-                <X size={12} aria-hidden="true" />
-              </button>
-            </div>
-            <div className="plugin-body">
-              <span className="plugin-empty">Empty slot</span>
-              {audio && <span className="plugin-hint">Load a CLAP plugin</span>}
-            </div>
-          </div>
+          <PluginSlotCard
+            key={slot}
+            slot={slot}
+            disabled={disabled}
+            onRemove={(name) => dispatch({ type: "recRemovePluginSlot", slot: name })}
+            onDiscuss={setDiscussionSlot}
+          />
         ))}
         <button
           type="button"
@@ -83,12 +73,15 @@ export default function RecPluginRack({ audio, dispatch }: RecPluginRackProps) {
         </div>
         <p className="hint">Visible in-memory state only. No audio or model call.</p>
       </form>
-      {audio?.pendingPrompt && (
+      {discussionPlugin ? (
+        <AiDiscussionSidebar messages={discussionPlugin.discussion} onClose={() => setDiscussionSlot(null)} />
+      ) : audio?.pendingPrompt ? (
         <AiDiscussionSidebar
-          prompt={audio.pendingPrompt}
+          messages={[{ role: "user", content: audio.pendingPrompt }]}
+          waiting
           onClose={() => dispatch({ type: "recClearPrompt" })}
         />
-      )}
+      ) : null}
     </section>
   );
 }

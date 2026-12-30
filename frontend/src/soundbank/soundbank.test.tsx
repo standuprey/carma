@@ -99,6 +99,19 @@ describe("Soundbank screen", () => {
     expect(screen.getByRole("button", { name: "Replace sound on Pad 1" })).toBeInTheDocument();
   });
 
+  it("previews plugin slots with components and opens the generating discussion", () => {
+    openSoundbankFromSoundbankTab("Moss Pad");
+    expect(within(screen.getByRole("region", { name: "Plugin slots" })).getByText("Tape Saturation")).toBeInTheDocument();
+    expect(screen.getByText("Drive")).toBeInTheDocument();
+    expect(screen.getByText("Room Reverb")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open discussion for Tape Saturation" }));
+    const sidebar = screen.getByRole("complementary", { name: "AI discussion" });
+    expect(within(sidebar).getByText(/Make a warm tape saturation/)).toBeInTheDocument();
+    expect(within(sidebar).getByText(/Built Tape Saturation/)).toBeInTheDocument();
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Close AI discussion" }));
+    expect(screen.queryByRole("complementary", { name: "AI discussion" })).not.toBeInTheDocument();
+  });
+
   it("keeps plugin slots independent on the Sound and Soundbank pages and records a sound prompt", () => {
     openSoundbankFromSoundbankTab("Moss Pad");
 
