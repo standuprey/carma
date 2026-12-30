@@ -9,7 +9,7 @@ import BarWorkspace from "./design/BarWorkspace";
 import { TIMELINE_LENGTHS } from "./design/timeline";
 import { useBarWorkspace } from "./design/useBarWorkspace";
 import { useShellState } from "./state/useShellState";
-import { songTimelineBars, type Section } from "./state/fixtures";
+import { songTimelineBars, type Screen, type Section } from "./state/fixtures";
 import type { Command } from "./input/commands";
 import { useMidiControl } from "./input/useMidiControl";
 import { KeymapProvider, useKeymap } from "./input/keymap";
@@ -69,14 +69,18 @@ function CarmaApp() {
   };
 
   useMidiControl(runCommand);
+  const navigate = (screen: Screen) => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    dispatch({ type: "openScreen", screen });
+  };
   useKeymap([
     { keys: ["space"], label: "Play or stop", run: () => dispatch({ type: "togglePlay" }) },
-    { keys: ["n", "b"], label: "Open Bar", run: () => dispatch({ type: "openScreen", screen: "bar" }) },
-    { keys: ["n", "s"], label: "Open Song", run: () => dispatch({ type: "openScreen", screen: "song" }) },
-    { keys: ["n", "l"], label: "Open Lib", run: () => dispatch({ type: "openScreen", screen: "lib" }) },
-    { keys: ["n", "k"], label: "Open Soundbank", run: () => dispatch({ type: "openScreen", screen: "soundbank" }) },
-    { keys: ["n", "r"], label: "Open Rec", run: () => dispatch({ type: "openScreen", screen: "rec" }) },
-    { keys: ["n", "g"], label: "Open Settings", run: () => dispatch({ type: "openScreen", screen: "settings" }) },
+    { keys: ["n", "b"], label: "Open Bar", run: () => navigate("bar") },
+    { keys: ["n", "s"], label: "Open Song", run: () => navigate("song") },
+    { keys: ["n", "l"], label: "Open Lib", run: () => navigate("lib") },
+    { keys: ["n", "k"], label: "Open Soundbank", run: () => navigate("soundbank") },
+    { keys: ["n", "r"], label: "Open Rec", run: () => navigate("rec") },
+    { keys: ["n", "g"], label: "Open Settings", run: () => navigate("settings") },
     { keys: ["u"], label: "Undo last Rec edit", run: () => { if (state.screen === "rec") dispatch({ type: "recUndo" }); } },
   ]);
 

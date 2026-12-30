@@ -38,6 +38,13 @@ body {
 body {
   min-width: 800px;
   overflow-x: auto;
+  caret-color: transparent;
+}
+
+input,
+textarea,
+[contenteditable="true"] {
+  caret-color: auto;
 }
 
 .sr-only {
