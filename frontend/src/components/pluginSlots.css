@@ -212,15 +212,8 @@
   gap: 0;
 }
 
-.selector-value {
-  width: 100%;
-  overflow: hidden;
+.selector-label {
   color: var(--sage);
-  font-size: 7px;
-  line-height: 1.1;
-  text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .monitor-control {
