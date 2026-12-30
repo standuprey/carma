@@ -807,15 +807,6 @@ body:has(#empty:target) #view-empty {
   font-size: 10px;
 }
 
-.sb-screen .plugin-rack {
-  margin-top: 28px;
-  gap: 0;
-}
-
-.sb-screen .plugin-row {
-  padding: 10px 14px 12px;
-}
-
 .prompt-status {
   display: flex;
   align-items: center;

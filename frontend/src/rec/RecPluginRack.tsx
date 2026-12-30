@@ -1,4 +1,4 @@
-import type { Dispatch } from "react";
+import { useState, type Dispatch, type FormEvent } from "react";
 import { X } from "lucide-react";
 import { DEFAULT_REC_PLUGIN_SLOTS, type RecAudio } from "../state/rec";
 import type { ShellAction } from "../state/shellState";
@@ -11,13 +11,21 @@ interface RecPluginRackProps {
 }
 
 export default function RecPluginRack({ audio, dispatch }: RecPluginRackProps) {
+  const [prompt, setPrompt] = useState("");
   const slots = audio?.pluginSlots ?? [...DEFAULT_REC_PLUGIN_SLOTS];
   const disabled = !audio;
 
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!audio || !prompt.trim()) return;
+    dispatch({ type: "recSubmitPrompt", prompt });
+    setPrompt("");
+  };
+
   return (
-    <section className={`plugin-rack${disabled ? " disabled" : ""}`} aria-label="Plugin slots" aria-disabled={disabled}>
-      <header className="rack-head">
-        <span className="field-label">Plugin slots</span>
+    <section className={`panel plugin-rack${disabled ? " disabled" : ""}`} aria-label="Plugin slots" aria-disabled={disabled}>
+      <header className="panel-head">
+        <h2>Plugin slots</h2>
         <span className="hint">{audio ? "Visible in-memory chain" : "Select an audio to add plugins"}</span>
       </header>
       <RovingList className="plugin-row">
@@ -57,6 +65,28 @@ export default function RecPluginRack({ audio, dispatch }: RecPluginRackProps) {
           <span className="plugin-add-label">Add plugin</span>
         </button>
       </RovingList>
+      <form className="plugin-prompt" onSubmit={submit}>
+        <label className="field-label" htmlFor="rec-ai-prompt">AI prompt</label>
+        <div className="prompt-row">
+          <input
+            id="rec-ai-prompt"
+            className="text-input"
+            type="text"
+            placeholder="Modify waveform or create a plugin…"
+            aria-label="AI prompt"
+            value={prompt}
+            disabled={disabled}
+            onChange={(event) => setPrompt(event.currentTarget.value)}
+          />
+          <button type="submit" className="btn" disabled={disabled}>Send</button>
+        </div>
+        {audio?.pendingPrompt && (
+          <div className="plugin-prompt-status" role="status">
+            <i aria-hidden="true" /> Prompt pending: “{audio.pendingPrompt}” · visible state only
+          </div>
+        )}
+        <p className="hint">Visible in-memory state only. No audio or model call.</p>
+      </form>
     </section>
   );
 }

@@ -77,7 +77,7 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
   const submitPrompt = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!prompt.trim()) return;
-    dispatch({ type: "submitPrompt", prompt, scope: "sound" });
+    dispatch({ type: "submitPrompt", prompt, scope: pluginScope });
     setPrompt("");
   };
 
@@ -241,22 +241,6 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
                       <p className="hint">Detect pitch to enable Assign to all available notes.</p>
                     )}
                   </div>
-                  <form className="prompt-block" onSubmit={submitPrompt}>
-                    <label className="field-label" htmlFor="sb-ai-prompt">AI prompt</label>
-                    <div className="prompt-row">
-                      <input
-                        id="sb-ai-prompt"
-                        className="text-input"
-                        type="text"
-                        placeholder="Modify waveform or create a plugin…"
-                        aria-label="AI prompt"
-                        value={prompt}
-                        onChange={(event) => setPrompt(event.target.value)}
-                      />
-                      <button type="submit" className="btn">Send</button>
-                    </div>
-                    <p className="hint">Visible in-memory state only. No audio or model call.</p>
-                  </form>
                 </div>
               </>
             ) : (
@@ -284,22 +268,6 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
                   <div className="action-row">
                     <button type="button" className="btn primary" disabled>Assign</button>
                   </div>
-                  <form className="prompt-block" onSubmit={submitPrompt}>
-                    <label className="field-label" htmlFor="sb-ai-prompt-empty">AI prompt</label>
-                    <div className="prompt-row">
-                      <input
-                        id="sb-ai-prompt-empty"
-                        className="text-input"
-                        type="text"
-                        placeholder="Create a plugin for this soundbank…"
-                        aria-label="AI prompt"
-                        value={prompt}
-                        onChange={(event) => setPrompt(event.target.value)}
-                      />
-                      <button type="submit" className="btn">Send</button>
-                    </div>
-                    <p className="hint">Visible in-memory state only. No audio or model call.</p>
-                  </form>
                 </div>
               </>
             )}
@@ -498,12 +466,28 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
               <span className="plugin-add-label">Add plugin</span>
             </button>
           </RovingList>
-          {pendingPrompt && (
-            <div className="prompt-status" role="status">
-              <i />
-              Prompt pending: “{pendingPrompt}” · visible state only
+          <form className="plugin-prompt" onSubmit={submitPrompt}>
+            <label className="field-label" htmlFor="sb-ai-prompt">AI prompt</label>
+            <div className="prompt-row">
+              <input
+                id="sb-ai-prompt"
+                className="text-input"
+                type="text"
+                placeholder="Modify waveform or create a plugin…"
+                aria-label="AI prompt"
+                value={prompt}
+                disabled={view === "sound" && !selectedSound}
+                onChange={(event) => setPrompt(event.target.value)}
+              />
+              <button type="submit" className="btn" disabled={view === "sound" && !selectedSound}>Send</button>
             </div>
-          )}
+            {pendingPrompt && (
+              <div className="plugin-prompt-status" role="status">
+                <i aria-hidden="true" /> Prompt pending: “{pendingPrompt}” · visible state only
+              </div>
+            )}
+            <p className="hint">Visible in-memory state only. No audio or model call.</p>
+          </form>
         </section>
       </div>
 

@@ -142,3 +142,61 @@
   font-size: 11.5px;
   font-weight: 600;
 }
+
+.panel.plugin-rack {
+  margin-top: 28px;
+  gap: 0;
+}
+
+.panel.plugin-rack.disabled {
+  opacity: 0.5;
+}
+
+.panel.plugin-rack .plugin-row {
+  padding: 10px 14px 12px;
+}
+
+.plugin-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0 14px 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.plugin-prompt .prompt-row {
+  display: flex;
+  gap: 7px;
+}
+
+.plugin-prompt .prompt-row .text-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.plugin-prompt .hint {
+  margin: 0;
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.plugin-prompt-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid rgba(232, 184, 106, 0.38);
+  border-radius: 8px;
+  background: rgba(232, 184, 106, 0.08);
+  color: #e8c98f;
+  font-size: 10.5px;
+}
+
+.plugin-prompt-status i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #e8b86a;
+  flex: none;
+}

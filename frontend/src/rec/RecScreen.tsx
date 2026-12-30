@@ -6,7 +6,6 @@ import RecToolbar from "./RecToolbar";
 import RecCaptureBar from "./RecCaptureBar";
 import RecWaveform from "./RecWaveform";
 import RecChopPanel from "./RecChopPanel";
-import RecEditStrip from "./RecEditStrip";
 import RecPluginRack from "./RecPluginRack";
 
 interface RecScreenProps {
@@ -106,11 +105,10 @@ export default function RecScreen({ state, dispatch }: RecScreenProps) {
           ) : (
             <>
               <RecWaveform audio={audio} />
-              <RecEditStrip audio={audio} dispatch={dispatch} />
-              <RecPluginRack audio={audio} dispatch={dispatch} />
             </>
           )}
         </section>
+        {!chopping && <RecPluginRack audio={audio} dispatch={dispatch} />}
       </div>
     </main>
   );
