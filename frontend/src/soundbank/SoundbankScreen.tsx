@@ -69,29 +69,32 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
   const closePicker = () => setPickerTarget(null);
 
   useKeymap([
-    { keys: ["h"], run: () => dispatch({ type: "openScreen", screen: "lib" }) },
+    { keys: ["h"], label: "Back to Lib", run: () => dispatch({ type: "openScreen", screen: "lib" }) },
     {
       keys: ["e"],
+      label: "Focus sound name",
       run: () => {
         const input = document.querySelector<HTMLInputElement>('.sb-screen input[aria-label="Sound name"]:not(:disabled)');
         input?.focus();
       },
     },
-    { keys: ["b"], run: () => document.querySelector<HTMLInputElement>('.sb-screen input[aria-label="Soundbank name"]')?.focus() },
-    { keys: ["a"], run: () => { if (selectedSound && !assignOpen) setAssignOpen(true); } },
-    { keys: ["u"], run: () => { if (assignedToCurrentBank) dispatch({ type: "unassignSelectedSound" }); } },
-    { keys: ["p"], run: () => { if (selectedSound) dispatch({ type: "detectPitch", soundId: selectedSound.id }); } },
+    { keys: ["b"], label: "Focus soundbank name", run: () => document.querySelector<HTMLInputElement>('.sb-screen input[aria-label="Soundbank name"]')?.focus() },
+    { keys: ["a"], label: "Assign sound to a soundbank", run: () => { if (selectedSound && !assignOpen) setAssignOpen(true); } },
+    { keys: ["u"], label: "Unassign selected sound", run: () => { if (assignedToCurrentBank) dispatch({ type: "unassignSelectedSound" }); } },
+    { keys: ["p"], label: "Run pitch detection", run: () => { if (selectedSound) dispatch({ type: "detectPitch", soundId: selectedSound.id }); } },
     {
       keys: ["t"],
+      label: "Assign to all available notes",
       run: () => {
         if (selectedSound && pitch && bankType === "pad") dispatch({ type: "assignSelectedSoundToAllNotes" });
       },
     },
-    { keys: ["o", "d"], run: () => dispatch({ type: "setSoundbankType", bankType: "drum" }) },
-    { keys: ["o", "p"], run: () => dispatch({ type: "setSoundbankType", bankType: "pad" }) },
-    { keys: ["i"], run: () => document.querySelector<HTMLInputElement>('.sb-screen input[aria-label="AI prompt"]')?.focus() },
+    { keys: ["o", "d"], label: "Set soundbank type to Drum", run: () => dispatch({ type: "setSoundbankType", bankType: "drum" }) },
+    { keys: ["o", "p"], label: "Set soundbank type to Pad", run: () => dispatch({ type: "setSoundbankType", bankType: "pad" }) },
+    { keys: ["i"], label: "Focus AI prompt", run: () => document.querySelector<HTMLInputElement>('.sb-screen input[aria-label="AI prompt"]')?.focus() },
     {
       keys: ["x"],
+      label: "Clear key or pad assignment",
       run: () => {
         const active = document.activeElement;
         if (!(active instanceof HTMLElement)) return;
@@ -104,10 +107,11 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
         pad?.querySelector<HTMLButtonElement>(".pad-clear")?.click();
       },
     },
-    { keys: ["m"], run: () => dispatch({ type: "addPluginSlot" }) },
+    { keys: ["m"], label: "Add plugin slot", run: () => dispatch({ type: "addPluginSlot" }) },
     ...(assignOpen || pickerTarget
       ? [{
           keys: ["escape"],
+          label: assignOpen ? "Close assign dialog" : "Close sound picker",
           run: () => {
             if (assignOpen) closeAssign();
             else if (pickerTarget) closePicker();

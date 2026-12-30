@@ -70,14 +70,14 @@ function CarmaApp() {
 
   useMidiControl(runCommand);
   useKeymap([
-    { keys: ["space"], run: () => dispatch({ type: "togglePlay" }) },
-    { keys: ["n", "b"], run: () => dispatch({ type: "openScreen", screen: "bar" }) },
-    { keys: ["n", "s"], run: () => dispatch({ type: "openScreen", screen: "song" }) },
-    { keys: ["n", "l"], run: () => dispatch({ type: "openScreen", screen: "lib" }) },
-    { keys: ["n", "k"], run: () => dispatch({ type: "openScreen", screen: "soundbank" }) },
-    { keys: ["n", "r"], run: () => dispatch({ type: "openScreen", screen: "rec" }) },
-    { keys: ["n", "g"], run: () => dispatch({ type: "openScreen", screen: "settings" }) },
-    { keys: ["u"], run: () => { if (state.screen === "rec") dispatch({ type: "recUndo" }); } },
+    { keys: ["space"], label: "Play or stop", run: () => dispatch({ type: "togglePlay" }) },
+    { keys: ["n", "b"], label: "Open Bar", run: () => dispatch({ type: "openScreen", screen: "bar" }) },
+    { keys: ["n", "s"], label: "Open Song", run: () => dispatch({ type: "openScreen", screen: "song" }) },
+    { keys: ["n", "l"], label: "Open Lib", run: () => dispatch({ type: "openScreen", screen: "lib" }) },
+    { keys: ["n", "k"], label: "Open Soundbank", run: () => dispatch({ type: "openScreen", screen: "soundbank" }) },
+    { keys: ["n", "r"], label: "Open Rec", run: () => dispatch({ type: "openScreen", screen: "rec" }) },
+    { keys: ["n", "g"], label: "Open Settings", run: () => dispatch({ type: "openScreen", screen: "settings" }) },
+    { keys: ["u"], label: "Undo last Rec edit", run: () => { if (state.screen === "rec") dispatch({ type: "recUndo" }); } },
   ]);
 
   const activeScreen = state.screen === "bar" || state.screen === "song" ? state.screen : null;

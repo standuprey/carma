@@ -22,12 +22,27 @@ describe("keyboard keymaps", () => {
     expect(screen.queryByRole("dialog", { name: "Keybindings" })).not.toBeInTheDocument();
   });
 
+  it("shows next-key hints and action feedback in the lower-right toast", () => {
+    render(<App />);
+    press("n");
+    const pending = screen.getByLabelText("Pending keys");
+    expect(pending).toHaveTextContent("Open Bar");
+    expect(pending).toHaveTextContent("Open Song");
+    expect(pending).toHaveTextContent("Open Lib");
+    press("s");
+    const feedback = screen.getByLabelText("Key feedback");
+    expect(feedback).toHaveTextContent("n");
+    expect(feedback).toHaveTextContent("s");
+    expect(feedback).toHaveTextContent("Open Song");
+  });
+
   it("navigates screens with n-prefixed sequences", () => {
     render(<App />);
     press("n");
     expect(screen.getByLabelText("Pending keys")).toHaveTextContent("n");
     press("s");
     expect(screen.getByLabelText("Beat song lane")).toBeInTheDocument();
+    expect(screen.getByLabelText("Key feedback")).toHaveTextContent("Open Song");
     press("n");
     press("l");
     expect(screen.getByRole("tab", { name: /Audio/ })).toBeInTheDocument();

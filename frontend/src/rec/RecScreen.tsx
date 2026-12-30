@@ -19,14 +19,16 @@ export default function RecScreen({ state, dispatch }: RecScreenProps) {
   const chopping = Boolean(audio?.chopping);
 
   useKeymap([
-    { keys: ["h"], run: () => dispatch({ type: "openScreen", screen: "lib" }) },
+    { keys: ["h"], label: "Back to Lib", run: () => dispatch({ type: "openScreen", screen: "lib" }) },
     {
       keys: ["e"],
+      label: "Focus audio name",
       run: () => document.querySelector<HTMLInputElement>('.rec-screen input[aria-label="Audio name"]:not(:disabled)')?.focus(),
     },
-    { keys: ["y"], run: () => { if (audio && !chopping) dispatch({ type: "recDuplicate" }); } },
+    { keys: ["y"], label: "Duplicate audio", run: () => { if (audio && !chopping) dispatch({ type: "recDuplicate" }); } },
     {
       keys: ["s"],
+      label: chopping ? "Save chops as sounds" : "Save audio",
       run: () => {
         if (chopping) {
           const selected = audio?.regions.filter((region) => region.selected && region.end > region.start).length ?? 0;
@@ -36,20 +38,23 @@ export default function RecScreen({ state, dispatch }: RecScreenProps) {
         }
       },
     },
-    { keys: ["c"], run: () => { if (audio && !chopping) dispatch({ type: "recEnterChop" }); } },
-    { keys: ["r"], run: () => dispatch({ type: "recStartOrStop" }) },
+    { keys: ["c"], label: "Enter chop mode", run: () => { if (audio && !chopping) dispatch({ type: "recEnterChop" }); } },
+    { keys: ["r"], label: audio?.recording ? "Stop recording" : "Start recording", run: () => dispatch({ type: "recStartOrStop" }) },
     {
       keys: ["i"],
+      label: "Import audio file",
       run: () => document.querySelector<HTMLInputElement>('.rec-screen input[aria-label="Import audio file"]')?.click(),
     },
     {
       keys: ["a"],
+      label: "Focus AI prompt",
       run: () => document.querySelector<HTMLInputElement>('.rec-screen input[aria-label="AI prompt"]')?.focus(),
     },
-    { keys: ["p"], run: () => { if (audio && !chopping) dispatch({ type: "recAddPluginSlot" }); } },
-    { keys: ["n"], run: () => { if (chopping) dispatch({ type: "recAddRegion" }); } },
+    { keys: ["p"], label: "Add plugin slot", run: () => { if (audio && !chopping) dispatch({ type: "recAddPluginSlot" }); } },
+    { keys: ["n"], label: "Add chop region", run: () => { if (chopping) dispatch({ type: "recAddRegion" }); } },
     {
       keys: ["x"],
+      label: "Remove focused chop",
       run: () => {
         if (!chopping) return;
         const active = document.activeElement;
@@ -58,7 +63,7 @@ export default function RecScreen({ state, dispatch }: RecScreenProps) {
         if (id) dispatch({ type: "recRemoveRegion", id });
       },
     },
-    ...(chopping ? [{ keys: ["escape"], run: () => dispatch({ type: "recCancelChop" }) }] : []),
+    ...(chopping ? [{ keys: ["escape"], label: "Cancel chop mode", run: () => dispatch({ type: "recCancelChop" }) }] : []),
   ]);
 
   return (

@@ -261,6 +261,7 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
   if (openPicker || pendingRemove) {
     bindings.push({
       keys: ["escape"],
+      label: "Close picker or dialog",
       run: () => {
         setOpenPicker(null);
         setPendingRemove(null);
@@ -270,43 +271,46 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
     for (const digit of ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]) {
       bindings.push({
         keys: [digit],
+        label: `Step digit ${digit}`,
         run: () => setStepPending((current) => (current !== null && current.length < 2 ? `${current}${digit}` : current)),
       });
     }
     bindings.push({
       keys: ["t"],
+      label: `Toggle step ${stepPending || "…"}`,
       run: () => {
         const stepNumber = Number(stepPending);
         if (stepPending && Number.isFinite(stepNumber)) toggleActiveStep(stepNumber);
         setStepPending(null);
       },
     });
-    bindings.push({ keys: ["escape"], run: () => setStepPending(null) });
+    bindings.push({ keys: ["escape"], label: "Cancel step entry", run: () => setStepPending(null) });
   } else {
     bindings.push(
-      { keys: ["b"], run: () => selectSection("beat") },
-      { keys: ["p"], run: () => selectSection("pad") },
-      { keys: ["a"], run: () => selectSection("bass") },
-      { keys: ["j"], run: () => moveActiveRow(1) },
-      { keys: ["k"], run: () => moveActiveRow(-1) },
-      { keys: ["s"], run: () => setStepPending("") },
-      { keys: ["r"], run: () => { if (activeSection !== "bass") setOpenPicker(pickerKey(activeVariant, "note")); } },
-      { keys: ["c"], run: () => { if (activeSection !== "bass") setOpenPicker(pickerKey(activeVariant, "kit")); } },
-      { keys: ["m"], run: () => toggleMute(activeSection) },
-      { keys: ["o"], run: () => toggleSolo(activeSection) },
-      { keys: ["+"], run: () => setGain(activeSection, Math.min(11, meta[activeSection].gain + 1)) },
-      { keys: ["-"], run: () => setGain(activeSection, Math.max(0, meta[activeSection].gain - 1)) },
-      { keys: [">"], run: () => setPan(activeSection, Math.min(100, meta[activeSection].pan + 5)) },
-      { keys: ["<"], run: () => setPan(activeSection, Math.max(-100, meta[activeSection].pan - 5)) },
-      { keys: ["["], run: () => shiftLibrary(-1) },
-      { keys: ["]"], run: () => shiftLibrary(1) },
-      { keys: ["x"], run: deleteLibrarySelection },
-      { keys: ["w"], run: () => { if (activeSection === "beat") saveBeat(); else if (activeSection === "pad") savePad(); } },
-      { keys: ["v"], run: () => { if (activeSection === "beat") saveBeatAsNew(); else if (activeSection === "pad") savePadAsNew(); } },
+      { keys: ["b"], label: "Select Beats section", run: () => selectSection("beat") },
+      { keys: ["p"], label: "Select Pads section", run: () => selectSection("pad") },
+      { keys: ["a"], label: "Select Bass section", run: () => selectSection("bass") },
+      { keys: ["j"], label: "Move active row down", run: () => moveActiveRow(1) },
+      { keys: ["k"], label: "Move active row up", run: () => moveActiveRow(-1) },
+      { keys: ["s"], label: "Start step entry", run: () => setStepPending("") },
+      { keys: ["r"], label: "Open note or instrument picker", run: () => { if (activeSection !== "bass") setOpenPicker(pickerKey(activeVariant, "note")); } },
+      { keys: ["c"], label: "Open soundbank or kit picker", run: () => { if (activeSection !== "bass") setOpenPicker(pickerKey(activeVariant, "kit")); } },
+      { keys: ["m"], label: `Toggle ${activeSection} mute`, run: () => toggleMute(activeSection) },
+      { keys: ["o"], label: `Toggle ${activeSection} solo`, run: () => toggleSolo(activeSection) },
+      { keys: ["+"], label: `Raise ${activeSection} gain`, run: () => setGain(activeSection, Math.min(11, meta[activeSection].gain + 1)) },
+      { keys: ["-"], label: `Lower ${activeSection} gain`, run: () => setGain(activeSection, Math.max(0, meta[activeSection].gain - 1)) },
+      { keys: [">"], label: `Pan ${activeSection} right`, run: () => setPan(activeSection, Math.min(100, meta[activeSection].pan + 5)) },
+      { keys: ["<"], label: `Pan ${activeSection} left`, run: () => setPan(activeSection, Math.max(-100, meta[activeSection].pan - 5)) },
+      { keys: ["["], label: "Previous library item", run: () => shiftLibrary(-1) },
+      { keys: ["]"], label: "Next library item", run: () => shiftLibrary(1) },
+      { keys: ["x"], label: "Delete selected library item", run: deleteLibrarySelection },
+      { keys: ["w"], label: "Save to current slot", run: () => { if (activeSection === "beat") saveBeat(); else if (activeSection === "pad") savePad(); } },
+      { keys: ["v"], label: "Save as new slot", run: () => { if (activeSection === "beat") saveBeatAsNew(); else if (activeSection === "pad") savePadAsNew(); } },
     );
     for (let number = 1; number <= 9; number += 1) {
       bindings.push({
         keys: [String(number)],
+        label: activeSection === "bass" ? `Select bass take ${number}` : `Select row ${number}`,
         run: () => {
           if (activeSection === "bass") {
             const items = fixtures.bassTakes;
@@ -321,7 +325,11 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
     }
   }
   useKeymap(bindings);
-  useKeymapHint(stepPending !== null ? `step ${stepPending || "…"} · t toggles · Esc cancels` : null);
+  useKeymapHint(
+    stepPending !== null
+      ? { keys: ["s", stepPending || "…"], message: `step ${stepPending || "…"} · t toggles · Esc cancels` }
+      : null,
+  );
   useEffect(() => {
     if (stepPending === null) return;
     const timer = window.setTimeout(() => setStepPending(null), 5000);

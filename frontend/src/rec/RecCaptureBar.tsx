@@ -18,9 +18,9 @@ export default function RecCaptureBar({ audio, dispatch }: RecCaptureBarProps) {
     setMonitors((items) => [...items, `Monitor · Output ${items.length + 1}-${items.length + 2}`]);
 
   useKeymap([
-    { keys: ["1"], run: () => toggleInput(0) },
-    { keys: ["2"], run: () => toggleInput(1) },
-    { keys: ["m"], run: addMonitor },
+    { keys: ["1"], label: "Toggle Input 1", run: () => toggleInput(0) },
+    { keys: ["2"], label: "Toggle Input 2", run: () => toggleInput(1) },
+    { keys: ["m"], label: "Add monitor", run: addMonitor },
   ]);
 
   const handleImport = (event: ChangeEvent<HTMLInputElement>) => {

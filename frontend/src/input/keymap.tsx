@@ -5,12 +5,18 @@ import "./keymap.css";
 export interface KeyBinding {
   keys: string[];
   run: () => void;
+  label?: string;
+}
+
+export interface KeymapHint {
+  keys: string[];
+  message: string;
 }
 
 interface KeymapContextValue {
   update: (id: symbol, bindings: KeyBinding[]) => void;
   remove: (id: symbol) => void;
-  setHint: (hint: string | null) => void;
+  setHint: (hint: KeymapHint | null) => void;
 }
 
 const KeymapContext = createContext<KeymapContextValue | null>(null);
@@ -41,7 +47,9 @@ export function KeymapProvider({ children }: { children: ReactNode }) {
   const pendingRef = useRef<string[]>([]);
   const pendingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [pending, setPending] = useState<string[]>([]);
-  const [hint, setHint] = useState<string | null>(null);
+  const [hint, setHint] = useState<KeymapHint | null>(null);
+  const [feedback, setFeedback] = useState<{ keys: string[]; label: string } | null>(null);
+  const feedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const helpRef = useRef(helpOpen);
   helpRef.current = helpOpen;
@@ -127,11 +135,19 @@ export function KeymapProvider({ children }: { children: ReactNode }) {
       if (exact.length > 0 && !hasLonger) {
         event.preventDefault();
         updatePending([]);
+        const label = exact.map((binding) => binding.label).filter(Boolean).join(" · ") || "Command";
+        setFeedback({ keys: candidate, label });
+        if (feedbackTimer.current) clearTimeout(feedbackTimer.current);
+        feedbackTimer.current = setTimeout(() => {
+          setFeedback(null);
+          feedbackTimer.current = null;
+        }, 3000);
         exact.forEach((binding) => binding.run());
         return;
       }
 
       event.preventDefault();
+      setFeedback(null);
       updatePending(candidate);
     };
 
@@ -139,17 +155,54 @@ export function KeymapProvider({ children }: { children: ReactNode }) {
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       if (pendingTimer.current) clearTimeout(pendingTimer.current);
+      if (feedbackTimer.current) clearTimeout(feedbackTimer.current);
     };
   }, []);
 
-  const pendingText = hint ?? (pending.length > 0 ? `${pending.join(" ")} · Esc cancels` : null);
+  const nextOptions = useMemo(() => {
+    if (pending.length === 0) return [];
+    const options = new Map<string, string>();
+    for (const binding of [...registry.current.values()].flat()) {
+      if (
+        binding.keys.length > pending.length &&
+        pending.every((pressed, index) => binding.keys[index] === pressed)
+      ) {
+        const key = binding.keys[pending.length];
+        if (!options.has(key)) options.set(key, binding.label ?? "…");
+      }
+    }
+    return [...options.entries()];
+  }, [pending]);
+
+  const toast = hint
+    ? { keys: hint.keys, message: hint.message, next: [] as [string, string][], feedback: false }
+    : pending.length > 0
+      ? { keys: pending, message: "Esc cancels", next: nextOptions, feedback: false }
+      : feedback
+        ? { keys: feedback.keys, message: feedback.label, next: [] as [string, string][], feedback: true }
+        : null;
 
   return (
     <KeymapContext.Provider value={contextValue}>
       {children}
-      {pendingText && (
-        <div className="keymap-pending" role="status" aria-label="Pending keys">
-          {pendingText}
+      {toast && (
+        <div className="keymap-pending" role="status" aria-label={toast.feedback ? "Key feedback" : "Pending keys"}>
+          <div className="keymap-toast-line">
+            <span className="keymap-toast-keys">
+              {toast.keys.map((key, index) => <kbd key={`${key}-${index}`}>{key}</kbd>)}
+            </span>
+            <span className="keymap-toast-message">{toast.message}</span>
+          </div>
+          {toast.next.length > 0 && (
+            <div className="keymap-toast-next">
+              {toast.next.map(([key, label]) => (
+                <span className="keymap-next-option" key={key}>
+                  <kbd>{key}</kbd>
+                  <span>{label}</span>
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       )}
       {helpOpen && (
@@ -181,13 +234,15 @@ export function KeymapProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export function useKeymapHint(hint: string | null): void {
+export function useKeymapHint(hint: KeymapHint | string | null): void {
   const context = useContext(KeymapContext);
+  const key = hint === null ? null : typeof hint === "string" ? `|${hint}` : `${hint.keys.join(" ")}|${hint.message}`;
   useEffect(() => {
     if (!context) return;
-    context.setHint(hint);
+    const value = key === null ? null : typeof hint === "string" ? { keys: [], message: hint } : hint;
+    context.setHint(value);
     return () => context.setHint(null);
-  }, [context, hint]);
+  }, [context, key]);
 }
 
 export function useKeymap(bindings: KeyBinding[]): void {

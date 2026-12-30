@@ -280,24 +280,27 @@ export default function LibraryScreen({ state, dispatch }: LibraryScreenProps) {
     return current ?? document.querySelector<HTMLElement>(".lib-screen .cell:not(.cell-add)");
   };
   useKeymap([
-    { keys: ["1"], run: () => changeTab("audios") },
-    { keys: ["2"], run: () => changeTab("sounds") },
-    { keys: ["3"], run: () => changeTab("soundbanks") },
-    { keys: ["/"], run: () => searchRef.current?.focus() },
-    { keys: ["i"], run: () => { if (tab !== "soundbanks") document.getElementById(`lib-import-${tab}`)?.click(); } },
-    { keys: ["f"], run: focusFirstCard },
+    { keys: ["1"], label: "Open Audio tab", run: () => changeTab("audios") },
+    { keys: ["2"], label: "Open Sounds tab", run: () => changeTab("sounds") },
+    { keys: ["3"], label: "Open Soundbank tab", run: () => changeTab("soundbanks") },
+    { keys: ["/"], label: "Focus library search", run: () => searchRef.current?.focus() },
+    { keys: ["i"], label: "Import a file", run: () => { if (tab !== "soundbanks") document.getElementById(`lib-import-${tab}`)?.click(); } },
+    { keys: ["f"], label: "Focus first card", run: focusFirstCard },
     {
       keys: ["p"],
+      label: "Preview card",
       run: () => focusedCell()?.querySelector<HTMLButtonElement>(".preview-btn")?.click(),
     },
     {
       keys: ["x"],
+      label: "Delete card",
       run: () => focusedCell()?.querySelector<HTMLButtonElement>(".icon-btn.danger")?.click(),
     },
-    { keys: ["t"], run: () => document.querySelector<HTMLElement>(".lib-screen .tag-list [data-list-item]")?.focus() },
-    { keys: ["c"], run: () => { if (soundIdFilter) dispatch({ type: "clearLibrarySoundFilter" }); } },
+    { keys: ["t"], label: "Focus tag filters", run: () => document.querySelector<HTMLElement>(".lib-screen .tag-list [data-list-item]")?.focus() },
+    { keys: ["c"], label: "Clear sound filter", run: () => { if (soundIdFilter) dispatch({ type: "clearLibrarySoundFilter" }); } },
     {
       keys: ["b"],
+      label: "Cycle Soundbank filter",
       run: () => {
         if (tab !== "soundbanks") return;
         const order: SoundbankFilter[] = ["all", "beats", "pads"];
@@ -307,6 +310,7 @@ export default function LibraryScreen({ state, dispatch }: LibraryScreenProps) {
     ...(pendingDelete || preview
       ? [{
           keys: ["escape"],
+          label: pendingDelete ? "Cancel delete" : "Close preview",
           run: () => {
             if (pendingDelete) setPendingDelete(null);
             else if (preview) setPreview(null);

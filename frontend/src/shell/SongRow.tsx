@@ -72,10 +72,11 @@ export default function SongRow({
   };
 
   const laneKey = section === "beat" ? "b" : section === "pad" ? "p" : "a";
+  const laneTitle = section === "beat" ? "Beats" : section === "pad" ? "Pads" : "Bass";
   useKeymap(
     pickerOpen
-      ? [{ keys: ["escape"], run: () => setPickerOpen(false) }]
-      : [{ keys: [laneKey], run: togglePicker }],
+      ? [{ keys: ["escape"], label: `Close ${laneTitle} add menu`, run: () => setPickerOpen(false) }]
+      : [{ keys: [laneKey], label: `Add clip to ${laneTitle}`, run: togglePicker }],
   );
 
   return (
