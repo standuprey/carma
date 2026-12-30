@@ -42,8 +42,34 @@ describe("beat-making shell", () => {
     });
 
     const lane = screen.getByLabelText("Beat song lane");
-    expect(within(lane).getAllByText("C")).toHaveLength(2);
+    expect(within(lane).getByText("C x 1")).toBeInTheDocument();
     expect(screen.queryByText("queued")).not.toBeInTheDocument();
+  });
+
+  it("starts Song empty and adds repeated clips from the four-bar add button", () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Song" }));
+    const lane = screen.getByLabelText("Beat song lane");
+    const addButton = within(lane).getByRole("button", { name: "Add to Beat song" });
+    expect(addButton).toHaveStyle({ gridColumn: "1 / span 4" });
+    expect(within(lane).queryByText(/ x /)).not.toBeInTheDocument();
+    expect(screen.getByText("32")).toBeInTheDocument();
+
+    fireEvent.click(addButton);
+    fireEvent.change(screen.getByLabelText("Choose Beat bar"), { target: { value: "beat-b" } });
+    fireEvent.change(screen.getByLabelText("Repeat bars"), { target: { value: "16" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add clip" }));
+
+    expect(within(lane).getByText("B x 16")).toBeInTheDocument();
+    const nextAdd = within(lane).getByRole("button", { name: "Add to Beat song" });
+    expect(nextAdd).toHaveStyle({ gridColumn: "17 / span 4" });
+
+    fireEvent.click(nextAdd);
+    fireEvent.change(screen.getByLabelText("Choose Beat bar"), { target: { value: "beat-a" } });
+    fireEvent.change(screen.getByLabelText("Repeat bars"), { target: { value: "16" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add clip" }));
+    expect(within(lane).getByText("A x 16")).toBeInTheDocument();
+    expect(screen.getByText("36")).toBeInTheDocument();
   });
 
   it("navigates top-strip screens and returns from placeholders to the previous screen", () => {

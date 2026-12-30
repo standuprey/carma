@@ -9,7 +9,7 @@ import BarWorkspace from "./design/BarWorkspace";
 import { TIMELINE_LENGTHS } from "./design/timeline";
 import { useBarWorkspace } from "./design/useBarWorkspace";
 import { useShellState } from "./state/useShellState";
-import type { Section } from "./state/fixtures";
+import { songTimelineBars, type Section } from "./state/fixtures";
 import type { Command } from "./input/commands";
 import { useKeyboardShortcuts } from "./input/useKeyboardShortcuts";
 import { useMidiControl } from "./input/useMidiControl";
@@ -23,6 +23,7 @@ export default function App() {
   const { timelineLength, setTimelineLength, cycleRowSize } = workspace;
 
   const queued = Boolean(state.queued.beat || state.queued.pad || state.queued.bass);
+  const songBars = songTimelineBars(state.fixtures);
 
   const sections: { section: Section; title: string; items: { id: string; label: string; name: string }[] }[] = [
     { section: "beat", title: "Beat", items: state.fixtures.beats },
@@ -94,21 +95,27 @@ export default function App() {
 
       {activeScreen === "song" && (
         <main className="song-screen">
-          <SongRuler queued={queued} />
-          {sections.map(({ section, title, items }) => (
-            <SongRow
-              key={section}
-              section={section}
-              title={title}
-              items={items}
-              slotIds={state.fixtures.song[section]}
-              fixtures={state.fixtures}
-              selectedId={state.selection[section]}
-              playing={state.playing}
-              bar={state.bar}
-              onSelect={(id) => dispatch({ type: "select", section, id })}
-            />
-          ))}
+          <div className="song-scroll">
+            <div className="song-board">
+              <SongRuler queued={queued} bars={songBars} />
+              {sections.map(({ section, title, items }) => (
+                <SongRow
+                  key={section}
+                  section={section}
+                  title={title}
+                  items={items}
+                  clips={state.fixtures.song[section]}
+                  bars={songBars}
+                  fixtures={state.fixtures}
+                  selectedId={state.selection[section]}
+                  playing={state.playing}
+                  bar={state.bar}
+                  onSelect={(id) => dispatch({ type: "select", section, id })}
+                  onAddClip={(itemId, repeat) => dispatch({ type: "addSongClip", section, itemId, repeat })}
+                />
+              ))}
+            </div>
+          </div>
         </main>
       )}
 

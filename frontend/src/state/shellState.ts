@@ -1,15 +1,16 @@
 import {
-  SONG_BARS,
   STEPS_PER_BAR,
   cloneRows,
   createInitialFixtures,
   nextItemLabel,
+  songLength,
   type BeatPattern,
   type Fixtures,
   type Mode,
   type PadPattern,
   type Screen,
   type Section,
+  type SongClip,
   type TimelineRow,
 } from "./fixtures";
 import {
@@ -141,6 +142,7 @@ export type ShellAction =
   | { type: "addNamedBeat"; name: string; notes: TimelineRow[] }
   | { type: "addNamedPad"; name: string; rows: TimelineRow[] }
   | { type: "addBass"; name: string }
+  | { type: "addSongClip"; section: Section; itemId: string; repeat: number }
   | { type: "renameBeat"; id: string; name: string }
   | { type: "renamePad"; id: string; name: string }
   | { type: "renameBass"; id: string; name: string }
@@ -151,6 +153,17 @@ export type ShellAction =
 
 function emptyQueue(): QueueState {
   return { beat: null, pad: null, bass: null };
+}
+
+function nextSongClip(song: ShellState["fixtures"]["song"], itemId: string, repeat: number): SongClip {
+  const used = new Set([...song.beat, ...song.pad, ...song.bass].map((clip) => clip.id));
+  let index = song.beat.length + song.pad.length + song.bass.length + 1;
+  while (used.has(`clip-${index}`)) index += 1;
+  return {
+    id: `clip-${index}`,
+    itemId,
+    repeat: Math.max(1, Math.trunc(repeat) || 1),
+  };
 }
 
 export function createInitialState(): ShellState {
@@ -304,7 +317,9 @@ function deleteItem(state: ShellState, section: Section, id: string): ShellState
     : remaining[0].id;
   const song = {
     ...state.fixtures.song,
-    [section]: state.fixtures.song[section].map((slot) => (slot === id ? replacement : slot)),
+    [section]: state.fixtures.song[section].map((clip) =>
+      clip.itemId === id ? { ...clip, itemId: replacement } : clip,
+    ),
   };
   const fixtures =
     section === "beat"
@@ -341,14 +356,13 @@ function tick(state: ShellState): ShellState {
   let queued = state.queued;
   if (step >= STEPS_PER_BAR) {
     step = 0;
-    bar = (bar + 1) % SONG_BARS;
+    bar = (bar + 1) % songLength(fixtures);
     if (queued.beat || queued.pad || queued.bass) {
       const song = { ...fixtures.song };
       (["beat", "pad", "bass"] as Section[]).forEach((section) => {
         const id = queued[section];
         if (id) {
-          song[section] = [...song[section]];
-          song[section][bar] = id;
+          song[section] = [...song[section], nextSongClip(song, id, 1)];
         }
       });
       fixtures = { ...fixtures, song };
@@ -806,6 +820,16 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
       return createNamedPad(state, action.name, action.rows);
     case "addBass":
       return addBass(state, action.name);
+    case "addSongClip": {
+      const song = {
+        ...state.fixtures.song,
+        [action.section]: [
+          ...state.fixtures.song[action.section],
+          nextSongClip(state.fixtures.song, action.itemId, action.repeat),
+        ],
+      };
+      return { ...state, fixtures: { ...state.fixtures, song } };
+    }
     case "renameBeat":
       return renameBeat(state, action.id, action.name);
     case "renamePad":
