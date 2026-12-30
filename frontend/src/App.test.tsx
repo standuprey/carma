@@ -57,13 +57,17 @@ describe("beat-making shell", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Rec" }));
     expect(screen.getByRole("heading", { name: "Rec" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Transport")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Lib" }));
     expect(screen.getByRole("tab", { name: /Audio/ })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Transport")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(screen.getByRole("heading", { name: "Settings" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Transport")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Song" }));
     expect(screen.getByLabelText("Beat song lane")).toBeInTheDocument();
+    expect(screen.getByLabelText("Transport")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Bar" }));
     expect(screen.getByLabelText("Beats section name")).toHaveValue("Beat A");
   });

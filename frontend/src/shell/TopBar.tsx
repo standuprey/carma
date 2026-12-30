@@ -46,14 +46,16 @@ export default function TopBar({
         )}
       </div>
 
-      <div className="transport" aria-label="Transport">
-        <button type="button" className="transport-btn" title="Play / stop" aria-label={playing ? "Stop" : "Play"} onClick={onTogglePlay}>
-          <span className="icon-play" aria-hidden="true" />
-          <span className="icon-stop" aria-hidden="true" />
-        </button>
-        <span className="readout-value">{String(bar + 1).padStart(3, "0")}.1</span>
-        <span className="readout-value">120 <small>BPM</small></span>
-      </div>
+      {(screen === "bar" || screen === "song") && (
+        <div className="transport" aria-label="Transport">
+          <button type="button" className="transport-btn" title="Play / stop" aria-label={playing ? "Stop" : "Play"} onClick={onTogglePlay}>
+            <span className="icon-play" aria-hidden="true" />
+            <span className="icon-stop" aria-hidden="true" />
+          </button>
+          <span className="readout-value">{String(bar + 1).padStart(3, "0")}.1</span>
+          <span className="readout-value">120 <small>BPM</small></span>
+        </div>
+      )}
 
       <div className="top-actions">
         <button type="button" className="nav-icon undo-btn" aria-label="Undo" title="Undo" onClick={onUndo}>
