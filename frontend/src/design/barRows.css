@@ -1164,7 +1164,8 @@
 .topbar-meta .seg { padding: 3px 7px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface-3); color: var(--text); font-size: 10px; font-weight: 600; }
 .bar-rows .notes-row-wrap { display: block; }
 
-.bar-rows .note-row.muted .note-cell,
+.bar-rows .note-row.muted .note-label,
+.bar-rows .note-row.muted .pan,
 .bar-rows .note-row.muted .cells {
   opacity: 0.35;
 }
