@@ -1,11 +1,24 @@
 import { Pencil, X } from "lucide-react";
-import { pluginForSlot } from "./pluginFixtures";
+import PluginKnob from "./PluginKnob";
+import PluginMonitor from "./PluginMonitor";
+import PluginSelector from "./PluginSelector";
+import { pluginForSlot, type PluginComponent } from "./pluginFixtures";
 
 interface PluginSlotCardProps {
   slot: string;
   disabled?: boolean;
   onRemove: (slot: string) => void;
   onDiscuss: (slot: string) => void;
+}
+
+function renderComponent(component: PluginComponent) {
+  if (component.kind === "knob") {
+    return <PluginKnob label={component.label} defaultValue={component.defaultValue} />;
+  }
+  if (component.kind === "selector") {
+    return <PluginSelector label={component.label} options={component.options} defaultValue={component.defaultValue} />;
+  }
+  return <PluginMonitor label={component.label} />;
 }
 
 export default function PluginSlotCard({ slot, disabled = false, onRemove, onDiscuss }: PluginSlotCardProps) {
@@ -49,19 +62,20 @@ export default function PluginSlotCard({ slot, disabled = false, onRemove, onDis
       </div>
       <div className="plugin-body">
         {plugin ? (
-          <>
-            <div className="plugin-components">
-              <span className="plugin-components-label">Components</span>
-              <ul>
-                {plugin.components.map((component) => (
-                  <li key={component.label}>
-                    <span className={`plugin-component-kind ${component.kind}`}>{component.kind}</span>
-                    <span>{component.label}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </>
+          <div className="plugin-grid" role="group" aria-label={`${plugin.name} components`}>
+            {plugin.components.map((component) => (
+              <div
+                key={component.id}
+                className={`plugin-grid-cell ${component.kind}`}
+                style={{
+                  gridColumn: `${component.x + 1} / span ${component.w}`,
+                  gridRow: `${component.y + 1} / span ${component.h}`,
+                }}
+              >
+                {renderComponent(component)}
+              </div>
+            ))}
+          </div>
         ) : (
           <>
             <span className="plugin-empty">Empty slot</span>

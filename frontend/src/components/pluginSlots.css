@@ -122,64 +122,139 @@
   background-size: 18px 18px;
 }
 
-.plugin-components {
+.plugin-grid {
+  --plugin-cell: 44px;
+  display: grid;
+  grid-template-columns: repeat(5, var(--plugin-cell));
+  grid-template-rows: repeat(6, var(--plugin-cell));
+  gap: 4px;
+}
+
+.plugin-grid-cell {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+}
+
+.plugin-control {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  width: 100%;
-}
-
-.plugin-components-label {
-  color: var(--faint);
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-
-.plugin-components ul {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-  width: 100%;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.plugin-components li {
-  display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
   min-width: 0;
-  padding: 6px 7px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
+  min-height: 0;
+  padding: 2px;
+  font-family: inherit;
   color: var(--text);
-  font-size: 10.5px;
+  user-select: none;
 }
 
-.plugin-component-kind {
-  padding: 1px 4px;
-  border-radius: 3px;
-  background: var(--surface-3);
+.knob-control {
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.knob-control:focus-visible,
+.selector-control:focus-within {
+  outline: 2px solid rgba(159, 191, 169, 0.65);
+  outline-offset: 2px;
+}
+
+.knob-dial {
+  width: 26px;
+  height: 26px;
+  flex: none;
+}
+
+.knob-track {
+  fill: var(--surface-2);
+  stroke: var(--border-strong);
+  stroke-width: 3;
+}
+
+.knob-value {
+  fill: none;
+  stroke: var(--sage);
+  stroke-linecap: round;
+  stroke-width: 3;
+}
+
+.knob-needle {
+  stroke: var(--text);
+  stroke-linecap: round;
+  stroke-width: 1.8;
+}
+
+.plugin-control-label {
+  max-width: 100%;
+  overflow: hidden;
   color: var(--dim);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 8px;
+  line-height: 1.1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.selector-control {
+  gap: 3px;
+}
+
+.plugin-select {
+  width: 100%;
+  min-width: 0;
+  padding: 1px 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 8px;
+}
+
+.monitor-control {
+  position: relative;
+  align-items: stretch;
+  justify-content: stretch;
+  padding: 0;
+  background:
+    linear-gradient(rgba(159, 191, 169, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(159, 191, 169, 0.06) 1px, transparent 1px),
+    rgba(0, 0, 0, 0.25);
+  background-size: 12px 12px;
+}
+
+.monitor-control svg {
+  width: 100%;
+  height: 100%;
+}
+
+.monitor-wave {
+  fill: none;
+  stroke: var(--sage);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  animation: monitor-pulse 2.4s ease-in-out infinite alternate;
+}
+
+.monitor-label {
+  position: absolute;
+  top: 4px;
+  left: 5px;
+  color: var(--faint);
   font-size: 8px;
   text-transform: uppercase;
+  letter-spacing: 0.08em;
 }
 
-.plugin-component-kind.knob {
-  color: var(--sage);
-}
-
-.plugin-component-kind.selector {
-  color: var(--pad);
-}
-
-.plugin-component-kind.monitor {
-  color: var(--beat);
+@keyframes monitor-pulse {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
 }
 
 .plugin-empty {

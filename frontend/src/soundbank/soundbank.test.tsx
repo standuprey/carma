@@ -104,6 +104,11 @@ describe("Soundbank screen", () => {
     expect(within(screen.getByRole("region", { name: "Plugin slots" })).getByText("Tape Saturation")).toBeInTheDocument();
     expect(screen.getByText("Drive")).toBeInTheDocument();
     expect(screen.getByText("Room Reverb")).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: "Drive knob" })).toHaveAttribute("aria-valuenow", "45");
+    const selector = screen.getByLabelText("Tone selector");
+    fireEvent.change(selector, { target: { value: "Bright" } });
+    expect(selector).toHaveValue("Bright");
+    expect(screen.getAllByRole("img", { name: "Output monitor" })).toHaveLength(3);
     fireEvent.click(screen.getByRole("button", { name: "Open discussion for Tape Saturation" }));
     const sidebar = screen.getByRole("complementary", { name: "AI discussion" });
     expect(within(sidebar).getByText(/Make a warm tape saturation/)).toBeInTheDocument();
