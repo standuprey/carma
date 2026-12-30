@@ -66,15 +66,15 @@ reference; this part checks flow and the review fixes, not pixel comparison.
 
 ### Step A3 — Soundbank and Rec state
 
-1. In Soundbank (`Moss Pad`), rename the bank on the Soundbank page and the
-   sound on the Sound page, switch the multi-bank dropdown, assign/unassign a
+1. In Soundbank (`Moss Pad`), rename the bank, open the Sound screen with
+   `n d`, rename the sound, switch the multi-bank dropdown, assign/unassign a
    sound, clear a key assignment, and confirm edits stay in memory while
-   switching banks and pages.
+   switching banks and screens.
 2. Click `Pitch detection` on a selected sound and `Assign to all available
    notes`: all 12 keys show the sound (Pad surface).
-3. Add a plugin slot on each page (`plugin4` appears independently) and submit
-   an AI prompt on the Sound page: the field clears and a pending prompt strip
-   appears; no audio or model call occurs.
+3. Add a plugin slot on each screen (`plugin4` appears independently) and
+   submit an AI prompt on the Sound screen: the field clears and a pending
+   prompt strip appears; no audio or model call occurs.
 4. On Rec from the top strip, confirm the empty state and disabled controls;
    press Rec and Stop to simulate a recording, import a file, rename, Undo,
    Save, and Duplicate. Open Chop: Duplicate/Save/Chop disable, best-effort

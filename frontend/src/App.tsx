@@ -78,6 +78,7 @@ function CarmaApp() {
     { keys: ["n", "b"], label: "Open Bar", run: () => navigate("bar") },
     { keys: ["n", "s"], label: "Open Song", run: () => navigate("song") },
     { keys: ["n", "l"], label: "Open Lib", run: () => navigate("lib") },
+    { keys: ["n", "d"], label: "Open Sound", run: () => navigate("sound") },
     { keys: ["n", "k"], label: "Open Soundbank", run: () => navigate("soundbank") },
     { keys: ["n", "r"], label: "Open Rec", run: () => navigate("rec") },
     { keys: ["n", "g"], label: "Open Settings", run: () => navigate("settings") },
@@ -133,7 +134,9 @@ function CarmaApp() {
 
       {state.screen === "rec" && <RecScreen state={state} dispatch={dispatch} />}
       {state.screen === "lib" && <LibraryScreen state={state} dispatch={dispatch} />}
-      {state.screen === "soundbank" && <SoundbankScreen state={state} dispatch={dispatch} />}
+      {(state.screen === "sound" || state.screen === "soundbank") && (
+        <SoundbankScreen state={state} dispatch={dispatch} />
+      )}
       {state.screen === "settings" && <PlaceholderScreen {...placeholders.settings} />}
     </div>
   );

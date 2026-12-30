@@ -27,6 +27,7 @@ Text fields, search boxes and native selects keep their normal typing behavior;
 | `n b` | Open Bar |
 | `n s` | Open Song |
 | `n l` | Open Lib |
+| `n d` | Open Sound |
 | `n k` | Open Soundbank |
 | `n r` | Open Rec |
 | `n g` | Open Settings |
@@ -97,8 +98,6 @@ Beats section, selects row 1, enters step mode, chooses step 4 and toggles it.
 
 | Keys | Action |
 | --- | --- |
-| `1` | Open the Sound page |
-| `2` | Open the Soundbank page |
 | `h` | Back to Lib |
 | `e` | Focus the selected sound name |
 | `b` | Focus the soundbank name |
@@ -116,8 +115,6 @@ Beats section, selects row 1, enters step mode, chooses step 4 and toggles it.
 
 | Keys | Action |
 | --- | --- |
-| `1` | Open the Sound page |
-| `2` | Open the Soundbank page |
 | `h` | Back to Lib |
 | `e` | Focus the audio name |
 | `y` | Duplicate the current audio |

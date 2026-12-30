@@ -19,6 +19,10 @@ function openSoundbankFromSound(name: string) {
   fireEvent.click(screen.getByRole("button", { name: `Edit ${name}` }));
 }
 
+function pressKeys(...keys: string[]) {
+  for (const key of keys) fireEvent.keyDown(document.body, { key });
+}
+
 describe("Soundbank screen", () => {
   it("separates the Sound and Soundbank pages and keeps edits in memory", () => {
     openSoundbankFromSoundbankTab("Moss Pad");
@@ -28,12 +32,12 @@ describe("Soundbank screen", () => {
     expect(screen.getByRole("button", { name: "Pad" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.change(screen.getByLabelText("Soundbank name"), { target: { value: "Moss Pad Wide" } });
 
-    fireEvent.click(screen.getByRole("tab", { name: "Sound" }));
+    pressKeys("n", "d");
     expect(screen.getByRole("heading", { name: "Sound" })).toBeInTheDocument();
     expect(screen.getByLabelText("Sound name")).toHaveValue("Moss Chord");
     fireEvent.change(screen.getByLabelText("Sound name"), { target: { value: "Moss Chord Wide" } });
 
-    fireEvent.click(screen.getByRole("tab", { name: "Soundbank" }));
+    pressKeys("n", "k");
     const switcher = screen.getByLabelText("Switch soundbank");
     expect(switcher).toHaveValue("moss-pad");
     fireEvent.change(switcher, { target: { value: "dust-pad" } });
@@ -41,7 +45,7 @@ describe("Soundbank screen", () => {
 
     fireEvent.change(screen.getByLabelText("Switch soundbank"), { target: { value: "moss-pad" } });
     expect(screen.getByLabelText("Soundbank name")).toHaveValue("Moss Pad Wide");
-    fireEvent.click(screen.getByRole("tab", { name: "Sound" }));
+    pressKeys("n", "d");
     expect(screen.getByLabelText("Sound name")).toHaveValue("Moss Chord Wide");
   });
 
@@ -58,7 +62,7 @@ describe("Soundbank screen", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Unassign" })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: "Soundbank" }));
+    pressKeys("n", "k");
     expect(screen.getByLabelText("Soundbank name")).toHaveValue("Night Pad");
     expect(screen.getByRole("button", { name: "Assign sound to C3" })).toBeInTheDocument();
 
@@ -103,7 +107,7 @@ describe("Soundbank screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove plugin slot plugin4" }));
     expect(screen.queryByText("plugin4")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: "Sound" }));
+    pressKeys("n", "d");
     expect(screen.queryByText("plugin4")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Add plugin slot" }));
     expect(screen.getByText("plugin4")).toBeInTheDocument();
@@ -112,11 +116,11 @@ describe("Soundbank screen", () => {
     fireEvent.change(prompt, { target: { value: "Add gentle saturation" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(prompt).toHaveValue("");
-    expect(screen.getByRole("status")).toHaveTextContent("Add gentle saturation");
+    expect(screen.getByText(/Prompt pending/)).toHaveTextContent("Add gentle saturation");
 
-    fireEvent.click(screen.getByRole("tab", { name: "Soundbank" }));
+    pressKeys("n", "k");
     expect(screen.queryByText("plugin4")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "Sound" }));
+    pressKeys("n", "d");
     expect(screen.getByText("plugin4")).toBeInTheDocument();
   });
 
@@ -132,11 +136,11 @@ describe("Soundbank screen", () => {
     expect(screen.getByRole("button", { name: "Assign to all available notes" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Assign to all available notes" }));
-    fireEvent.click(screen.getByRole("tab", { name: "Soundbank" }));
+    pressKeys("n", "k");
     expect(screen.getAllByRole("button", { name: /^Replace sound on/ })).toHaveLength(12);
     expect(within(screen.getByRole("button", { name: "Replace sound on C3" })).getByText("Field Snare")).toBeInTheDocument();
     expect(within(screen.getByRole("button", { name: "Replace sound on B3" })).getByText("Field Snare")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "Sound" }));
+    pressKeys("n", "d");
     expect(screen.getByRole("button", { name: "Unassign" })).toBeInTheDocument();
   });
 });

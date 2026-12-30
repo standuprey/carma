@@ -19,14 +19,14 @@ cargo create-tauri-app
     (beats/pads filter for soundbanks), and a grid whose unused cells are `+` buttons. A click
     previews and opens a menu to edit (or double-click), and delete asks for confirmation;
     double-click opens the Soundbank screen with the matching selection.
-  - **Soundbank** is split into two pages, each carrying its own plugin slots: **Sound** shows
-    the selected sound (editable name + waveform, Assign via a soundbank selector, unassign when
-    assigned) with an AI prompt to modify the waveform or create a plugin; **Soundbank** shows
-    the current soundbank (editable name, a dropdown when the sound belongs to several, explicit
-    `drum` or `pad` type, keys/pads already assigned, plugin slots) with in-memory autosave.
-    There are two types: **Drum** (every key a different sound, effects per key) and **Pad**
-    (one sound across keys, global effects). On an empty soundbank the assign flow suggests
-    pitch detection and time stretch for all notes.
+  - **Sound** is its own screen showing the selected sound (editable name + waveform, Assign via
+    a soundbank selector, unassign when assigned), an AI prompt to modify the waveform or create
+    a plugin, and sound plugin slots. **Soundbank** is a separate screen showing the current
+    soundbank (editable name, a dropdown when the sound belongs to several, explicit `drum` or
+    `pad` type, keys/pads already assigned, plugin slots) with in-memory autosave. There are two
+    types: **Drum** (every key a different sound, effects per key) and **Pad** (one sound across
+    keys, global effects). On an empty soundbank the assign flow suggests pitch detection and
+    time stretch for all notes.
   - **Rec** is the audio editor: editable name and toolbar (duplicate, undo, save, chop),
     waveform, inputs (+monitors) + Rec button + import, plugin slots and an AI prompt; chop mode
     selects chops to save as sounds and moves to Lib/sounds filtered by them. Rec stays

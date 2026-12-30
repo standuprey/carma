@@ -18,6 +18,7 @@ export const KEYBINDING_GROUPS: KeybindingGroup[] = [
       { keys: "n b", description: "Open Bar" },
       { keys: "n s", description: "Open Song" },
       { keys: "n l", description: "Open Lib" },
+      { keys: "n d", description: "Open Sound" },
       { keys: "n k", description: "Open Soundbank" },
       { keys: "n r", description: "Open Rec" },
       { keys: "n g", description: "Open Settings" },
@@ -81,8 +82,6 @@ export const KEYBINDING_GROUPS: KeybindingGroup[] = [
   {
     title: "Soundbank",
     entries: [
-      { keys: "1", description: "Open the Sound page" },
-      { keys: "2", description: "Open the Soundbank page" },
       { keys: "h", description: "Back to Lib" },
       { keys: "e", description: "Focus the selected sound name" },
       { keys: "b", description: "Focus the soundbank name" },

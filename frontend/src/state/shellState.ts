@@ -84,7 +84,6 @@ export interface ShellState {
   librarySelection: LibrarySelection;
   selection: Record<Section, string>;
   screen: Screen;
-  soundbankView: "sound" | "soundbank";
   lastMode: Mode;
   mode: Mode;
   playing: boolean;
@@ -114,7 +113,6 @@ export type ShellAction =
   | { type: "unassignSelectedSound" }
   | { type: "detectPitch"; soundId: string }
   | { type: "assignSelectedSoundToAllNotes" }
-  | { type: "setSoundbankView"; view: "sound" | "soundbank" }
   | { type: "addPluginSlot"; scope?: "bank" | "sound" }
   | { type: "removePluginSlot"; slot: string; scope?: "bank" | "sound" }
   | { type: "submitPrompt"; prompt: string; scope?: "bank" | "sound" }
@@ -179,7 +177,6 @@ export function createInitialState(): ShellState {
     librarySelection: { soundId: null, soundbankId: null, audioId: null },
     selection: { beat: "beat-a", pad: "pad-a", bass: "bass-1" },
     screen: "bar",
-    soundbankView: "soundbank",
     lastMode: "bar",
     mode: "bar",
     playing: false,
@@ -696,17 +693,13 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
           librarySelection: { ...state.librarySelection, audioId: null },
         };
       }
-      if (action.screen === "soundbank") {
-        return { ...stopPlayback(state), screen: "soundbank", soundbankView: "soundbank" };
-      }
       return { ...stopPlayback(state), screen: action.screen };
     }
     case "openLibrarySoundbank": {
       const target = resolveSoundbankTarget(state.library, action.target);
       return {
         ...stopPlayback(state),
-        screen: "soundbank",
-        soundbankView: action.target.kind === "sound" ? "sound" : "soundbank",
+        screen: action.target.kind === "sound" ? "sound" : "soundbank",
         librarySelection: { ...target, audioId: null },
       };
     }
@@ -787,8 +780,6 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
       return detectPitch(state, action.soundId);
     case "assignSelectedSoundToAllNotes":
       return assignSelectedSoundToAllNotes(state);
-    case "setSoundbankView":
-      return { ...state, soundbankView: action.view };
     case "addPluginSlot":
       return addPluginSlot(state, action.scope);
     case "removePluginSlot":

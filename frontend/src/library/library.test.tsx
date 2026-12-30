@@ -12,6 +12,10 @@ function openLibTab(name: RegExp) {
   fireEvent.click(screen.getByRole("tab", { name }));
 }
 
+function pressKeys(...keys: string[]) {
+  for (const key of keys) fireEvent.keyDown(document.body, { key });
+}
+
 describe("Lib screen", () => {
   it("switches tabs and narrows items with search, tags and the soundbank filter", () => {
     openLib();
@@ -116,31 +120,33 @@ describe("Lib screen", () => {
     expect(screen.getByText("rim-shot.wav")).toBeInTheDocument();
   });
 
-  it("opens the Soundbank page from a pad soundbank with its sound selected", () => {
+  it("opens the Soundbank screen from a pad soundbank and the Sound screen via n d", () => {
     openLibTab(/Soundbank/);
     fireEvent.click(screen.getByRole("button", { name: "Edit Moss Pad" }));
     expect(screen.getByRole("heading", { name: "Soundbank" })).toBeInTheDocument();
     expect(screen.getByLabelText("Soundbank name")).toHaveValue("Moss Pad");
     expect(screen.getByRole("button", { name: "Pad" })).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(screen.getByRole("tab", { name: "Sound" }));
+    pressKeys("n", "d");
+    expect(screen.getByRole("heading", { name: "Sound" })).toBeInTheDocument();
     expect(screen.getByLabelText("Sound name")).toHaveValue("Moss Chord");
   });
 
-  it("opens the Soundbank page from a beat soundbank with no sound selected", () => {
+  it("opens the Soundbank screen from a beat soundbank with no sound selected", () => {
     openLibTab(/Soundbank/);
     fireEvent.click(screen.getByRole("button", { name: "Edit Rust Kit" }));
     expect(screen.getByLabelText("Soundbank name")).toHaveValue("Rust Kit");
     expect(screen.getByRole("button", { name: "Drum" })).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(screen.getByRole("tab", { name: "Sound" }));
+    pressKeys("n", "d");
+    expect(screen.getByRole("heading", { name: "Sound" })).toBeInTheDocument();
     expect(screen.getByLabelText("Sound name")).toBeDisabled();
   });
 
-  it("opens the Sound page from a sound, or empty when unassigned", () => {
+  it("opens the Sound screen from a sound, or empty when unassigned", () => {
     openLibTab(/Sounds/);
     fireEvent.click(screen.getByRole("button", { name: "Edit Glass Bell" }));
     expect(screen.getByRole("heading", { name: "Sound" })).toBeInTheDocument();
     expect(screen.getByLabelText("Sound name")).toHaveValue("Glass Bell");
-    fireEvent.click(screen.getByRole("tab", { name: "Soundbank" }));
+    pressKeys("n", "k");
     expect(screen.getByLabelText("Soundbank name")).toHaveValue("Glass Kit");
 
     fireEvent.click(screen.getByRole("button", { name: "Back to Lib" }));
@@ -148,7 +154,7 @@ describe("Lib screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit Field Snare" }));
     expect(screen.getByLabelText("Sound name")).toHaveValue("Field Snare");
     expect(screen.queryByRole("button", { name: "Unassign" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "Soundbank" }));
+    pressKeys("n", "k");
     expect(screen.getByLabelText("Soundbank name")).toHaveValue("New Pad Bank");
   });
 

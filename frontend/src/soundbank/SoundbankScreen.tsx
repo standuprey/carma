@@ -22,7 +22,7 @@ interface SoundbankScreenProps {
 
 export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProps) {
   const { library, librarySelection, soundbank: editor } = state;
-  const view = state.soundbankView;
+  const view = state.screen === "sound" ? "sound" : "soundbank";
   const pluginScope = view === "sound" ? "sound" : "bank";
   const [assignOpen, setAssignOpen] = useState(false);
   const [pickerTarget, setPickerTarget] = useState<SoundbankAssignmentTarget | null>(null);
@@ -85,8 +85,6 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
   const closePicker = () => setPickerTarget(null);
 
   useKeymap([
-    { keys: ["1"], label: "Open Sound page", run: () => dispatch({ type: "setSoundbankView", view: "sound" }) },
-    { keys: ["2"], label: "Open Soundbank page", run: () => dispatch({ type: "setSoundbankView", view: "soundbank" }) },
     { keys: ["h"], label: "Back to Lib", run: () => dispatch({ type: "openScreen", screen: "lib" }) },
     {
       keys: ["e"],
@@ -151,30 +149,10 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
           <ChevronLeft size={13} aria-hidden="true" />
         </button>
         <h1 className="screen-title">{view === "sound" ? "Sound" : "Soundbank"}</h1>
-        <nav className="sb-page-tabs" role="tablist" aria-label="Soundbank pages">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={view === "sound"}
-            className={view === "sound" ? "active" : ""}
-            onClick={() => dispatch({ type: "setSoundbankView", view: "sound" })}
-          >
-            Sound
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={view === "soundbank"}
-            className={view === "soundbank" ? "active" : ""}
-            onClick={() => dispatch({ type: "setSoundbankView", view: "soundbank" })}
-          >
-            Soundbank
-          </button>
-        </nav>
       </div>
 
       <div className="sb-shell">
-        <div className={`sb-columns${view === "sound" ? " single" : ""}`}>
+        <div className="sb-columns single">
           {view === "sound" && (
           <section className="panel sound-panel" aria-label="Selected sound">
             <header className="panel-head">
