@@ -12,6 +12,7 @@ import {
 import { SoundbankAssignModal, SoundPickerModal } from "./SoundbankModals";
 import { useKeymap } from "../input/keymap";
 import RovingList from "../input/RovingList";
+import AiDiscussionSidebar from "../components/AiDiscussionSidebar";
 import "../components/pluginSlots.css";
 import "./soundbank.css";
 
@@ -27,6 +28,7 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
   const [assignOpen, setAssignOpen] = useState(false);
   const [pickerTarget, setPickerTarget] = useState<SoundbankAssignmentTarget | null>(null);
   const [prompt, setPrompt] = useState("");
+  const [sidebarDismissed, setSidebarDismissed] = useState(false);
 
   const selectedSound = librarySelection.soundId
     ? library.sounds.sounds.find((sound) => sound.id === librarySelection.soundId) ?? null
@@ -79,6 +81,7 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
     if (!prompt.trim()) return;
     dispatch({ type: "submitPrompt", prompt, scope: pluginScope });
     setPrompt("");
+    setSidebarDismissed(false);
   };
 
   const closeAssign = () => setAssignOpen(false);
@@ -515,6 +518,9 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
           }}
           onClose={closePicker}
         />
+      )}
+      {pendingPrompt && !sidebarDismissed && (
+        <AiDiscussionSidebar prompt={pendingPrompt} onClose={() => setSidebarDismissed(true)} />
       )}
     </main>
   );

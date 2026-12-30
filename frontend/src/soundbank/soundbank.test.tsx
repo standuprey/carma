@@ -117,6 +117,9 @@ describe("Soundbank screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(prompt).toHaveValue("");
     expect(screen.getByText(/Prompt pending/)).toHaveTextContent("Add gentle saturation");
+    const sidebar = screen.getByRole("complementary", { name: "AI discussion" });
+    expect(within(sidebar).getByText("Add gentle saturation")).toBeInTheDocument();
+    expect(within(sidebar).getByText(/Waiting for LLM answer/)).toBeInTheDocument();
 
     pressKeys("n", "k");
     expect(screen.queryByText("plugin4")).not.toBeInTheDocument();
