@@ -23,6 +23,7 @@ export function useRovingList<T extends HTMLElement>(verticalOnly = false) {
       if (items.length === 0) return;
       const active = document.activeElement as HTMLElement | null;
       const current = active ? items.findIndex((item) => item === active || item.contains(active)) : -1;
+      if (current < 0) return;
 
       if (event.key === "ArrowDown" || event.key === "ArrowRight") {
         if (verticalOnly && event.key === "ArrowRight") return;

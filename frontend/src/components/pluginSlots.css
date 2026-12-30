@@ -115,7 +115,7 @@
   justify-content: center;
   gap: 5px;
   min-height: 0;
-  padding: 14px;
+  padding: 8px;
   background:
     linear-gradient(135deg, rgba(255, 255, 255, 0.018) 25%, transparent 25%, transparent 50%, rgba(255, 255, 255, 0.018) 50%, rgba(255, 255, 255, 0.018) 75%, transparent 75%),
     rgba(0, 0, 0, 0.12);
@@ -127,7 +127,7 @@
   display: grid;
   grid-template-columns: repeat(5, var(--plugin-cell));
   grid-template-rows: repeat(6, var(--plugin-cell));
-  gap: 4px;
+  gap: 2px;
 }
 
 .plugin-grid-cell {
@@ -135,7 +135,7 @@
   min-height: 0;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 5px;
   background: var(--surface);
 }
 
@@ -148,7 +148,7 @@
   height: 100%;
   min-width: 0;
   min-height: 0;
-  padding: 2px;
+  padding: 0;
   font-family: inherit;
   color: var(--text);
   user-select: none;
@@ -200,20 +200,25 @@
   white-space: nowrap;
 }
 
-.selector-control {
-  gap: 3px;
+.knob-selector-ring {
+  fill: none;
+  stroke: var(--pad);
+  stroke-linecap: round;
+  stroke-width: 3;
 }
 
-.plugin-select {
-  width: 100%;
-  min-width: 0;
-  padding: 1px 2px;
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  background: var(--surface-2);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 8px;
+.selector-knob {
+  gap: 0;
+}
+
+.selector-value {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--sage);
+  font-size: 7px;
+  line-height: 1.1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .monitor-control {

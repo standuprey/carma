@@ -105,9 +105,10 @@ describe("Soundbank screen", () => {
     expect(screen.getByText("Drive")).toBeInTheDocument();
     expect(screen.getByText("Room Reverb")).toBeInTheDocument();
     expect(screen.getByRole("slider", { name: "Drive knob" })).toHaveAttribute("aria-valuenow", "45");
-    const selector = screen.getByLabelText("Tone selector");
-    fireEvent.change(selector, { target: { value: "Bright" } });
-    expect(selector).toHaveValue("Bright");
+    const selector = screen.getByRole("slider", { name: "Tone selector" });
+    expect(selector).toHaveAttribute("aria-valuetext", "Warm");
+    fireEvent.keyDown(selector, { key: "ArrowRight" });
+    expect(selector).toHaveAttribute("aria-valuetext", "Bright");
     expect(screen.getAllByRole("img", { name: "Output monitor" })).toHaveLength(3);
     fireEvent.click(screen.getByRole("button", { name: "Open discussion for Tape Saturation" }));
     const sidebar = screen.getByRole("complementary", { name: "AI discussion" });
