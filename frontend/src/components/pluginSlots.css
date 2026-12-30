@@ -115,7 +115,7 @@
   justify-content: center;
   gap: 5px;
   min-height: 0;
-  padding: 8px;
+  padding: 0;
   background:
     linear-gradient(135deg, rgba(255, 255, 255, 0.018) 25%, transparent 25%, transparent 50%, rgba(255, 255, 255, 0.018) 50%, rgba(255, 255, 255, 0.018) 75%, transparent 75%),
     rgba(0, 0, 0, 0.12);
@@ -123,20 +123,20 @@
 }
 
 .plugin-grid {
-  --plugin-cell: 44px;
   display: grid;
-  grid-template-columns: repeat(5, var(--plugin-cell));
-  grid-template-rows: repeat(6, var(--plugin-cell));
-  gap: 2px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-rows: repeat(6, minmax(0, 1fr));
+  gap: 0;
+  width: 100%;
+  height: 100%;
 }
 
 .plugin-grid-cell {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 5px;
   background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 
 .plugin-control {
@@ -191,11 +191,12 @@
 }
 
 .plugin-control-label {
-  max-width: 100%;
+  width: 100%;
   overflow: hidden;
   color: var(--dim);
   font-size: 8px;
   line-height: 1.1;
+  text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -212,11 +213,12 @@
 }
 
 .selector-value {
-  max-width: 100%;
+  width: 100%;
   overflow: hidden;
   color: var(--sage);
   font-size: 7px;
   line-height: 1.1;
+  text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -251,10 +253,14 @@
   position: absolute;
   top: 4px;
   left: 5px;
+  max-width: calc(100% - 10px);
+  overflow: hidden;
   color: var(--faint);
   font-size: 8px;
-  text-transform: uppercase;
   letter-spacing: 0.08em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
 
 @keyframes monitor-pulse {

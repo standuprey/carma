@@ -66,7 +66,7 @@ export default function PluginKnob({ label, defaultValue = 0.5 }: PluginKnobProp
         />
         <line x1="16" y1="16" x2="16" y2="7" className="knob-needle" transform={`rotate(${angle} 16 16)`} />
       </svg>
-      <span className="plugin-control-label">{label}</span>
+      <span className="plugin-control-label" title={label}>{label}</span>
     </div>
   );
 }
