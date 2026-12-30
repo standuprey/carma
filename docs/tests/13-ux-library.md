@@ -58,9 +58,9 @@ reference; this part checks flow and the review fixes, not pixel comparison.
    sound to Pad 1`), no `Unknown sound` appears, and Pad 2 still shows
    `Rust Snare`.
 4. Click a pad soundbank (`Moss Pad`), a drum soundbank (`Rust Kit`), an
-   unassigned sound (`Field Snare`) and an audio (`Take 1`): Moss Pad opens
+   unassigned sound (`Field Snare`) and an audio (`Rain Loop`): Moss Pad opens
    with its sound selected, Rust Kit opens with no selected sound, Field
-   Snare opens with a new Pad bank, and Take 1 opens Rec with its name.
+   Snare opens with a new Pad bank, and Rain Loop opens Rec with its name.
 5. Back on Lib, use the trailing `+` cells to import an audio and a sound:
    both appear as in-memory cards named from the chosen files.
 

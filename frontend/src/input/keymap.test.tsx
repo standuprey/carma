@@ -96,16 +96,17 @@ describe("keyboard keymaps", () => {
     render(<App />);
     press("n");
     press("l");
+    press("2");
     press("f");
-    expect(document.activeElement).toHaveAttribute("aria-label", "Edit Take 1");
-    press("t", document.activeElement ?? document.body);
-    expect(document.activeElement).toHaveAttribute("aria-label", "Edit Take 1");
-    press("t", document.activeElement ?? document.body);
-    expect(document.activeElement).toHaveAttribute("aria-label", "Edit Take 2");
-    press("t", document.activeElement ?? document.body);
-    expect(document.activeElement).toHaveAttribute("aria-label", "Edit Take 3");
-    press("t", document.activeElement ?? document.body);
-    expect(document.activeElement).toHaveAttribute("aria-label", "Edit Take 1");
+    expect(document.activeElement).toHaveAttribute("aria-label", "Edit Rust Kick");
+    press("r", document.activeElement ?? document.body);
+    expect(document.activeElement).toHaveAttribute("aria-label", "Edit Rust Kick");
+    press("r", document.activeElement ?? document.body);
+    expect(document.activeElement).toHaveAttribute("aria-label", "Edit Rust Snare");
+    press("r", document.activeElement ?? document.body);
+    expect(document.activeElement).toHaveAttribute("aria-label", "Edit Rust Hat");
+    press("r", document.activeElement ?? document.body);
+    expect(document.activeElement).toHaveAttribute("aria-label", "Edit Rust Kick");
   });
 
   it("switches between note picker columns with Left and Right", () => {

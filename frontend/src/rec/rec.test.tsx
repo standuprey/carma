@@ -33,29 +33,29 @@ describe("Rec screen", () => {
   });
 
   it("returns to Lib from an audio opened in the library", () => {
-    openLibAudio("Take 1");
-    expect(screen.getByLabelText("Audio name")).toHaveValue("Take 1");
+    openLibAudio("Rain Loop");
+    expect(screen.getByLabelText("Audio name")).toHaveValue("Rain Loop");
     fireEvent.click(screen.getByRole("button", { name: "Back to Lib" }));
     expect(screen.getByRole("tab", { name: /Audio/ })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("button", { name: "Edit Take 1" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit Rain Loop" })).toBeInTheDocument();
   });
 
   it("renames, saves, duplicates, adds plugins and records a pending prompt in memory", () => {
-    openLibAudio("Take 1");
-    expect(screen.getByLabelText("Audio name")).toHaveValue("Take 1");
+    openLibAudio("Rain Loop");
+    expect(screen.getByLabelText("Audio name")).toHaveValue("Rain Loop");
     expect(screen.queryByText("Audio selected")).not.toBeInTheDocument();
 
     const name = screen.getByLabelText("Audio name");
-    fireEvent.change(name, { target: { value: "Take 1 Clean" } });
+    fireEvent.change(name, { target: { value: "Rain Loop Clean" } });
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-    expect(screen.getByLabelText("Audio name")).toHaveValue("Take 1");
+    expect(screen.getByLabelText("Audio name")).toHaveValue("Rain Loop");
 
-    fireEvent.change(screen.getByLabelText("Audio name"), { target: { value: "Take 1 Clean" } });
+    fireEvent.change(screen.getByLabelText("Audio name"), { target: { value: "Rain Loop Clean" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(screen.queryByText("Saved")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Duplicate" }));
-    expect(screen.getByLabelText("Audio name")).toHaveValue("Take 1 Clean copy");
+    expect(screen.getByLabelText("Audio name")).toHaveValue("Rain Loop Clean copy");
 
     fireEvent.click(screen.getByRole("button", { name: "Add plugin slot" }));
     expect(screen.getByText("plugin4")).toBeInTheDocument();
@@ -72,11 +72,11 @@ describe("Rec screen", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     fireEvent.click(screen.getByRole("button", { name: "Lib" }));
-    expect(screen.getByRole("button", { name: "Edit Take 1 Clean copy" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit Rain Loop Clean copy" })).toBeInTheDocument();
   });
 
   it("edits auto-proposed chop regions and saves selected chops into a filtered Lib Sounds view", () => {
-    openLibAudio("Take 1");
+    openLibAudio("Rain Loop");
     fireEvent.click(screen.getByRole("button", { name: "Chop" }));
 
     expect(screen.getByRole("button", { name: "Duplicate" })).toBeDisabled();
@@ -98,14 +98,14 @@ describe("Rec screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save chops as sounds" }));
 
     expect(screen.getByRole("tab", { name: /Sounds/ })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("Take 1 chop 1")).toBeInTheDocument();
-    expect(screen.getByText("Take 1 chop 2")).toBeInTheDocument();
+    expect(screen.getByText("Rain Loop chop 1")).toBeInTheDocument();
+    expect(screen.getByText("Rain Loop chop 2")).toBeInTheDocument();
     expect(screen.queryByText("Rust Kick")).not.toBeInTheDocument();
 
     const filter = screen.getByRole("group", { name: "Active filter" });
     expect(within(filter).getByText("New chops")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear new chops filter" }));
     expect(screen.getByText("Rust Kick")).toBeInTheDocument();
-    expect(screen.getByText("Take 1 chop 1")).toBeInTheDocument();
+    expect(screen.getByText("Rain Loop chop 1")).toBeInTheDocument();
   });
 });

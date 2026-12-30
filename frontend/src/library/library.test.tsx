@@ -52,25 +52,25 @@ describe("Lib screen", () => {
   it("previews one card at a time with play/stop and a toast close button", () => {
     openLib();
 
-    fireEvent.click(screen.getByRole("button", { name: "Preview Take 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview Rain Loop" }));
     const status = screen.getByRole("status", { name: "Preview" });
-    expect(within(status).getByText("Take 1")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Stop preview Take 1" })).toBeInTheDocument();
+    expect(within(status).getByText("Rain Loop")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop preview Rain Loop" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Stop preview Take 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop preview Rain Loop" }));
     expect(screen.queryByRole("status", { name: "Preview" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Preview Take 1" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Preview Rain Loop" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Preview Take 1" }));
-    fireEvent.click(screen.getByRole("button", { name: "Preview Take 3" }));
-    expect(screen.queryByRole("button", { name: "Stop preview Take 1" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Stop preview Take 3" })).toBeInTheDocument();
-    expect(within(screen.getByRole("status", { name: "Preview" })).getByText("Take 3")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Preview Rain Loop" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview Vocal Hum" }));
+    expect(screen.queryByRole("button", { name: "Stop preview Rain Loop" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop preview Vocal Hum" })).toBeInTheDocument();
+    expect(within(screen.getByRole("status", { name: "Preview" })).getByText("Vocal Hum")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Close preview" }));
     expect(screen.queryByRole("status", { name: "Preview" })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Preview Take 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview Rain Loop" }));
     fireEvent.click(screen.getByRole("tab", { name: /Sounds/ }));
     expect(screen.queryByRole("status", { name: "Preview" })).not.toBeInTheDocument();
   });
@@ -90,16 +90,16 @@ describe("Lib screen", () => {
   it("asks for confirmation before deleting and keeps the item on cancel", () => {
     openLib();
 
-    fireEvent.click(screen.getByRole("button", { name: "Delete Take 1" }));
-    let dialog = screen.getByRole("dialog", { name: "Delete Take 1?" });
+    fireEvent.click(screen.getByRole("button", { name: "Delete Rain Loop" }));
+    let dialog = screen.getByRole("dialog", { name: "Delete Rain Loop?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByText("Take 1")).toBeInTheDocument();
+    expect(screen.getByText("Rain Loop")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Delete Take 1" }));
-    dialog = screen.getByRole("dialog", { name: "Delete Take 1?" });
+    fireEvent.click(screen.getByRole("button", { name: "Delete Rain Loop" }));
+    dialog = screen.getByRole("dialog", { name: "Delete Rain Loop?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
-    expect(screen.queryByText("Take 1")).not.toBeInTheDocument();
+    expect(screen.queryByText("Rain Loop")).not.toBeInTheDocument();
   });
 
   it("imports an audio and a sound from the trailing add cell", () => {
@@ -149,8 +149,8 @@ describe("Lib screen", () => {
 
   it("opens Rec with the selected audio", () => {
     openLib();
-    fireEvent.click(screen.getByRole("button", { name: "Edit Take 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit Rain Loop" }));
     expect(screen.getByRole("heading", { name: "Rec" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Audio name")).toHaveValue("Take 1");
+    expect(screen.getByLabelText("Audio name")).toHaveValue("Rain Loop");
   });
 });
