@@ -8,8 +8,10 @@ cargo create-tauri-app
 - The frontend is the beat-pad-bass sequencer redesigned on the Carma tldraw UX board: five
   top-level surfaces reached from a top strip (`Rec`, `Lib`, `Settings`, and a `Song/Bar` toggle):
   - **Song** arranges three rows (`Beats`, `Pads (= Beats)`, `Bass takes`) as per-row sequence
-    blocks; Song carries no soundbank selection. `Pads (= Beats)` means pads sequence the same
-    way as beats; a pad source can be a pad soundbank or any installed CLAP instrument.
+    blocks; each lane starts empty with a four-bar `+` control that picks a bar and repeat count,
+    shown as `A x 16` over a 32-bar ruler with horizontal scroll. Song carries no soundbank
+    selection. `Pads (= Beats)` means pads sequence the same way as beats; a pad source can be a
+    pad soundbank or any installed CLAP instrument.
   - **Bar** is the beat-making view: drilldown rows with an add/remove row and `+` add button,
     each row headed by its sound name and soundbank color pill with mute/solo toggles and a gain
     fader; clicking a row's sound label selects a different soundbank for only that row.

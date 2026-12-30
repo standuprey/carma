@@ -39,9 +39,12 @@ reference; this part checks flow and the review fixes, not pixel comparison.
 1. Open the app: Bar is active with Beats, Pads and Bass sections.
 2. Toggle a beat step and the Beats mute button; switch to Song and back to
    Bar: the step stays checked and mute stays active.
-3. In Song, play and stop; confirm the three lanes (`Beats`, `Pads (= Beats)`,
-   `Bass takes`) show sequence blocks and the playhead advances while playing,
-   with no Chain mode or mixer dock controls anywhere.
+3. In Song, confirm the three lanes (`Beats`, `Pads (= Beats)`, `Bass takes`)
+   start empty with a `+` control four bars wide over a 32-bar ruler. Add
+   `Beat B` for 16 bars and confirm the block reads `B x 16` and the next `+`
+   sits at bar 17; add another 16-bar block and confirm the ruler extends to 36
+   bars with horizontal scrolling. Play and stop: the playhead advances while
+   playing, with no Chain mode or mixer dock controls anywhere.
 4. Return to Bar and select `Beat B` from the Beats library: the section name and pattern rows update, and the 16-column `Steps` ruler stays aligned with the grid; the `# of bars` and `# of divisions per bar` readouts show 4 and 16. (There is no clickable ruler-length switcher in the current fixtures; timeline length is only changed by the MIDI `timeline.nextLength` binding.)
 
 ### Step A2 — Lib, soundbank selection and Rec handoff

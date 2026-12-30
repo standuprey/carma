@@ -149,9 +149,10 @@ sequencer described on the Carma tldraw UX board:
 `Rec`, `Lib`, `Settings` and the `Song/Bar` toggle; `Soundbank` opens from a
 Lib card:
 
-- **Song**: three sequence lanes (`Beats`, `Pads (= Beats)`, `Bass takes`) of
-  8-bar sequence blocks with simulated playback; Song carries no soundbank
-  selection.
+- **Song**: three sequence lanes (`Beats`, `Pads (= Beats)`, `Bass takes`)
+  that start empty with a four-bar `+` control; picking a bar and repeat count
+  writes a block such as `A x 16`. The ruler shows 32 bars by default and
+  scrolls horizontally as the song grows; Song carries no soundbank selection.
 - **Bar**: the beat-making workspace with section libraries, note rows, step
   grids, per-note soundbank pickers, mute/solo, gain and pan controls, and
   optional CLAP-instrument fixtures on pad rows.
