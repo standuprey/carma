@@ -64,6 +64,15 @@ describe("Bar rows", () => {
     expect(screen.getByRole("button", { name: "D kit Test Counter" })).toBeInTheDocument();
   });
 
+  it("closes the instrument popover after selecting an instrument", () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Beat instrument Kick" }));
+    const options = screen.getByRole("group", { name: "Beat instrument Kick options" });
+    fireEvent.click(within(options).getByRole("button", { name: "Snare" }));
+    expect(screen.queryByRole("group", { name: "Beat instrument Kick options" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Beat instrument Snare" })).toHaveLength(2);
+  });
+
   it("closes an open picker when clicking outside it", () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "Pad note C4" }));

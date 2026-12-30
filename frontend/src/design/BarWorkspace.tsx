@@ -361,7 +361,10 @@ export default function BarWorkspace({ state, dispatch, workspace }: BarWorkspac
                         key={instrument}
                         type="button"
                         className={`picker-item${row.label === instrument ? " selected" : ""}`}
-                        onClick={() => updateRow("beat", index, (current) => ({ ...current, label: instrument }))}
+                        onClick={() => {
+                          updateRow("beat", index, (current) => ({ ...current, label: instrument }));
+                          setOpenPicker(null);
+                        }}
                       >
                         <span className="picker-name">{instrument}</span>
                       </button>
