@@ -68,12 +68,13 @@ describe("Rec screen", () => {
     fireEvent.change(prompt, { target: { value: "Add gentle saturation" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(prompt).toHaveValue("");
-    expect(screen.getByRole("status")).toHaveTextContent("Add gentle saturation");
+    expect(screen.queryByText(/Prompt pending/)).not.toBeInTheDocument();
     const sidebar = screen.getByRole("complementary", { name: "AI discussion" });
     expect(within(sidebar).getByText("Add gentle saturation")).toBeInTheDocument();
     expect(within(sidebar).getByText(/Waiting for LLM answer/)).toBeInTheDocument();
     fireEvent.click(within(sidebar).getByRole("button", { name: "Close AI discussion" }));
     expect(screen.queryByRole("complementary", { name: "AI discussion" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Prompt pending/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     fireEvent.click(screen.getByRole("button", { name: "Lib" }));

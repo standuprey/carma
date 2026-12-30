@@ -13,7 +13,6 @@ interface RecPluginRackProps {
 
 export default function RecPluginRack({ audio, dispatch }: RecPluginRackProps) {
   const [prompt, setPrompt] = useState("");
-  const [sidebarDismissed, setSidebarDismissed] = useState(false);
   const slots = audio?.pluginSlots ?? [...DEFAULT_REC_PLUGIN_SLOTS];
   const disabled = !audio;
 
@@ -22,7 +21,6 @@ export default function RecPluginRack({ audio, dispatch }: RecPluginRackProps) {
     if (!audio || !prompt.trim()) return;
     dispatch({ type: "recSubmitPrompt", prompt });
     setPrompt("");
-    setSidebarDismissed(false);
   };
 
   return (
@@ -83,15 +81,13 @@ export default function RecPluginRack({ audio, dispatch }: RecPluginRackProps) {
           />
           <button type="submit" className="btn" disabled={disabled}>Send</button>
         </div>
-        {audio?.pendingPrompt && (
-          <div className="plugin-prompt-status" role="status">
-            <i aria-hidden="true" /> Prompt pending: “{audio.pendingPrompt}” · visible state only
-          </div>
-        )}
         <p className="hint">Visible in-memory state only. No audio or model call.</p>
       </form>
-      {audio?.pendingPrompt && !sidebarDismissed && (
-        <AiDiscussionSidebar prompt={audio.pendingPrompt} onClose={() => setSidebarDismissed(true)} />
+      {audio?.pendingPrompt && (
+        <AiDiscussionSidebar
+          prompt={audio.pendingPrompt}
+          onClose={() => dispatch({ type: "recClearPrompt" })}
+        />
       )}
     </section>
   );

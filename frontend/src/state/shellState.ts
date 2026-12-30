@@ -116,6 +116,7 @@ export type ShellAction =
   | { type: "addPluginSlot"; scope?: "bank" | "sound" }
   | { type: "removePluginSlot"; slot: string; scope?: "bank" | "sound" }
   | { type: "submitPrompt"; prompt: string; scope?: "bank" | "sound" }
+  | { type: "clearPrompt"; scope?: "bank" | "sound" }
   | { type: "setLibraryTab"; tab: LibraryTab }
   | { type: "clearLibrarySoundFilter" }
   | { type: "recStartOrStop" }
@@ -133,6 +134,7 @@ export type ShellAction =
   | { type: "recAddPluginSlot" }
   | { type: "recRemovePluginSlot"; slot: string }
   | { type: "recSubmitPrompt"; prompt: string }
+  | { type: "recClearPrompt" }
   | { type: "togglePlay" }
   | { type: "tick" }
   | { type: "createBeat" }
@@ -668,6 +670,29 @@ function submitPrompt(state: ShellState, prompt: string, scope: "bank" | "sound"
   };
 }
 
+function clearPrompt(state: ShellState, scope: "bank" | "sound" = "bank"): ShellState {
+  if (scope === "sound") {
+    const soundId = state.librarySelection.soundId;
+    if (!soundId || !state.soundbank.pendingPromptBySound[soundId]) return state;
+    return {
+      ...state,
+      soundbank: {
+        ...state.soundbank,
+        pendingPromptBySound: { ...state.soundbank.pendingPromptBySound, [soundId]: null },
+      },
+    };
+  }
+  const bankId = state.librarySelection.soundbankId;
+  if (!bankId || !state.soundbank.pendingPromptByBank[bankId]) return state;
+  return {
+    ...state,
+    soundbank: {
+      ...state.soundbank,
+      pendingPromptByBank: { ...state.soundbank.pendingPromptByBank, [bankId]: null },
+    },
+  };
+}
+
 export function reducer(state: ShellState, action: ShellAction): ShellState {
   switch (action.type) {
     case "select":
@@ -786,6 +811,8 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
       return removePluginSlot(state, action.slot, action.scope);
     case "submitPrompt":
       return submitPrompt(state, action.prompt, action.scope);
+    case "clearPrompt":
+      return clearPrompt(state, action.scope);
     case "setLibraryTab":
       return {
         ...state,
@@ -844,6 +871,9 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
       return { ...state, rec: removeRecPluginSlot(state.rec, action.slot) };
     case "recSubmitPrompt":
       return { ...state, rec: submitRecPrompt(state.rec, action.prompt) };
+    case "recClearPrompt":
+      if (!state.rec.audio?.pendingPrompt) return state;
+      return { ...state, rec: { ...state.rec, audio: { ...state.rec.audio, pendingPrompt: null } } };
     case "togglePlay":
       if (state.screen !== "bar" && state.screen !== "song") return state;
       if (state.playing) return stopPlayback(state);

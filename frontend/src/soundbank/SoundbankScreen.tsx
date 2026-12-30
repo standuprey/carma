@@ -28,7 +28,6 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
   const [assignOpen, setAssignOpen] = useState(false);
   const [pickerTarget, setPickerTarget] = useState<SoundbankAssignmentTarget | null>(null);
   const [prompt, setPrompt] = useState("");
-  const [sidebarDismissed, setSidebarDismissed] = useState(false);
 
   const selectedSound = librarySelection.soundId
     ? library.sounds.sounds.find((sound) => sound.id === librarySelection.soundId) ?? null
@@ -81,7 +80,6 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
     if (!prompt.trim()) return;
     dispatch({ type: "submitPrompt", prompt, scope: pluginScope });
     setPrompt("");
-    setSidebarDismissed(false);
   };
 
   const closeAssign = () => setAssignOpen(false);
@@ -484,11 +482,6 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
               />
               <button type="submit" className="btn" disabled={view === "sound" && !selectedSound}>Send</button>
             </div>
-            {pendingPrompt && (
-              <div className="plugin-prompt-status" role="status">
-                <i aria-hidden="true" /> Prompt pending: “{pendingPrompt}” · visible state only
-              </div>
-            )}
             <p className="hint">Visible in-memory state only. No audio or model call.</p>
           </form>
         </section>
@@ -519,8 +512,11 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
           onClose={closePicker}
         />
       )}
-      {pendingPrompt && !sidebarDismissed && (
-        <AiDiscussionSidebar prompt={pendingPrompt} onClose={() => setSidebarDismissed(true)} />
+      {pendingPrompt && (
+        <AiDiscussionSidebar
+          prompt={pendingPrompt}
+          onClose={() => dispatch({ type: "clearPrompt", scope: pluginScope })}
+        />
       )}
     </main>
   );

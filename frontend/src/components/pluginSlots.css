@@ -180,23 +180,3 @@
   color: var(--faint);
   font-size: 10px;
 }
-
-.plugin-prompt-status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid rgba(232, 184, 106, 0.38);
-  border-radius: 8px;
-  background: rgba(232, 184, 106, 0.08);
-  color: #e8c98f;
-  font-size: 10.5px;
-}
-
-.plugin-prompt-status i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #e8b86a;
-  flex: none;
-}

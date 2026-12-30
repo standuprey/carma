@@ -1,4 +1,5 @@
 import { X } from "lucide-react";
+import { useKeymap } from "../input/keymap";
 import "./aiSidebar.css";
 
 interface AiDiscussionSidebarProps {
@@ -7,6 +8,8 @@ interface AiDiscussionSidebarProps {
 }
 
 export default function AiDiscussionSidebar({ prompt, onClose }: AiDiscussionSidebarProps) {
+  useKeymap([{ keys: ["escape"], label: "Stop AI assistant", run: onClose }]);
+
   return (
     <aside className="ai-sidebar" aria-label="AI discussion">
       <header className="ai-sidebar-head">
