@@ -145,8 +145,9 @@ carma config set tracks[0].channel.instrument surge
 
 `frontend/` is the Tauri + React/TypeScript desktop UI for the beat-pad-bass
 sequencer described on the Carma tldraw UX board:
-<https://www.tldraw.com/f/qxT-v6K0RG3-cCsm2ZYa8>. The top strip switches
-between five surfaces:
+<https://www.tldraw.com/f/qxT-v6K0RG3-cCsm2ZYa8>. The top strip opens
+`Rec`, `Lib`, `Settings` and the `Song/Bar` toggle; `Soundbank` opens from a
+Lib card:
 
 - **Song**: three sequence lanes (`Beats`, `Pads (= Beats)`, `Bass takes`) of
   8-bar sequence blocks with simulated playback; Song carries no soundbank
