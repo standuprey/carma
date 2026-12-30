@@ -159,9 +159,10 @@ Lib card:
 - **Lib**: `Audio`, `Sounds` and `Soundbank` tabs with search, AND-ed tags,
   the soundbank `All / Beats / Pads` filter, preview/delete card actions,
   in-memory import cells, and delete confirmation.
-- **Soundbank**: editable selected sound and current soundbank, Drum pads or
-  Pad keys, assign/unassign and multi-bank switching, pitch suggestion,
-  plugin slots and a pending AI prompt.
+- **Soundbank**: split into a **Sound** page (editable selected sound,
+  assign/unassign, pitch detection, AI prompt and sound plugin slots) and a
+  **Soundbank** page (editable soundbank name and Drum/Pad type, key or pad
+  assignments, multi-bank switching and soundbank plugin slots).
 - **Rec**: one in-memory audio item with rename, duplicate, undo, save,
   simulated capture/import, chop regions saved into Lib/sounds, plugin slots
   and a pending AI prompt.

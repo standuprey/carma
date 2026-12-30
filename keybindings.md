@@ -97,6 +97,8 @@ Beats section, selects row 1, enters step mode, chooses step 4 and toggles it.
 
 | Keys | Action |
 | --- | --- |
+| `1` | Open the Sound page |
+| `2` | Open the Soundbank page |
 | `h` | Back to Lib |
 | `e` | Focus the selected sound name |
 | `b` | Focus the soundbank name |
@@ -108,12 +110,14 @@ Beats section, selects row 1, enters step mode, chooses step 4 and toggles it.
 | `o p` | Set the soundbank type to Pad |
 | `i` | Focus the AI prompt |
 | `x` | Clear the assignment on the focused key or pad |
-| `m` | Add a plugin slot |
+| `m` | Add a plugin slot on the current page |
 
 ## Rec
 
 | Keys | Action |
 | --- | --- |
+| `1` | Open the Sound page |
+| `2` | Open the Soundbank page |
 | `h` | Back to Lib |
 | `e` | Focus the audio name |
 | `y` | Duplicate the current audio |

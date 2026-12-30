@@ -81,6 +81,8 @@ export const KEYBINDING_GROUPS: KeybindingGroup[] = [
   {
     title: "Soundbank",
     entries: [
+      { keys: "1", description: "Open the Sound page" },
+      { keys: "2", description: "Open the Soundbank page" },
       { keys: "h", description: "Back to Lib" },
       { keys: "e", description: "Focus the selected sound name" },
       { keys: "b", description: "Focus the soundbank name" },
@@ -92,7 +94,7 @@ export const KEYBINDING_GROUPS: KeybindingGroup[] = [
       { keys: "o p", description: "Set the soundbank type to Pad" },
       { keys: "i", description: "Focus the AI prompt" },
       { keys: "x", description: "Clear the assignment on the focused key or pad" },
-      { keys: "m", description: "Add a plugin slot" },
+      { keys: "m", description: "Add a plugin slot on the current page" },
     ],
   },
   {

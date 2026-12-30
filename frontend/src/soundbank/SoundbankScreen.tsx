@@ -22,6 +22,8 @@ interface SoundbankScreenProps {
 
 export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProps) {
   const { library, librarySelection, soundbank: editor } = state;
+  const view = state.soundbankView;
+  const pluginScope = view === "sound" ? "sound" : "bank";
   const [assignOpen, setAssignOpen] = useState(false);
   const [pickerTarget, setPickerTarget] = useState<SoundbankAssignmentTarget | null>(null);
   const [prompt, setPrompt] = useState("");
@@ -38,8 +40,22 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
   const bankColor = currentBank?.color ?? "#6aa7e8";
   const keys = bankId ? editor.keysByBank[bankId] ?? {} : {};
   const pads = bankId ? editor.padsByBank[bankId] ?? {} : {};
-  const pluginSlots = bankId ? editor.pluginSlotsByBank[bankId] ?? [...DEFAULT_PLUGIN_SLOTS] : [...DEFAULT_PLUGIN_SLOTS];
-  const pendingPrompt = bankId ? editor.pendingPromptByBank[bankId] ?? null : null;
+  const pluginSlots =
+    view === "sound"
+      ? selectedSound
+        ? editor.pluginSlotsBySound[selectedSound.id] ?? [...DEFAULT_PLUGIN_SLOTS]
+        : [...DEFAULT_PLUGIN_SLOTS]
+      : bankId
+        ? editor.pluginSlotsByBank[bankId] ?? [...DEFAULT_PLUGIN_SLOTS]
+        : [...DEFAULT_PLUGIN_SLOTS];
+  const pendingPrompt =
+    view === "sound"
+      ? selectedSound
+        ? editor.pendingPromptBySound[selectedSound.id] ?? null
+        : null
+      : bankId
+        ? editor.pendingPromptByBank[bankId] ?? null
+        : null;
   const pitch = selectedSound ? editor.pitchBySound[selectedSound.id] ?? null : null;
   const assignedToCurrentBank = Boolean(selectedSound && currentBank?.soundIds.includes(selectedSound.id));
   const banksContainingSound = selectedSound
@@ -61,7 +77,7 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
   const submitPrompt = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!prompt.trim()) return;
-    dispatch({ type: "submitPrompt", prompt });
+    dispatch({ type: "submitPrompt", prompt, scope: "sound" });
     setPrompt("");
   };
 
@@ -69,6 +85,8 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
   const closePicker = () => setPickerTarget(null);
 
   useKeymap([
+    { keys: ["1"], label: "Open Sound page", run: () => dispatch({ type: "setSoundbankView", view: "sound" }) },
+    { keys: ["2"], label: "Open Soundbank page", run: () => dispatch({ type: "setSoundbankView", view: "soundbank" }) },
     { keys: ["h"], label: "Back to Lib", run: () => dispatch({ type: "openScreen", screen: "lib" }) },
     {
       keys: ["e"],
@@ -107,7 +125,7 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
         pad?.querySelector<HTMLButtonElement>(".pad-clear")?.click();
       },
     },
-    { keys: ["m"], label: "Add plugin slot", run: () => dispatch({ type: "addPluginSlot" }) },
+    { keys: ["m"], label: `Add ${view} plugin slot`, run: () => dispatch({ type: "addPluginSlot", scope: pluginScope }) },
     ...(assignOpen || pickerTarget
       ? [{
           keys: ["escape"],
@@ -132,11 +150,32 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
         >
           <ChevronLeft size={13} aria-hidden="true" />
         </button>
-        <h1 className="screen-title">Soundbank</h1>
+        <h1 className="screen-title">{view === "sound" ? "Sound" : "Soundbank"}</h1>
+        <nav className="sb-page-tabs" role="tablist" aria-label="Soundbank pages">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === "sound"}
+            className={view === "sound" ? "active" : ""}
+            onClick={() => dispatch({ type: "setSoundbankView", view: "sound" })}
+          >
+            Sound
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === "soundbank"}
+            className={view === "soundbank" ? "active" : ""}
+            onClick={() => dispatch({ type: "setSoundbankView", view: "soundbank" })}
+          >
+            Soundbank
+          </button>
+        </nav>
       </div>
 
       <div className="sb-shell">
-        <div className="sb-columns">
+        <div className={`sb-columns${view === "sound" ? " single" : ""}`}>
+          {view === "sound" && (
           <section className="panel sound-panel" aria-label="Selected sound">
             <header className="panel-head">
               <h2>Selected sound</h2>
@@ -287,7 +326,9 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
               </>
             )}
           </section>
+          )}
 
+          {view === "soundbank" && (
           <section className="panel bank-panel" aria-label="Current soundbank">
             <header className="bank-head">
               <div className="bank-name-row">
@@ -436,6 +477,7 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
               )}
             </div>
           </section>
+          )}
         </div>
 
         <section className="panel plugin-rack" aria-label="Plugin slots">
@@ -455,7 +497,7 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
                     data-list-name={slot}
                     aria-label={`Remove plugin slot ${slot}`}
                     title={`Remove ${slot}`}
-                    onClick={() => dispatch({ type: "removePluginSlot", slot })}
+                    onClick={() => dispatch({ type: "removePluginSlot", slot, scope: pluginScope })}
                   >
                     <X size={12} aria-hidden="true" />
                   </button>
@@ -472,7 +514,7 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
               data-list-item
               data-list-name="Add plugin"
               aria-label="Add plugin slot"
-              onClick={() => dispatch({ type: "addPluginSlot" })}
+              onClick={() => dispatch({ type: "addPluginSlot", scope: pluginScope })}
             >
               <span className="plugin-add-plus">+</span>
               <span className="plugin-add-label">Add plugin</span>

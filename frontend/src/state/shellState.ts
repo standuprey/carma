@@ -84,6 +84,7 @@ export interface ShellState {
   librarySelection: LibrarySelection;
   selection: Record<Section, string>;
   screen: Screen;
+  soundbankView: "sound" | "soundbank";
   lastMode: Mode;
   mode: Mode;
   playing: boolean;
@@ -113,9 +114,10 @@ export type ShellAction =
   | { type: "unassignSelectedSound" }
   | { type: "detectPitch"; soundId: string }
   | { type: "assignSelectedSoundToAllNotes" }
-  | { type: "addPluginSlot" }
-  | { type: "removePluginSlot"; slot: string }
-  | { type: "submitPrompt"; prompt: string }
+  | { type: "setSoundbankView"; view: "sound" | "soundbank" }
+  | { type: "addPluginSlot"; scope?: "bank" | "sound" }
+  | { type: "removePluginSlot"; slot: string; scope?: "bank" | "sound" }
+  | { type: "submitPrompt"; prompt: string; scope?: "bank" | "sound" }
   | { type: "setLibraryTab"; tab: LibraryTab }
   | { type: "clearLibrarySoundFilter" }
   | { type: "recStartOrStop" }
@@ -177,6 +179,7 @@ export function createInitialState(): ShellState {
     librarySelection: { soundId: null, soundbankId: null, audioId: null },
     selection: { beat: "beat-a", pad: "pad-a", bass: "bass-1" },
     screen: "bar",
+    soundbankView: "soundbank",
     lastMode: "bar",
     mode: "bar",
     playing: false,
@@ -580,7 +583,20 @@ function assignSelectedSoundToAllNotes(state: ShellState): ShellState {
   return syncBankSoundIds({ ...ensured, soundbank: editor }, bankId);
 }
 
-function addPluginSlot(state: ShellState): ShellState {
+function addPluginSlot(state: ShellState, scope: "bank" | "sound" = "bank"): ShellState {
+  if (scope === "sound") {
+    const soundId = state.librarySelection.soundId;
+    if (!soundId) return state;
+    const slots = state.soundbank.pluginSlotsBySound[soundId] ?? [...DEFAULT_PLUGIN_SLOTS];
+    const updated = [...slots, nextPluginSlotName(slots)];
+    return {
+      ...state,
+      soundbank: {
+        ...state.soundbank,
+        pluginSlotsBySound: { ...state.soundbank.pluginSlotsBySound, [soundId]: updated },
+      },
+    };
+  }
   const ensured = ensureCurrentBank(state);
   const bankId = ensured.librarySelection.soundbankId;
   if (!bankId) return ensured;
@@ -595,7 +611,23 @@ function addPluginSlot(state: ShellState): ShellState {
   };
 }
 
-function removePluginSlot(state: ShellState, slot: string): ShellState {
+function removePluginSlot(state: ShellState, slot: string, scope: "bank" | "sound" = "bank"): ShellState {
+  if (scope === "sound") {
+    const soundId = state.librarySelection.soundId;
+    if (!soundId) return state;
+    const slots = state.soundbank.pluginSlotsBySound[soundId] ?? [...DEFAULT_PLUGIN_SLOTS];
+    if (!slots.includes(slot)) return state;
+    return {
+      ...state,
+      soundbank: {
+        ...state.soundbank,
+        pluginSlotsBySound: {
+          ...state.soundbank.pluginSlotsBySound,
+          [soundId]: slots.filter((name) => name !== slot),
+        },
+      },
+    };
+  }
   const ensured = ensureCurrentBank(state);
   const bankId = ensured.librarySelection.soundbankId;
   if (!bankId) return ensured;
@@ -613,9 +645,20 @@ function removePluginSlot(state: ShellState, slot: string): ShellState {
   };
 }
 
-function submitPrompt(state: ShellState, prompt: string): ShellState {
+function submitPrompt(state: ShellState, prompt: string, scope: "bank" | "sound" = "bank"): ShellState {
   const trimmed = prompt.trim();
   if (!trimmed) return state;
+  if (scope === "sound") {
+    const soundId = state.librarySelection.soundId;
+    if (!soundId) return state;
+    return {
+      ...state,
+      soundbank: {
+        ...state.soundbank,
+        pendingPromptBySound: { ...state.soundbank.pendingPromptBySound, [soundId]: trimmed },
+      },
+    };
+  }
   const ensured = ensureCurrentBank(state);
   const bankId = ensured.librarySelection.soundbankId;
   if (!bankId) return ensured;
@@ -653,6 +696,9 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
           librarySelection: { ...state.librarySelection, audioId: null },
         };
       }
+      if (action.screen === "soundbank") {
+        return { ...stopPlayback(state), screen: "soundbank", soundbankView: "soundbank" };
+      }
       return { ...stopPlayback(state), screen: action.screen };
     }
     case "openLibrarySoundbank": {
@@ -660,6 +706,7 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
       return {
         ...stopPlayback(state),
         screen: "soundbank",
+        soundbankView: action.target.kind === "sound" ? "sound" : "soundbank",
         librarySelection: { ...target, audioId: null },
       };
     }
@@ -699,11 +746,15 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
       const clearBanks = (banks: Record<string, Record<string, string | null>>) =>
         Object.fromEntries(Object.entries(banks).map(([bankId, assignments]) => [bankId, clearSound(assignments)]));
       const { [action.id]: _removedPitch, ...pitchBySound } = state.soundbank.pitchBySound;
+      const { [action.id]: _removedSlots, ...pluginSlotsBySound } = state.soundbank.pluginSlotsBySound;
+      const { [action.id]: _removedPrompt, ...pendingPromptBySound } = state.soundbank.pendingPromptBySound;
       const soundbank: SoundbankEditorState = {
         ...state.soundbank,
         pitchBySound,
         keysByBank: clearBanks(state.soundbank.keysByBank),
         padsByBank: clearBanks(state.soundbank.padsByBank),
+        pluginSlotsBySound,
+        pendingPromptBySound,
       };
       return { ...state, library, librarySelection, soundbank };
     }
@@ -736,12 +787,14 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
       return detectPitch(state, action.soundId);
     case "assignSelectedSoundToAllNotes":
       return assignSelectedSoundToAllNotes(state);
+    case "setSoundbankView":
+      return { ...state, soundbankView: action.view };
     case "addPluginSlot":
-      return addPluginSlot(state);
+      return addPluginSlot(state, action.scope);
     case "removePluginSlot":
-      return removePluginSlot(state, action.slot);
+      return removePluginSlot(state, action.slot, action.scope);
     case "submitPrompt":
-      return submitPrompt(state, action.prompt);
+      return submitPrompt(state, action.prompt, action.scope);
     case "setLibraryTab":
       return {
         ...state,

@@ -30,6 +30,8 @@ export interface SoundbankEditorState {
   padsByBank: Record<string, Record<string, string | null>>;
   pluginSlotsByBank: Record<string, string[]>;
   pendingPromptByBank: Record<string, string | null>;
+  pluginSlotsBySound: Record<string, string[]>;
+  pendingPromptBySound: Record<string, string | null>;
 }
 
 const PAD_KEY_SEED_ORDER: PadKeyNote[] = [
@@ -80,6 +82,8 @@ export function createInitialSoundbankEditor(library: LibraryState): SoundbankEd
   const padsByBank: Record<string, Record<string, string | null>> = {};
   const pluginSlotsByBank: Record<string, string[]> = {};
   const pendingPromptByBank: Record<string, string | null> = {};
+  const pluginSlotsBySound: Record<string, string[]> = {};
+  const pendingPromptBySound: Record<string, string | null> = {};
 
   for (const bank of library.soundbanks.soundbanks) {
     const keys = emptyKeyAssignments();
@@ -103,6 +107,8 @@ export function createInitialSoundbankEditor(library: LibraryState): SoundbankEd
   const pitchBySound: Record<string, string | null> = {};
   for (const sound of library.sounds.sounds) {
     pitchBySound[sound.id] = INITIAL_PITCH_BY_SOUND[sound.id] ?? null;
+    pluginSlotsBySound[sound.id] = [...DEFAULT_PLUGIN_SLOTS];
+    pendingPromptBySound[sound.id] = null;
   }
 
   return {
@@ -111,6 +117,8 @@ export function createInitialSoundbankEditor(library: LibraryState): SoundbankEd
     padsByBank,
     pluginSlotsByBank,
     pendingPromptByBank,
+    pluginSlotsBySound,
+    pendingPromptBySound,
   };
 }
 
