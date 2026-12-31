@@ -94,6 +94,10 @@ describe("Rec screen", () => {
     expect(screen.getByLabelText("Waveform zoom")).toHaveTextContent("2.3×");
     fireEvent.keyDown(document.body, { key: "0" });
     expect(screen.getByLabelText("Waveform zoom")).toHaveTextContent("1×");
+
+    for (let step = 0; step < 40; step += 1) fireEvent.keyDown(document.body, { key: "+" });
+    expect(screen.getByText(/samples/)).toHaveTextContent("16 samples");
+    expect(screen.getByRole("button", { name: "Zoom in" })).toBeDisabled();
   });
 
   it("edits auto-proposed chop regions and saves selected chops into a filtered Lib Sounds view", () => {

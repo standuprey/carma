@@ -9,16 +9,20 @@ interface RecWaveformProps {
 }
 
 const MIN_ZOOM = 1;
-const MAX_ZOOM = 16;
+const SAMPLE_RATE = 48000;
+const MIN_VISIBLE_SAMPLES = 16;
 
 export default function RecWaveform({ audio, onUpdateRegion, onAddRegionAt }: RecWaveformProps) {
   const [zoom, setZoom] = useState(1);
   const [viewStart, setViewStart] = useState(0);
   const total = audio && audio.durationSeconds > 0 ? audio.durationSeconds : 12;
   const visibleDuration = total / zoom;
+  const totalSamples = Math.max(1, Math.round(total * SAMPLE_RATE));
+  const maxZoom = Math.max(MIN_ZOOM, totalSamples / MIN_VISIBLE_SAMPLES);
+  const visibleSamples = Math.max(1, Math.round(visibleDuration * SAMPLE_RATE));
 
   const zoomBy = (factor: number) => {
-    const nextZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom * factor));
+    const nextZoom = Math.min(maxZoom, Math.max(MIN_ZOOM, zoom * factor));
     if (nextZoom === zoom) return;
     const centerTime = viewStart + visibleDuration / 2;
     const nextVisible = total / nextZoom;
@@ -68,8 +72,10 @@ export default function RecWaveform({ audio, onUpdateRegion, onAddRegionAt }: Re
     );
   }
 
+  const formatWaveTime = (seconds: number) =>
+    visibleDuration < 1 ? `${seconds.toFixed(visibleDuration < 0.01 ? 5 : 4)}s` : formatRecTime(seconds);
   const rulerLabels = Array.from({ length: 5 }, (_, index) =>
-    formatRecTime(viewStart + (visibleDuration * index) / 4),
+    formatWaveTime(viewStart + (visibleDuration * index) / 4),
   );
 
   const beginDrag = (event: ReactPointerEvent<HTMLButtonElement>, id: string, edge: "start" | "end", startTime: number) => {
@@ -116,7 +122,7 @@ export default function RecWaveform({ audio, onUpdateRegion, onAddRegionAt }: Re
             −
           </button>
           <span className="wave-zoom-value" aria-label="Waveform zoom">{Number(zoom.toFixed(1))}×</span>
-          <button type="button" onClick={() => zoomBy(1.5)} disabled={zoom >= MAX_ZOOM} aria-label="Zoom in">
+          <button type="button" onClick={() => zoomBy(1.5)} disabled={zoom >= maxZoom} aria-label="Zoom in">
             +
           </button>
           <button type="button" className="wave-fit" onClick={resetZoom} disabled={zoom <= MIN_ZOOM} aria-label="Reset waveform zoom">
@@ -186,7 +192,11 @@ export default function RecWaveform({ audio, onUpdateRegion, onAddRegionAt }: Re
             );
           })}
         {audio.recording && <span className="rec-cursor" aria-hidden="true" />}
-        <span className="wave-duration">{zoom > MIN_ZOOM ? `${formatRecTime(viewStart)} – ${formatRecTime(viewStart + visibleDuration)}` : audio.duration}</span>
+        <span className="wave-duration">
+          {zoom > MIN_ZOOM
+            ? `${formatWaveTime(viewStart)} – ${formatWaveTime(viewStart + visibleDuration)} · ${visibleSamples} samples`
+            : audio.duration}
+        </span>
       </div>
       {zoom > MIN_ZOOM && (
         <input
@@ -195,7 +205,7 @@ export default function RecWaveform({ audio, onUpdateRegion, onAddRegionAt }: Re
           aria-label="Waveform position"
           min={0}
           max={Math.max(0, total - visibleDuration)}
-          step={0.01}
+          step={Math.max(1 / SAMPLE_RATE, visibleDuration / 100)}
           value={viewStart}
           onChange={(event) => setViewStart(Number(event.currentTarget.value))}
         />
