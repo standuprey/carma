@@ -302,46 +302,18 @@ export function addRecRegion(rec: RecState, at?: number): RecState {
   while (used.has(`region-${index}`)) index += 1;
   const id = `region-${index}`;
 
-  if (at === undefined) {
-    if (regions.length === 0) {
-      const end = Math.min(duration, 1);
-      return {
-        ...rec,
-        audio: {
-          ...rec.audio,
-          chopping: true,
-          regions: [{ id, start: 0, end: round(Math.max(0.1, end)), selected: true }],
-        },
-      };
-    }
-    const candidates = regions.filter((region) => region.end - region.start > 0.2);
-    const selected = candidates.filter((region) => region.selected);
-    const pool = selected.length > 0 ? selected : candidates.length > 0 ? candidates : regions;
-    const target = [...pool].sort((left, right) => right.end - right.start - (left.end - left.start))[0];
-    const mid = round(target.start + (target.end - target.start) / 2);
-    if (mid > target.start + 0.05 && mid < target.end - 0.05) {
-      return {
-        ...rec,
-        audio: {
-          ...rec.audio,
-          chopping: true,
-          regions: [
-            ...regions.map((region) => (region.id === target.id ? { ...region, end: mid } : region)),
-            { id, start: mid, end: target.end, selected: true },
-          ],
-        },
-      };
-    }
+  const width = Math.min(0.5, duration);
+  const center = at === undefined ? 0 : Math.min(Math.max(0, at), duration);
+  let start = round(Math.min(Math.max(0, center - width / 2), Math.max(0, duration - width)));
+  let finish = round(Math.min(duration, start + width));
+  if (finish <= start) {
+    start = round(Math.max(0, duration - 0.1));
+    finish = round(duration);
   }
-
-  const maxEnd = regions.length > 0 ? Math.max(...regions.map((region) => region.end)) : 0;
-  const rawStart = at !== undefined ? at : maxEnd;
-  const start = Math.min(Math.max(0, round(rawStart)), Math.max(0, duration - 0.1));
-  const end = Math.min(duration, round(start + Math.max(0.2, Math.min(2, duration * 0.1))));
   const region: RecChopRegion = {
     id,
     start,
-    end: Math.max(round(start + 0.1), end),
+    end: Math.max(round(start + 0.1), finish),
     selected: true,
   };
   return {

@@ -78,9 +78,9 @@ reference; this part checks flow and the review fixes, not pixel comparison.
 4. On Rec from the top strip, confirm the empty state and disabled controls;
    press Rec and Stop to simulate a recording, import a file, rename, Undo,
    Save, and Duplicate. Open Chop: Duplicate/Save/Chop disable, auto-detected
-   regions appear, drag a boundary handle or edit its times, add a region via
-   `+ Add region` or double-clicking the waveform, remove a region, then
-   `Save chops as sounds`: Lib/Sounds opens with only the new chops and a
+   regions appear, drag a boundary handle or edit its times, double-click the
+   waveform to place a new region and drag a handle to extend it, remove a
+   region, then `Save chops as sounds`: Lib/Sounds opens with only the new chops and a
    clearable `New chops` filter. Bass takes in Bar do not open Rec on
    double-click.
 

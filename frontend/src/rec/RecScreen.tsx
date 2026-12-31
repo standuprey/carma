@@ -95,8 +95,9 @@ export default function RecScreen({ state, dispatch }: RecScreenProps) {
               <div className="chop-hint">
                 <strong>Chop mode</strong>
                 <span>
-                  Auto-detected regions ready to edit: drag the handles or edit times, double-click the waveform or
-                  use + Add region to add, remove unwanted regions, then save selected chops as sounds.
+                  Auto-detected regions ready to edit: drag handles or edit times, double-click the waveform to place
+                  a new region and drag its handles to extend it, remove unwanted regions, then save selected chops as
+                  sounds.
                 </span>
               </div>
               <RecWaveform

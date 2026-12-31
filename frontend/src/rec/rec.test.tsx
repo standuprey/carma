@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import App from "../App";
 
 function openLibAudio(name: string) {
@@ -96,8 +96,22 @@ describe("Rec screen", () => {
     fireEvent.change(start, { target: { value: "0:00.5" } });
     expect(screen.getByLabelText("Chop 1 start")).toHaveValue("0:00.5");
 
-    fireEvent.click(screen.getByRole("button", { name: "+ Add region" }));
+    const firstEnd = screen.getByLabelText("Chop 1 end").getAttribute("value");
+    const waveBox = document.querySelector(".wave-box.chop-box") as HTMLElement;
+    vi.spyOn(waveBox, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      width: 100,
+      top: 0,
+      height: 100,
+      right: 100,
+      bottom: 100,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    fireEvent.doubleClick(waveBox, { clientX: 50 });
     expect(screen.getByLabelText("Select Chop 4")).toBeInTheDocument();
+    expect(screen.getByLabelText("Chop 1 end").getAttribute("value")).toBe(firstEnd);
     const endBefore = screen.getByLabelText("Chop 1 end").getAttribute("value");
     fireEvent.keyDown(screen.getByRole("button", { name: "Chop 1 end handle" }), { key: "ArrowLeft" });
     expect(screen.getByLabelText("Chop 1 end").getAttribute("value")).not.toBe(endBefore);
