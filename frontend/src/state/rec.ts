@@ -292,20 +292,56 @@ export function cancelRecChop(rec: RecState): RecState {
   return { ...rec, audio: { ...rec.audio, chopping: false } };
 }
 
-export function addRecRegion(rec: RecState): RecState {
+export function addRecRegion(rec: RecState, at?: number): RecState {
   if (!rec.audio) return rec;
   const regions = rec.audio.regions;
+  const duration = rec.audio.durationSeconds > 0 ? rec.audio.durationSeconds : 12;
+  const round = (value: number) => Math.round(value * 10) / 10;
   const used = new Set(regions.map((region) => region.id));
   let index = regions.length + 1;
   while (used.has(`region-${index}`)) index += 1;
-  const duration = rec.audio.durationSeconds;
-  const lastEnd = regions.length > 0 ? Math.min(...regions.map((region) => region.end)) : 0;
-  const start = Math.min(Math.max(0, lastEnd), Math.max(0, duration - 0.2));
-  const end = Math.min(duration, start + 0.2);
+  const id = `region-${index}`;
+
+  if (at === undefined) {
+    if (regions.length === 0) {
+      const end = Math.min(duration, 1);
+      return {
+        ...rec,
+        audio: {
+          ...rec.audio,
+          chopping: true,
+          regions: [{ id, start: 0, end: round(Math.max(0.1, end)), selected: true }],
+        },
+      };
+    }
+    const candidates = regions.filter((region) => region.end - region.start > 0.2);
+    const selected = candidates.filter((region) => region.selected);
+    const pool = selected.length > 0 ? selected : candidates.length > 0 ? candidates : regions;
+    const target = [...pool].sort((left, right) => right.end - right.start - (left.end - left.start))[0];
+    const mid = round(target.start + (target.end - target.start) / 2);
+    if (mid > target.start + 0.05 && mid < target.end - 0.05) {
+      return {
+        ...rec,
+        audio: {
+          ...rec.audio,
+          chopping: true,
+          regions: [
+            ...regions.map((region) => (region.id === target.id ? { ...region, end: mid } : region)),
+            { id, start: mid, end: target.end, selected: true },
+          ],
+        },
+      };
+    }
+  }
+
+  const maxEnd = regions.length > 0 ? Math.max(...regions.map((region) => region.end)) : 0;
+  const rawStart = at !== undefined ? at : maxEnd;
+  const start = Math.min(Math.max(0, round(rawStart)), Math.max(0, duration - 0.1));
+  const end = Math.min(duration, round(start + Math.max(0.2, Math.min(2, duration * 0.1))));
   const region: RecChopRegion = {
-    id: `region-${index}`,
-    start: Math.round(start * 10) / 10,
-    end: Math.round(Math.max(start + 0.1, end) * 10) / 10,
+    id,
+    start,
+    end: Math.max(round(start + 0.1), end),
     selected: true,
   };
   return {

@@ -98,6 +98,9 @@ describe("Rec screen", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "+ Add region" }));
     expect(screen.getByLabelText("Select Chop 4")).toBeInTheDocument();
+    const endBefore = screen.getByLabelText("Chop 1 end").getAttribute("value");
+    fireEvent.keyDown(screen.getByRole("button", { name: "Chop 1 end handle" }), { key: "ArrowLeft" });
+    expect(screen.getByLabelText("Chop 1 end").getAttribute("value")).not.toBe(endBefore);
     fireEvent.click(screen.getByRole("button", { name: "Remove Chop 4" }));
     expect(screen.queryByLabelText("Select Chop 4")).not.toBeInTheDocument();
 

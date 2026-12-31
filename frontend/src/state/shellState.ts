@@ -127,7 +127,7 @@ export type ShellAction =
   | { type: "recUndo" }
   | { type: "recEnterChop" }
   | { type: "recCancelChop" }
-  | { type: "recAddRegion" }
+  | { type: "recAddRegion"; at?: number }
   | { type: "recUpdateRegion"; id: string; patch: Partial<Pick<RecChopRegion, "start" | "end" | "selected">> }
   | { type: "recRemoveRegion"; id: string }
   | { type: "recSaveChops" }
@@ -849,7 +849,7 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
     case "recCancelChop":
       return { ...state, rec: cancelRecChop(state.rec) };
     case "recAddRegion":
-      return { ...state, rec: addRecRegion(state.rec) };
+      return { ...state, rec: addRecRegion(state.rec, action.at) };
     case "recUpdateRegion":
       return { ...state, rec: updateRecRegion(state.rec, action.id, action.patch) };
     case "recRemoveRegion":

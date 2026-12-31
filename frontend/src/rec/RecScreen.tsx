@@ -95,11 +95,15 @@ export default function RecScreen({ state, dispatch }: RecScreenProps) {
               <div className="chop-hint">
                 <strong>Chop mode</strong>
                 <span>
-                  Auto-selected regions best effort. Drag boundaries, add or remove regions, then save selected
-                  chops as sounds.
+                  Auto-detected regions ready to edit: drag the handles or edit times, double-click the waveform or
+                  use + Add region to add, remove unwanted regions, then save selected chops as sounds.
                 </span>
               </div>
-              <RecWaveform audio={audio} />
+              <RecWaveform
+                audio={audio}
+                onUpdateRegion={(id, patch) => dispatch({ type: "recUpdateRegion", id, patch })}
+                onAddRegionAt={(seconds) => dispatch({ type: "recAddRegion", at: seconds })}
+              />
               <RecChopPanel audio={audio} dispatch={dispatch} />
             </>
           ) : (

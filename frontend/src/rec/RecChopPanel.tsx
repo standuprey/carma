@@ -21,6 +21,10 @@ export default function RecChopPanel({ audio, dispatch }: RecChopPanelProps) {
 
   return (
     <div className="chop-panel">
+      <div className="chop-list-head">
+        <span>Auto-detected regions</span>
+        <span>{audio.regions.length} {audio.regions.length === 1 ? "region" : "regions"}</span>
+      </div>
       <RovingList className="chop-list">
         {audio.regions.map((region, index) => (
           <div key={region.id} className={`chop-item${region.selected ? " selected" : ""}`} data-region-id={region.id}>

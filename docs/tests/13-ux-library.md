@@ -77,10 +77,12 @@ reference; this part checks flow and the review fixes, not pixel comparison.
    prompt strip appears; no audio or model call occurs.
 4. On Rec from the top strip, confirm the empty state and disabled controls;
    press Rec and Stop to simulate a recording, import a file, rename, Undo,
-   Save, and Duplicate. Open Chop: Duplicate/Save/Chop disable, best-effort
-   regions appear, add/remove/edit a region, then `Save chops as sounds`:
-   Lib/Sounds opens with only the new chops and a clearable `New chops`
-   filter. Bass takes in Bar do not open Rec on double-click.
+   Save, and Duplicate. Open Chop: Duplicate/Save/Chop disable, auto-detected
+   regions appear, drag a boundary handle or edit its times, add a region via
+   `+ Add region` or double-clicking the waveform, remove a region, then
+   `Save chops as sounds`: Lib/Sounds opens with only the new chops and a
+   clearable `New chops` filter. Bass takes in Bar do not open Rec on
+   double-click.
 
 Record console errors as FAIL; reloading the page must restore the fixed
 fixtures and leave no files or backend catalogs touched.
