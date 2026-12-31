@@ -16,6 +16,30 @@ interface RecScreenProps {
 export default function RecScreen({ state, dispatch }: RecScreenProps) {
   const audio = state.rec.audio;
   const chopping = Boolean(audio?.chopping);
+  const activeRegion = () => {
+    if (!audio) return null;
+    const active = document.activeElement;
+    const item = active instanceof HTMLElement ? active.closest<HTMLElement>(".chop-item") : null;
+    const id = item?.dataset.regionId;
+    return audio.regions.find((region) => region.id === id) ?? audio.regions[0] ?? null;
+  };
+  const focusChop = (delta: number) => {
+    const inputs = Array.from(document.querySelectorAll<HTMLInputElement>(".chop-item .chop-check input"));
+    if (inputs.length === 0) return;
+    const activeItem = document.activeElement instanceof HTMLElement
+      ? document.activeElement.closest(".chop-item")
+      : null;
+    const current = inputs.findIndex((input) => input.closest(".chop-item") === activeItem);
+    const next = current < 0 ? (delta > 0 ? 0 : inputs.length - 1) : (current + delta + inputs.length) % inputs.length;
+    inputs[next]?.focus();
+  };
+  const moveBorder = (edge: "start" | "end", delta: number) => {
+    if (!chopping) return;
+    const region = activeRegion();
+    if (!region) return;
+    const value = Math.round((region[edge] + delta) * 100) / 100;
+    dispatch({ type: "recUpdateRegion", id: region.id, patch: { [edge]: value } });
+  };
 
   useKeymap([
     { keys: ["h"], label: "Back to Lib", run: () => dispatch({ type: "openScreen", screen: "lib" }) },
@@ -53,16 +77,24 @@ export default function RecScreen({ state, dispatch }: RecScreenProps) {
     { keys: ["n"], label: "Add chop region", run: () => { if (chopping) dispatch({ type: "recAddRegion" }); } },
     {
       keys: ["x"],
-      label: "Remove focused chop",
+      label: "Remove active chop",
       run: () => {
         if (!chopping) return;
-        const active = document.activeElement;
-        const item = active instanceof HTMLElement ? active.closest<HTMLElement>(".chop-item") : null;
-        const id = item?.dataset.regionId;
-        if (id) dispatch({ type: "recRemoveRegion", id });
+        const region = activeRegion();
+        if (region) dispatch({ type: "recRemoveRegion", id: region.id });
       },
     },
-    ...(chopping ? [{ keys: ["escape"], label: "Cancel chop mode", run: () => dispatch({ type: "recCancelChop" }) }] : []),
+    ...(chopping
+      ? [
+          { keys: ["j"], label: "Select next chop", run: () => focusChop(1) },
+          { keys: ["k"], label: "Select previous chop", run: () => focusChop(-1) },
+          { keys: ["["], label: "Move chop start left", run: () => moveBorder("start", -0.1) },
+          { keys: ["]"], label: "Move chop start right", run: () => moveBorder("start", 0.1) },
+          { keys: ["{"], label: "Move chop end left", run: () => moveBorder("end", -0.1) },
+          { keys: ["}"], label: "Move chop end right", run: () => moveBorder("end", 0.1) },
+          { keys: ["escape"], label: "Cancel chop mode", run: () => dispatch({ type: "recCancelChop" }) },
+        ]
+      : []),
   ]);
 
   return (

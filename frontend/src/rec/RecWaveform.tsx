@@ -52,9 +52,12 @@ export default function RecWaveform({ audio, onUpdateRegion, onAddRegionAt }: Re
   useKeymap(
     audio
       ? [
-          { keys: ["+"], label: "Zoom waveform in", run: () => zoomBy(1.5) },
-          { keys: ["-"], label: "Zoom waveform out", run: () => zoomBy(1 / 1.5) },
-          { keys: ["0"], label: "Fit waveform", run: resetZoom },
+          { keys: ["z", "i"], label: "Zoom waveform in", run: () => zoomBy(1.5) },
+          { keys: ["z", "o"], label: "Zoom waveform out", run: () => zoomBy(1 / 1.5) },
+          { keys: ["z", "f"], label: "Fit waveform", run: resetZoom },
+          { keys: ["+"], label: "Zoom waveform in (alias)", run: () => zoomBy(1.5) },
+          { keys: ["-"], label: "Zoom waveform out (alias)", run: () => zoomBy(1 / 1.5) },
+          { keys: ["0"], label: "Fit waveform (alias)", run: resetZoom },
         ]
       : [],
   );

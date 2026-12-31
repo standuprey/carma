@@ -94,6 +94,13 @@ describe("Rec screen", () => {
     expect(screen.getByLabelText("Waveform zoom")).toHaveTextContent("2.3×");
     fireEvent.keyDown(document.body, { key: "0" });
     expect(screen.getByLabelText("Waveform zoom")).toHaveTextContent("1×");
+    fireEvent.keyDown(document.body, { key: "z" });
+    expect(screen.getByLabelText("Pending keys")).toHaveTextContent("Zoom waveform in");
+    fireEvent.keyDown(document.body, { key: "i" });
+    expect(screen.getByLabelText("Waveform zoom")).toHaveTextContent("1.5×");
+    fireEvent.keyDown(document.body, { key: "z" });
+    fireEvent.keyDown(document.body, { key: "f" });
+    expect(screen.getByLabelText("Waveform zoom")).toHaveTextContent("1×");
 
     for (let step = 0; step < 40; step += 1) fireEvent.keyDown(document.body, { key: "+" });
     expect(screen.getByText(/samples/)).toHaveTextContent("16 samples");
@@ -134,6 +141,11 @@ describe("Rec screen", () => {
     const endBefore = screen.getByLabelText("Chop 1 end").getAttribute("value");
     fireEvent.keyDown(screen.getByRole("button", { name: "Chop 1 end handle" }), { key: "ArrowLeft" });
     expect(screen.getByLabelText("Chop 1 end").getAttribute("value")).not.toBe(endBefore);
+    const chop1Start = screen.getByLabelText("Chop 1 start").getAttribute("value");
+    fireEvent.keyDown(document.body, { key: "]" });
+    expect(screen.getByLabelText("Chop 1 start").getAttribute("value")).not.toBe(chop1Start);
+    fireEvent.keyDown(document.body, { key: "j" });
+    expect(screen.getByLabelText("Select Chop 2")).toHaveFocus();
     fireEvent.click(screen.getByRole("button", { name: "Remove Chop 4" }));
     expect(screen.queryByLabelText("Select Chop 4")).not.toBeInTheDocument();
 
