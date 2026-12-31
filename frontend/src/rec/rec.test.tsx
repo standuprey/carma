@@ -81,6 +81,21 @@ describe("Rec screen", () => {
     expect(screen.getByRole("button", { name: "Edit Rain Loop Clean copy" })).toBeInTheDocument();
   });
 
+  it("zooms and pans the waveform sample", () => {
+    openLibAudio("Rain Loop");
+    expect(screen.getByLabelText("Waveform zoom")).toHaveTextContent("1×");
+    expect(screen.queryByLabelText("Waveform position")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(screen.getByLabelText("Waveform zoom")).toHaveTextContent("1.5×");
+    expect(screen.getByLabelText("Waveform position")).toBeInTheDocument();
+    const waveform = document.querySelector(".waveform");
+    expect(waveform?.getAttribute("viewBox")).toBe("20 0 80 24");
+    fireEvent.keyDown(document.body, { key: "+" });
+    expect(screen.getByLabelText("Waveform zoom")).toHaveTextContent("2.3×");
+    fireEvent.keyDown(document.body, { key: "0" });
+    expect(screen.getByLabelText("Waveform zoom")).toHaveTextContent("1×");
+  });
+
   it("edits auto-proposed chop regions and saves selected chops into a filtered Lib Sounds view", () => {
     openLibAudio("Rain Loop");
     fireEvent.click(screen.getByRole("button", { name: "Chop" }));

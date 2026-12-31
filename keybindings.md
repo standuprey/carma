@@ -126,6 +126,9 @@ Beats section, selects row 1, enters step mode, chooses step 4 and toggles it.
 | `i` | Import an audio file |
 | `a` | Focus the AI prompt |
 | `p` | Add a plugin slot |
+| `+` | Zoom the waveform in |
+| `-` | Zoom the waveform out |
+| `0` | Fit the waveform |
 | `n` | Add a chop region while chopping |
 | `x` | Remove the focused chop region while chopping |
 | `Esc` | Cancel chop mode |

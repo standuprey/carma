@@ -1,5 +1,6 @@
-import { useRef, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import type { RecAudio } from "../state/rec";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { formatRecTime, type RecAudio } from "../state/rec";
+import { useKeymap } from "../input/keymap";
 
 interface RecWaveformProps {
   audio: RecAudio | null;
@@ -7,9 +8,53 @@ interface RecWaveformProps {
   onAddRegionAt?: (seconds: number) => void;
 }
 
-const RULER = ["0:00", "0:03", "0:06", "0:09", "0:12"];
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 16;
 
 export default function RecWaveform({ audio, onUpdateRegion, onAddRegionAt }: RecWaveformProps) {
+  const [zoom, setZoom] = useState(1);
+  const [viewStart, setViewStart] = useState(0);
+  const total = audio && audio.durationSeconds > 0 ? audio.durationSeconds : 12;
+  const visibleDuration = total / zoom;
+
+  const zoomBy = (factor: number) => {
+    const nextZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom * factor));
+    if (nextZoom === zoom) return;
+    const centerTime = viewStart + visibleDuration / 2;
+    const nextVisible = total / nextZoom;
+    setZoom(nextZoom);
+    setViewStart(Math.min(Math.max(0, centerTime - nextVisible / 2), Math.max(0, total - nextVisible)));
+  };
+  const resetZoom = () => {
+    setZoom(1);
+    setViewStart(0);
+  };
+
+  useEffect(() => {
+    setZoom(1);
+    setViewStart(0);
+  }, [audio?.durationSeconds]);
+
+  const waveBoxRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<{
+    id: string;
+    edge: "start" | "end";
+    startX: number;
+    startTime: number;
+    rectWidth: number;
+    visible: number;
+  } | null>(null);
+
+  useKeymap(
+    audio
+      ? [
+          { keys: ["+"], label: "Zoom waveform in", run: () => zoomBy(1.5) },
+          { keys: ["-"], label: "Zoom waveform out", run: () => zoomBy(1 / 1.5) },
+          { keys: ["0"], label: "Fit waveform", run: resetZoom },
+        ]
+      : [],
+  );
+
   if (!audio) {
     return (
       <div className="wave-stage">
@@ -23,9 +68,9 @@ export default function RecWaveform({ audio, onUpdateRegion, onAddRegionAt }: Re
     );
   }
 
-  const total = audio.durationSeconds > 0 ? audio.durationSeconds : 12;
-  const waveBoxRef = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ id: string; edge: "start" | "end"; startX: number; startTime: number; rectWidth: number } | null>(null);
+  const rulerLabels = Array.from({ length: 5 }, (_, index) =>
+    formatRecTime(viewStart + (visibleDuration * index) / 4),
+  );
 
   const beginDrag = (event: ReactPointerEvent<HTMLButtonElement>, id: string, edge: "start" | "end", startTime: number) => {
     event.preventDefault();
@@ -33,13 +78,13 @@ export default function RecWaveform({ audio, onUpdateRegion, onAddRegionAt }: Re
     const rectWidth = waveBoxRef.current?.getBoundingClientRect().width ?? 0;
     if (rectWidth <= 0) return;
     event.currentTarget.setPointerCapture?.(event.pointerId);
-    drag.current = { id, edge, startX: event.clientX, startTime, rectWidth };
+    drag.current = { id, edge, startX: event.clientX, startTime, rectWidth, visible: visibleDuration };
   };
 
   const moveDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (!drag.current || !onUpdateRegion) return;
-    const { id, edge, startX, startTime, rectWidth } = drag.current;
-    const delta = ((event.clientX - startX) / rectWidth) * total;
+    const { id, edge, startX, startTime, rectWidth, visible } = drag.current;
+    const delta = ((event.clientX - startX) / rectWidth) * visible;
     const value = Math.max(0, Math.min(total, startTime + delta));
     onUpdateRegion(id, { [edge]: Math.round(value * 100) / 100 });
   };
@@ -60,10 +105,24 @@ export default function RecWaveform({ audio, onUpdateRegion, onAddRegionAt }: Re
 
   return (
     <div className={`wave-stage${audio.chopping ? " chopping" : ""}`}>
-      <div className="wave-ruler" aria-hidden="true">
-        {RULER.map((label) => (
-          <span key={label}>{label}</span>
-        ))}
+      <div className="wave-toolbar">
+        <div className="wave-ruler" aria-hidden="true">
+          {rulerLabels.map((label, index) => (
+            <span key={`${label}-${index}`}>{label}</span>
+          ))}
+        </div>
+        <div className="wave-zoom-controls" role="group" aria-label="Waveform zoom controls">
+          <button type="button" onClick={() => zoomBy(1 / 1.5)} disabled={zoom <= MIN_ZOOM} aria-label="Zoom out">
+            −
+          </button>
+          <span className="wave-zoom-value" aria-label="Waveform zoom">{Number(zoom.toFixed(1))}×</span>
+          <button type="button" onClick={() => zoomBy(1.5)} disabled={zoom >= MAX_ZOOM} aria-label="Zoom in">
+            +
+          </button>
+          <button type="button" className="wave-fit" onClick={resetZoom} disabled={zoom <= MIN_ZOOM} aria-label="Reset waveform zoom">
+            Fit
+          </button>
+        </div>
       </div>
       <div
         ref={waveBoxRef}
@@ -72,18 +131,26 @@ export default function RecWaveform({ audio, onUpdateRegion, onAddRegionAt }: Re
           if (!audio.chopping || !onAddRegionAt) return;
           const rect = event.currentTarget.getBoundingClientRect();
           if (rect.width <= 0) return;
-          const seconds = Math.max(0, Math.min(total, ((event.clientX - rect.left) / rect.width) * total));
-          onAddRegionAt(Math.round(seconds * 10) / 10);
+          const seconds =
+            viewStart +
+            Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)) * visibleDuration;
+          onAddRegionAt(Math.round(Math.min(total, Math.max(0, seconds)) * 10) / 10);
         }}
       >
-        <svg className="waveform" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true">
+        <svg
+          className="waveform"
+          viewBox={`${(viewStart / total) * 120} 0 ${(visibleDuration / total) * 120} 24`}
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
           <path className="wave-fill" d={audio.waveform} />
           <path className="wave-line" d={audio.waveform} />
         </svg>
         {audio.chopping &&
           audio.regions.map((region, index) => {
-            const left = (region.start / total) * 100;
-            const width = ((region.end - region.start) / total) * 100;
+            if (region.end < viewStart || region.start > viewStart + visibleDuration) return null;
+            const left = ((region.start - viewStart) / visibleDuration) * 100;
+            const width = ((region.end - region.start) / visibleDuration) * 100;
             return (
               <div
                 key={region.id}
@@ -119,8 +186,20 @@ export default function RecWaveform({ audio, onUpdateRegion, onAddRegionAt }: Re
             );
           })}
         {audio.recording && <span className="rec-cursor" aria-hidden="true" />}
-        <span className="wave-duration">{audio.duration}</span>
+        <span className="wave-duration">{zoom > MIN_ZOOM ? `${formatRecTime(viewStart)} – ${formatRecTime(viewStart + visibleDuration)}` : audio.duration}</span>
       </div>
+      {zoom > MIN_ZOOM && (
+        <input
+          type="range"
+          className="wave-pan"
+          aria-label="Waveform position"
+          min={0}
+          max={Math.max(0, total - visibleDuration)}
+          step={0.01}
+          value={viewStart}
+          onChange={(event) => setViewStart(Number(event.currentTarget.value))}
+        />
+      )}
     </div>
   );
 }
