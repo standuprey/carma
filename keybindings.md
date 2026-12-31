@@ -132,6 +132,8 @@ Beats section, selects row 1, enters step mode, chooses step 4 and toggles it.
 | `n` | Add a chop region while chopping |
 | `j` `k` | Select the next or previous chop while chopping |
 | `x` | Remove the active chop while chopping |
-| `[` `]` | Move the active chop start left or right |
-| `{` `}` | Move the active chop end left or right |
+| `[` `]` | Move the active chop start left or right by 0.1s |
+| `Shift+[` `Shift+]` | Move the active chop start left or right by 1s |
+| `Ctrl+[` `Ctrl+]` | Move the active chop start left or right by 0.01s |
+| `,` `.` | Move the active chop end left or right by 0.1s |
 | `Esc` | Cancel chop mode |

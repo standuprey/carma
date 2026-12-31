@@ -206,7 +206,9 @@ export function formatRecTime(seconds: number): string {
   const safe = Math.max(0, seconds);
   const minutes = Math.floor(safe / 60);
   const rest = safe - minutes * 60;
-  return `${minutes}:${rest.toFixed(1).padStart(4, "0")}`;
+  const whole = Math.floor(rest);
+  const fraction = (rest - whole).toFixed(2).slice(2).replace(/0$/, "");
+  return `${minutes}:${String(whole).padStart(2, "0")}.${fraction}`;
 }
 
 export function parseRecTime(value: string): number | null {

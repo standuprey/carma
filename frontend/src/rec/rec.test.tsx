@@ -143,6 +143,11 @@ describe("Rec screen", () => {
     expect(screen.getByLabelText("Chop 1 end").getAttribute("value")).not.toBe(endBefore);
     const chop1Start = screen.getByLabelText("Chop 1 start").getAttribute("value");
     fireEvent.keyDown(document.body, { key: "]" });
+    expect(screen.getByLabelText("Chop 1 start").getAttribute("value")).toBe("0:00.6");
+    fireEvent.keyDown(document.body, { key: "}", shiftKey: true });
+    expect(screen.getByLabelText("Chop 1 start").getAttribute("value")).toBe("0:01.6");
+    fireEvent.keyDown(document.body, { key: "]", ctrlKey: true });
+    expect(screen.getByLabelText("Chop 1 start").getAttribute("value")).toBe("0:01.61");
     expect(screen.getByLabelText("Chop 1 start").getAttribute("value")).not.toBe(chop1Start);
     fireEvent.keyDown(document.body, { key: "j" });
     expect(screen.getByLabelText("Select Chop 2")).toHaveFocus();

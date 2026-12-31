@@ -33,6 +33,15 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
 }
 
 function normalizeKey(event: KeyboardEvent): string | null {
+  const bracketLeft = event.code === "BracketLeft" || event.key === "[" || event.key === "{";
+  const bracketRight = event.code === "BracketRight" || event.key === "]" || event.key === "}";
+  if (bracketLeft || bracketRight) {
+    const side = bracketLeft ? "[" : "]";
+    if (event.ctrlKey && event.shiftKey) return `ctrl+shift+${side}`;
+    if (event.ctrlKey) return `ctrl+${side}`;
+    if (event.shiftKey) return `shift+${side}`;
+    return side;
+  }
   if (event.key === " ") return "space";
   if (event.key === "Escape") return "escape";
   if (event.key === "Enter") return "enter";
@@ -81,9 +90,10 @@ export function KeymapProvider({ children }: { children: ReactNode }) {
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.defaultPrevented || event.metaKey || event.altKey) return;
       const key = normalizeKey(event);
       if (!key) return;
+      if (event.ctrlKey && !key.startsWith("ctrl+")) return;
       const editable = isEditableTarget(event.target);
       const interactive = isInteractiveTarget(event.target);
 

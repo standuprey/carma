@@ -88,10 +88,14 @@ export default function RecScreen({ state, dispatch }: RecScreenProps) {
       ? [
           { keys: ["j"], label: "Select next chop", run: () => focusChop(1) },
           { keys: ["k"], label: "Select previous chop", run: () => focusChop(-1) },
-          { keys: ["["], label: "Move chop start left", run: () => moveBorder("start", -0.1) },
-          { keys: ["]"], label: "Move chop start right", run: () => moveBorder("start", 0.1) },
-          { keys: ["{"], label: "Move chop end left", run: () => moveBorder("end", -0.1) },
-          { keys: ["}"], label: "Move chop end right", run: () => moveBorder("end", 0.1) },
+          { keys: ["["], label: "Move chop start left 0.1s", run: () => moveBorder("start", -0.1) },
+          { keys: ["]"], label: "Move chop start right 0.1s", run: () => moveBorder("start", 0.1) },
+          { keys: ["shift+["], label: "Move chop start left 1s", run: () => moveBorder("start", -1) },
+          { keys: ["shift+]"], label: "Move chop start right 1s", run: () => moveBorder("start", 1) },
+          { keys: ["ctrl+["], label: "Move chop start left 0.01s", run: () => moveBorder("start", -0.01) },
+          { keys: ["ctrl+]"], label: "Move chop start right 0.01s", run: () => moveBorder("start", 0.01) },
+          { keys: [","], label: "Move chop end left 0.1s", run: () => moveBorder("end", -0.1) },
+          { keys: ["."], label: "Move chop end right 0.1s", run: () => moveBorder("end", 0.1) },
           { keys: ["escape"], label: "Cancel chop mode", run: () => dispatch({ type: "recCancelChop" }) },
         ]
       : []),
