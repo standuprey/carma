@@ -1,4 +1,4 @@
-import { Pencil, X } from "lucide-react";
+import { X } from "lucide-react";
 import { useKeymap } from "../input/keymap";
 import type { DiscussionMessage } from "./pluginFixtures";
 import "./aiSidebar.css";
@@ -28,15 +28,12 @@ export default function AiDiscussionSidebar({
         <div className="ai-sidebar-title">
           <span>Plugin generation chat{id ? ` · ${id}` : ""}</span>
           {onRename ? (
-            <label className="ai-sidebar-name-field">
-              <input
-                className="ai-sidebar-title-input"
-                aria-label="Plugin name"
-                value={title}
-                onChange={(event) => onRename(event.currentTarget.value)}
-              />
-              <Pencil size={11} aria-hidden="true" />
-            </label>
+            <input
+              className="ai-sidebar-title-input"
+              aria-label="Plugin name"
+              value={title}
+              onChange={(event) => onRename(event.currentTarget.value)}
+            />
           ) : (
             <h2>{title}</h2>
           )}

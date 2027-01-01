@@ -29,35 +29,22 @@
   font-weight: 650;
 }
 
-.ai-sidebar-name-field {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  width: 100%;
-  margin-top: 2px;
-  padding: 0 6px;
-  border: 1px solid var(--border-strong);
-  border-radius: 5px;
-  background: var(--surface);
-  color: var(--dim);
-}
-
-.ai-sidebar-name-field:focus-within {
-  border-color: var(--sage);
-  color: var(--sage);
-}
-
 .ai-sidebar-title-input {
   display: block;
-  flex: 1;
   width: 100%;
   min-width: 0;
-  padding: 3px 0;
+  margin-top: 2px;
+  padding: 0;
   border: 0;
   background: transparent;
   color: var(--text);
   font-family: inherit;
   outline: none;
+}
+
+.ai-sidebar-title-input:hover,
+.ai-sidebar-title-input:focus {
+  background: transparent;
 }
 
 .ai-sidebar-title > span {
