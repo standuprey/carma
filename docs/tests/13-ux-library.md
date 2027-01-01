@@ -145,7 +145,6 @@ carma import "$FIXTURE"                    # global audio drums44 + source {id,a
 carma audio show drums44                   # frames, path inside lib/audios/
 carma project_audio split drums44 --bar 1  # project scope: 2 bass takes at 120 BPM 4/4
 carma project_audio list                   # 2 sources with kind bass_take, bar 1..1 and 2..2
-carma bass list                            # legacy alias: same 2 bass_take sources
 carma project_audio show <id>              # one source entry
 carma project_audio link drums44           # append {id, audio} project reference
 carma project_audio remove <source-id>     # remove one project source
@@ -162,8 +161,7 @@ Expected: `project_audio split` prints `{"sources":[...]}` and leaves the
 imported audio unchanged; `project_audio list` prints every project source,
 `show <id>` prints one entry and fails naming unknown ids, `link drums44`
 appends a `{id,audio}` reference, and `remove <id>` removes the source entry
-(and its local WAV) without touching the global audio library. `bass list`
-remains a legacy alias returning only `bass_take` entries. Standalone
+(and its local WAV) without touching the global audio library. Standalone
 `audio split` prints `{"files":[...]}` and leaves the source WAV untouched;
 re-running with an existing target fails without overwriting it.
 
