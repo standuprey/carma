@@ -1,6 +1,6 @@
-//! Plan-time soundbank effect-chain scenarios: ordered Pad global chains,
-//! per-key Drum chains, state handling (activated/ready/loading/failed) and
-//! failure messages naming the bank/key/slot and plugin.
+//! Plan-time soundbank effect-chain scenarios: ordered global chains for Pad
+//! and Drum banks, state handling (activated/ready/loading/failed) and
+//! failure messages naming the bank/slot and plugin.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -158,7 +158,7 @@ fn assert_peak(audio: &[f32], expected: f32) {
 }
 
 #[test]
-fn ordered_pad_and_per_key_drum_chains_apply_at_plan() {
+fn ordered_pad_and_drum_bank_chains_apply_at_plan() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data = std::env::temp_dir().join(format!("carma_synth_effect_{}", std::process::id()));
     write_library(&data);
@@ -175,11 +175,10 @@ fn ordered_pad_and_per_key_drum_chains_apply_at_plan() {
               "plugins": [ slot("plugin1", "gain", "activated"), slot("plugin2", "offset", "activated") ] },
             { "id": "drum", "name": "Drum", "type": "drum", "color": "gray",
               "keys": [
-                { "key": 36, "sound": "tone", "gain": 1.0,
-                  "plugins": [ slot("plugin1", "gain", "activated") ] },
-                { "key": 38, "sound": "tone", "gain": 1.0, "plugins": [] }
+                { "key": 36, "sound": "tone", "gain": 1.0 },
+                { "key": 38, "sound": "tone", "gain": 1.0 }
               ],
-              "plugins": [] }
+              "plugins": [ slot("plugin1", "gain", "activated") ] }
         ]}),
     );
 
@@ -188,9 +187,9 @@ fn ordered_pad_and_per_key_drum_chains_apply_at_plan() {
     let pad_go = render("pad-go", 60).unwrap();
     assert_peak(&pad_go, 0.6); // 0.25 * 2 + 0.1
     let drum_gain = render("drum", 36).unwrap();
-    assert_peak(&drum_gain, 0.5); // key 36's chain scales its own voice
-    let drum_dry = render("drum", 38).unwrap();
-    assert_peak(&drum_dry, 0.25); // key 38 has no chain
+    assert_peak(&drum_gain, 0.5); // bank chain applies to every key
+    let drum_second = render("drum", 38).unwrap();
+    assert_peak(&drum_second, 0.5);
 
     // Edits stage and apply at the next plan/reload: swapping the order changes
     // the newly loaded chain's output.
@@ -210,7 +209,7 @@ fn ordered_pad_and_per_key_drum_chains_apply_at_plan() {
 }
 
 #[test]
-fn chain_states_bypass_and_failures_name_bank_key_slot_and_plugin() {
+fn chain_states_bypass_and_failures_name_bank_slot_and_plugin() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data =
         std::env::temp_dir().join(format!("carma_synth_effect_state_{}", std::process::id()));
@@ -236,13 +235,11 @@ fn chain_states_bypass_and_failures_name_bank_key_slot_and_plugin() {
             { "id": "pad-mismatch", "name": "Mismatch", "type": "pad", "color": "gray",
               "keys": key, "plugins": [ slot("plugin1", "mismatch", "activated") ] },
             { "id": "drum-loading", "name": "Drum Loading", "type": "drum", "color": "gray",
-              "keys": [ { "key": 36, "sound": "tone", "gain": 1.0,
-                          "plugins": [ slot("plugin1", "offset", "loading") ] } ],
-              "plugins": [] },
+              "keys": [ { "key": 36, "sound": "tone", "gain": 1.0 } ],
+              "plugins": [ slot("plugin1", "offset", "loading") ] },
             { "id": "drum-unknown", "name": "Drum Unknown", "type": "drum", "color": "gray",
-              "keys": [ { "key": 36, "sound": "tone", "gain": 1.0,
-                          "plugins": [ slot("plugin1", "ghost", "activated") ] } ],
-              "plugins": [] }
+              "keys": [ { "key": 36, "sound": "tone", "gain": 1.0 } ],
+              "plugins": [ slot("plugin1", "ghost", "activated") ] }
         ]}),
     );
     // Add a bad-artifact definition (directory artifact) for load failure.
@@ -307,18 +304,12 @@ fn chain_states_bypass_and_failures_name_bank_key_slot_and_plugin() {
     );
     let err = render("drum-loading", 36).unwrap_err();
     assert!(
-        err.contains("drum-loading")
-            && err.contains("key 36")
-            && err.contains("plugin1")
-            && err.contains("loading"),
+        err.contains("drum-loading") && err.contains("plugin1") && err.contains("loading"),
         "{err}"
     );
     let err = render("drum-unknown", 36).unwrap_err();
     assert!(
-        err.contains("drum-unknown")
-            && err.contains("key 36")
-            && err.contains("plugin1")
-            && err.contains("ghost"),
+        err.contains("drum-unknown") && err.contains("plugin1") && err.contains("ghost"),
         "{err}"
     );
 

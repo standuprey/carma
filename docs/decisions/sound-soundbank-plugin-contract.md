@@ -94,7 +94,7 @@ file (basename `-1/-2` dedup).
 { "soundbanks": [
   { "id": "kit-a", "name": "Kit A", "type": "drum", "color": "blue",
     "keys": [
-      { "key": 0, "sound": "kick", "gain": 1.0, "plugins": [] }
+      { "key": 0, "sound": "kick", "gain": 1.0 }
     ],
     "plugins": [] }
 ] }
@@ -102,14 +102,14 @@ file (basename `-1/-2` dedup).
 
 - `name` non-empty; `type` exactly `"drum"` or `"pad"`; `color` lowercase palette
   token `[a-z][a-z0-9_-]*` default `"gray"`.
-- `keys[]`: `{key, sound, gain, plugins?}`; `key` integer `0..=127` unique in
-  the bank; `sound` names an existing `sounds[]` id; `gain` finite
-  `0.0..=4.0` default `1.0`; mutations keep keys sorted ascending. Drum: each
-  key triggers its sound at native pitch, `keys[].plugins` is that key's chain,
-  bank `plugins` must be empty. Pad: every key references the same single
-  sound (a second sound is a validation error naming bank/key), `keys[].plugins`
-  must be empty, bank `plugins` is the global chain, and keys pitch the sound
-  by `key - (sound.note ?? 60)` semitones. Empty soundbank legal.
+- `keys[]`: `{key, sound, gain}`; `key` integer `0..=127` unique in the bank;
+  `sound` names an existing `sounds[]` id; `gain` finite `0.0..=4.0` default
+  `1.0`; mutations keep keys sorted ascending. Drum: each key triggers its
+  sound at native pitch. Pad: every key references the same single sound (a
+  second sound is a validation error naming bank/key) and keys pitch the sound
+  by `key - (sound.note ?? 60)` semitones. Both bank types carry one bank-wide
+  `plugins` chain; per-key plugin chains are not supported. Empty soundbank
+  legal.
 - Soundbanks can act as playable instruments. A global bank stores no project
   instrument link: a project track/pad source chooses either a soundbank id
   (Drum or Pad) or a project `instruments[]` CLAP instrument id
@@ -173,16 +173,15 @@ slot.
 
 ### Plugin instances (soundbank slots)
 
-Every slot in `soundbanks[].plugins[]` (Pad global chain) or
-`soundbanks[].keys[].plugins[]` (Drum per-key chain) is a **plugin instance
-entry**:
+Every slot in `soundbanks[].plugins[]` (the bank-wide chain for both Drum and
+Pad banks) is a **plugin instance entry**:
 
 ```json
 { "slot": "plugin1", "plugin": "attack-shaper", "state": "activated" }
 ```
 
 - `plugin` references a global `plugins[]` id (not `instruments[]`); `slot` is
-  a non-empty label unique in its chain scope, default `plugin1`, `plugin2`, …
+  a non-empty label unique in the bank chain, default `plugin1`, `plugin2`, …
   (lowest unused positive integer). Order is array order.
 - `state` is required and one of:
   - `activated`: validated and processing in the chain;
@@ -260,9 +259,9 @@ Library commands are global (no `-c`); project commands take `-c`:
   `set`, `duplicate`, `remove`, `list`, `show`,
   `assign <bank> <key> <sound> [--gain]`, `unassign <bank> <key>`.
 - Plugins: `carma plugin list|show <id>|remove <id>|duplicate <id> [--name] [--new-id]`,
-  `carma soundbank plugin add <bank> --plugin <plugin-id> [--key <n>] [--slot <name>] [--bypass]`,
-  `remove <bank> <slot> [--key]`, `enable|disable <bank> <slot> [--key]`,
-  `refresh <bank> [--key]`.
+  `carma soundbank plugin add <bank> --plugin <plugin-id> [--slot <name>] [--bypass]`,
+  `remove <bank> <slot>`, `enable|disable <bank> <slot>`,
+  `refresh <bank>`.
 - Prompt drafts: `carma prompt start [--name <name>] [--base-plugin <id>] [--ui <file|json>]`,
   `prompt message <id> --role user|assistant <content>`,
   `prompt edit <id> [--name] [--ui]`, `prompt list|show <id>|remove <id>`,
@@ -315,7 +314,7 @@ Library commands are global (no `-c`); project commands take `-c`:
 | Lib `Audios` items / Rec audio item | global `audios[]` entry + WAV in `lib/audios/`; project timeline use adds `{id, audio}` source ref |
 | Lib `sounds` item (name, waveform, optional note) | global `sounds[]` entry + WAV in `lib/sounds/`; `note` optional detected MIDI pitch; waveform derived from WAV |
 | Lib `soundbanks` item (name, type, color, keys/pads) | global `soundbanks[]` entry; type filter maps to `drum`/`pad` |
-| Soundbank/Rec plugin slots `plugin1`, `plugin2` | global plugin definition + plugin instance entry in `soundbanks[].plugins[]` / `keys[].plugins[]` with `state` |
+| Soundbank/Rec plugin slots `plugin1`, `plugin2` | global plugin definition + plugin instance entry in `soundbanks[].plugins[]` with `state` |
 | Soundbank/Rec AI prompt | global `drafts[]` multi-turn conversation (new or `base_plugin` duplicate/modify); explicit apply produces a global plugin; no asset target |
 | CLAP instrument fixture in pad picker | project `instruments[]` entry registered by `carma instrument add`; pad source chooses `channel.instrument` vs `channel.soundbank` |
 | Bass takes (`BassTake`: id, label, name, waveform) | project-local `sources[]` entry with `kind:"bass_take"` + WAV in project `media/bass/`; label is UI shorthand, waveform derived |
@@ -329,8 +328,9 @@ Library commands are global (no `-c`); project commands take `-c`:
   non-bass take registration write global audios + project refs; validation,
   atomic writes and delete cascades.
 - Playback: soundbanks play through the instrument seam from global catalogs;
-  Drum per-key sounds; Pad single sound pitched by `key - (note ?? 60)`; pad
-  source choice `channel.soundbank` or project `channel.instrument` CLAP;
+  Drum per-key sounds; Pad single sound pitched by `key - (note ?? 60)`;
+  bank-wide effect chains for both types; pad source choice
+  `channel.soundbank` or project `channel.instrument` CLAP;
   staged edits at plan/`reload`; missing assets/instruments fail naming entry;
   deterministic byte-identical render/live tests.
 - Audio split and chop: `carma project_audio split/list/show/remove/link`
@@ -338,8 +338,8 @@ Library commands are global (no `-c`); project commands take `-c`:
   and `carma sound chop` writing a new WAV in `lib/sounds/` + new global sound
   without touching source audio.
 - Plugins and drafts: global plugin catalog + duplicate, fixed 240×160 UI
-  manifest (continuous knob, selector knob, monitor), plugin instance slots
-  with `state:loading|failed|ready|activated` and enable/disable/refresh, host
-  effect-session chain application at plan/reload, global multi-turn plugin
-  drafts with `base_plugin` and explicit artifact apply; project `instruments[]`
-  stays unchanged.
+  manifest (continuous knob, selector knob, monitor), bank-wide plugin
+  instance slots with `state:loading|failed|ready|activated` and
+  enable/disable/refresh, host effect-session chain application at plan/reload,
+  global multi-turn plugin drafts with `base_plugin` and explicit artifact
+  apply; project `instruments[]` stays unchanged.

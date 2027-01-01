@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use config::library::{self, PluginUi};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 const PLUGIN_HELP: &str = "\
 carma plugin — manage global audio-effect plugins
@@ -47,17 +47,16 @@ const SOUNDBANK_PLUGIN_HELP: &str = "\
 carma soundbank plugin — manage ordered effect-plugin chains on a soundbank
 
 USAGE:
-    carma soundbank plugin add <bank> --plugin <plugin-id> [--key <0..127>] [--slot <name>] [--bypass]
-    carma soundbank plugin remove <bank> <slot> [--key <0..127>]
-    carma soundbank plugin enable <bank> <slot> [--key <0..127>]
-    carma soundbank plugin disable <bank> <slot> [--key <0..127>]
-    carma soundbank plugin refresh <bank> [--key <0..127>]
+    carma soundbank plugin add <bank> --plugin <plugin-id> [--slot <name>] [--bypass]
+    carma soundbank plugin remove <bank> <slot>
+    carma soundbank plugin enable <bank> <slot>
+    carma soundbank plugin disable <bank> <slot>
+    carma soundbank plugin refresh <bank>
 
-Drum banks use per-key chains and require --key; Pad banks use one global
-chain and forbid --key. Slots default to plugin1, plugin2, ... in array order.
-add writes the slot as activated (ready with --bypass), loading when the
-artifact is missing, or failed when it does not validate. Outputs are compact
-JSON.
+Plugin chains belong to the whole soundbank (both Drum and Pad banks); slots
+default to plugin1, plugin2, ... in array order. add writes the slot as
+activated (ready with --bypass), loading when the artifact is missing, or
+failed when it does not validate. Outputs are compact JSON.
 ";
 
 fn print_json(value: &Value) -> ExitCode {
@@ -407,16 +406,6 @@ fn prompt_apply(mut args: impl Iterator<Item = String>) -> ExitCode {
     }
 }
 
-fn parse_key(v: &str, hint: &str) -> Result<u8, ExitCode> {
-    match v.parse::<u8>() {
-        Ok(n) if n <= 127 => Ok(n),
-        _ => Err(usage(
-            &format!("key must be an integer 0..=127, got {v}"),
-            hint,
-        )),
-    }
-}
-
 pub fn soundbank_plugin(mut args: impl Iterator<Item = String>) -> ExitCode {
     let hint = "\n\ntry 'carma soundbank --help' for usage";
     let Some(sub) = args.next() else {
@@ -440,7 +429,6 @@ pub fn soundbank_plugin(mut args: impl Iterator<Item = String>) -> ExitCode {
 fn soundbank_plugin_add(mut args: impl Iterator<Item = String>) -> ExitCode {
     let hint = "\n\ntry 'carma soundbank --help' for usage";
     let mut plugin_id: Option<String> = None;
-    let mut key: Option<u8> = None;
     let mut slot: Option<String> = None;
     let mut bypass = false;
     let mut positional: Vec<String> = Vec::new();
@@ -448,13 +436,6 @@ fn soundbank_plugin_add(mut args: impl Iterator<Item = String>) -> ExitCode {
         match arg.as_str() {
             "--plugin" => match take_value(&arg, &mut args, hint) {
                 Ok(v) => plugin_id = Some(v),
-                Err(c) => return c,
-            },
-            "--key" => match take_value(&arg, &mut args, hint) {
-                Ok(v) => match parse_key(&v, hint) {
-                    Ok(k) => key = Some(k),
-                    Err(c) => return c,
-                },
                 Err(c) => return c,
             },
             "--slot" => match take_value(&arg, &mut args, hint) {
@@ -481,7 +462,6 @@ fn soundbank_plugin_add(mut args: impl Iterator<Item = String>) -> ExitCode {
     match library::soundbank_plugin_add(
         &positional[0],
         &plugin_id,
-        key,
         slot.as_deref(),
         bypass,
         validate_artifact,
@@ -493,17 +473,9 @@ fn soundbank_plugin_add(mut args: impl Iterator<Item = String>) -> ExitCode {
 
 fn soundbank_plugin_mutate(mut args: impl Iterator<Item = String>, action: &str) -> ExitCode {
     let hint = "\n\ntry 'carma soundbank --help' for usage";
-    let mut key: Option<u8> = None;
     let mut positional: Vec<String> = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--key" => match take_value(&arg, &mut args, hint) {
-                Ok(v) => match parse_key(&v, hint) {
-                    Ok(k) => key = Some(k),
-                    Err(c) => return c,
-                },
-                Err(c) => return c,
-            },
             "--help" | "-h" => {
                 println!("{SOUNDBANK_PLUGIN_HELP}");
                 return ExitCode::SUCCESS;
@@ -521,9 +493,9 @@ fn soundbank_plugin_mutate(mut args: impl Iterator<Item = String>, action: &str)
         );
     }
     let result = match action {
-        "remove" => library::soundbank_plugin_remove(&positional[0], &positional[1], key),
-        "enable" => library::soundbank_plugin_toggle(&positional[0], &positional[1], key, true),
-        "disable" => library::soundbank_plugin_toggle(&positional[0], &positional[1], key, false),
+        "remove" => library::soundbank_plugin_remove(&positional[0], &positional[1]),
+        "enable" => library::soundbank_plugin_toggle(&positional[0], &positional[1], true),
+        "disable" => library::soundbank_plugin_toggle(&positional[0], &positional[1], false),
         _ => unreachable!(),
     };
     match result {
@@ -534,17 +506,9 @@ fn soundbank_plugin_mutate(mut args: impl Iterator<Item = String>, action: &str)
 
 fn soundbank_plugin_refresh(mut args: impl Iterator<Item = String>) -> ExitCode {
     let hint = "\n\ntry 'carma soundbank --help' for usage";
-    let mut key: Option<u8> = None;
     let mut positional: Vec<String> = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--key" => match take_value(&arg, &mut args, hint) {
-                Ok(v) => match parse_key(&v, hint) {
-                    Ok(k) => key = Some(k),
-                    Err(c) => return c,
-                },
-                Err(c) => return c,
-            },
             "--help" | "-h" => {
                 println!("{SOUNDBANK_PLUGIN_HELP}");
                 return ExitCode::SUCCESS;
@@ -558,7 +522,7 @@ fn soundbank_plugin_refresh(mut args: impl Iterator<Item = String>) -> ExitCode 
     if positional.len() != 1 {
         return usage("soundbank plugin refresh needs exactly one bank id", hint);
     }
-    match library::soundbank_plugin_refresh(&positional[0], key, validate_artifact) {
+    match library::soundbank_plugin_refresh(&positional[0], validate_artifact) {
         Ok(entry) => print_json(&entry.to_value()),
         Err(e) => fail("soundbank plugin refresh failed", e),
     }

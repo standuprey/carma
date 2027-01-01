@@ -8,9 +8,7 @@ use std::path::Path;
 use interfaces::ConfigError;
 use serde_json::{json, Value};
 
-use super::soundbanks::{
-    load_banks_structural, validate_all, write_banks, BankType, SoundbankEntry,
-};
+use super::soundbanks::{load_banks_structural, validate_all, write_banks, SoundbankEntry};
 use super::store::{
     check_id, check_media_path, check_name, entry_err, lock_open, read_entries, write_entries,
 };
@@ -634,12 +632,7 @@ pub fn remove_plugin(id: &str) -> Result<PluginEntry, ConfigError> {
         let uses = bank
             .plugins
             .iter()
-            .any(|p| p.get("plugin").and_then(Value::as_str) == Some(id))
-            || bank.keys.iter().any(|k| {
-                k.plugins
-                    .iter()
-                    .any(|p| p.get("plugin").and_then(Value::as_str) == Some(id))
-            });
+            .any(|p| p.get("plugin").and_then(Value::as_str) == Some(id));
         if uses {
             using_banks.push(bank.id);
         }
@@ -681,91 +674,12 @@ pub fn remove_plugin(id: &str) -> Result<PluginEntry, ConfigError> {
     Ok(removed)
 }
 
-fn chain_slots<'a>(
-    bank: &'a mut SoundbankEntry,
-    bank_id: &str,
-    key: Option<u8>,
-    idx: usize,
-) -> Result<&'a mut Vec<Value>, ConfigError> {
-    match bank.kind {
-        BankType::Drum => {
-            let Some(key) = key else {
-                return Err(entry_err(
-                    "soundbanks",
-                    idx,
-                    &format!("bank {bank_id} is a drum bank: --key is required"),
-                ));
-            };
-            let assignment = bank.keys.iter_mut().find(|k| k.key == key).ok_or_else(|| {
-                entry_err(
-                    "soundbanks",
-                    idx,
-                    &format!("bank {bank_id} has no assignment for key {key}"),
-                )
-            })?;
-            Ok(&mut assignment.plugins)
-        }
-        BankType::Pad => {
-            if key.is_some() {
-                return Err(entry_err(
-                    "soundbanks",
-                    idx,
-                    &format!("bank {bank_id} is a pad bank: --key is forbidden"),
-                ));
-            }
-            Ok(&mut bank.plugins)
-        }
-    }
-}
-
-fn read_scope<'a>(
-    bank: &'a SoundbankEntry,
-    bank_id: &str,
-    key: Option<u8>,
-    idx: usize,
-) -> Result<&'a [Value], ConfigError> {
-    match bank.kind {
-        BankType::Drum => {
-            let Some(key) = key else {
-                return Err(entry_err(
-                    "soundbanks",
-                    idx,
-                    &format!("bank {bank_id} is a drum bank: --key is required"),
-                ));
-            };
-            let assignment = bank.keys.iter().find(|k| k.key == key).ok_or_else(|| {
-                entry_err(
-                    "soundbanks",
-                    idx,
-                    &format!("bank {bank_id} has no assignment for key {key}"),
-                )
-            })?;
-            Ok(&assignment.plugins)
-        }
-        BankType::Pad => {
-            if key.is_some() {
-                return Err(entry_err(
-                    "soundbanks",
-                    idx,
-                    &format!("bank {bank_id} is a pad bank: --key is forbidden"),
-                ));
-            }
-            Ok(&bank.plugins)
-        }
-    }
-}
-
 fn find_slot<'a>(
     slots: &'a mut [Value],
     bank_id: &str,
-    key: Option<u8>,
     slot: &str,
     idx: usize,
 ) -> Result<&'a mut Value, ConfigError> {
-    let scope = match key {
-        Some(key) => format!("bank {bank_id} key {key}"),
-        None => format!("bank {bank_id}"),
-    };
     slots
         .iter_mut()
         .find(|p| p.get("slot").and_then(Value::as_str) == Some(slot))
@@ -773,7 +687,7 @@ fn find_slot<'a>(
             entry_err(
                 "soundbanks",
                 idx,
-                &format!("{scope} has no plugin slot {slot}"),
+                &format!("bank {bank_id} has no plugin slot {slot}"),
             )
         })
 }
@@ -791,13 +705,12 @@ fn load_bank_for_edit(
     Ok((banks, idx, sound_ids))
 }
 
-/// Adds a plugin instance slot to a Pad bank's global chain or a Drum key's
-/// chain. The slot is always written; its initial state depends on whether
-/// the referenced plugin artifact exists and validates.
+/// Adds a plugin instance slot to a soundbank's global chain. The slot is
+/// always written; its initial state depends on whether the referenced plugin
+/// artifact exists and validates.
 pub fn soundbank_plugin_add<F>(
     bank_id: &str,
     plugin_id: &str,
-    key: Option<u8>,
     slot: Option<&str>,
     bypass: bool,
     validate: F,
@@ -812,38 +725,35 @@ where
     let plugin = plugins.iter().find(|p| p.id == plugin_id).ok_or_else(|| {
         ConfigError::InvalidJson(format!("plugins: unknown plugin id {plugin_id}"))
     })?;
-    {
-        let bank = &mut banks[idx];
-        let slots = read_scope(bank, bank_id, key, idx)?;
-        if let Some(slot) = slot {
-            if slot.is_empty() {
-                return Err(entry_err(
-                    "soundbanks",
-                    idx,
-                    "plugin slot must be non-empty",
-                ));
-            }
-            if slots
-                .iter()
-                .any(|p| p.get("slot").and_then(Value::as_str) == Some(slot))
-            {
-                return Err(entry_err(
-                    "soundbanks",
-                    idx,
-                    &format!("bank {bank_id} slot {slot} already exists in this scope"),
-                ));
-            }
+    let bank = &mut banks[idx];
+    if let Some(slot) = slot {
+        if slot.is_empty() {
+            return Err(entry_err(
+                "soundbanks",
+                idx,
+                "plugin slot must be non-empty",
+            ));
+        }
+        if bank
+            .plugins
+            .iter()
+            .any(|p| p.get("slot").and_then(Value::as_str) == Some(slot))
+        {
+            return Err(entry_err(
+                "soundbanks",
+                idx,
+                &format!("bank {bank_id} slot {slot} already exists"),
+            ));
         }
     }
-    let bank = &mut banks[idx];
-    let slots = chain_slots(bank, bank_id, key, idx)?;
     let slot_name = match slot {
         Some(slot) => slot.to_string(),
         None => {
             let mut n = 1u32;
             loop {
                 let candidate = format!("plugin{n}");
-                if !slots
+                if !bank
+                    .plugins
                     .iter()
                     .any(|p| p.get("slot").and_then(Value::as_str) == Some(candidate.as_str()))
                 {
@@ -865,37 +775,30 @@ where
     } else {
         "failed"
     };
-    slots.push(json!({ "slot": slot_name, "plugin": plugin_id, "state": state }));
+    bank.plugins
+        .push(json!({ "slot": slot_name, "plugin": plugin_id, "state": state }));
     let updated = bank.clone();
     write_banks(&path, &banks)?;
     Ok(updated)
 }
 
-pub fn soundbank_plugin_remove(
-    bank_id: &str,
-    slot: &str,
-    key: Option<u8>,
-) -> Result<SoundbankEntry, ConfigError> {
+pub fn soundbank_plugin_remove(bank_id: &str, slot: &str) -> Result<SoundbankEntry, ConfigError> {
     let path = soundbanks_catalog_path();
     let _lock = lock_open(&path)?;
     let (mut banks, idx, _sound_ids) = load_bank_for_edit(&path, bank_id)?;
     let bank = &mut banks[idx];
-    let slots = chain_slots(bank, bank_id, key, idx)?;
-    let pos = slots
+    let pos = bank
+        .plugins
         .iter()
         .position(|p| p.get("slot").and_then(Value::as_str) == Some(slot))
         .ok_or_else(|| {
-            let scope = match key {
-                Some(key) => format!("bank {bank_id} key {key}"),
-                None => format!("bank {bank_id}"),
-            };
             entry_err(
                 "soundbanks",
                 idx,
-                &format!("{scope} has no plugin slot {slot}"),
+                &format!("bank {bank_id} has no plugin slot {slot}"),
             )
         })?;
-    slots.remove(pos);
+    bank.plugins.remove(pos);
     let updated = bank.clone();
     write_banks(&path, &banks)?;
     Ok(updated)
@@ -904,15 +807,13 @@ pub fn soundbank_plugin_remove(
 pub fn soundbank_plugin_toggle(
     bank_id: &str,
     slot: &str,
-    key: Option<u8>,
     enable: bool,
 ) -> Result<SoundbankEntry, ConfigError> {
     let path = soundbanks_catalog_path();
     let _lock = lock_open(&path)?;
     let (mut banks, idx, _sound_ids) = load_bank_for_edit(&path, bank_id)?;
     let bank = &mut banks[idx];
-    let slots = chain_slots(bank, bank_id, key, idx)?;
-    let entry = find_slot(slots, bank_id, key, slot, idx)?;
+    let entry = find_slot(&mut bank.plugins, bank_id, slot, idx)?;
     let state = entry
         .get("state")
         .and_then(Value::as_str)
@@ -942,10 +843,9 @@ pub fn soundbank_plugin_toggle(
     Ok(updated)
 }
 
-/// Re-validates every plugin slot in a scope against its artifact.
+/// Re-validates every plugin slot in a soundbank's global chain against its artifact.
 pub fn soundbank_plugin_refresh<F>(
     bank_id: &str,
-    key: Option<u8>,
     validate: F,
 ) -> Result<SoundbankEntry, ConfigError>
 where
@@ -956,8 +856,7 @@ where
     let (mut banks, idx, _sound_ids) = load_bank_for_edit(&path, bank_id)?;
     let plugins = load_plugins()?;
     let bank = &mut banks[idx];
-    let slots = chain_slots(bank, bank_id, key, idx)?;
-    for entry in slots.iter_mut() {
+    for entry in bank.plugins.iter_mut() {
         let plugin_id = entry
             .get("plugin")
             .and_then(Value::as_str)

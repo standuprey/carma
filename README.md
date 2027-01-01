@@ -413,16 +413,15 @@ Pad banks require one sound across their keys; colors are lowercase tokens.
 Catalog writes are locked and atomic; validation errors name the catalog
 entry and leave the file unchanged.
 
-**`soundbank plugin add|remove|enable|disable|refresh`** — manage ordered
-CLAP effect-plugin chains on a soundbank. Drum banks use per-key chains
-(`--key <0..127>` required); Pad banks use one global chain (`--key`
-forbidden). Each instance entry stores `{slot, plugin, state}`; states are
-`activated` (processing), `ready` (validated/bypassed), `loading` (artifact
-missing) or `failed` (invalid artifact/parameters). `add <bank> --plugin
-<plugin-id> [--key] [--slot] [--bypass]` picks the lowest free `plugin<n>`
+**`soundbank plugin add|remove|enable|disable|refresh`** — manage the ordered
+CLAP effect-plugin chain on a whole soundbank (both Drum and Pad banks use the
+same bank-wide chain). Each instance entry stores `{slot, plugin, state}`;
+states are `activated` (processing), `ready` (validated/bypassed), `loading`
+(artifact missing) or `failed` (invalid artifact/parameters). `add <bank>
+--plugin <plugin-id> [--slot] [--bypass]` picks the lowest free `plugin<n>`
 slot when omitted; `enable`/`disable` toggle `ready`/`activated`; `refresh`
 re-validates artifacts. `loading`/`failed` slots fail the next plan/reload
-naming bank/key/slot; edits apply at the next plan or reload.
+naming bank/slot; edits apply at the next plan or reload.
 
 **`plugin list|show|remove|duplicate`** — manage global effect plugins in
 `lib/plugins/plugins.json` with `.clap` artifacts beside it. Definitions

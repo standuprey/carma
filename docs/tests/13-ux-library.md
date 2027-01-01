@@ -207,11 +207,10 @@ carma prompt apply draft-1 --artifact "$CHECK/effect.clap"
 carma plugin list                          # offset_fx definition, derived_from null
 carma prompt apply draft-1 --artifact "$CHECK/effect.clap"  # fails already applied
 
-carma soundbank plugin add kit --plugin offset_fx --key 38
-carma soundbank plugin disable kit plugin1 --key 38   # state ready
-carma soundbank plugin enable kit plugin1 --key 38    # state activated
-carma soundbank plugin add pad --plugin offset_fx     # global Pad chain, plugin1 activated
-carma soundbank plugin add pad --plugin offset_fx --key 60  # fails: pad forbids --key
+carma soundbank plugin add kit --plugin offset_fx     # bank-wide chain, plugin1 activated
+carma soundbank plugin disable kit plugin1            # state ready
+carma soundbank plugin enable kit plugin1             # state activated
+carma soundbank plugin add pad --plugin offset_fx     # same bank-wide chain rules
 ```
 
 Now render a short MIDI clip through the drum soundbank to check playback
@@ -227,8 +226,8 @@ ffmpeg -hide_banner -i render/ux_library.wav -af volumedetect -f null - 2>&1 | g
 ```
 
 Expected: the draft applies once and creates a reusable global plugin; the
-second apply fails with no catalog change; the Drum key chain toggles
-`activated`/`ready` and the Pad chain rejects `--key`; the offline render
+second apply fails with no catalog change; both Drum and Pad bank chains
+toggle `activated`/`ready` (no per-key `--key` option); the offline render
 finishes with a non-silent mixdown (not `-91 dB` silence) and writes no
 device output. Check `carma completions bash|zsh|fish` mentions `audio`,
 `project_audio`, `sound`, `soundbank`, `plugin` and `prompt`
