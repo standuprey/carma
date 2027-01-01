@@ -40,50 +40,84 @@ reference; this part checks flow and the review fixes, not pixel comparison.
 2. Toggle a beat step and the Beats mute button; switch to Song and back to
    Bar: the step stays checked and mute stays active.
 3. In Song, confirm the three lanes (`Beats`, `Pads (= Beats)`, `Bass takes`)
-   start empty with a `+` control four bars wide over a 32-bar ruler. Add
-   `Beat B` for 16 bars and confirm the block reads `B x 16` and the next `+`
-   sits at bar 17; add another 16-bar block and confirm the ruler extends to 36
-   bars with horizontal scrolling. Play and stop: the playhead advances while
-   playing, with no Chain mode or mixer dock controls anywhere.
-4. Return to Bar and select `Beat B` from the Beats library: the section name and pattern rows update, and the 16-column `Steps` ruler stays aligned with the grid; the `# of bars` and `# of divisions per bar` readouts show 4 and 16. (There is no clickable ruler-length switcher in the current fixtures; timeline length is only changed by the MIDI `timeline.nextLength` binding.)
+   start empty with a `+` control four bars wide over a 32-bar ruler, and no
+   left-side available-bar list. Add `Beat B` for 16 bars and confirm the block
+   reads `B x 16` and the next `+` sits at bar 17; add another 16-bar block and
+   confirm the ruler extends to 36 bars with horizontal scrolling. Play and
+   stop: the playhead advances while playing, with no Chain mode or mixer dock
+   controls anywhere.
+4. Return to Bar and select `Beat B` from the Beats library: the section name
+   and pattern rows update, and the 16-column `Steps` ruler stays aligned with
+   the grid; the `# of bars` and `# of divisions per bar` readouts show 4 and
+   16. Row pickers list instruments/notes/chords/octaves; arrow keys move,
+   Enter activates, and repeated first-letter presses cycle matching entries.
 
-### Step A2 — Lib, soundbank selection and Rec handoff
+### Step A2 — Lib, Soundbank/Sound and Rec handoff
 
 1. Open Lib and visit `Audio`, `Sounds` and `Soundbank`: search, tags and the
    soundbank `All / Beats / Pads` filter narrow the grid in memory; each card
    has preview and delete buttons; preview shows the toast and stop state.
+   Audio lists only non-bass audio (`Rain Loop`, `Vocal Hum`, `Drum Bus`,
+   `Guitar Sketch`); recorded bass takes do not appear there.
 2. Preview a card, then switch tabs: the preview toast stops.
 3. Delete a card: Cancel keeps it; Delete removes it. On Lib/Sounds delete
-   `Rust Kick`, then open Soundbank → `Rust Kit`: Pad 1 is empty (`Assign
-   sound to Pad 1`), no `Unknown sound` appears, and Pad 2 still shows
+   `Rust Kick`, then open `Rust Kit` on the Soundbank screen: Pad 1 is empty
+   (`Assign sound to Pad 1`), no `Unknown sound` appears, and Pad 2 still shows
    `Rust Snare`.
 4. Click a pad soundbank (`Moss Pad`), a drum soundbank (`Rust Kit`), an
-   unassigned sound (`Field Snare`) and an audio (`Rain Loop`): Moss Pad opens
-   with its sound selected, Rust Kit opens with no selected sound, Field
-   Snare opens with a new Pad bank, and Rain Loop opens Rec with its name.
+   unassigned sound (`Field Snare`) and an audio (`Rain Loop`): `Moss Pad`
+   opens the Soundbank screen; `n d` opens Sound with `Moss Chord` selected.
+   `Rust Kit` opens Soundbank with no selected sound. `Field Snare` opens Sound
+   with an unassigned sound (`n k` shows `New Pad Bank`). `Rain Loop` opens Rec
+   with its name and auto-detected chop regions.
 5. Back on Lib, use the trailing `+` cells to import an audio and a sound:
    both appear as in-memory cards named from the chosen files.
 
-### Step A3 — Soundbank and Rec state
+### Step A3 — Sound, Soundbank and Rec state
 
-1. In Soundbank (`Moss Pad`), rename the bank, open the Sound screen with
-   `n d`, rename the sound, switch the multi-bank dropdown, assign/unassign a
-   sound, clear a key assignment, and confirm edits stay in memory while
-   switching banks and screens.
+1. On the Soundbank screen (`Moss Pad`), rename the bank, switch the multi-bank
+   dropdown, assign/unassign a sound and clear a key assignment. Press `n d`
+   for the separate Sound screen, rename the sound, and confirm edits persist
+   across screens. There is no Sound/Soundbank toggle tab.
 2. Click `Pitch detection` on a selected sound and `Assign to all available
-   notes`: all 12 keys show the sound (Pad surface).
-3. Add a plugin slot on each screen (`plugin4` appears independently) and
-   submit an AI prompt on the Sound screen: the field clears and the plugin generation
-   chat sidebar opens waiting for an answer; no audio or model call
-   occurs.
-4. On Rec from the top strip, confirm the Capture → Chop arrow tabs show
-   Capture active with Chop locked and the Capture CTAs plus inputs/outputs in
-   the header; press Rec and Stop to simulate a recording, import a file,
-   rename, Undo, Save audio, and Duplicate. Stopping or importing activates
-   Chop automatically with auto-detected regions, Save chops and Cancel; edit
-   boundaries via handles or times, double-click the waveform to place a new
-   region and drag a handle to extend it, remove a region, then `Save chops`: Lib/Sounds opens with only the new chops and a clearable `New
-   chops` filter. Bass takes in Bar do not open Rec on double-click.
+   notes`: switch back to Soundbank with `n k`; all 12 keys show the sound.
+3. Plugin slots preview fixture plugins with names and component grids
+   (`Tape Saturation` → Drive/Tone/Mix knob-selector controls + Output
+   monitor; `Room Reverb`; `Soft Clip`). Add a plugin slot on Sound and on
+   Soundbank (`plugin4` appears independently on each screen). The pencil icon
+   opens **Plugin generation chat** with the plugin name as title and its
+   generating conversation; sending an AI prompt opens the same chat titled
+   `new plugin` with “Waiting for LLM answer”. Close or `Esc` stops the
+   assistant.
+4. On Rec from the top strip, confirm the Capture/Chop arrow tabs sit in the
+   top row beside audio name/Duplicate/Save audio. Capture is active initially
+   with Rec/Import, inputs/monitors and + Monitor. Record and Stop (or import
+   or open a Lib audio): Chop activates automatically with auto-detected
+   regions, `Save chops` and `Cancel`; plugin slots stay visible. Drag region
+   handles or edit start/end times, double-click the waveform to place a new
+   region and drag handles to extend it, select/remove regions with the list
+   or keyboard (`j`/`k`, `x`), and nudge borders with `[`/`]` (0.1s),
+   `Shift+[`/`Shift+]` (1s), `Ctrl+[`/`Ctrl+]` (0.01s), `,`/`.` for end.
+   Waveform zoom uses the `−`/`+`/`Fit` controls or `z i`, `z o`, `z f`; zoom
+   reaches sample level (16 samples visible). Click `Save chops`: Lib/Sounds
+   opens with only the new chops and a clearable `New chops` filter. Bass takes
+   in Bar do not open Rec on double-click.
+
+### Step A4 — Keyboard, prompts and toasts
+
+1. Press `?`: the Keybindings overlay opens and contains no `/` separators;
+   `?` or `Esc` closes it.
+2. Sequences: `n b` Bar, `n s` Song, `n l` Lib, `n d` Sound, `n k` Soundbank,
+   `n r` Rec, `n g` Settings, `u` Rec undo, Space play/stop. The bottom-right
+   toast shows available next keys with actions and clears pending sequences
+   after 5 seconds or `Esc`; completed commands show pressed keys + action for
+   3 seconds.
+3. In Bar, `n b b 1 s 4 t` opens Bar, selects Beats, row 1, enters step entry
+   and toggles step 4; the step hint lives in the bottom-right toast, not the
+   ruler.
+4. In lists/pickers/modals, arrows move, Enter chooses, and typing a first
+   letter jumps to the first matching item; pressing the same letter cycles
+   matches. Tab/Shift+Tab remain available for every control.
 
 Record console errors as FAIL; reloading the page must restore the fixed
 fixtures and leave no files or backend catalogs touched.
@@ -124,10 +158,14 @@ carma audio split drums44.wav --bar 1 --bpm 120
 ls drums44_bar_*.wav                       # standalone slices beside input
 ```
 
-Expected: project split prints `{"sources":[...]}` and leaves the imported
-audio unchanged; standalone split prints `{"files":[...]}` and the source WAV
-stays untouched. Re-running a standalone split with an existing target fails
-without overwriting it.
+Expected: `project_audio split` prints `{"sources":[...]}` and leaves the
+imported audio unchanged; `project_audio list` prints every project source,
+`show <id>` prints one entry and fails naming unknown ids, `link drums44`
+appends a `{id,audio}` reference, and `remove <id>` removes the source entry
+(and its local WAV) without touching the global audio library. `bass list`
+remains a legacy alias returning only `bass_take` entries. Standalone
+`audio split` prints `{"files":[...]}` and leaves the source WAV untouched;
+re-running with an existing target fails without overwriting it.
 
 ### Step B2 — sound add/set/chop/remove and soundbank rules
 
@@ -192,7 +230,9 @@ second apply fails with no catalog change; the Drum key chain toggles
 `activated`/`ready` and the Pad chain rejects `--key`; the offline render
 finishes with a non-silent mixdown (not `-91 dB` silence) and writes no
 device output. Check `carma completions bash|zsh|fish` mentions `audio`,
-`sound`, `soundbank`, `plugin` and `prompt` subcommands/options.
+`project_audio`, `sound`, `soundbank`, `plugin` and `prompt`
+subcommands/options, and `carma help project_audio` lists
+`list|show|remove|link|split`.
 
 ## Part C — real Scarlett playback (optional hardware check)
 
@@ -221,12 +261,15 @@ only after stopping the daemon.
 
 Mark all passed, failed or deferred:
 
-- [ ] Part A: Song/Bar and Lib/Soundbank/Rec fixture flows work; Bar edits
-      survive screen navigation; deleted sounds clear soundbank assignments;
-      no console errors and no backend/file/audio side effects.
-- [ ] Part B: import, audio split (standalone), project_audio list/show/remove/link/split, sound
-      add/set/chop/remove prune, Drum/Pad soundbank rules, prompt draft apply,
-      plugin-chain states, completions and offline soundbank render pass.
+- [ ] Part A: Song/Bar and Lib/Sound/Soundbank/Rec fixture flows work
+      (including separate Sound/Soundbank screens, plugin previews/chat, Rec
+      Capture→Chop flow and keybindings); Bar edits survive screen
+      navigation; deleted sounds clear soundbank assignments; no console errors
+      and no backend/file/audio side effects.
+- [ ] Part B: import, standalone audio split, project_audio
+      list/show/remove/link/split (bass alias), sound add/set/chop/remove prune,
+      Drum/Pad soundbank rules, prompt draft apply, plugin-chain states,
+      completions and offline soundbank render pass.
 - [ ] Part C: real Scarlett playback check completed or explicitly DEFERRED
       with the missing hardware/PipeWire reason.
 

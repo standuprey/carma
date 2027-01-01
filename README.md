@@ -158,11 +158,14 @@ Lib card:
   optional CLAP-instrument fixtures on pad rows.
 - **Lib**: `Audio`, `Sounds` and `Soundbank` tabs with search, AND-ed tags,
   the soundbank `All / Beats / Pads` filter, preview/delete card actions,
-  in-memory import cells, and delete confirmation.
-- **Sound**: editable selected sound, assign/unassign, pitch detection, AI
-  prompt and sound plugin slots.
-- **Soundbank**: editable soundbank name and Drum/Pad type, key or pad
-  assignments, multi-bank switching and soundbank plugin slots.
+  in-memory import cells, and delete confirmation. Audio lists imported/raw
+  library audio only, not recorded bass takes.
+- **Sound**: separate screen with editable selected sound, assign/unassign,
+  pitch detection, plugin generation chat prompt and sound plugin slots.
+- **Soundbank**: separate screen with editable soundbank name and Drum/Pad
+  type, key or pad assignments, multi-bank switching and soundbank plugin
+  slots. Plugin slots preview fixture plugins with component grids and a
+  pencil opening the generating chat on Rec, Sound and Soundbank.
 - **Rec**: one in-memory audio item with a Capture → Chop flow, rename,
   duplicate, undo, save audio, simulated capture/import, chop regions saved into
   Lib/sounds, plugin slots and a plugin generation chat.

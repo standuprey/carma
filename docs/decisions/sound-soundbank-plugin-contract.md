@@ -253,8 +253,10 @@ Library commands are global (no `-c`); project commands take `-c`:
   `carma sound set <id> [--name] [--gain] [--note <0..127>|--clear-note]`,
   `carma sound list|show <id>|remove <id>`,
   `carma sound chop <audio-id> <name> --start <frame> --end <frame> [--id <sound-id>]`.
-- Audio split: `carma audio split <input> --bar <n> [--bpm <bpm>] [-c <project.json>]`;
-  `carma bass list [-c]`.
+- Project audio sources: `carma project_audio list|show <id>|remove <id>|link <audio-id> [-c]`
+  and `carma project_audio split <input> --bar <n> [-c]`; standalone audio slicing stays on
+  `carma audio split <input> --bar <n> [--bpm <bpm>]`. Legacy aliases: `carma bass list` and
+  project-scope `carma audio split`.
 - Soundbanks: `carma soundbank add <name> --type drum|pad [--id] [--color]`,
   `set`, `duplicate`, `remove`, `list`, `show`,
   `assign <bank> <key> <sound> [--gain]`, `unassign <bank> <key>`.
@@ -266,15 +268,21 @@ Library commands are global (no `-c`); project commands take `-c`:
   `prompt message <id> --role user|assistant <content>`,
   `prompt edit <id> [--name] [--ui]`, `prompt list|show <id>|remove <id>`,
   `prompt apply <id> --artifact <path.clap>`; compact JSON outputs.
-- Bass takes: `carma bass list [-c]`; `carma audio split` creates them in
-  project scope. `send record --bass` is not part of this surface; standalone
-  `carma record` remains a plain file take.
+- Bass takes: `carma project_audio split` creates project-local takes and
+  `carma project_audio list` lists all project sources (the legacy
+  `carma bass list` alias lists only `bass_take` entries). `send record --bass`
+  is not part of this surface; standalone `carma record` remains a plain file
+  take.
 
 ## Audio split and chop
 
-- `carma audio split <input> --bar <n> [--bpm <bpm>] [-c <project.json>]`
-  splits a WAV into per-bar slices (`--bar` = positive integer bars per slice,
-  default 1). Input/global audio is never modified.
+- `carma project_audio split <input> --bar <n> [-c <project.json>]` writes
+  project-local slices, while standalone slicing stays on `carma audio split
+  <input> --bar <n> [--bpm <bpm>]` (`--bar` = positive integer bars per slice,
+  default 1; legacy project-scope `audio split` remains accepted). `carma
+  project_audio list|show|remove|link` manages project-local sources and
+  `bass list` remains a legacy alias for bass-take entries. Input/global audio
+  is never modified.
 - Project scope applies when `-c` is given or `project.json` exists in cwd.
   `<input>` accepts a WAV path or a global audio id; bar boundaries come from
   the project tempo/meter maps with frame 0 = beat 0 (same click-grid
@@ -287,8 +295,9 @@ Library commands are global (no `-c`); project commands take `-c`:
   recording:"<date>_take_<index>", bar_start:x, bar_end:y}`; slice id is the
   deduped name. All sources commit in one project-lock save; failure cleans new
   slice files and leaves input/document untouched. Output is
-  `{"sources":[...]}`. `carma bass list [-c]` prints bass-take sources as
-  `{"sources":[...]}` in document order.
+  `{"sources":[...]}`. `carma project_audio list [-c]` prints all project
+  sources and `carma bass list [-c]` remains a legacy alias printing bass-take
+  sources in document order.
 - Standalone outside a project: `<input>` is a WAV file; grid is 4/4 at 120
   BPM by default with `--bpm <bpm>` override (`--bpm` rejected in project
   scope); slices write beside the input as `<stem>_bar_x_to_y.wav` with
@@ -327,10 +336,11 @@ Library commands are global (no `-c`); project commands take `-c`:
   source choice `channel.soundbank` or project `channel.instrument` CLAP;
   staged edits at plan/`reload`; missing assets/instruments fail naming entry;
   deterministic byte-identical render/live tests.
-- Audio split and chop: `carma audio split` project-local bass take
-  split/naming/sources and standalone `_bar_x_to_y` files; `carma bass list`;
-  `carma sound chop` writes a new WAV in `lib/sounds/` + new global sound
-  without touching source audio.
+- Audio split and chop: `carma project_audio split/list/show/remove/link`
+  project-local sources (legacy `carma audio split` project scope and
+  `carma bass list` aliases), standalone `carma audio split` `_bar_x_to_y`
+  files, and `carma sound chop` writing a new WAV in `lib/sounds/` + new global
+  sound without touching source audio.
 - Plugins and drafts: global plugin catalog + duplicate, fixed 240×160 UI
   manifest (continuous knob, selector knob, monitor), plugin instance slots
   with `state:loading|failed|ready|activated` and enable/disable/refresh, host
