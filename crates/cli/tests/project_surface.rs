@@ -346,7 +346,6 @@ fn completions_cover_every_command_and_subcommand() {
             "port",
             "audio",
             "project_audio",
-            "bass",
             "sound",
             "soundbank",
             "plugin",

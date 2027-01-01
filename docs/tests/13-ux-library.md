@@ -265,7 +265,7 @@ Mark all passed, failed or deferred:
       navigation; deleted sounds clear soundbank assignments; no console errors
       and no backend/file/audio side effects.
 - [ ] Part B: import, standalone audio split, project_audio
-      list/show/remove/link/split (bass alias), sound add/set/chop/remove prune,
+      list/show/remove/link/split, sound add/set/chop/remove prune,
       Drum/Pad soundbank rules, prompt draft apply, plugin-chain states,
       completions and offline soundbank render pass.
 - [ ] Part C: real Scarlett playback check completed or explicitly DEFERRED

@@ -43,7 +43,6 @@ COMMANDS:
                                 manage project-local audio sources
     sound add|set|chop|list|show|remove
                                 manage global playable sounds
-    bass list                   alias for project_audio list (bass takes only)
     soundbank add|set|duplicate|remove|list|show|assign|unassign
                                 manage global soundbanks
     soundbank plugin add|remove|enable|disable|refresh
@@ -685,8 +684,6 @@ fn help_for(parts: &[&str]) -> Option<&'static str> {
         ["project_audio", "split"] => libcli::help_page("project_audio_split"),
         ["sound"] => libcli::help_page("sound"),
         ["sound", "chop"] => libcli::help_page("sound_chop"),
-        ["bass"] => libcli::help_page("bass"),
-        ["bass", "list"] => libcli::help_page("bass_list"),
         ["soundbank"] => libcli::help_page("soundbank"),
         ["plugin"] => plugincli::help_page("plugin"),
         ["prompt"] => plugincli::help_page("prompt"),
@@ -770,7 +767,6 @@ _carma() {
       'import:register media files as sources'
       'audio:manage global audio files and split by bars'
       'project_audio:manage project-local audio sources'
-      'bass:alias for project_audio list (bass takes only)'
       'sound:manage global playable sounds'
       'soundbank:manage global soundbanks'
       'plugin:manage global effect plugins'
@@ -855,9 +851,6 @@ _carma() {
         split) opts=(--bar -c --config) ;;
         *) opts=(-c --config) ;;
       esac ;;
-    bass)
-      if (( CURRENT == 3 )); then _values 'subcommand' list; return; fi
-      opts=(-c --config) ;;
     record)
       opts=(-p --port --input-port -o --output --out -c --config) ;;
     metronome)
@@ -884,7 +877,7 @@ _carma() {
   cmd="${COMP_WORDS[1]}"
 
   if (( COMP_CWORD == 1 )); then
-    COMPREPLY=( $(compgen -W 'devices port create record metronome config history import audio project_audio bass sound soundbank plugin prompt render instrument daemon synth vkey status send help completions' -- "$cur") )
+    COMPREPLY=( $(compgen -W 'devices port create record metronome config history import audio project_audio sound soundbank plugin prompt render instrument daemon synth vkey status send help completions' -- "$cur") )
     return
   fi
 
@@ -936,7 +929,7 @@ _carma() {
         return
       fi
       case "${COMP_WORDS[2]}" in
-        split) opts='--bar --bpm -c --config' ;;
+        split) opts='--bar --bpm' ;;
         *) opts='--id' ;;
       esac ;;
     sound)
@@ -990,12 +983,6 @@ _carma() {
         split) opts='--bar -c --config' ;;
         *) opts='-c --config' ;;
       esac ;;
-    bass)
-      if (( COMP_CWORD == 2 )); then
-        COMPREPLY=( $(compgen -W 'list' -- "$cur") )
-        return
-      fi
-      opts='-c --config' ;;
     plugin)
       if (( COMP_CWORD == 2 )); then
         COMPREPLY=( $(compgen -W 'list show remove duplicate' -- "$cur") )
@@ -1034,7 +1021,6 @@ complete -c carma -n '__fish_use_subcommand' -a 'history' -d 'project snapshot t
 complete -c carma -n '__fish_use_subcommand' -a 'import' -d 'register media files as sources'
 complete -c carma -n '__fish_use_subcommand' -a 'audio' -d 'manage global audio files and split by bars'
 complete -c carma -n '__fish_use_subcommand' -a 'project_audio' -d 'manage project-local audio sources'
-complete -c carma -n '__fish_use_subcommand' -a 'bass' -d 'list project-local bass takes'
 complete -c carma -n '__fish_use_subcommand' -a 'sound' -d 'manage global playable sounds'
 complete -c carma -n '__fish_use_subcommand' -a 'soundbank' -d 'manage global soundbanks'
 complete -c carma -n '__fish_use_subcommand' -a 'plugin' -d 'manage global effect plugins'
@@ -1062,15 +1048,15 @@ complete -c carma -n '__fish_seen_subcommand_from project_audio; and test (count
 complete -c carma -n '__fish_seen_subcommand_from sound; and test (count (commandline -opc)) -le 2' -a 'add set chop list show remove'
 complete -c carma -n '__fish_seen_subcommand_from soundbank; and test (count (commandline -opc)) -le 2' -a 'add set duplicate remove list show assign unassign plugin'
 complete -c carma -n '__fish_seen_subcommand_from soundbank; and __fish_seen_subcommand_from plugin; and test (count (commandline -opc)) -le 3' -a 'add remove enable disable refresh'
-complete -c carma -n '__fish_seen_subcommand_from bass; and test (count (commandline -opc)) -le 2' -a 'list'
 complete -c carma -n '__fish_seen_subcommand_from plugin; and test (count (commandline -opc)) -le 2' -a 'list show remove duplicate'
 complete -c carma -n '__fish_seen_subcommand_from prompt; and test (count (commandline -opc)) -le 2' -a 'start message edit list show remove apply'
 
 # Per-command options.
 complete -c carma -n '__fish_seen_subcommand_from record' -s p -l port -l input-port -d 'input alias or output alias for its monitor'
 complete -c carma -n '__fish_seen_subcommand_from record' -s o -l output -l out -r -d 'output wav'
-complete -c carma -n '__fish_seen_subcommand_from record; or __fish_seen_subcommand_from metronome; or __fish_seen_subcommand_from render; or __fish_seen_subcommand_from config; or __fish_seen_subcommand_from history; or __fish_seen_subcommand_from send; or __fish_seen_subcommand_from import; or __fish_seen_subcommand_from audio; or __fish_seen_subcommand_from project_audio; or __fish_seen_subcommand_from bass' -s c -l config -rF -d 'project file'
-complete -c carma -n '__fish_seen_subcommand_from audio; or __fish_seen_subcommand_from project_audio; and __fish_seen_subcommand_from split' -l bar -r -d 'bars per slice'
+complete -c carma -n '__fish_seen_subcommand_from record; or __fish_seen_subcommand_from metronome; or __fish_seen_subcommand_from render; or __fish_seen_subcommand_from config; or __fish_seen_subcommand_from history; or __fish_seen_subcommand_from send; or __fish_seen_subcommand_from import; or __fish_seen_subcommand_from audio; or __fish_seen_subcommand_from project_audio' -s c -l config -rF -d 'project file'
+complete -c carma -n '__fish_seen_subcommand_from audio; and __fish_seen_subcommand_from split' -l bar -r -d 'bars per slice'
+complete -c carma -n '__fish_seen_subcommand_from project_audio; and __fish_seen_subcommand_from split' -l bar -r -d 'bars per slice'
 complete -c carma -n '__fish_seen_subcommand_from audio; and __fish_seen_subcommand_from split' -l bpm -r -d 'standalone tempo override'
 complete -c carma -n '__fish_seen_subcommand_from sound; and __fish_seen_subcommand_from chop' -l start -r -d 'first frame'
 complete -c carma -n '__fish_seen_subcommand_from sound; and __fish_seen_subcommand_from chop' -l end -r -d 'frame after region'
@@ -1194,7 +1180,6 @@ fn main() -> ExitCode {
         "import" => import_audio(args),
         "audio" => libcli::audio(args),
         "project_audio" => libcli::project_audio(args),
-        "bass" => libcli::bass(args),
         "sound" => libcli::sound(args),
         "soundbank" => libcli::soundbank(args),
         "plugin" => plugincli::plugin(args),

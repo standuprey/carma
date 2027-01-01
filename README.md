@@ -236,7 +236,6 @@ carma project_audio list|show|remove|link|split
                                   manage project-local audio sources and takes
 carma sound add|set|chop|list|show|remove
                                   manage global playable sounds
-carma bass list                   legacy alias for project_audio list (bass takes)
 carma soundbank add|set|duplicate|remove|list|show|assign|unassign
                                   manage global soundbanks
 carma soundbank plugin add|remove|enable|disable|refresh
@@ -375,8 +374,7 @@ slices (default 1 bar, final partial bar included) without modifying the
 source: standalone it writes `<stem>_bar_x_to_y.wav` beside the input using
 4/4 at 120 BPM (or `--bpm`), refuses existing targets, and prints
 `{"files":[...]}`. Project-scoped splitting lives on
-`carma project_audio split`; legacy `audio split` still accepts project scope
-for compatibility.
+`carma project_audio split`.
 
 **`sound add|set|chop|list|show|remove`** — manage global playable sounds in
 `lib/sounds/sounds.json`, each owning a WAV beside the catalog. `add <name>
@@ -400,8 +398,7 @@ appends a `{id, audio}` reference with a deduped id; `split <input> [--bar
 project tempo/meter maps, writes
 `media/bass/<date>_take_<index>_bar_x_to_y.wav` and registers `bass_take`
 sources (`kind`, `recording`, `bar_start`, `bar_end`) under one project
-commit, printing `{"sources":[...]}`. `bass list [-c <project.json>]` remains
-as a legacy alias listing only `bass_take` entries.
+commit, printing `{"sources":[...]}`.
 
 **`soundbank add|set|duplicate|remove|list|show|assign|unassign`** — manage
 global soundbanks in `lib/soundbanks/soundbanks.json`. `add <name> --type

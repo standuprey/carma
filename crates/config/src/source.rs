@@ -460,9 +460,9 @@ mod tests {
         assert_eq!(sources[2]["bar_start"], 2);
         assert_eq!(sources[2]["bar_end"], 2);
         assert_eq!(
-            list_bass_takes(&path).unwrap().len(),
+            list_project_sources(&path).unwrap().len(),
             3,
-            "bass list includes all bass_take sources in order"
+            "project sources keep all bass_take entries in order"
         );
         std::fs::remove_dir_all(&_dir).ok();
     }
@@ -565,20 +565,6 @@ pub fn remove_project_source(config_path: &Path, id: &str) -> Result<Value, Conf
         config.set("sources", sources)?;
         Ok(removed)
     })
-}
-
-/// Lists project-local bass-take sources in document order.
-pub fn list_bass_takes(config_path: &Path) -> Result<Vec<Value>, ConfigError> {
-    let config = FileConfig::open(config_path)?;
-    match config.get("sources") {
-        None => Ok(Vec::new()),
-        Some(Value::Array(arr)) => Ok(arr
-            .iter()
-            .filter(|s| s.get("kind").and_then(Value::as_str) == Some("bass_take"))
-            .cloned()
-            .collect()),
-        Some(_) => Err(ConfigError::InvalidJson("sources is not an array".into())),
-    }
 }
 
 /// Writes every slice through `write_temp` (temp path + slice index), syncs and
