@@ -823,25 +823,6 @@ body {
 
 
 /* Chop mode */
-.chop-hint {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 14px;
-  border-bottom: 1px solid var(--border);
-  background: rgba(79, 184, 166, 0.07);
-  color: var(--dim);
-  font-size: 11px;
-}
-
-.chop-hint strong {
-  color: var(--bass);
-  font-size: 10.5px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
 .wave-stage.chopping {
   padding-bottom: 12px;
 }

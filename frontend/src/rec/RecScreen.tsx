@@ -128,14 +128,6 @@ export default function RecScreen({ state, dispatch }: RecScreenProps) {
           <RecCaptureBar audio={audio} dispatch={dispatch} />
           {audio && chopping ? (
             <>
-              <div className="chop-hint">
-                <strong>Chop mode</strong>
-                <span>
-                  Auto-detected regions ready to edit: drag handles or edit times, double-click the waveform to place
-                  a new region and drag its handles to extend it, remove unwanted regions, then save selected chops as
-                  sounds.
-                </span>
-              </div>
               <RecWaveform
                 audio={audio}
                 onUpdateRegion={(id, patch) => dispatch({ type: "recUpdateRegion", id, patch })}
