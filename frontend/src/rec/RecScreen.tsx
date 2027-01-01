@@ -124,8 +124,11 @@ export default function RecScreen({ state, dispatch }: RecScreenProps) {
         </div>
 
         <section className="panel rec-panel">
-          <RecToolbar audio={audio} chopping={chopping} dispatch={dispatch} />
-          <RecFlowSteps audio={audio} dispatch={dispatch} />
+          <RecFlowSteps
+            audio={audio}
+            dispatch={dispatch}
+            toolbar={<RecToolbar audio={audio} chopping={chopping} dispatch={dispatch} />}
+          />
           {audio && chopping ? (
             <>
               <RecWaveform

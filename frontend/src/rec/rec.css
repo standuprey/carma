@@ -336,6 +336,32 @@ body {
   border-bottom: 1px solid var(--border);
 }
 
+.rec-flow-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.rec-flow-top .rec-toolbar {
+  flex: 1;
+  min-width: 280px;
+  padding: 0;
+  border-bottom: 0;
+  gap: 10px;
+}
+
+.rec-flow-top .name-input {
+  height: 28px;
+  font-size: 11px;
+}
+
+.rec-flow-top .tool-btn {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+
 .rec-flow-tabs {
   display: flex;
   align-items: center;

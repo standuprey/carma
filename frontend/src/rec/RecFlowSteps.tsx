@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent, type Dispatch } from "react";
+import { useState, type ChangeEvent, type Dispatch, type ReactNode } from "react";
 import type { RecAudio } from "../state/rec";
 import type { ShellAction } from "../state/shellState";
 import RecCaptureBar from "./RecCaptureBar";
@@ -6,11 +6,12 @@ import RecCaptureBar from "./RecCaptureBar";
 interface RecFlowStepsProps {
   audio: RecAudio | null;
   dispatch: Dispatch<ShellAction>;
+  toolbar?: ReactNode;
 }
 
 type FlowStep = "capture" | "chop" | "save";
 
-export default function RecFlowSteps({ audio, dispatch }: RecFlowStepsProps) {
+export default function RecFlowSteps({ audio, dispatch, toolbar }: RecFlowStepsProps) {
   const [chosenStep, setChosenStep] = useState<FlowStep | null>(null);
   const chopping = Boolean(audio?.chopping);
   const selectedCount = audio?.regions.filter((region) => region.selected && region.end > region.start).length ?? 0;
@@ -39,7 +40,8 @@ export default function RecFlowSteps({ audio, dispatch }: RecFlowStepsProps) {
 
   return (
     <div className="rec-flow-header">
-      <div className="rec-flow-tabs" role="tablist" aria-label="Audio flow">
+      <div className="rec-flow-top">
+        <div className="rec-flow-tabs" role="tablist" aria-label="Audio flow">
         <button
           type="button"
           role="tab"
@@ -62,17 +64,19 @@ export default function RecFlowSteps({ audio, dispatch }: RecFlowStepsProps) {
           <span className="rec-flow-tab-step">2</span>
           <span>Chop</span>
         </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeStep === "save"}
-          className={`rec-flow-tab ${saveState}`}
-          disabled={!chopping}
-          onClick={() => chooseStep("save")}
-        >
-          <span className="rec-flow-tab-step">3</span>
-          <span>Save sounds</span>
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeStep === "save"}
+            className={`rec-flow-tab ${saveState}`}
+            disabled={!chopping}
+            onClick={() => chooseStep("save")}
+          >
+            <span className="rec-flow-tab-step">3</span>
+            <span>Save sounds</span>
+          </button>
+        </div>
+        {toolbar}
       </div>
 
       <div className="rec-flow-state" aria-live="polite">
