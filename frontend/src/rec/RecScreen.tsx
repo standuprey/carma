@@ -3,7 +3,7 @@ import { ChevronLeft } from "lucide-react";
 import type { ShellAction, ShellState } from "../state/shellState";
 import { useKeymap } from "../input/keymap";
 import RecToolbar from "./RecToolbar";
-import RecCaptureBar from "./RecCaptureBar";
+import RecFlowSteps from "./RecFlowSteps";
 import RecWaveform from "./RecWaveform";
 import RecChopPanel from "./RecChopPanel";
 import RecPluginRack from "./RecPluginRack";
@@ -125,7 +125,7 @@ export default function RecScreen({ state, dispatch }: RecScreenProps) {
 
         <section className="panel rec-panel">
           <RecToolbar audio={audio} chopping={chopping} dispatch={dispatch} />
-          <RecCaptureBar audio={audio} dispatch={dispatch} />
+          <RecFlowSteps audio={audio} dispatch={dispatch} />
           {audio && chopping ? (
             <>
               <RecWaveform

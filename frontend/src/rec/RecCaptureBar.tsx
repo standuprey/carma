@@ -1,14 +1,7 @@
-import { useState, type ChangeEvent, type Dispatch } from "react";
-import type { RecAudio } from "../state/rec";
-import type { ShellAction } from "../state/shellState";
+import { useState } from "react";
 import { useKeymap } from "../input/keymap";
 
-interface RecCaptureBarProps {
-  audio: RecAudio | null;
-  dispatch: Dispatch<ShellAction>;
-}
-
-export default function RecCaptureBar({ audio, dispatch }: RecCaptureBarProps) {
+export default function RecCaptureBar() {
   const [monitors, setMonitors] = useState(["Monitor · Output 1-2"]);
   const [inputs, setInputs] = useState([true, false]);
 
@@ -23,14 +16,8 @@ export default function RecCaptureBar({ audio, dispatch }: RecCaptureBarProps) {
     { keys: ["m"], label: "Add monitor", run: addMonitor },
   ]);
 
-  const handleImport = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.currentTarget.files?.[0];
-    if (file) dispatch({ type: "recImportAudio", name: file.name });
-    event.currentTarget.value = "";
-  };
-
   return (
-    <div className="capture-bar">
+    <div className="capture-bar rec-step-capture">
       <div className="inputs-row">
         <span className="bar-label">Inputs</span>
         <label className="input-chip">
@@ -56,28 +43,9 @@ export default function RecCaptureBar({ audio, dispatch }: RecCaptureBarProps) {
         {monitors.map((monitor) => (
           <span className="monitor-chip" key={monitor}>{monitor}</span>
         ))}
-        <button
-          type="button"
-          className="btn ghost small"
-          onClick={addMonitor}
-        >
+        <button type="button" className="btn ghost small" onClick={addMonitor}>
           + Monitor
         </button>
-      </div>
-      <div className="capture-actions">
-        <button
-          type="button"
-          className={`record-btn${audio?.recording ? " active" : ""}`}
-          aria-label={audio?.recording ? "Stop recording" : "Start recording"}
-          onClick={() => dispatch({ type: "recStartOrStop" })}
-        >
-          <span className="rec-dot" aria-hidden="true" />
-          {audio?.recording ? "Stop" : "Rec"}
-        </button>
-        <label className="btn import-btn">
-          <input className="state" type="file" accept="audio/*" aria-label="Import audio file" onChange={handleImport} />
-          Import
-        </label>
       </div>
     </div>
   );

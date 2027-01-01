@@ -75,9 +75,11 @@ reference; this part checks flow and the review fixes, not pixel comparison.
 3. Add a plugin slot on each screen (`plugin4` appears independently) and
    submit an AI prompt on the Sound screen: the field clears and a pending
    prompt strip appears; no audio or model call occurs.
-4. On Rec from the top strip, confirm the empty state and disabled controls;
-   press Rec and Stop to simulate a recording, import a file, rename, Undo,
-   Save, and Duplicate. Open Chop: Duplicate/Save/Chop disable, auto-detected
+4. On Rec from the top strip, confirm the Capture → Chop → Save sounds step
+   cards show Capture active with later stages locked, and controls stay
+   disabled; press Rec and Stop to simulate a recording, import a file, rename,
+   Undo, Save audio, and Duplicate. Open Chop: Duplicate/Save audio/Chop
+   disable and Save sounds activates, auto-detected
    regions appear, drag a boundary handle or edit its times, double-click the
    waveform to place a new region and drag a handle to extend it, remove a
    region, then `Save chops as sounds`: Lib/Sounds opens with only the new chops and a

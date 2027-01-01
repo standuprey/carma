@@ -39,15 +39,7 @@ export default function RecToolbar({ audio, chopping, dispatch }: RecToolbarProp
           disabled={unavailable}
           onClick={() => dispatch({ type: "recSave" })}
         >
-          Save
-        </button>
-        <button
-          type="button"
-          className={`tool-btn chop${chopping ? " active" : ""}`}
-          disabled={unavailable}
-          onClick={() => dispatch({ type: "recEnterChop" })}
-        >
-          Chop
+          Save audio
         </button>
       </div>
     </header>

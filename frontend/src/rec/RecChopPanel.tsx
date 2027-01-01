@@ -11,8 +11,6 @@ interface RecChopPanelProps {
 const SWATCHES = ["one", "two", "three"];
 
 export default function RecChopPanel({ audio, dispatch }: RecChopPanelProps) {
-  const selectedCount = audio.regions.filter((region) => region.selected && region.end > region.start).length;
-
   const setTime = (id: string, field: "start" | "end", value: string) => {
     const parsed = parseRecTime(value);
     if (parsed === null) return;
@@ -81,22 +79,6 @@ export default function RecChopPanel({ audio, dispatch }: RecChopPanelProps) {
           + Add region
         </button>
       </RovingList>
-      <div className="chop-actions">
-        <span className="chop-summary">
-          {selectedCount} selected {selectedCount === 1 ? "chop" : "chops"}
-        </span>
-        <button type="button" className="btn ghost" onClick={() => dispatch({ type: "recCancelChop" })}>
-          Cancel
-        </button>
-        <button
-          type="button"
-          className="btn primary"
-          disabled={selectedCount === 0}
-          onClick={() => dispatch({ type: "recSaveChops" })}
-        >
-          Save chops as sounds
-        </button>
-      </div>
       <p className="hint">
         Saving creates in-memory sounds named “{audio.name} chop 1”, “{audio.name} chop 2” and opens Lib →
         Sounds filtered to them. Nothing is written to disk.
