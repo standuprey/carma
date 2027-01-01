@@ -82,8 +82,7 @@ reference; this part checks flow and the review fixes, not pixel comparison.
    rename, Undo, Save audio, and Duplicate. Stopping or importing activates
    Chop automatically with auto-detected regions, Save chops and Cancel; edit
    boundaries via handles or times, double-click the waveform to place a new
-   region and drag a handle to extend it, remove a region, then `Save chops as
-   sounds`: Lib/Sounds opens with only the new chops and a clearable `New
+   region and drag a handle to extend it, remove a region, then `Save chops`: Lib/Sounds opens with only the new chops and a clearable `New
    chops` filter. Bass takes in Bar do not open Rec on double-click.
 
 Record console errors as FAIL; reloading the page must restore the fixed

@@ -88,7 +88,7 @@ describe("Rec screen", () => {
     expect(screen.getByRole("tab", { name: /Capture/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: /Chop/ })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Chop" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Save chops as sounds" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save chops" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Start recording" })).toBeInTheDocument();
     expect(screen.getByLabelText("Input 1")).toBeInTheDocument();
 
@@ -97,7 +97,7 @@ describe("Rec screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
     expect(screen.getByRole("tab", { name: /Chop/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByLabelText("Select Chop 1")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save chops as sounds" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save chops" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
 
     fireEvent.click(screen.getByRole("tab", { name: /Capture/ }));
@@ -108,7 +108,7 @@ describe("Rec screen", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: /Chop/ }));
     expect(screen.getByRole("tab", { name: /Chop/ })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("button", { name: "Save chops as sounds" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save chops" })).toBeEnabled();
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByRole("tab", { name: /Capture/ })).toHaveAttribute("aria-selected", "true");
@@ -186,7 +186,7 @@ describe("Rec screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove Chop 4" }));
     expect(screen.queryByLabelText("Select Chop 4")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Save chops as sounds" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save chops" }));
 
     expect(screen.getByRole("tab", { name: /Sounds/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("Rain Loop chop 1")).toBeInTheDocument();

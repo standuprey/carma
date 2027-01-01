@@ -108,11 +108,11 @@ export default function RecFlowSteps({ audio, dispatch, toolbar }: RecFlowStepsP
             <button
               type="button"
               className="btn primary"
-              aria-label="Save chops as sounds"
+              aria-label="Save chops"
               disabled={selectedCount === 0}
               onClick={() => dispatch({ type: "recSaveChops" })}
             >
-              Save {selectedCount} {selectedCount === 1 ? "chop" : "chops"}
+              Save chops
             </button>
             <button
               type="button"

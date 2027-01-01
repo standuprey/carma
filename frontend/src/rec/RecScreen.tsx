@@ -51,7 +51,7 @@ export default function RecScreen({ state, dispatch }: RecScreenProps) {
     { keys: ["y"], label: "Duplicate audio", run: () => { if (audio && !chopping) dispatch({ type: "recDuplicate" }); } },
     {
       keys: ["s"],
-      label: chopping ? "Save chops as sounds" : "Save audio",
+      label: chopping ? "Save chops" : "Save audio",
       run: () => {
         if (chopping) {
           const selected = audio?.regions.filter((region) => region.selected && region.end > region.start).length ?? 0;
