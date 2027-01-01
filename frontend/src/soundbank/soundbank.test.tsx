@@ -112,6 +112,7 @@ describe("Soundbank screen", () => {
     expect(screen.getAllByRole("img", { name: "Output monitor" })).toHaveLength(3);
     fireEvent.click(screen.getByRole("button", { name: "Open discussion for Tape Saturation" }));
     const sidebar = screen.getByRole("complementary", { name: "Plugin generation chat" });
+    expect(within(sidebar).getByRole("heading", { name: "Tape Saturation" })).toBeInTheDocument();
     expect(within(sidebar).getByText(/Make a warm tape saturation/)).toBeInTheDocument();
     expect(within(sidebar).getByText(/Built Tape Saturation/)).toBeInTheDocument();
     fireEvent.click(within(sidebar).getByRole("button", { name: "Close plugin generation chat" }));
@@ -137,6 +138,7 @@ describe("Soundbank screen", () => {
     expect(prompt).toHaveValue("");
     expect(screen.queryByText(/Prompt pending/)).not.toBeInTheDocument();
     const sidebar = screen.getByRole("complementary", { name: "Plugin generation chat" });
+    expect(within(sidebar).getByRole("heading", { name: "new plugin" })).toBeInTheDocument();
     expect(within(sidebar).getByText("Add gentle saturation")).toBeInTheDocument();
     expect(within(sidebar).getByText(/Waiting for LLM answer/)).toBeInTheDocument();
     fireEvent.keyDown(document.body, { key: "Escape" });

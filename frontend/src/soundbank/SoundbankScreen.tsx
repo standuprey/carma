@@ -504,9 +504,14 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
         />
       )}
       {discussionPlugin ? (
-        <AiDiscussionSidebar messages={discussionPlugin.discussion} onClose={() => setDiscussionSlot(null)} />
+        <AiDiscussionSidebar
+          title={discussionPlugin.name}
+          messages={discussionPlugin.discussion}
+          onClose={() => setDiscussionSlot(null)}
+        />
       ) : pendingPrompt ? (
         <AiDiscussionSidebar
+          title="new plugin"
           messages={[{ role: "user", content: pendingPrompt }]}
           waiting
           onClose={() => dispatch({ type: "clearPrompt", scope: pluginScope })}

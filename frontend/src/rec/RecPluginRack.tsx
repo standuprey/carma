@@ -74,9 +74,14 @@ export default function RecPluginRack({ audio, dispatch }: RecPluginRackProps) {
         <p className="hint">Visible in-memory state only. No audio or model call.</p>
       </form>
       {discussionPlugin ? (
-        <AiDiscussionSidebar messages={discussionPlugin.discussion} onClose={() => setDiscussionSlot(null)} />
+        <AiDiscussionSidebar
+          title={discussionPlugin.name}
+          messages={discussionPlugin.discussion}
+          onClose={() => setDiscussionSlot(null)}
+        />
       ) : audio?.pendingPrompt ? (
         <AiDiscussionSidebar
+          title="new plugin"
           messages={[{ role: "user", content: audio.pendingPrompt }]}
           waiting
           onClose={() => dispatch({ type: "recClearPrompt" })}

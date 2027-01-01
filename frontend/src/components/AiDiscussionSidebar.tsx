@@ -4,20 +4,21 @@ import type { DiscussionMessage } from "./pluginFixtures";
 import "./aiSidebar.css";
 
 interface AiDiscussionSidebarProps {
+  title: string;
   messages: DiscussionMessage[];
   waiting?: boolean;
   onClose: () => void;
 }
 
-export default function AiDiscussionSidebar({ messages, waiting = false, onClose }: AiDiscussionSidebarProps) {
+export default function AiDiscussionSidebar({ title, messages, waiting = false, onClose }: AiDiscussionSidebarProps) {
   useKeymap([{ keys: ["escape"], label: "Stop AI assistant", run: onClose }]);
 
   return (
     <aside className="ai-sidebar" aria-label="Plugin generation chat">
       <header className="ai-sidebar-head">
-        <div>
-          <h2>Plugin generation chat</h2>
-          <span>Visible state only</span>
+        <div className="ai-sidebar-title">
+          <span>Plugin generation chat</span>
+          <h2>{title}</h2>
         </div>
         <button type="button" className="ai-sidebar-close" aria-label="Close plugin generation chat" onClick={onClose}>
           <X size={14} aria-hidden="true" />

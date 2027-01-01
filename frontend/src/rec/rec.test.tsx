@@ -71,6 +71,7 @@ describe("Rec screen", () => {
     expect(prompt).toHaveValue("");
     expect(screen.queryByText(/Prompt pending/)).not.toBeInTheDocument();
     const sidebar = screen.getByRole("complementary", { name: "Plugin generation chat" });
+    expect(within(sidebar).getByRole("heading", { name: "new plugin" })).toBeInTheDocument();
     expect(within(sidebar).getByText("Add gentle saturation")).toBeInTheDocument();
     expect(within(sidebar).getByText(/Waiting for LLM answer/)).toBeInTheDocument();
     fireEvent.click(within(sidebar).getByRole("button", { name: "Close plugin generation chat" }));
