@@ -283,19 +283,21 @@ Library commands are global (no `-c`); project commands take `-c`:
   `<input>` accepts a WAV path or a global audio id; bar boundaries come from
   the project tempo/meter maps with frame 0 = beat 0 (same click-grid
   arithmetic; final partial bar included). Slices write to
-  `<project>/media/bass/<date>_take_<index>_bar_x_to_y.wav` (temp+fsync+rename),
+  `<project>/media/bass/<date>_take_<index>_bar_x.wav` for single-bar slices or
+  `..._bar_x_to_y.wav` for multi-bar slices (temp+fsync+rename),
   with UTC split date `YYYY-MM-DD`, smallest positive `index` unused by
   existing bass takes for that date, and 1-based inclusive `x`/`y`. Each slice
   is registered in project `sources[]` as `{id, path, sample_rate, channels,
-  frames, kind:"bass_take", name:"<date>_take_<index>_bar_x_to_y",
-  recording:"<date>_take_<index>", bar_start:x, bar_end:y}`; slice id is the
+  frames, kind:"bass_take", name:"<date>_take_<index>_bar_x"
+  (or `..._bar_x_to_y` when x != y), recording:"<date>_take_<index>", bar_start:x, bar_end:y}`; slice id is the
   deduped name. All sources commit in one project-lock save; failure cleans new
   slice files and leaves input/document untouched. Output is
   `{"sources":[...]}`. `carma project_audio list [-c]` prints all project
   sources in document order.
 - Standalone outside a project: `<input>` is a WAV file; grid is 4/4 at 120
   BPM by default with `--bpm <bpm>` override (`--bpm` rejected in project
-  scope); slices write beside the input as `<stem>_bar_x_to_y.wav` with
+  scope); slices write beside the input as `<stem>_bar_x.wav` (single bar) or
+  `<stem>_bar_x_to_y.wav` (multi-bar) with
   1-based inclusive bar range and final partial bar included; existing targets
   are refused; output is `{"files":[...]}`.
 - Chop: `carma sound chop <audio-id> <name> --start <frame> --end <frame>
@@ -332,7 +334,7 @@ Library commands are global (no `-c`); project commands take `-c`:
   staged edits at plan/`reload`; missing assets/instruments fail naming entry;
   deterministic byte-identical render/live tests.
 - Audio split and chop: `carma project_audio split/list/show/remove/link`
-  project-local sources, standalone `carma audio split` `_bar_x_to_y` files,
+  project-local sources, standalone `carma audio split` `_bar_x`/`_bar_x_to_y` files,
   and `carma sound chop` writing a new WAV in `lib/sounds/` + new global sound
   without touching source audio.
 - Plugins and drafts: global plugin catalog + duplicate, fixed 240×160 UI

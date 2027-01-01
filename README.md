@@ -371,7 +371,8 @@ basename with `-1`/`-2` dedup), `list`/`show <id>` print compact JSON,
 `remove <id>` deletes the entry and its owned WAV. `audio split <input> [--bar
 <n>] [--bpm <bpm>] [-c <project.json>]` cuts a 48 kHz WAV into bar-length
 slices (default 1 bar, final partial bar included) without modifying the
-source: standalone it writes `<stem>_bar_x_to_y.wav` beside the input using
+source: standalone it writes `<stem>_bar_x.wav` (single bar) or
+`<stem>_bar_x_to_y.wav` (multi-bar) beside the input using
 4/4 at 120 BPM (or `--bpm`), refuses existing targets, and prints
 `{"files":[...]}`. Project-scoped splitting lives on
 `carma project_audio split`.
@@ -396,7 +397,7 @@ touching the global library; `link <audio-id>` checks the global library and
 appends a `{id, audio}` reference with a deduped id; `split <input> [--bar
 <n>] [-c <project.json>]` slices a WAV path or global audio id using the
 project tempo/meter maps, writes
-`media/bass/<date>_take_<index>_bar_x_to_y.wav` and registers `bass_take`
+`media/bass/<date>_take_<index>_bar_x.wav` or `..._bar_x_to_y.wav` and registers `bass_take`
 sources (`kind`, `recording`, `bar_start`, `bar_end`) under one project
 commit, printing `{"sources":[...]}`.
 

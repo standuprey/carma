@@ -134,15 +134,11 @@ fn standalone_split_writes_bar_files_with_bpm_and_refuses_overwrite() {
         .collect();
     assert_eq!(
         names,
-        vec![
-            "take_bar_1_to_1.wav",
-            "take_bar_2_to_2.wav",
-            "take_bar_3_to_3.wav"
-        ]
+        vec!["take_bar_1.wav", "take_bar_2.wav", "take_bar_3.wav"]
     );
-    let f1 = read_wav(&dir.join("take_bar_1_to_1.wav"));
-    let f2 = read_wav(&dir.join("take_bar_2_to_2.wav"));
-    let f3 = read_wav(&dir.join("take_bar_3_to_3.wav"));
+    let f1 = read_wav(&dir.join("take_bar_1.wav"));
+    let f2 = read_wav(&dir.join("take_bar_2.wav"));
+    let f3 = read_wav(&dir.join("take_bar_3.wav"));
     assert_eq!(
         (f1.rate, f1.channels, f1.bits, f1.frames),
         (48_000, 1, 24, 96_000)
@@ -177,7 +173,7 @@ fn standalone_split_writes_bar_files_with_bpm_and_refuses_overwrite() {
     // Existing target is refused and no other slice is created.
     let clash = dir.join("clash.wav");
     write_pattern_wav(&clash, 100_000);
-    let existing = dir.join("clash_bar_1_to_1.wav");
+    let existing = dir.join("clash_bar_1.wav");
     std::fs::write(&existing, b"keep").unwrap();
     let err = fail(&carma(
         &dir,
@@ -186,7 +182,7 @@ fn standalone_split_writes_bar_files_with_bpm_and_refuses_overwrite() {
     ));
     assert!(err.contains("exists") || err.contains("already"), "{err}");
     assert_eq!(std::fs::read(&existing).unwrap(), b"keep");
-    assert!(!dir.join("clash_bar_2_to_2.wav").exists());
+    assert!(!dir.join("clash_bar_2.wav").exists());
 
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -224,7 +220,7 @@ fn project_split_writes_bass_takes_lists_them_and_handles_failures() {
     assert_eq!(date.len(), 10, "UTC YYYY-MM-DD date: {date}");
     for (i, src) in sources.iter().enumerate() {
         let bar = i + 1;
-        let name = format!("{date}_take_1_bar_{bar}_to_{bar}");
+        let name = format!("{date}_take_1_bar_{bar}");
         assert_eq!(src["id"], name.as_str());
         assert_eq!(src["name"], name.as_str());
         assert_eq!(src["recording"], format!("{date}_take_1").as_str());
@@ -241,7 +237,7 @@ fn project_split_writes_bass_takes_lists_them_and_handles_failures() {
     let first = read_wav(
         &project
             .join("media/bass")
-            .join(format!("{date}_take_1_bar_1_to_1.wav")),
+            .join(format!("{date}_take_1_bar_1.wav")),
     );
     assert_eq!(first.samples[0], 0);
     assert_eq!(std::fs::read(&input).unwrap(), original, "input unchanged");
@@ -296,7 +292,7 @@ fn project_split_writes_bass_takes_lists_them_and_handles_failures() {
     assert_eq!(global_split["sources"].as_array().unwrap().len(), 2);
     assert_eq!(
         global_split["sources"][0]["name"],
-        format!("{date}_take_3_bar_1_to_1").as_str()
+        format!("{date}_take_3_bar_1").as_str()
     );
     assert_eq!(std::fs::read(&raw_lib).unwrap(), raw_before);
 

@@ -21,8 +21,8 @@ USAGE:
 Audios live in $CARMA_DATA_DIR/lib/audios/ (default ~/.carma) with
 audios.json. add converts or copies <file> to 48 kHz / 24-bit PCM WAV beside
 the catalog, preserving the file stem with -1/-2 dedup. split cuts a 48 kHz
-WAV at bar boundaries: standalone it writes <stem>_bar_x_to_y.wav files beside
-the input; project-local bass takes are written by `carma project_audio split`.
+WAV at bar boundaries: standalone it writes <stem>_bar_x.wav (single bar) or
+<stem>_bar_x_to_y.wav (multi-bar) beside the input; project-local bass takes are written by `carma project_audio split`.
 Outputs are compact JSON.
 ";
 
@@ -126,7 +126,8 @@ USAGE:
 
 Splits a 48 kHz WAV path or global audio id into per-bar slices using the
 project tempo/meter maps, writing
-<project>/media/bass/<date>_take_<index>_bar_x_to_y.wav and registering
+<project>/media/bass/<date>_take_<index>_bar_x.wav (or
+<date>_take_<index>_bar_x_to_y.wav for multi-bar slices) and registering
 project-local bass-take sources in sources[]. Project scope is required;
 use `carma audio split` for standalone files beside the input. Prints
 {\"sources\":[...]}.

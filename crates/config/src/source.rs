@@ -449,8 +449,8 @@ mod tests {
         .unwrap();
         assert_eq!(takes.len(), 2);
         assert_eq!(takes[0].recording, "2026-12-28_take_1");
-        assert_eq!(takes[0].name, "2026-12-28_take_1_bar_1_to_1");
-        assert_eq!(takes[1].id, "2026-12-28_take_1_bar_2_to_2");
+        assert_eq!(takes[0].name, "2026-12-28_take_1_bar_1");
+        assert_eq!(takes[1].id, "2026-12-28_take_1_bar_2");
         let cfg = FileConfig::open(&path).unwrap();
         let sources = cfg.get("sources").and_then(Value::as_array).unwrap();
         assert_eq!(sources.len(), 3);
@@ -634,7 +634,12 @@ where
 
     let result: Result<(), ConfigError> = (|| {
         for (i, slice) in slices.iter().enumerate() {
-            let name = format!("{recording}_bar_{}_to_{}", slice.bar_start, slice.bar_end);
+            let bar_suffix = if slice.bar_start == slice.bar_end {
+                slice.bar_start.to_string()
+            } else {
+                format!("{}_to_{}", slice.bar_start, slice.bar_end)
+            };
+            let name = format!("{recording}_bar_{bar_suffix}");
             let id = dedup_id(&name, |candidate| known_ids.contains(candidate));
             known_ids.insert(id.clone());
             let rel_path = format!("media/bass/{name}.wav");

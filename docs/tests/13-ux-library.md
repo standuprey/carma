@@ -148,7 +148,7 @@ carma project_audio list                   # 2 sources with kind bass_take, bar 
 carma project_audio show <id>              # one source entry
 carma project_audio link drums44           # append {id, audio} project reference
 carma project_audio remove <source-id>     # remove one project source
-ls media/bass                              # 2026-..._take_1_bar_1_to_1.wav etc.
+ls media/bass                              # 2026-..._take_1_bar_1.wav etc.
 
 mkdir "$CHECK/standalone"
 cp "$CARMA_DATA_DIR/lib/audios/drums44.wav" "$CHECK/standalone/drums44.wav"

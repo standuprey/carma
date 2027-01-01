@@ -43,7 +43,7 @@ cargo create-tauri-app
   persistence side effects). The shipped backend contract covers the global library
   (`~/.carma/lib/` audios, sounds, soundbanks, plugins and drafts) with its CLI, Drum/Pad
   soundbank playback through the instrument seam and CLAP pad sources, project-local bass takes
-  with `carma project_audio split` (`<date>_take_<index>_bar_x_to_y`) and `carma sound chop`, and
+  with `carma project_audio split` (`<date>_take_<index>_bar_x` / `..._bar_x_to_y`) and `carma sound chop`, and
   soundbank plugin chains with multi-turn prompt drafts. The UX screens still run on fixtures
   until the wiring epic below.
 
