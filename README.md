@@ -163,9 +163,9 @@ Lib card:
   prompt and sound plugin slots.
 - **Soundbank**: editable soundbank name and Drum/Pad type, key or pad
   assignments, multi-bank switching and soundbank plugin slots.
-- **Rec**: one in-memory audio item with a Capture → Chop → Save sounds step
-  flow, rename, duplicate, undo, save audio, simulated capture/import, chop
-  regions saved into Lib/sounds, plugin slots and an AI prompt discussion.
+- **Rec**: one in-memory audio item with a Capture → Chop flow, rename,
+  duplicate, undo, save audio, simulated capture/import, chop regions saved into
+  Lib/sounds, plugin slots and an AI prompt discussion.
 - **Settings** is a placeholder for now.
 
 All of these screens are frontend-only over fixed sample fixtures: there is

@@ -45,15 +45,16 @@ function durationSeconds(duration: string): number {
 }
 
 export function recAudioFromLibraryAudio(audio: LibraryAudio): RecAudio {
+  const seconds = durationSeconds(audio.duration);
   return {
     libraryId: audio.id,
     name: audio.name,
     waveform: audio.waveform,
     duration: audio.duration,
-    durationSeconds: durationSeconds(audio.duration),
+    durationSeconds: seconds,
     recording: false,
-    chopping: false,
-    regions: [],
+    chopping: true,
+    regions: proposeChopRegions(audio.waveform, seconds),
     pluginSlots: [...DEFAULT_REC_PLUGIN_SLOTS],
     pendingPrompt: null,
   };
@@ -90,8 +91,8 @@ export function duplicateRecAudio(rec: RecState, library: LibraryState): RecStat
     libraryId: null,
     name: nextCopyName(library, rec.audio.name),
     recording: false,
-    chopping: false,
-    regions: [],
+    chopping: true,
+    regions: proposeChopRegions(rec.audio.waveform, rec.audio.durationSeconds),
     pluginSlots: [...DEFAULT_REC_PLUGIN_SLOTS],
     pendingPrompt: null,
   };
@@ -183,7 +184,7 @@ function recordedAudio(name: string): RecAudio {
 
 export function toggleRecRecording(rec: RecState, library: LibraryState): RecState {
   if (rec.audio?.recording) {
-    return { ...rec, audio: { ...rec.audio, recording: false } };
+    return enterRecChop({ ...rec, audio: { ...rec.audio, recording: false } });
   }
   return withAudio(rec, recordedAudio(nextRecName(library)));
 }

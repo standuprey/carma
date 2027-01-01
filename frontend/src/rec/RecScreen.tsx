@@ -127,7 +127,7 @@ export default function RecScreen({ state, dispatch }: RecScreenProps) {
           <RecFlowSteps
             audio={audio}
             dispatch={dispatch}
-            toolbar={<RecToolbar audio={audio} chopping={chopping} dispatch={dispatch} />}
+            toolbar={<RecToolbar audio={audio} dispatch={dispatch} />}
           />
           {audio && chopping ? (
             <>
@@ -144,7 +144,7 @@ export default function RecScreen({ state, dispatch }: RecScreenProps) {
             </>
           )}
         </section>
-        {!chopping && <RecPluginRack audio={audio} dispatch={dispatch} />}
+        <RecPluginRack audio={audio} dispatch={dispatch} />
       </div>
     </main>
   );

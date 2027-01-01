@@ -27,11 +27,11 @@ cargo create-tauri-app
     types: **Drum** (every key a different sound, effects per key) and **Pad** (one sound across
     keys, global effects). On an empty soundbank the assign flow suggests pitch detection and
     time stretch for all notes.
-  - **Rec** is the audio editor arranged as a Capture → Chop → Save sounds flow: editable name
-    and audio actions, waveform with zoom, inputs (+monitors) + Rec/import, plugin slots and an
-    AI prompt discussion; chop mode edits detected regions and saves the selected ones as
-    sounds in Lib/sounds filtered by them. Rec stays independent of Bar bass takes; bass takes
-    in Bar have no Rec shortcut.
+  - **Rec** is the audio editor arranged as a Capture → Chop flow: editable name and audio
+    actions, waveform with zoom, inputs (+monitors) + Rec/import, plugin slots and an AI prompt
+    discussion; selecting/importing audio or stopping recording activates Chop with detected
+    regions and Save chops/Cancel, saving selected regions as sounds in Lib/sounds filtered by
+    them. Rec stays independent of Bar bass takes; bass takes in Bar have no Rec shortcut.
   - **Settings** is a placeholder screen for now. `Song/Bar` returns to the screen the user came
     from, otherwise Bar. `Buses, automation, effects...` stay a Song TODO.
 - Chain mode and the mixer dock are retired: Song replaces Chain and the per-row headers replace

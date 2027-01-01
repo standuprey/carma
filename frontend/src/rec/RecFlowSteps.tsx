@@ -9,13 +9,13 @@ interface RecFlowStepsProps {
   toolbar?: ReactNode;
 }
 
-type FlowStep = "capture" | "chop" | "save";
+type FlowStep = "capture" | "chop";
 
 export default function RecFlowSteps({ audio, dispatch, toolbar }: RecFlowStepsProps) {
   const [chosenStep, setChosenStep] = useState<FlowStep | null>(null);
   const chopping = Boolean(audio?.chopping);
   const selectedCount = audio?.regions.filter((region) => region.selected && region.end > region.start).length ?? 0;
-  const defaultStep: FlowStep = chopping ? "save" : audio && !audio.recording ? "chop" : "capture";
+  const defaultStep: FlowStep = !audio || audio.recording ? "capture" : "chop";
   const activeStep = chosenStep ?? defaultStep;
 
   const handleImport = (event: ChangeEvent<HTMLInputElement>) => {
@@ -28,52 +28,44 @@ export default function RecFlowSteps({ audio, dispatch, toolbar }: RecFlowStepsP
   };
 
   const captureState = activeStep === "capture" ? "active" : audio ? "done" : "locked";
-  const chopState =
-    activeStep === "chop" ? "active" : chopping ? "done" : audio && !audio.recording ? "available" : "locked";
-  const saveState = activeStep === "save" ? "active" : chopping ? "available" : "locked";
+  const chopState = activeStep === "chop" ? "active" : audio && !audio.recording ? "available" : "locked";
 
   const chooseStep = (step: FlowStep) => {
-    if (step === "capture" && !chopping) setChosenStep("capture");
-    else if (step === "chop" && audio && !audio.recording && !chopping) setChosenStep("chop");
-    else if (step === "save" && chopping) setChosenStep("save");
+    if (step === "capture") {
+      if (chopping) dispatch({ type: "recCancelChop" });
+      setChosenStep("capture");
+      return;
+    }
+    if (audio && !audio.recording) {
+      if (!chopping) dispatch({ type: "recEnterChop" });
+      setChosenStep("chop");
+    }
   };
 
   return (
     <div className="rec-flow-header">
       <div className="rec-flow-top">
         <div className="rec-flow-tabs" role="tablist" aria-label="Audio flow">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeStep === "capture"}
-          className={`rec-flow-tab ${captureState}`}
-          disabled={chopping}
-          onClick={() => chooseStep("capture")}
-        >
-          <span className="rec-flow-tab-step">1</span>
-          <span>Capture</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeStep === "chop"}
-          className={`rec-flow-tab ${chopState}`}
-          disabled={!audio || audio.recording || chopping}
-          onClick={() => chooseStep("chop")}
-        >
-          <span className="rec-flow-tab-step">2</span>
-          <span>Chop</span>
-        </button>
           <button
             type="button"
             role="tab"
-            aria-selected={activeStep === "save"}
-            className={`rec-flow-tab ${saveState}`}
-            disabled={!chopping}
-            onClick={() => chooseStep("save")}
+            aria-selected={activeStep === "capture"}
+            className={`rec-flow-tab ${captureState}`}
+            onClick={() => chooseStep("capture")}
           >
-            <span className="rec-flow-tab-step">3</span>
-            <span>Save sounds</span>
+            <span className="rec-flow-tab-step">1</span>
+            <span>Capture</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeStep === "chop"}
+            className={`rec-flow-tab ${chopState}`}
+            disabled={!audio || audio.recording}
+            onClick={() => chooseStep("chop")}
+          >
+            <span className="rec-flow-tab-step">2</span>
+            <span>Chop</span>
           </button>
         </div>
         {toolbar}
@@ -108,22 +100,6 @@ export default function RecFlowSteps({ audio, dispatch, toolbar }: RecFlowStepsP
             </div>
             <RecCaptureBar />
           </div>
-        ) : activeStep === "chop" ? (
-          <div className="rec-flow-chop">
-            <span className="rec-flow-summary">
-              {audio ? `${audio.name} · ${audio.duration} · choose Chop to mark regions` : ""}
-            </span>
-            <button
-              type="button"
-              className="tool-btn chop"
-              onClick={() => {
-                setChosenStep(null);
-                dispatch({ type: "recEnterChop" });
-              }}
-            >
-              Chop
-            </button>
-          </div>
         ) : (
           <div className="rec-flow-save">
             <span className="rec-flow-summary">
@@ -142,8 +118,8 @@ export default function RecFlowSteps({ audio, dispatch, toolbar }: RecFlowStepsP
               type="button"
               className="btn ghost"
               onClick={() => {
-                setChosenStep(null);
                 dispatch({ type: "recCancelChop" });
+                setChosenStep("capture");
               }}
             >
               Cancel

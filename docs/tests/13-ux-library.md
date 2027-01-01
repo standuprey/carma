@@ -73,19 +73,18 @@ reference; this part checks flow and the review fixes, not pixel comparison.
 2. Click `Pitch detection` on a selected sound and `Assign to all available
    notes`: all 12 keys show the sound (Pad surface).
 3. Add a plugin slot on each screen (`plugin4` appears independently) and
-   submit an AI prompt on the Sound screen: the field clears and a pending
-   prompt strip appears; no audio or model call occurs.
-4. On Rec from the top strip, confirm the Capture → Chop → Save sounds arrow
-   tabs show Capture active with later stages locked, and the header shows the
-   Capture CTAs plus inputs/outputs; press Rec and Stop to simulate a
-   recording, import a file, rename, Undo, Save audio, and Duplicate. Open
-   Chop: Duplicate/Save audio disable and the Save sounds CTA activates,
-   auto-detected
-   regions appear, drag a boundary handle or edit its times, double-click the
-   waveform to place a new region and drag a handle to extend it, remove a
-   region, then `Save chops as sounds`: Lib/Sounds opens with only the new chops and a
-   clearable `New chops` filter. Bass takes in Bar do not open Rec on
-   double-click.
+   submit an AI prompt on the Sound screen: the field clears and the AI
+   discussion sidebar opens waiting for an answer; no audio or model call
+   occurs.
+4. On Rec from the top strip, confirm the Capture → Chop arrow tabs show
+   Capture active with Chop locked and the Capture CTAs plus inputs/outputs in
+   the header; press Rec and Stop to simulate a recording, import a file,
+   rename, Undo, Save audio, and Duplicate. Stopping or importing activates
+   Chop automatically with auto-detected regions, Save chops and Cancel; edit
+   boundaries via handles or times, double-click the waveform to place a new
+   region and drag a handle to extend it, remove a region, then `Save chops as
+   sounds`: Lib/Sounds opens with only the new chops and a clearable `New
+   chops` filter. Bass takes in Bar do not open Rec on double-click.
 
 Record console errors as FAIL; reloading the page must restore the fixed
 fixtures and leave no files or backend catalogs touched.

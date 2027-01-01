@@ -82,31 +82,36 @@ describe("Rec screen", () => {
     expect(screen.getByRole("button", { name: "Edit Rain Loop Clean copy" })).toBeInTheDocument();
   });
 
-  it("shows the capture, chop and save flow states", () => {
+  it("shows the capture and chop flow states", () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "Rec" }));
     expect(screen.getByRole("tab", { name: /Capture/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: /Chop/ })).toBeDisabled();
-    expect(screen.getByRole("tab", { name: /Save sounds/ })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Chop" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save chops as sounds" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Start recording" })).toBeInTheDocument();
     expect(screen.getByLabelText("Input 1")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Start recording" }));
+    expect(screen.getByRole("tab", { name: /Chop/ })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
     expect(screen.getByRole("tab", { name: /Chop/ })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("button", { name: "Chop" })).toBeEnabled();
-
-    fireEvent.click(screen.getByRole("tab", { name: /Capture/ }));
-    expect(screen.getByRole("button", { name: "Start recording" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: /Chop/ }));
-    expect(screen.getByRole("button", { name: "Chop" })).toBeEnabled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Chop" }));
-    expect(screen.getByRole("tab", { name: /Save sounds/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByLabelText("Select Chop 1")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save chops as sounds" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Capture/ }));
+    expect(screen.getByRole("tab", { name: /Capture/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: "Start recording" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Select Chop 1")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Chop/ })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Chop/ }));
+    expect(screen.getByRole("tab", { name: /Chop/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: "Save chops as sounds" })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("tab", { name: /Capture/ })).toHaveAttribute("aria-selected", "true");
   });
 
   it("zooms and pans the waveform sample", () => {
@@ -137,10 +142,9 @@ describe("Rec screen", () => {
 
   it("edits auto-proposed chop regions and saves selected chops into a filtered Lib Sounds view", () => {
     openLibAudio("Rain Loop");
-    fireEvent.click(screen.getByRole("button", { name: "Chop" }));
 
-    expect(screen.getByRole("button", { name: "Duplicate" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Save audio" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Duplicate" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save audio" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Chop" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("Select Chop 1")).toBeChecked();
     expect(screen.getByLabelText("Select Chop 2")).toBeChecked();

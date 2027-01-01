@@ -4,12 +4,11 @@ import type { ShellAction } from "../state/shellState";
 
 interface RecToolbarProps {
   audio: RecAudio | null;
-  chopping: boolean;
   dispatch: Dispatch<ShellAction>;
 }
 
-export default function RecToolbar({ audio, chopping, dispatch }: RecToolbarProps) {
-  const unavailable = !audio || chopping;
+export default function RecToolbar({ audio, dispatch }: RecToolbarProps) {
+  const unavailable = !audio;
 
   return (
     <header className="rec-toolbar">
