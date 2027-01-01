@@ -1,5 +1,5 @@
 import { useState, type Dispatch, type FormEvent } from "react";
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, Pencil } from "lucide-react";
 import type { ShellAction, ShellState } from "../state/shellState";
 import {
   DEFAULT_PLUGIN_SLOTS,
@@ -12,6 +12,7 @@ import {
 import { SoundbankAssignModal, SoundPickerModal } from "./SoundbankModals";
 import PluginSlotCard from "../components/PluginSlotCard";
 import { pluginForSlot } from "../components/pluginFixtures";
+import type { PluginDraft } from "../state/drafts";
 import { useKeymap } from "../input/keymap";
 import RovingList from "../input/RovingList";
 import AiDiscussionSidebar from "../components/AiDiscussionSidebar";
@@ -31,6 +32,7 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
   const [pickerTarget, setPickerTarget] = useState<SoundbankAssignmentTarget | null>(null);
   const [prompt, setPrompt] = useState("");
   const [discussionSlot, setDiscussionSlot] = useState<string | null>(null);
+  const [draftOpen, setDraftOpen] = useState(false);
 
   const selectedSound = librarySelection.soundId
     ? library.sounds.sounds.find((sound) => sound.id === librarySelection.soundId) ?? null
@@ -52,14 +54,15 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
       : bankId
         ? editor.pluginSlotsByBank[bankId] ?? [...DEFAULT_PLUGIN_SLOTS]
         : [...DEFAULT_PLUGIN_SLOTS];
-  const pendingPrompt =
+  const draftId =
     view === "sound"
       ? selectedSound
-        ? editor.pendingPromptBySound[selectedSound.id] ?? null
+        ? editor.draftIdBySound[selectedSound.id] ?? null
         : null
       : bankId
-        ? editor.pendingPromptByBank[bankId] ?? null
+        ? editor.draftIdByBank[bankId] ?? null
         : null;
+  const draft: PluginDraft | null = draftId ? state.pluginDrafts[draftId] ?? null : null;
   const pitch = selectedSound ? editor.pitchBySound[selectedSound.id] ?? null : null;
   const discussionPlugin = discussionSlot ? pluginForSlot(discussionSlot) : null;
   const assignedToCurrentBank = Boolean(selectedSound && currentBank?.soundIds.includes(selectedSound.id));
@@ -85,6 +88,7 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
     dispatch({ type: "submitPrompt", prompt, scope: pluginScope });
     setPrompt("");
     setDiscussionSlot(null);
+    setDraftOpen(true);
   };
 
   const closeAssign = () => setAssignOpen(false);
@@ -443,7 +447,7 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
                 key={slot}
                 slot={slot}
                 onRemove={(name) => dispatch({ type: "removePluginSlot", slot: name, scope: pluginScope })}
-                onDiscuss={setDiscussionSlot}
+                onDiscuss={(slot) => { setDraftOpen(false); setDiscussionSlot(slot); }}
               />
             ))}
             <button
@@ -475,6 +479,24 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
             </div>
             <p className="hint">Visible in-memory state only. No audio or model call.</p>
           </form>
+          {draft && (
+            <div className="plugin-draft-row">
+              <span>
+                Draft <code>{draft.id}</code> · {draft.name}
+              </span>
+              <button
+                type="button"
+                className="plugin-draft-resume"
+                aria-label={`Resume plugin generation chat for ${draft.name}`}
+                onClick={() => {
+                  setDiscussionSlot(null);
+                  setDraftOpen(true);
+                }}
+              >
+                <Pencil size={11} aria-hidden="true" /> Resume chat
+              </button>
+            </div>
+          )}
         </section>
       </div>
 
@@ -505,16 +527,22 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
       )}
       {discussionPlugin ? (
         <AiDiscussionSidebar
+          id={discussionPlugin.id}
           title={discussionPlugin.name}
           messages={discussionPlugin.discussion}
           onClose={() => setDiscussionSlot(null)}
         />
-      ) : pendingPrompt ? (
+      ) : draft && draftOpen ? (
         <AiDiscussionSidebar
-          title="new plugin"
-          messages={[{ role: "user", content: pendingPrompt }]}
-          waiting
-          onClose={() => dispatch({ type: "clearPrompt", scope: pluginScope })}
+          id={draft.id}
+          title={draft.name}
+          messages={draft.messages}
+          waiting={draft.waiting}
+          onRename={(name) => dispatch({ type: "renamePluginDraft", id: draft.id, name })}
+          onClose={() => {
+            dispatch({ type: "clearPrompt", scope: pluginScope });
+            setDraftOpen(false);
+          }}
         />
       ) : null}
     </main>

@@ -44,13 +44,13 @@ import {
   renameRecAudio,
   saveRecAudio,
   saveRecChops,
-  submitRecPrompt,
   toggleRecRecording,
   undoRecAudio,
   updateRecRegion,
   type RecChopRegion,
   type RecState,
 } from "./rec";
+import { PROVISIONAL_PLUGIN_NAME, nextPluginDraftId, type PluginDraft } from "./drafts";
 import {
   DEFAULT_PLUGIN_SLOTS,
   PAD_KEY_NOTES,
@@ -81,6 +81,7 @@ export interface ShellState {
   libraryView: LibraryViewState;
   soundbank: SoundbankEditorState;
   rec: RecState;
+  pluginDrafts: Record<string, PluginDraft>;
   librarySelection: LibrarySelection;
   selection: Record<Section, string>;
   screen: Screen;
@@ -117,6 +118,7 @@ export type ShellAction =
   | { type: "removePluginSlot"; slot: string; scope?: "bank" | "sound" }
   | { type: "submitPrompt"; prompt: string; scope?: "bank" | "sound" }
   | { type: "clearPrompt"; scope?: "bank" | "sound" }
+  | { type: "renamePluginDraft"; id: string; name: string }
   | { type: "setLibraryTab"; tab: LibraryTab }
   | { type: "clearLibrarySoundFilter" }
   | { type: "recStartOrStop" }
@@ -176,6 +178,7 @@ export function createInitialState(): ShellState {
     libraryView: createInitialLibraryView(),
     soundbank: createInitialSoundbankEditor(library),
     rec: createInitialRecState(),
+    pluginDrafts: {},
     librarySelection: { soundId: null, soundbankId: null, audioId: null },
     selection: { beat: "beat-a", pad: "pad-a", bass: "bass-1" },
     screen: "bar",
@@ -644,52 +647,112 @@ function removePluginSlot(state: ShellState, slot: string, scope: "bank" | "soun
   };
 }
 
+function appendDraftMessage(
+  drafts: Record<string, PluginDraft>,
+  existingId: string | null,
+  prompt: string,
+): { drafts: Record<string, PluginDraft>; draftId: string } {
+  if (existingId && drafts[existingId]) {
+    const existing = drafts[existingId];
+    return {
+      drafts: {
+        ...drafts,
+        [existingId]: {
+          ...existing,
+          messages: [...existing.messages, { role: "user", content: prompt }],
+          waiting: true,
+        },
+      },
+      draftId: existingId,
+    };
+  }
+  const id = nextPluginDraftId(drafts);
+  const draft: PluginDraft = {
+    id,
+    name: PROVISIONAL_PLUGIN_NAME,
+    messages: [{ role: "user", content: prompt }],
+    waiting: true,
+  };
+  return { drafts: { ...drafts, [id]: draft }, draftId: id };
+}
+
 function submitPrompt(state: ShellState, prompt: string, scope: "bank" | "sound" = "bank"): ShellState {
   const trimmed = prompt.trim();
   if (!trimmed) return state;
   if (scope === "sound") {
     const soundId = state.librarySelection.soundId;
     if (!soundId) return state;
+    const existingId = state.soundbank.draftIdBySound[soundId] ?? null;
+    const next = appendDraftMessage(state.pluginDrafts, existingId, trimmed);
     return {
       ...state,
+      pluginDrafts: next.drafts,
       soundbank: {
         ...state.soundbank,
-        pendingPromptBySound: { ...state.soundbank.pendingPromptBySound, [soundId]: trimmed },
+        draftIdBySound: { ...state.soundbank.draftIdBySound, [soundId]: next.draftId },
       },
     };
   }
   const ensured = ensureCurrentBank(state);
   const bankId = ensured.librarySelection.soundbankId;
   if (!bankId) return ensured;
+  const existingId = ensured.soundbank.draftIdByBank[bankId] ?? null;
+  const next = appendDraftMessage(ensured.pluginDrafts, existingId, trimmed);
   return {
     ...ensured,
+    pluginDrafts: next.drafts,
     soundbank: {
       ...ensured.soundbank,
-      pendingPromptByBank: { ...ensured.soundbank.pendingPromptByBank, [bankId]: trimmed },
+      draftIdByBank: { ...ensured.soundbank.draftIdByBank, [bankId]: next.draftId },
     },
   };
 }
 
-function clearPrompt(state: ShellState, scope: "bank" | "sound" = "bank"): ShellState {
-  if (scope === "sound") {
-    const soundId = state.librarySelection.soundId;
-    if (!soundId || !state.soundbank.pendingPromptBySound[soundId]) return state;
-    return {
-      ...state,
-      soundbank: {
-        ...state.soundbank,
-        pendingPromptBySound: { ...state.soundbank.pendingPromptBySound, [soundId]: null },
-      },
-    };
-  }
-  const bankId = state.librarySelection.soundbankId;
-  if (!bankId || !state.soundbank.pendingPromptByBank[bankId]) return state;
+function stopDraft(state: ShellState, draftId: string | null): ShellState {
+  if (!draftId) return state;
+  const draft = state.pluginDrafts[draftId];
+  if (!draft || !draft.waiting) return state;
   return {
     ...state,
-    soundbank: {
-      ...state.soundbank,
-      pendingPromptByBank: { ...state.soundbank.pendingPromptByBank, [bankId]: null },
-    },
+    pluginDrafts: { ...state.pluginDrafts, [draftId]: { ...draft, waiting: false } },
+  };
+}
+
+function clearPrompt(state: ShellState, scope: "bank" | "sound" = "bank"): ShellState {
+  const draftId =
+    scope === "sound"
+      ? state.librarySelection.soundId
+        ? state.soundbank.draftIdBySound[state.librarySelection.soundId] ?? null
+        : null
+      : state.librarySelection.soundbankId
+        ? state.soundbank.draftIdByBank[state.librarySelection.soundbankId] ?? null
+        : null;
+  return stopDraft(state, draftId);
+}
+
+function submitRecPrompt(state: ShellState, prompt: string): ShellState {
+  if (!state.rec.audio) return state;
+  const trimmed = prompt.trim();
+  if (!trimmed) return state;
+  const next = appendDraftMessage(state.pluginDrafts, state.rec.audio.draftId, trimmed);
+  return {
+    ...state,
+    pluginDrafts: next.drafts,
+    rec: { ...state.rec, audio: { ...state.rec.audio, draftId: next.draftId } },
+  };
+}
+
+function clearRecPrompt(state: ShellState): ShellState {
+  if (!state.rec.audio?.draftId) return state;
+  return stopDraft(state, state.rec.audio.draftId);
+}
+
+function renamePluginDraft(state: ShellState, id: string, name: string): ShellState {
+  const draft = state.pluginDrafts[id];
+  if (!draft) return state;
+  return {
+    ...state,
+    pluginDrafts: { ...state.pluginDrafts, [id]: { ...draft, name } },
   };
 }
 
@@ -765,14 +828,14 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
         Object.fromEntries(Object.entries(banks).map(([bankId, assignments]) => [bankId, clearSound(assignments)]));
       const { [action.id]: _removedPitch, ...pitchBySound } = state.soundbank.pitchBySound;
       const { [action.id]: _removedSlots, ...pluginSlotsBySound } = state.soundbank.pluginSlotsBySound;
-      const { [action.id]: _removedPrompt, ...pendingPromptBySound } = state.soundbank.pendingPromptBySound;
+      const { [action.id]: _removedDraft, ...draftIdBySound } = state.soundbank.draftIdBySound;
       const soundbank: SoundbankEditorState = {
         ...state.soundbank,
         pitchBySound,
         keysByBank: clearBanks(state.soundbank.keysByBank),
         padsByBank: clearBanks(state.soundbank.padsByBank),
         pluginSlotsBySound,
-        pendingPromptBySound,
+        draftIdBySound,
       };
       return { ...state, library, librarySelection, soundbank };
     }
@@ -813,6 +876,8 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
       return submitPrompt(state, action.prompt, action.scope);
     case "clearPrompt":
       return clearPrompt(state, action.scope);
+    case "renamePluginDraft":
+      return renamePluginDraft(state, action.id, action.name);
     case "setLibraryTab":
       return {
         ...state,
@@ -870,10 +935,9 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
     case "recRemovePluginSlot":
       return { ...state, rec: removeRecPluginSlot(state.rec, action.slot) };
     case "recSubmitPrompt":
-      return { ...state, rec: submitRecPrompt(state.rec, action.prompt) };
+      return submitRecPrompt(state, action.prompt);
     case "recClearPrompt":
-      if (!state.rec.audio?.pendingPrompt) return state;
-      return { ...state, rec: { ...state.rec, audio: { ...state.rec.audio, pendingPrompt: null } } };
+      return clearRecPrompt(state);
     case "togglePlay":
       if (state.screen !== "bar" && state.screen !== "song") return state;
       if (state.playing) return stopPlayback(state);

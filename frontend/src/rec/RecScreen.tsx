@@ -144,7 +144,11 @@ export default function RecScreen({ state, dispatch }: RecScreenProps) {
             </>
           )}
         </section>
-        <RecPluginRack audio={audio} dispatch={dispatch} />
+        <RecPluginRack
+          audio={audio}
+          draft={audio?.draftId ? state.pluginDrafts[audio.draftId] ?? null : null}
+          dispatch={dispatch}
+        />
       </div>
     </main>
   );

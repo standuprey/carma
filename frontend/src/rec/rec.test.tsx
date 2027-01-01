@@ -71,7 +71,7 @@ describe("Rec screen", () => {
     expect(prompt).toHaveValue("");
     expect(screen.queryByText(/Prompt pending/)).not.toBeInTheDocument();
     const sidebar = screen.getByRole("complementary", { name: "Plugin generation chat" });
-    expect(within(sidebar).getByRole("heading", { name: "new plugin" })).toBeInTheDocument();
+    expect(within(sidebar).getByLabelText("Plugin name")).toHaveValue("new plugin");
     expect(within(sidebar).getByText("Add gentle saturation")).toBeInTheDocument();
     expect(within(sidebar).getByText(/Waiting for LLM answer/)).toBeInTheDocument();
     fireEvent.click(within(sidebar).getByRole("button", { name: "Close plugin generation chat" }));
@@ -113,6 +113,40 @@ describe("Rec screen", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByRole("tab", { name: /Capture/ })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("keeps a resumable plugin draft id with a renameable provisional name", () => {
+    openLibAudio("Rain Loop");
+    const prompt = screen.getByLabelText("AI prompt");
+    fireEvent.change(prompt, { target: { value: "Make a tape delay" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    let sidebar = screen.getByRole("complementary", { name: "Plugin generation chat" });
+    expect(within(sidebar).getByText(/plugin-1/)).toBeInTheDocument();
+    const nameInput = within(sidebar).getByLabelText("Plugin name");
+    expect(nameInput).toHaveValue("new plugin");
+    fireEvent.change(nameInput, { target: { value: "Tape Delay" } });
+    expect(nameInput).toHaveValue("Tape Delay");
+    expect(within(sidebar).getByText(/plugin-1/)).toBeInTheDocument();
+
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Close plugin generation chat" }));
+    expect(screen.queryByRole("complementary", { name: "Plugin generation chat" })).not.toBeInTheDocument();
+    const resume = screen.getByRole("button", { name: "Resume plugin generation chat for Tape Delay" });
+    expect(resume.closest(".plugin-draft-row")).toHaveTextContent("plugin-1");
+    fireEvent.click(resume);
+
+    sidebar = screen.getByRole("complementary", { name: "Plugin generation chat" });
+    expect(within(sidebar).getByLabelText("Plugin name")).toHaveValue("Tape Delay");
+    expect(within(sidebar).getByText("Make a tape delay")).toBeInTheDocument();
+    expect(within(sidebar).queryByText(/Waiting for LLM answer/)).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("AI prompt"), { target: { value: "Add feedback" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(within(sidebar).getByLabelText("Plugin name")).toHaveValue("Tape Delay");
+    expect(within(sidebar).getByText("Make a tape delay")).toBeInTheDocument();
+    expect(within(sidebar).getByText("Add feedback")).toBeInTheDocument();
+    expect(within(sidebar).getByText(/Waiting for LLM answer/)).toBeInTheDocument();
+    expect(within(sidebar).getByText(/plugin-1/)).toBeInTheDocument();
   });
 
   it("zooms and pans the waveform sample", () => {

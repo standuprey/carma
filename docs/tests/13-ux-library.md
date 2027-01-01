@@ -85,10 +85,13 @@ reference; this part checks flow and the review fixes, not pixel comparison.
    (`Tape Saturation` → Drive/Tone/Mix knob-selector controls + Output
    monitor; `Room Reverb`; `Soft Clip`). Add a plugin slot on Sound and on
    Soundbank (`plugin4` appears independently on each screen). The pencil icon
-   opens **Plugin generation chat** with the plugin name as title and its
-   generating conversation; sending an AI prompt opens the same chat titled
-   `new plugin` with “Waiting for LLM answer”. Close or `Esc` stops the
-   assistant.
+   opens **Plugin generation chat** showing the plugin id and name with its
+   generating conversation. Sending an AI prompt creates a draft with a stable
+   plugin id (`plugin-1`, …) and provisional name `new plugin`, showing
+   “Waiting for LLM answer”. Rename via the Plugin name field: the id stays the
+   same. Close or `Esc` stops the assistant; the draft row offers Resume chat,
+   reopening the same id and messages, and a new prompt appends to that
+   conversation.
 4. On Rec from the top strip, confirm the Capture/Chop arrow tabs sit in the
    top row beside audio name/Duplicate/Save audio. Capture is active initially
    with Rec/Import, inputs/monitors and + Monitor. Record and Stop (or import

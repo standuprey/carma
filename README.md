@@ -165,7 +165,9 @@ Lib card:
 - **Soundbank**: separate screen with editable soundbank name and Drum/Pad
   type, key or pad assignments, multi-bank switching and soundbank plugin
   slots. Plugin slots preview fixture plugins with component grids and a
-  pencil opening the generating chat on Rec, Sound and Soundbank.
+  pencil opening the generating chat on Rec, Sound and Soundbank. Prompt
+  drafts keep a generated plugin id, renameable provisional name, stopped
+  state and resumable conversation.
 - **Rec**: one in-memory audio item with a Capture → Chop flow, rename,
   duplicate, undo, save audio, simulated capture/import, chop regions saved into
   Lib/sounds, plugin slots and a plugin generation chat.

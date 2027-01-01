@@ -1,4 +1,5 @@
 import { useState, type Dispatch, type FormEvent } from "react";
+import { Pencil } from "lucide-react";
 import { DEFAULT_REC_PLUGIN_SLOTS, type RecAudio } from "../state/rec";
 import type { ShellAction } from "../state/shellState";
 import "../components/pluginSlots.css";
@@ -6,15 +7,18 @@ import RovingList from "../input/RovingList";
 import AiDiscussionSidebar from "../components/AiDiscussionSidebar";
 import PluginSlotCard from "../components/PluginSlotCard";
 import { pluginForSlot } from "../components/pluginFixtures";
+import type { PluginDraft } from "../state/drafts";
 
 interface RecPluginRackProps {
   audio: RecAudio | null;
+  draft: PluginDraft | null;
   dispatch: Dispatch<ShellAction>;
 }
 
-export default function RecPluginRack({ audio, dispatch }: RecPluginRackProps) {
+export default function RecPluginRack({ audio, draft, dispatch }: RecPluginRackProps) {
   const [prompt, setPrompt] = useState("");
   const [discussionSlot, setDiscussionSlot] = useState<string | null>(null);
+  const [draftOpen, setDraftOpen] = useState(false);
   const slots = audio?.pluginSlots ?? [...DEFAULT_REC_PLUGIN_SLOTS];
   const disabled = !audio;
   const discussionPlugin = discussionSlot ? pluginForSlot(discussionSlot) : null;
@@ -25,6 +29,7 @@ export default function RecPluginRack({ audio, dispatch }: RecPluginRackProps) {
     dispatch({ type: "recSubmitPrompt", prompt });
     setPrompt("");
     setDiscussionSlot(null);
+    setDraftOpen(true);
   };
 
   return (
@@ -40,7 +45,7 @@ export default function RecPluginRack({ audio, dispatch }: RecPluginRackProps) {
             slot={slot}
             disabled={disabled}
             onRemove={(name) => dispatch({ type: "recRemovePluginSlot", slot: name })}
-            onDiscuss={setDiscussionSlot}
+            onDiscuss={(slot) => { setDraftOpen(false); setDiscussionSlot(slot); }}
           />
         ))}
         <button
@@ -73,18 +78,42 @@ export default function RecPluginRack({ audio, dispatch }: RecPluginRackProps) {
         </div>
         <p className="hint">Visible in-memory state only. No audio or model call.</p>
       </form>
+      {draft && (
+        <div className="plugin-draft-row">
+          <span>
+            Draft <code>{draft.id}</code> · {draft.name}
+          </span>
+          <button
+            type="button"
+            className="plugin-draft-resume"
+            aria-label={`Resume plugin generation chat for ${draft.name}`}
+            onClick={() => {
+              setDiscussionSlot(null);
+              setDraftOpen(true);
+            }}
+          >
+            <Pencil size={11} aria-hidden="true" /> Resume chat
+          </button>
+        </div>
+      )}
       {discussionPlugin ? (
         <AiDiscussionSidebar
+          id={discussionPlugin.id}
           title={discussionPlugin.name}
           messages={discussionPlugin.discussion}
           onClose={() => setDiscussionSlot(null)}
         />
-      ) : audio?.pendingPrompt ? (
+      ) : draft && draftOpen ? (
         <AiDiscussionSidebar
-          title="new plugin"
-          messages={[{ role: "user", content: audio.pendingPrompt }]}
-          waiting
-          onClose={() => dispatch({ type: "recClearPrompt" })}
+          id={draft.id}
+          title={draft.name}
+          messages={draft.messages}
+          waiting={draft.waiting}
+          onRename={(name) => dispatch({ type: "renamePluginDraft", id: draft.id, name })}
+          onClose={() => {
+            dispatch({ type: "recClearPrompt" });
+            setDraftOpen(false);
+          }}
         />
       ) : null}
     </section>

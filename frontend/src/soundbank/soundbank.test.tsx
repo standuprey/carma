@@ -138,7 +138,7 @@ describe("Soundbank screen", () => {
     expect(prompt).toHaveValue("");
     expect(screen.queryByText(/Prompt pending/)).not.toBeInTheDocument();
     const sidebar = screen.getByRole("complementary", { name: "Plugin generation chat" });
-    expect(within(sidebar).getByRole("heading", { name: "new plugin" })).toBeInTheDocument();
+    expect(within(sidebar).getByLabelText("Plugin name")).toHaveValue("new plugin");
     expect(within(sidebar).getByText("Add gentle saturation")).toBeInTheDocument();
     expect(within(sidebar).getByText(/Waiting for LLM answer/)).toBeInTheDocument();
     fireEvent.keyDown(document.body, { key: "Escape" });

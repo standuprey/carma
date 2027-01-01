@@ -25,7 +25,7 @@ export interface RecAudio {
   chopping: boolean;
   regions: RecChopRegion[];
   pluginSlots: string[];
-  pendingPrompt: string | null;
+  draftId: string | null;
 }
 
 export interface RecState {
@@ -56,7 +56,7 @@ export function recAudioFromLibraryAudio(audio: LibraryAudio): RecAudio {
     chopping: true,
     regions: proposeChopRegions(audio.waveform, seconds),
     pluginSlots: [...DEFAULT_REC_PLUGIN_SLOTS],
-    pendingPrompt: null,
+    draftId: null,
   };
 }
 
@@ -94,7 +94,7 @@ export function duplicateRecAudio(rec: RecState, library: LibraryState): RecStat
     chopping: true,
     regions: proposeChopRegions(rec.audio.waveform, rec.audio.durationSeconds),
     pluginSlots: [...DEFAULT_REC_PLUGIN_SLOTS],
-    pendingPrompt: null,
+    draftId: null,
   };
   return withAudio(rec, copy);
 }
@@ -178,7 +178,7 @@ function recordedAudio(name: string): RecAudio {
     chopping: false,
     regions: [],
     pluginSlots: [...DEFAULT_REC_PLUGIN_SLOTS],
-    pendingPrompt: null,
+    draftId: null,
   };
 }
 
@@ -419,11 +419,3 @@ export function removeRecPluginSlot(rec: RecState, slot: string): RecState {
   };
   return withAudio(rec, updated);
 }
-
-export function submitRecPrompt(rec: RecState, prompt: string): RecState {
-  if (!rec.audio) return rec;
-  const trimmed = prompt.trim();
-  if (!trimmed) return rec;
-  return { ...rec, audio: { ...rec.audio, pendingPrompt: trimmed } };
-}
-

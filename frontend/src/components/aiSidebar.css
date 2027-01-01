@@ -22,10 +22,30 @@
   background: var(--surface-2);
 }
 
-.ai-sidebar-head h2 {
+.ai-sidebar-head h2,
+.ai-sidebar-title-input {
   margin: 2px 0 0;
   font-size: 13px;
   font-weight: 650;
+}
+
+.ai-sidebar-title-input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+}
+
+.ai-sidebar-title-input:hover,
+.ai-sidebar-title-input:focus {
+  border-color: var(--border-strong);
+  background: var(--surface);
+  outline: none;
 }
 
 .ai-sidebar-title > span {
