@@ -82,6 +82,7 @@ export interface ShellState {
   soundbank: SoundbankEditorState;
   rec: RecState;
   pluginDrafts: Record<string, PluginDraft>;
+  pluginNames: Record<string, string>;
   librarySelection: LibrarySelection;
   selection: Record<Section, string>;
   screen: Screen;
@@ -118,7 +119,7 @@ export type ShellAction =
   | { type: "removePluginSlot"; slot: string; scope?: "bank" | "sound" }
   | { type: "submitPrompt"; prompt: string; scope?: "bank" | "sound" }
   | { type: "clearPrompt"; scope?: "bank" | "sound" }
-  | { type: "renamePluginDraft"; id: string; name: string }
+  | { type: "renamePlugin"; id: string; name: string }
   | { type: "setLibraryTab"; tab: LibraryTab }
   | { type: "clearLibrarySoundFilter" }
   | { type: "recStartOrStop" }
@@ -179,6 +180,7 @@ export function createInitialState(): ShellState {
     soundbank: createInitialSoundbankEditor(library),
     rec: createInitialRecState(),
     pluginDrafts: {},
+    pluginNames: {},
     librarySelection: { soundId: null, soundbankId: null, audioId: null },
     selection: { beat: "beat-a", pad: "pad-a", bass: "bass-1" },
     screen: "bar",
@@ -747,13 +749,15 @@ function clearRecPrompt(state: ShellState): ShellState {
   return stopDraft(state, state.rec.audio.draftId);
 }
 
-function renamePluginDraft(state: ShellState, id: string, name: string): ShellState {
+function renamePlugin(state: ShellState, id: string, name: string): ShellState {
   const draft = state.pluginDrafts[id];
-  if (!draft) return state;
-  return {
-    ...state,
-    pluginDrafts: { ...state.pluginDrafts, [id]: { ...draft, name } },
-  };
+  if (draft) {
+    return {
+      ...state,
+      pluginDrafts: { ...state.pluginDrafts, [id]: { ...draft, name } },
+    };
+  }
+  return { ...state, pluginNames: { ...state.pluginNames, [id]: name } };
 }
 
 export function reducer(state: ShellState, action: ShellAction): ShellState {
@@ -876,8 +880,8 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
       return submitPrompt(state, action.prompt, action.scope);
     case "clearPrompt":
       return clearPrompt(state, action.scope);
-    case "renamePluginDraft":
-      return renamePluginDraft(state, action.id, action.name);
+    case "renamePlugin":
+      return renamePlugin(state, action.id, action.name);
     case "setLibraryTab":
       return {
         ...state,

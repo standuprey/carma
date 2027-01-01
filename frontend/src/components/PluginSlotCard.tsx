@@ -7,6 +7,7 @@ import { pluginForSlot, type PluginComponent } from "./pluginFixtures";
 interface PluginSlotCardProps {
   slot: string;
   disabled?: boolean;
+  nameOverride?: string;
   onRemove: (slot: string) => void;
   onDiscuss: (slot: string) => void;
 }
@@ -21,14 +22,15 @@ function renderComponent(component: PluginComponent) {
   return <PluginMonitor label={component.label} />;
 }
 
-export default function PluginSlotCard({ slot, disabled = false, onRemove, onDiscuss }: PluginSlotCardProps) {
+export default function PluginSlotCard({ slot, disabled = false, nameOverride, onRemove, onDiscuss }: PluginSlotCardProps) {
   const plugin = pluginForSlot(slot);
+  const displayName = plugin ? nameOverride ?? plugin.name : "Empty slot";
 
   return (
     <div className="plugin-slot">
       <div className="plugin-head">
         <div className="plugin-title">
-          <span className="plugin-name">{plugin ? plugin.name : "Empty slot"}</span>
+          <span className="plugin-name">{displayName}</span>
         </div>
         <div className="plugin-head-actions">
           {plugin && (
@@ -37,7 +39,7 @@ export default function PluginSlotCard({ slot, disabled = false, onRemove, onDis
               className="plugin-slot-edit"
               data-list-item
               data-list-name={`Open discussion for ${plugin.name}`}
-              aria-label={`Open discussion for ${plugin.name}`}
+              aria-label={`Open discussion for ${displayName}`}
               title="Open plugin discussion"
               disabled={disabled}
               onClick={() => onDiscuss(slot)}

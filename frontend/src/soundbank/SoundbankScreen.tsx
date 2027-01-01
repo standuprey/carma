@@ -446,6 +446,10 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
               <PluginSlotCard
                 key={slot}
                 slot={slot}
+                nameOverride={(() => {
+                  const plugin = pluginForSlot(slot);
+                  return plugin ? state.pluginNames[plugin.id] : undefined;
+                })()}
                 onRemove={(name) => dispatch({ type: "removePluginSlot", slot: name, scope: pluginScope })}
                 onDiscuss={(slot) => { setDraftOpen(false); setDiscussionSlot(slot); }}
               />
@@ -528,8 +532,9 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
       {discussionPlugin ? (
         <AiDiscussionSidebar
           id={discussionPlugin.id}
-          title={discussionPlugin.name}
+          title={state.pluginNames[discussionPlugin.id] ?? discussionPlugin.name}
           messages={discussionPlugin.discussion}
+          onRename={(name) => dispatch({ type: "renamePlugin", id: discussionPlugin.id, name })}
           onClose={() => setDiscussionSlot(null)}
         />
       ) : draft && draftOpen ? (
@@ -538,7 +543,7 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
           title={draft.name}
           messages={draft.messages}
           waiting={draft.waiting}
-          onRename={(name) => dispatch({ type: "renamePluginDraft", id: draft.id, name })}
+          onRename={(name) => dispatch({ type: "renamePlugin", id: draft.id, name })}
           onClose={() => {
             dispatch({ type: "clearPrompt", scope: pluginScope });
             setDraftOpen(false);

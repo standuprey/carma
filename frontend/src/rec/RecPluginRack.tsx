@@ -12,10 +12,11 @@ import type { PluginDraft } from "../state/drafts";
 interface RecPluginRackProps {
   audio: RecAudio | null;
   draft: PluginDraft | null;
+  pluginNames: Record<string, string>;
   dispatch: Dispatch<ShellAction>;
 }
 
-export default function RecPluginRack({ audio, draft, dispatch }: RecPluginRackProps) {
+export default function RecPluginRack({ audio, draft, pluginNames, dispatch }: RecPluginRackProps) {
   const [prompt, setPrompt] = useState("");
   const [discussionSlot, setDiscussionSlot] = useState<string | null>(null);
   const [draftOpen, setDraftOpen] = useState(false);
@@ -44,6 +45,10 @@ export default function RecPluginRack({ audio, draft, dispatch }: RecPluginRackP
             key={slot}
             slot={slot}
             disabled={disabled}
+            nameOverride={(() => {
+              const plugin = pluginForSlot(slot);
+              return plugin ? pluginNames[plugin.id] : undefined;
+            })()}
             onRemove={(name) => dispatch({ type: "recRemovePluginSlot", slot: name })}
             onDiscuss={(slot) => { setDraftOpen(false); setDiscussionSlot(slot); }}
           />
@@ -99,8 +104,9 @@ export default function RecPluginRack({ audio, draft, dispatch }: RecPluginRackP
       {discussionPlugin ? (
         <AiDiscussionSidebar
           id={discussionPlugin.id}
-          title={discussionPlugin.name}
+          title={pluginNames[discussionPlugin.id] ?? discussionPlugin.name}
           messages={discussionPlugin.discussion}
+          onRename={(name) => dispatch({ type: "renamePlugin", id: discussionPlugin.id, name })}
           onClose={() => setDiscussionSlot(null)}
         />
       ) : draft && draftOpen ? (
@@ -109,7 +115,7 @@ export default function RecPluginRack({ audio, draft, dispatch }: RecPluginRackP
           title={draft.name}
           messages={draft.messages}
           waiting={draft.waiting}
-          onRename={(name) => dispatch({ type: "renamePluginDraft", id: draft.id, name })}
+          onRename={(name) => dispatch({ type: "renamePlugin", id: draft.id, name })}
           onClose={() => {
             dispatch({ type: "recClearPrompt" });
             setDraftOpen(false);

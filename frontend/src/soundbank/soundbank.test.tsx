@@ -112,10 +112,15 @@ describe("Soundbank screen", () => {
     expect(screen.getAllByRole("img", { name: "Output monitor" })).toHaveLength(3);
     fireEvent.click(screen.getByRole("button", { name: "Open discussion for Tape Saturation" }));
     const sidebar = screen.getByRole("complementary", { name: "Plugin generation chat" });
-    expect(within(sidebar).getByRole("heading", { name: "Tape Saturation" })).toBeInTheDocument();
+    expect(within(sidebar).getByLabelText("Plugin name")).toHaveValue("Tape Saturation");
+    expect(within(sidebar).getByText(/tape-saturation/)).toBeInTheDocument();
     expect(within(sidebar).getByText(/Make a warm tape saturation/)).toBeInTheDocument();
     expect(within(sidebar).getByText(/Built Tape Saturation/)).toBeInTheDocument();
+    fireEvent.change(within(sidebar).getByLabelText("Plugin name"), { target: { value: "Warm Tape" } });
+    expect(within(sidebar).getByLabelText("Plugin name")).toHaveValue("Warm Tape");
+    expect(within(sidebar).getByText(/tape-saturation/)).toBeInTheDocument();
     fireEvent.click(within(sidebar).getByRole("button", { name: "Close plugin generation chat" }));
+    expect(screen.getByText("Warm Tape")).toBeInTheDocument();
     expect(screen.queryByRole("complementary", { name: "Plugin generation chat" })).not.toBeInTheDocument();
   });
 
