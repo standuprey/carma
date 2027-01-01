@@ -59,22 +59,22 @@ describe("Rec screen", () => {
     expect(screen.getByLabelText("Audio name")).toHaveValue("Rain Loop Clean copy");
 
     fireEvent.click(screen.getByRole("button", { name: "Add plugin slot" }));
-    expect(screen.getByText("plugin4")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove plugin slot plugin4" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Remove plugin slot plugin4" }));
-    expect(screen.queryByText("plugin4")).not.toBeInTheDocument();
-    expect(screen.getByText("plugin1")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove plugin slot plugin4" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove plugin slot plugin1" })).toBeInTheDocument();
 
     const prompt = screen.getByLabelText("AI prompt");
     fireEvent.change(prompt, { target: { value: "Add gentle saturation" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(prompt).toHaveValue("");
     expect(screen.queryByText(/Prompt pending/)).not.toBeInTheDocument();
-    const sidebar = screen.getByRole("complementary", { name: "AI discussion" });
+    const sidebar = screen.getByRole("complementary", { name: "Plugin generation chat" });
     expect(within(sidebar).getByText("Add gentle saturation")).toBeInTheDocument();
     expect(within(sidebar).getByText(/Waiting for LLM answer/)).toBeInTheDocument();
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Close AI discussion" }));
-    expect(screen.queryByRole("complementary", { name: "AI discussion" })).not.toBeInTheDocument();
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Close plugin generation chat" }));
+    expect(screen.queryByRole("complementary", { name: "Plugin generation chat" })).not.toBeInTheDocument();
     expect(screen.queryByText(/Prompt pending/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Save audio" }));

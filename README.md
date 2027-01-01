@@ -165,7 +165,7 @@ Lib card:
   assignments, multi-bank switching and soundbank plugin slots.
 - **Rec**: one in-memory audio item with a Capture → Chop flow, rename,
   duplicate, undo, save audio, simulated capture/import, chop regions saved into
-  Lib/sounds, plugin slots and an AI prompt discussion.
+  Lib/sounds, plugin slots and a plugin generation chat.
 - **Settings** is a placeholder for now.
 
 All of these screens are frontend-only over fixed sample fixtures: there is

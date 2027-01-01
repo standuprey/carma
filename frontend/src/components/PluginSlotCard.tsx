@@ -28,7 +28,6 @@ export default function PluginSlotCard({ slot, disabled = false, onRemove, onDis
     <div className="plugin-slot">
       <div className="plugin-head">
         <div className="plugin-title">
-          <span className="plugin-slot-id">{slot}</span>
           <span className="plugin-name">{plugin ? plugin.name : "Empty slot"}</span>
         </div>
         <div className="plugin-head-actions">

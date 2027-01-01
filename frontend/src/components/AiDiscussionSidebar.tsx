@@ -13,13 +13,13 @@ export default function AiDiscussionSidebar({ messages, waiting = false, onClose
   useKeymap([{ keys: ["escape"], label: "Stop AI assistant", run: onClose }]);
 
   return (
-    <aside className="ai-sidebar" aria-label="AI discussion">
+    <aside className="ai-sidebar" aria-label="Plugin generation chat">
       <header className="ai-sidebar-head">
         <div>
-          <h2>AI discussion</h2>
+          <h2>Plugin generation chat</h2>
           <span>Visible state only</span>
         </div>
-        <button type="button" className="ai-sidebar-close" aria-label="Close AI discussion" onClick={onClose}>
+        <button type="button" className="ai-sidebar-close" aria-label="Close plugin generation chat" onClick={onClose}>
           <X size={14} aria-hidden="true" />
         </button>
       </header>

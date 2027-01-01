@@ -111,41 +111,41 @@ describe("Soundbank screen", () => {
     expect(selector).toHaveAttribute("aria-valuetext", "Bright");
     expect(screen.getAllByRole("img", { name: "Output monitor" })).toHaveLength(3);
     fireEvent.click(screen.getByRole("button", { name: "Open discussion for Tape Saturation" }));
-    const sidebar = screen.getByRole("complementary", { name: "AI discussion" });
+    const sidebar = screen.getByRole("complementary", { name: "Plugin generation chat" });
     expect(within(sidebar).getByText(/Make a warm tape saturation/)).toBeInTheDocument();
     expect(within(sidebar).getByText(/Built Tape Saturation/)).toBeInTheDocument();
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Close AI discussion" }));
-    expect(screen.queryByRole("complementary", { name: "AI discussion" })).not.toBeInTheDocument();
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Close plugin generation chat" }));
+    expect(screen.queryByRole("complementary", { name: "Plugin generation chat" })).not.toBeInTheDocument();
   });
 
   it("keeps plugin slots independent on the Sound and Soundbank pages and records a sound prompt", () => {
     openSoundbankFromSoundbankTab("Moss Pad");
 
     fireEvent.click(screen.getByRole("button", { name: "Add plugin slot" }));
-    expect(screen.getByText("plugin4")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove plugin slot plugin4" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Remove plugin slot plugin4" }));
-    expect(screen.queryByText("plugin4")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove plugin slot plugin4" })).not.toBeInTheDocument();
 
     pressKeys("n", "d");
-    expect(screen.queryByText("plugin4")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove plugin slot plugin4" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Add plugin slot" }));
-    expect(screen.getByText("plugin4")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove plugin slot plugin4" })).toBeInTheDocument();
 
     const prompt = screen.getByLabelText("AI prompt");
     fireEvent.change(prompt, { target: { value: "Add gentle saturation" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(prompt).toHaveValue("");
     expect(screen.queryByText(/Prompt pending/)).not.toBeInTheDocument();
-    const sidebar = screen.getByRole("complementary", { name: "AI discussion" });
+    const sidebar = screen.getByRole("complementary", { name: "Plugin generation chat" });
     expect(within(sidebar).getByText("Add gentle saturation")).toBeInTheDocument();
     expect(within(sidebar).getByText(/Waiting for LLM answer/)).toBeInTheDocument();
     fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(screen.queryByRole("complementary", { name: "AI discussion" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "Plugin generation chat" })).not.toBeInTheDocument();
 
     pressKeys("n", "k");
-    expect(screen.queryByText("plugin4")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove plugin slot plugin4" })).not.toBeInTheDocument();
     pressKeys("n", "d");
-    expect(screen.getByText("plugin4")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove plugin slot plugin4" })).toBeInTheDocument();
   });
 
   it("detects pitch on the selected sound and assigns that sound to all available notes when pitch is defined", () => {

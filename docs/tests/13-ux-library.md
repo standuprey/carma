@@ -73,8 +73,8 @@ reference; this part checks flow and the review fixes, not pixel comparison.
 2. Click `Pitch detection` on a selected sound and `Assign to all available
    notes`: all 12 keys show the sound (Pad surface).
 3. Add a plugin slot on each screen (`plugin4` appears independently) and
-   submit an AI prompt on the Sound screen: the field clears and the AI
-   discussion sidebar opens waiting for an answer; no audio or model call
+   submit an AI prompt on the Sound screen: the field clears and the plugin generation
+   chat sidebar opens waiting for an answer; no audio or model call
    occurs.
 4. On Rec from the top strip, confirm the Capture → Chop arrow tabs show
    Capture active with Chop locked and the Capture CTAs plus inputs/outputs in

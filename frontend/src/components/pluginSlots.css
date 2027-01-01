@@ -53,14 +53,6 @@
   min-width: 0;
 }
 
-.plugin-slot-id {
-  color: var(--faint);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 9px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
 .plugin-name {
   overflow: hidden;
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
