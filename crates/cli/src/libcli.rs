@@ -21,9 +21,10 @@ USAGE:
 Audios live in $CARMA_DATA_DIR/lib/audios/ (default ~/.carma) with
 audios.json. add converts or copies <file> to 48 kHz / 24-bit PCM WAV beside
 the catalog, preserving the file stem with -1/-2 dedup. split cuts a 48 kHz
-WAV at bar boundaries: project-scoped (with -c or a cwd project.json) it
-writes project-local bass takes, otherwise it writes <stem>_bar_x_to_y.wav
-files beside the input. Outputs are compact JSON.
+WAV at bar boundaries: standalone it writes <stem>_bar_x_to_y.wav files beside
+the input; project-scoped project-local bass takes are written by
+`carma project_audio split` (legacy `audio split` still accepts project scope).
+Outputs are compact JSON.
 ";
 
 const AUDIO_SPLIT_HELP: &str = "\
@@ -60,8 +61,9 @@ carma bass — inspect project-local bass takes
 USAGE:
     carma bass list [-c <project.json>]
 
-Bass takes are project-local sources created by `carma audio split` in
-project scope. `carma bass list` prints them as JSON in document order.
+Bass takes are project-local sources created by `carma project_audio split`.
+`carma bass list` is a legacy alias that prints only bass_take entries;
+`carma project_audio list` prints every project source.
 ";
 
 const BASS_LIST_HELP: &str = "\
@@ -74,6 +76,98 @@ Prints {\"sources\":[...]} containing every project source with
 kind \"bass_take\", in document order.
 
 OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+const PROJECT_AUDIO_HELP: &str = "\
+carma project_audio — manage project-local audio sources
+
+USAGE:
+    carma project_audio list [-c <project.json>]
+    carma project_audio show <id> [-c <project.json>]
+    carma project_audio remove <id> [-c <project.json>]
+    carma project_audio link <audio-id> [-c <project.json>]
+    carma project_audio split <input> [--bar <n>] [-c <project.json>]
+
+Project-local sources live in the project document's sources[] entries:
+bass takes (kind \"bass_take\", written under media/bass/ by split), recorded
+takes, and {id, audio} references to the global audio library. Outputs are
+compact JSON. `carma project_audio split` writes project-local bass takes;
+standalone slicing stays on `carma audio split`.
+";
+
+const PROJECT_AUDIO_LIST_HELP: &str = "\
+carma project_audio list — print project sources as JSON
+
+USAGE:
+    carma project_audio list [-c <project.json>]
+
+Prints {\"sources\":[...]} containing every project-local sources[] entry in
+document order.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+const PROJECT_AUDIO_SHOW_HELP: &str = "\
+carma project_audio show — print one project source as JSON
+
+USAGE:
+    carma project_audio show <id> [-c <project.json>]
+
+Prints the matching sources[] entry, or fails naming the unknown id.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+const PROJECT_AUDIO_REMOVE_HELP: &str = "\
+carma project_audio remove — remove one project source
+
+USAGE:
+    carma project_audio remove <id> [-c <project.json>]
+
+Removes one project-local sources[] entry and its local WAV when it owns a
+project-relative file; global library audios are never touched. Prints
+{\"removed\":\"<id>\"}.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+const PROJECT_AUDIO_LINK_HELP: &str = "\
+carma project_audio link — reference a global audio from a project
+
+USAGE:
+    carma project_audio link <audio-id> [-c <project.json>]
+
+Checks the global audio library, appends a {\"id\":..., \"audio\":<audio-id>}
+sources[] entry with a deduped local id, and prints that entry.
+
+OPTIONS:
+    -c, --config <file>   project file (default: project.json)
+    -h, --help            print this help
+";
+
+const PROJECT_AUDIO_SPLIT_HELP: &str = "\
+carma project_audio split — split audio into project-local bass takes
+
+USAGE:
+    carma project_audio split <input> [--bar <n>] [-c <project.json>]
+
+Splits a 48 kHz WAV path or global audio id into per-bar slices using the
+project tempo/meter maps, writing
+<project>/media/bass/<date>_take_<index>_bar_x_to_y.wav and registering
+project-local bass-take sources in sources[]. Project scope is required;
+use `carma audio split` for standalone files beside the input. Prints
+{\"sources\":[...]}.
+
+OPTIONS:
+    --bar <n>             bars per slice (positive integer, default 1)
     -c, --config <file>   project file (default: project.json)
     -h, --help            print this help
 ";
@@ -817,6 +911,219 @@ fn sound_chop(mut args: impl Iterator<Item = String>) -> ExitCode {
     }
 }
 
+/// Entrypoint for `carma project_audio ...`.
+pub fn project_audio(mut args: impl Iterator<Item = String>) -> ExitCode {
+    let hint = "\n\ntry 'carma project_audio --help' for usage";
+    let Some(sub) = args.next() else {
+        return usage("missing project_audio subcommand", hint);
+    };
+    match sub.as_str() {
+        "list" => project_audio_list(args),
+        "show" => project_audio_show(args),
+        "remove" => project_audio_remove(args),
+        "link" => project_audio_link(args),
+        "split" => project_audio_split(args),
+        "--help" | "-h" => {
+            println!("{PROJECT_AUDIO_HELP}");
+            ExitCode::SUCCESS
+        }
+        other => usage(&format!("unknown project_audio subcommand: {other}"), hint),
+    }
+}
+
+fn project_config_arg(
+    args: &mut impl Iterator<Item = String>,
+    hint: &str,
+    help: &'static str,
+) -> Result<PathBuf, ExitCode> {
+    let mut file = PathBuf::from("project.json");
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-c" | "--config" => file = PathBuf::from(take_value(&arg, args, hint)?),
+            "--help" | "-h" => {
+                println!("{help}");
+                return Err(ExitCode::SUCCESS);
+            }
+            other if other.starts_with('-') => {
+                return Err(usage(&format!("unknown option: {other}"), hint))
+            }
+            other => return Err(usage(&format!("unexpected argument: {other}"), hint)),
+        }
+    }
+    Ok(file)
+}
+
+fn project_audio_list(mut args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma project_audio list --help' for usage";
+    let file = match project_config_arg(&mut args, HINT, PROJECT_AUDIO_LIST_HELP) {
+        Ok(file) => file,
+        Err(code) => return code,
+    };
+    match config::list_project_sources(&file) {
+        Ok(list) => print_json(&json!({ "sources": list })),
+        Err(e) => fail("project_audio list failed", e),
+    }
+}
+
+fn project_audio_show(mut args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma project_audio show --help' for usage";
+    let mut file = PathBuf::from("project.json");
+    let mut positional: Vec<String> = Vec::new();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-c" | "--config" => match take_value(&arg, &mut args, HINT) {
+                Ok(v) => file = PathBuf::from(v),
+                Err(c) => return c,
+            },
+            "--help" | "-h" => {
+                println!("{PROJECT_AUDIO_SHOW_HELP}");
+                return ExitCode::SUCCESS;
+            }
+            other if other.starts_with('-') => {
+                return usage(&format!("unknown option: {other}"), HINT)
+            }
+            other => positional.push(other.to_string()),
+        }
+    }
+    if positional.len() != 1 {
+        return usage("project_audio show needs <id>", HINT);
+    }
+    match config::get_project_source(&file, &positional[0]) {
+        Ok(source) => print_json(&source),
+        Err(e) => fail("project_audio show failed", e),
+    }
+}
+
+fn project_audio_remove(mut args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma project_audio remove --help' for usage";
+    let mut file = PathBuf::from("project.json");
+    let mut positional: Vec<String> = Vec::new();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-c" | "--config" => match take_value(&arg, &mut args, HINT) {
+                Ok(v) => file = PathBuf::from(v),
+                Err(c) => return c,
+            },
+            "--help" | "-h" => {
+                println!("{PROJECT_AUDIO_REMOVE_HELP}");
+                return ExitCode::SUCCESS;
+            }
+            other if other.starts_with('-') => {
+                return usage(&format!("unknown option: {other}"), HINT)
+            }
+            other => positional.push(other.to_string()),
+        }
+    }
+    if positional.len() != 1 {
+        return usage("project_audio remove needs <id>", HINT);
+    }
+    let id = &positional[0];
+    match config::remove_project_source(&file, id) {
+        Ok(removed) => {
+            if removed.get("audio").is_none() {
+                if let Some(path) = removed.get("path").and_then(Value::as_str) {
+                    let rel = Path::new(path);
+                    let safe = rel.is_relative()
+                        && !rel
+                            .components()
+                            .any(|c| matches!(c, std::path::Component::ParentDir));
+                    if safe {
+                        let base = file.parent().unwrap_or_else(|| Path::new("."));
+                        let full = base.join(rel);
+                        if full.is_file() {
+                            if let Err(e) = std::fs::remove_file(&full) {
+                                return fail("project_audio remove failed", e);
+                            }
+                        }
+                    }
+                }
+            }
+            print_json(&json!({ "removed": id }))
+        }
+        Err(e) => fail("project_audio remove failed", e),
+    }
+}
+
+fn project_audio_link(mut args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma project_audio link --help' for usage";
+    let mut file = PathBuf::from("project.json");
+    let mut positional: Vec<String> = Vec::new();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-c" | "--config" => match take_value(&arg, &mut args, HINT) {
+                Ok(v) => file = PathBuf::from(v),
+                Err(c) => return c,
+            },
+            "--help" | "-h" => {
+                println!("{PROJECT_AUDIO_LINK_HELP}");
+                return ExitCode::SUCCESS;
+            }
+            other if other.starts_with('-') => {
+                return usage(&format!("unknown option: {other}"), HINT)
+            }
+            other => positional.push(other.to_string()),
+        }
+    }
+    if positional.len() != 1 {
+        return usage("project_audio link needs <audio-id>", HINT);
+    }
+    let audio_id = &positional[0];
+    if let Err(e) = library::get_audio(audio_id) {
+        return fail("project_audio link failed", e);
+    }
+    match config::append_audio_source(&file, audio_id, audio_id) {
+        Ok((id, _)) => print_json(&json!({ "id": id, "audio": audio_id })),
+        Err(e) => fail("project_audio link failed", e),
+    }
+}
+
+fn project_audio_split(mut args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma project_audio split --help' for usage";
+    let mut bars = 1u64;
+    let mut file = PathBuf::from("project.json");
+    let mut positional: Vec<String> = Vec::new();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--bar" => match take_value(&arg, &mut args, HINT) {
+                Ok(v) => match v.parse::<u64>() {
+                    Ok(n) if n >= 1 => bars = n,
+                    _ => return usage(&format!("--bar must be a positive integer, got {v}"), HINT),
+                },
+                Err(c) => return c,
+            },
+            "--bpm" => {
+                return usage(
+                    "--bpm is standalone-only; use 'carma audio split' outside a project",
+                    HINT,
+                )
+            }
+            "-c" | "--config" => match take_value(&arg, &mut args, HINT) {
+                Ok(v) => file = PathBuf::from(v),
+                Err(c) => return c,
+            },
+            "--help" | "-h" => {
+                println!("{PROJECT_AUDIO_SPLIT_HELP}");
+                return ExitCode::SUCCESS;
+            }
+            other if other.starts_with('-') => {
+                return usage(&format!("unknown option: {other}"), HINT)
+            }
+            other => positional.push(other.to_string()),
+        }
+    }
+    if positional.len() != 1 {
+        return usage("project_audio split needs <input>", HINT);
+    }
+    let date = config::utc_date_now();
+    match import::split_project(&file, &positional[0], bars, &date) {
+        Ok(takes) => {
+            let list: Vec<Value> = takes.iter().map(|t| t.to_value()).collect();
+            print_json(&json!({ "sources": list }))
+        }
+        Err(e) => fail("project_audio split failed", e),
+    }
+}
+
 /// Entrypoint for `carma bass ...`.
 pub fn bass(mut args: impl Iterator<Item = String>) -> ExitCode {
     let hint = "\n\ntry 'carma bass --help' for usage";
@@ -868,6 +1175,12 @@ pub fn help_page(topic: &str) -> Option<&'static str> {
         "soundbank" => Some(SOUNDBANK_HELP),
         "bass" => Some(BASS_HELP),
         "bass_list" => Some(BASS_LIST_HELP),
+        "project_audio" => Some(PROJECT_AUDIO_HELP),
+        "project_audio_list" => Some(PROJECT_AUDIO_LIST_HELP),
+        "project_audio_show" => Some(PROJECT_AUDIO_SHOW_HELP),
+        "project_audio_remove" => Some(PROJECT_AUDIO_REMOVE_HELP),
+        "project_audio_link" => Some(PROJECT_AUDIO_LINK_HELP),
+        "project_audio_split" => Some(PROJECT_AUDIO_SPLIT_HELP),
         _ => None,
     }
 }

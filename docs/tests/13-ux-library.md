@@ -109,8 +109,12 @@ cd "$CHECK/ux_library"
 
 carma import "$FIXTURE"                    # global audio drums44 + source {id,audio}
 carma audio show drums44                   # frames, path inside lib/audios/
-carma audio split drums44 --bar 1          # project scope: 2 bass takes at 120 BPM 4/4
-carma bass list                            # 2 sources with kind bass_take, bar 1..1 and 2..2
+carma project_audio split drums44 --bar 1  # project scope: 2 bass takes at 120 BPM 4/4
+carma project_audio list                   # 2 sources with kind bass_take, bar 1..1 and 2..2
+carma bass list                            # legacy alias: same 2 bass_take sources
+carma project_audio show <id>              # one source entry
+carma project_audio link drums44           # append {id, audio} project reference
+carma project_audio remove <source-id>     # remove one project source
 ls media/bass                              # 2026-..._take_1_bar_1_to_1.wav etc.
 
 mkdir "$CHECK/standalone"
@@ -220,7 +224,7 @@ Mark all passed, failed or deferred:
 - [ ] Part A: Song/Bar and Lib/Soundbank/Rec fixture flows work; Bar edits
       survive screen navigation; deleted sounds clear soundbank assignments;
       no console errors and no backend/file/audio side effects.
-- [ ] Part B: import, audio split (project + standalone), bass list, sound
+- [ ] Part B: import, audio split (standalone), project_audio list/show/remove/link/split, sound
       add/set/chop/remove prune, Drum/Pad soundbank rules, prompt draft apply,
       plugin-chain states, completions and offline soundbank render pass.
 - [ ] Part C: real Scarlett playback check completed or explicitly DEFERRED

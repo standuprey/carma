@@ -43,7 +43,7 @@ cargo create-tauri-app
   persistence side effects). The shipped backend contract covers the global library
   (`~/.carma/lib/` audios, sounds, soundbanks, plugins and drafts) with its CLI, Drum/Pad
   soundbank playback through the instrument seam and CLAP pad sources, project-local bass takes
-  with `carma audio split` (`<date>_take_<index>_bar_x_to_y`) and `carma sound chop`, and
+  with `carma project_audio split` (`<date>_take_<index>_bar_x_to_y`) and `carma sound chop`, and
   soundbank plugin chains with multi-turn prompt drafts. The UX screens still run on fixtures
   until the wiring epic below.
 
@@ -52,7 +52,7 @@ cargo create-tauri-app
 Connect the Tauri/React screens to the real backend and replace the fixed sample fixtures:
 
 - The Tauri host gains backend calls to the CLI/daemon surface: library catalog CRUD and import
-  via `audio`/`sound`/`soundbank`, project bass takes via `bass list` and `audio split`,
+  via `audio`/`sound`/`soundbank`, project audio sources via `project_audio list`/`split`/`show`/`remove`/`link`,
   playback/recording and transport via the daemon protocol, plugin/chain/prompt operations via
   `plugin`/`soundbank plugin`/`prompt`, and portable device bindings through `devices` and
   `port`.

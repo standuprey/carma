@@ -345,6 +345,7 @@ fn completions_cover_every_command_and_subcommand() {
             "send",
             "port",
             "audio",
+            "project_audio",
             "bass",
             "sound",
             "soundbank",
@@ -375,6 +376,7 @@ fn completions_cover_every_command_and_subcommand() {
             "disable",
             "apply",
             "duplicate",
+            "link",
         ] {
             assert!(text.contains(sub), "{shell} script must name {sub}");
         }

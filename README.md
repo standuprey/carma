@@ -228,10 +228,12 @@ carma history list|restore|undo|redo
 carma import <file>...            convert audio files into the global library
                                   and append project source references
 carma audio add|split|list|show|remove
-                                  manage global audio files and split by bars
+                                  manage global audio files; split standalone WAVs
+carma project_audio list|show|remove|link|split
+                                  manage project-local audio sources and takes
 carma sound add|set|chop|list|show|remove
                                   manage global playable sounds
-carma bass list                   list project-local bass takes
+carma bass list                   legacy alias for project_audio list (bass takes)
 carma soundbank add|set|duplicate|remove|list|show|assign|unassign
                                   manage global soundbanks
 carma soundbank plugin add|remove|enable|disable|refresh
@@ -367,13 +369,11 @@ basename with `-1`/`-2` dedup), `list`/`show <id>` print compact JSON,
 `remove <id>` deletes the entry and its owned WAV. `audio split <input> [--bar
 <n>] [--bpm <bpm>] [-c <project.json>]` cuts a 48 kHz WAV into bar-length
 slices (default 1 bar, final partial bar included) without modifying the
-source: in project scope (`-c` or a cwd `project.json`) it accepts a WAV path
-or global audio id, uses the project tempo/meter maps, writes
-`media/bass/<date>_take_<index>_bar_x_to_y.wav` and registers project-local
-bass-take sources (`kind: "bass_take"`, `recording`, `bar_start`, `bar_end`)
-under one project commit, printing `{"sources":[...]}`; standalone it writes
-`<stem>_bar_x_to_y.wav` beside the input using 4/4 at 120 BPM (or `--bpm`),
-refuses existing targets, and prints `{"files":[...]}`.
+source: standalone it writes `<stem>_bar_x_to_y.wav` beside the input using
+4/4 at 120 BPM (or `--bpm`), refuses existing targets, and prints
+`{"files":[...]}`. Project-scoped splitting lives on
+`carma project_audio split`; legacy `audio split` still accepts project scope
+for compatibility.
 
 **`sound add|set|chop|list|show|remove`** — manage global playable sounds in
 `lib/sounds/sounds.json`, each owning a WAV beside the catalog. `add <name>
@@ -387,8 +387,18 @@ its owned WAV, prunes key assignments in every global soundbank, and reports
 them under `pruned`. `gain` is finite `0.0..=4.0` (default `1.0`); `note` is
 an optional native MIDI pitch.
 
-**`bass list [-c <project.json>]`** — prints `{"sources":[...]}` containing
-the project-local bass-take sources in document order.
+**`project_audio list|show|remove|link|split`** — manage project-local
+audio sources in `project.json` (`sources[]`). `list [-c <project.json>]`
+prints every source in document order; `show <id>` prints one entry;
+`remove <id>` deletes the entry and its owned project-local WAV without
+touching the global library; `link <audio-id>` checks the global library and
+appends a `{id, audio}` reference with a deduped id; `split <input> [--bar
+<n>] [-c <project.json>]` slices a WAV path or global audio id using the
+project tempo/meter maps, writes
+`media/bass/<date>_take_<index>_bar_x_to_y.wav` and registers `bass_take`
+sources (`kind`, `recording`, `bar_start`, `bar_end`) under one project
+commit, printing `{"sources":[...]}`. `bass list [-c <project.json>]` remains
+as a legacy alias listing only `bass_take` entries.
 
 **`soundbank add|set|duplicate|remove|list|show|assign|unassign`** — manage
 global soundbanks in `lib/soundbanks/soundbanks.json`. `add <name> --type
@@ -440,7 +450,7 @@ read empty; each write uses a sidecar lock and temp+fsync+rename; IDs default
 to slugified names with `-1`/`-2` dedup. The frontend screens remain
 fixture-only and do not call these commands yet; pitch detection,
 time-stretch DSP, plugin compilation and LLM drafting are out of scope, and
-there is no `send record --bass` (bass takes are created by `audio split`).
+there is no `send record --bass` (bass takes are created by `project_audio split`).
 
 **`render`** — renders the timeline offline without a daemon, device, or socket: one mixdown named
 after the project folder plus one pre-bus stem per track with clips into `--output-dir` (default

@@ -531,6 +531,42 @@ impl BassTake {
     }
 }
 
+/// Lists every project-local `sources[]` entry in document order.
+pub fn list_project_sources(config_path: &Path) -> Result<Vec<Value>, ConfigError> {
+    let config = FileConfig::open(config_path)?;
+    match config.get("sources") {
+        None => Ok(Vec::new()),
+        Some(Value::Array(arr)) => Ok(arr.clone()),
+        Some(_) => Err(ConfigError::InvalidJson("sources is not an array".into())),
+    }
+}
+
+/// Reads one project-local `sources[]` entry by id.
+pub fn get_project_source(config_path: &Path, id: &str) -> Result<Value, ConfigError> {
+    let sources = list_project_sources(config_path)?;
+    sources
+        .into_iter()
+        .find(|source| source.get("id").and_then(Value::as_str) == Some(id))
+        .ok_or_else(|| ConfigError::InvalidJson(format!("unknown project source: {id}")))
+}
+
+/// Removes one project-local `sources[]` entry by id, returning the entry.
+pub fn remove_project_source(config_path: &Path, id: &str) -> Result<Value, ConfigError> {
+    with_project_lock(config_path, |config| {
+        let mut sources = config.get("sources").cloned().unwrap_or_else(|| json!([]));
+        let arr = sources
+            .as_array_mut()
+            .ok_or_else(|| ConfigError::InvalidJson("sources is not an array".into()))?;
+        let index = arr
+            .iter()
+            .position(|source| source.get("id").and_then(Value::as_str) == Some(id))
+            .ok_or_else(|| ConfigError::InvalidJson(format!("unknown project source: {id}")))?;
+        let removed = arr.remove(index);
+        config.set("sources", sources)?;
+        Ok(removed)
+    })
+}
+
 /// Lists project-local bass-take sources in document order.
 pub fn list_bass_takes(config_path: &Path) -> Result<Vec<Value>, ConfigError> {
     let config = FileConfig::open(config_path)?;
