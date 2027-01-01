@@ -1,4 +1,4 @@
-import type { ChangeEvent, Dispatch } from "react";
+import { useState, type ChangeEvent, type Dispatch } from "react";
 import type { RecAudio } from "../state/rec";
 import type { ShellAction } from "../state/shellState";
 import RecCaptureBar from "./RecCaptureBar";
@@ -8,113 +8,145 @@ interface RecFlowStepsProps {
   dispatch: Dispatch<ShellAction>;
 }
 
+type FlowStep = "capture" | "chop" | "save";
+
 export default function RecFlowSteps({ audio, dispatch }: RecFlowStepsProps) {
+  const [chosenStep, setChosenStep] = useState<FlowStep | null>(null);
   const chopping = Boolean(audio?.chopping);
   const selectedCount = audio?.regions.filter((region) => region.selected && region.end > region.start).length ?? 0;
+  const defaultStep: FlowStep = chopping ? "save" : audio && !audio.recording ? "chop" : "capture";
+  const activeStep = chosenStep ?? defaultStep;
 
   const handleImport = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0];
-    if (file) dispatch({ type: "recImportAudio", name: file.name });
+    if (file) {
+      setChosenStep(null);
+      dispatch({ type: "recImportAudio", name: file.name });
+    }
     event.currentTarget.value = "";
   };
 
-  const captureState = audio ? "done" : "active";
-  const chopState = chopping ? "done" : audio ? "active" : "locked";
-  const saveState = chopping ? "active" : "locked";
+  const captureState = activeStep === "capture" ? "active" : audio ? "done" : "locked";
+  const chopState =
+    activeStep === "chop" ? "active" : chopping ? "done" : audio && !audio.recording ? "available" : "locked";
+  const saveState = activeStep === "save" ? "active" : chopping ? "available" : "locked";
+
+  const chooseStep = (step: FlowStep) => {
+    if (step === "capture" && !chopping) setChosenStep("capture");
+    else if (step === "chop" && audio && !audio.recording && !chopping) setChosenStep("chop");
+    else if (step === "save" && chopping) setChosenStep("save");
+  };
 
   return (
-    <ol className="rec-flow" aria-label="Audio flow">
-      <li
-        className={`rec-step ${captureState}`}
-        aria-current={captureState === "active" ? "step" : undefined}
-      >
-        <div className="rec-step-head">
-          <span className="rec-step-badge">1</span>
-          <div>
-            <h3>Capture</h3>
-            <p>{audio ? `${audio.name} · ${audio.duration}` : "Record or import audio"}</p>
-          </div>
-        </div>
-        <div className="rec-step-actions">
-          <button
-            type="button"
-            className={`record-btn${audio?.recording ? " active" : ""}`}
-            aria-label={audio?.recording ? "Stop recording" : "Start recording"}
-            disabled={chopping}
-            onClick={() => dispatch({ type: "recStartOrStop" })}
-          >
-            <span className="rec-dot" aria-hidden="true" />
-            {audio?.recording ? "Stop" : "Rec"}
-          </button>
-          <label className={`btn import-btn${chopping ? " disabled" : ""}`}>
-            <input
-              className="state"
-              type="file"
-              accept="audio/*"
-              aria-label="Import audio file"
-              disabled={chopping}
-              onChange={handleImport}
-            />
-            Import
-          </label>
-        </div>
-        <RecCaptureBar />
-      </li>
+    <div className="rec-flow-header">
+      <div className="rec-flow-tabs" role="tablist" aria-label="Audio flow">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeStep === "capture"}
+          className={`rec-flow-tab ${captureState}`}
+          disabled={chopping}
+          onClick={() => chooseStep("capture")}
+        >
+          <span className="rec-flow-tab-step">1</span>
+          <span>Capture</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeStep === "chop"}
+          className={`rec-flow-tab ${chopState}`}
+          disabled={!audio || audio.recording || chopping}
+          onClick={() => chooseStep("chop")}
+        >
+          <span className="rec-flow-tab-step">2</span>
+          <span>Chop</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeStep === "save"}
+          className={`rec-flow-tab ${saveState}`}
+          disabled={!chopping}
+          onClick={() => chooseStep("save")}
+        >
+          <span className="rec-flow-tab-step">3</span>
+          <span>Save sounds</span>
+        </button>
+      </div>
 
-      <li className={`rec-step ${chopState}`} aria-current={chopState === "active" ? "step" : undefined}>
-        <div className="rec-step-head">
-          <span className="rec-step-badge">2</span>
-          <div>
-            <h3>Chop</h3>
-            <p>
-              {chopping
-                ? `${audio?.regions.length ?? 0} regions · ${selectedCount} selected`
-                : audio
-                  ? "Set chop regions"
-                  : "Capture audio first"}
-            </p>
+      <div className="rec-flow-state" aria-live="polite">
+        {activeStep === "capture" ? (
+          <div className="rec-flow-capture">
+            <div className="rec-step-actions">
+              <button
+                type="button"
+                className={`record-btn${audio?.recording ? " active" : ""}`}
+                aria-label={audio?.recording ? "Stop recording" : "Start recording"}
+                onClick={() => {
+                  setChosenStep(null);
+                  dispatch({ type: "recStartOrStop" });
+                }}
+              >
+                <span className="rec-dot" aria-hidden="true" />
+                {audio?.recording ? "Stop" : "Rec"}
+              </button>
+              <label className="btn import-btn">
+                <input
+                  className="state"
+                  type="file"
+                  accept="audio/*"
+                  aria-label="Import audio file"
+                  onChange={handleImport}
+                />
+                Import
+              </label>
+            </div>
+            <RecCaptureBar />
           </div>
-        </div>
-        <div className="rec-step-actions">
-          <button
-            type="button"
-            className={`tool-btn chop${chopping ? " active" : ""}`}
-            disabled={!audio || chopping}
-            onClick={() => dispatch({ type: "recEnterChop" })}
-          >
-            Chop
-          </button>
-        </div>
-      </li>
-
-      <li className={`rec-step ${saveState}`} aria-current={saveState === "active" ? "step" : undefined}>
-        <div className="rec-step-head">
-          <span className="rec-step-badge">3</span>
-          <div>
-            <h3>Save sounds</h3>
-            <p>{chopping ? `${selectedCount} selected ${selectedCount === 1 ? "chop" : "chops"}` : "Chop audio first"}</p>
+        ) : activeStep === "chop" ? (
+          <div className="rec-flow-chop">
+            <span className="rec-flow-summary">
+              {audio ? `${audio.name} · ${audio.duration} · choose Chop to mark regions` : ""}
+            </span>
+            <button
+              type="button"
+              className="tool-btn chop"
+              onClick={() => {
+                setChosenStep(null);
+                dispatch({ type: "recEnterChop" });
+              }}
+            >
+              Chop
+            </button>
           </div>
-        </div>
-        <div className="rec-step-actions">
-          <button
-            type="button"
-            className="btn primary"
-            aria-label="Save chops as sounds"
-            disabled={!chopping || selectedCount === 0}
-            onClick={() => dispatch({ type: "recSaveChops" })}
-          >
-            {chopping ? `Save ${selectedCount} ${selectedCount === 1 ? "chop" : "chops"}` : "Save sounds"}
-          </button>
-          <button
-            type="button"
-            className="btn ghost"
-            disabled={!chopping}
-            onClick={() => dispatch({ type: "recCancelChop" })}
-          >
-            Cancel
-          </button>
-        </div>
-      </li>
-    </ol>
+        ) : (
+          <div className="rec-flow-save">
+            <span className="rec-flow-summary">
+              {audio?.regions.length ?? 0} regions · {selectedCount} selected {selectedCount === 1 ? "chop" : "chops"}
+            </span>
+            <button
+              type="button"
+              className="btn primary"
+              aria-label="Save chops as sounds"
+              disabled={selectedCount === 0}
+              onClick={() => dispatch({ type: "recSaveChops" })}
+            >
+              Save {selectedCount} {selectedCount === 1 ? "chop" : "chops"}
+            </button>
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={() => {
+                setChosenStep(null);
+                dispatch({ type: "recCancelChop" });
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
