@@ -35,6 +35,7 @@ export interface WavParams {
   gain?: string;
   direction?: "in" | "out";
   semitones?: string;
+  preserveDuration?: boolean;
   factor?: string;
   expr?: string;
 }
@@ -89,7 +90,7 @@ export function defaultWavParams(op: WavOpName): WavParams {
     case "fade":
       return { direction: "in" };
     case "pitch-shift":
-      return { semitones: "0" };
+      return { semitones: "0", preserveDuration: true };
     case "time-stretch":
       return { factor: "1.0" };
     case "fn":
@@ -157,7 +158,14 @@ export function wavOpDocument(
     case "fade":
       return { op, region: base, params: { direction: params.direction ?? "in" } };
     case "pitch-shift":
-      return { op, region: base, params: { semitones: Number(params.semitones) } };
+      return {
+        op,
+        region: base,
+        params: {
+          semitones: Number(params.semitones),
+          preserve_duration: params.preserveDuration ?? true,
+        },
+      };
     case "time-stretch":
       return { op, region: base, params: { factor: Number(params.factor) } };
     case "fn":

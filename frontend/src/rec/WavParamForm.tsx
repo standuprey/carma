@@ -61,15 +61,25 @@ export default function WavParamForm({ editor }: { editor: WavEditor }) {
           </label>
         )}
         {activeOp === "pitch-shift" && (
-          <label className="op-field narrow">
-            <span>Semitones</span>
-            <input
-              type="text"
-              aria-label="Semitones"
-              value={params.semitones ?? ""}
-              onChange={(event) => editor.setParam("semitones", event.target.value)}
-            />
-          </label>
+          <>
+            <label className="op-field narrow">
+              <span>Semitones</span>
+              <input
+                type="text"
+                aria-label="Semitones"
+                value={params.semitones ?? ""}
+                onChange={(event) => editor.setParam("semitones", event.target.value)}
+              />
+            </label>
+            <label className="op-check">
+              <input
+                type="checkbox"
+                checked={params.preserveDuration ?? true}
+                onChange={(event) => editor.setParam("preserveDuration", event.target.checked)}
+              />
+              <span>Preserve duration</span>
+            </label>
+          </>
         )}
         {activeOp === "time-stretch" && (
           <label className="op-field narrow">

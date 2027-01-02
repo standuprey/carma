@@ -325,4 +325,21 @@ describe("Rec screen", () => {
     expect(document.querySelector(".wave-line")?.getAttribute("d")).toBe(beforeWave);
     expect(screen.getByRole("button", { name: "Formula" })).toHaveClass("active");
   });
+
+  it("pitch shift preserves duration by default and changes duration when Preserve duration is unchecked", async () => {
+    openLibAudio("Rain Loop");
+    fireEvent.click(screen.getByRole("tab", { name: /Mold/ }));
+    dragSelect(document.querySelector(".wave-box") as HTMLElement, 0, 0.2);
+    fireEvent.click(screen.getByRole("button", { name: "Pitch shift" }));
+    expect(screen.getByLabelText("Preserve duration")).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(document.querySelector(".wave-duration")).toHaveTextContent("0:30"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Pitch shift" }));
+    fireEvent.change(screen.getByLabelText("Semitones"), { target: { value: "12" } });
+    fireEvent.click(screen.getByLabelText("Preserve duration"));
+    expect(screen.getByLabelText("Preserve duration")).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(document.querySelector(".wave-duration")).toHaveTextContent("0:27"));
+  });
 });

@@ -56,6 +56,13 @@ function validateOp(op: WavOpDocument, totalFrames: number): string | null {
   if (op.op === "pitch-shift" && typeof p.semitones !== "number") {
     return 'op[0]: pitch-shift requires finite numeric "semitones"';
   }
+  if (
+    op.op === "pitch-shift" &&
+    p.preserve_duration !== undefined &&
+    typeof p.preserve_duration !== "boolean"
+  ) {
+    return "op[0]: preserve_duration must be a boolean";
+  }
   if (op.op === "time-stretch" && (typeof p.factor !== "number" || p.factor <= 0)) {
     return "op[0]: factor must be a finite number > 0";
   }
@@ -134,6 +141,12 @@ function applyFallback(args: WavApplyArgs): WavApplyResult {
   let durationSeconds = args.durationSeconds;
   if (op.op === "trim") durationSeconds = (region.end - region.start) / WAV_SAMPLE_RATE;
   if (op.op === "time-stretch") durationSeconds = args.durationSeconds * Number(op.params.factor);
+  if (op.op === "pitch-shift" && op.params.preserve_duration === false) {
+    const ratio = 2 ** (Number(op.params.semitones) / 12);
+    const regionFrames = region.end - region.start;
+    const newRegionFrames = Math.max(1, Math.round(regionFrames / ratio));
+    durationSeconds = (totalFrames + newRegionFrames - regionFrames) / WAV_SAMPLE_RATE;
+  }
   const frames = Math.max(1, Math.round(durationSeconds * WAV_SAMPLE_RATE));
   return {
     waveform: transformedWaveform(args.waveform, op, totalFrames),

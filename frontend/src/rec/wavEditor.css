@@ -244,3 +244,20 @@
   top: 6px;
   bottom: 6px;
 }
+
+.op-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  color: var(--text);
+  font-size: 10.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.op-check input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--sage);
+}

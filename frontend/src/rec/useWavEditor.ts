@@ -25,7 +25,7 @@ export interface WavEditor {
   selectionFrames: { startFrame: number; endFrame: number; frames: number } | null;
   summary: string;
   selectOp: (op: WavOpName) => void;
-  setParam: (key: keyof WavParams, value: string) => void;
+  setParam: (key: keyof WavParams, value: string | boolean) => void;
   applyActive: () => void;
   moveSelectionEdge: (edge: "start" | "end", delta: number) => void;
 }
@@ -173,7 +173,7 @@ export function useWavEditor({
     selectionFrames,
     summary,
     selectOp,
-    setParam: (key, value) => setParams((current) => ({ ...current, [key]: value })),
+    setParam: (key, value) => setParams((current) => ({ ...current, [key]: value }) as WavParams),
     applyActive,
     moveSelectionEdge,
   };
