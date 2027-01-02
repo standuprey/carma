@@ -310,20 +310,34 @@ Closed as the first epic of the carma T2 collection (T1 project `render`, PRs #9
 - 02 Capture a sink monitor through an output alias: at 195242d: cargo test --workspace green; cargo clippy -p engine -p cli -p daemon --all-targets -- -D warnings passed; rustfmt applied to touched files
 - 03 Review portable port bindings, document them, and add the run sheet: at 31e1921: review complete, no production defects, stale comments fixed; run sheet fake A1-A3 PASS, real Scarlett B1-B4 DEFERRED (not attached); cargo test --workspace green; clippy audio-io/config/engine/cli -D warnings passed; rustfmt --check touched files passed
 
-## 13. Frontend UX: Song, Bar, Library, Soundbank and Rec (closed 2027-01-02)
+## 13. Frontend UX: Song, Bar, Library, Soundbank and Rec (closed 2027-01-01)
 
-- 00 Scaffold the Tauri React frontend shell: at c6ab8b7: Carma mark logo + palette from the SVG; rsvg-convert 512x512 icons/icon.png; pnpm -C frontend run test (6 tests), typecheck and build pass; earlier cargo test/check and tauri:build --debug --no-bundle verified at 2e5dd61
-- 01 Agree and build the beat-making shell: at b6b3278: npm --prefix frontend run typecheck/build/test pass (18 tests); cargo test workspace passes; plain Chromium under Vite verified selection, play/mode stop, Chain queue takeover, rejoin, Add beat/pad filters+Create, bass file picker, narrow collapse, no console errors;…
-- 02 Agree and build the Design mode panels: at f5ab905: bar/song mode values, song lanes, bar workspace and CSS selectors renamed; frontend typecheck/test/build pass (21 tests); cargo test passed at 80b688b; Chromium verified panels, editing, resize, timeline, narrow alignment and Song mode, no console errors
-- 03 Navigate the top-level screens and build Song mode: at 98cd4c8: accepted prototype in frontend/prototypes/screens/; npm --prefix frontend run typecheck, test (27 tests), build pass; cargo test --workspace passes; Chromium 1440x900 verified Bar/Song/Rec switching, Song rows Beat/Pad/Bass, playhead and Play/Stop, no console errors;…
-- 04 Build Bar rows, row headers and per-row soundbank selection: at 299aedb: frontend typecheck, build and 23 Vitest tests pass; cargo test workspace passes; Chromium Vite check shows Bar sections, rows, kits, pans and header controls; accepted prototype merged in #110
-- 05 Build the Lib screen with tabs, filters and the grid menu: at 8a3f351: frontend test 31 passed, typecheck/build pass, cargo test --workspace passes; Chromium+Vite checked tabs/filter, preview play->stop + toast close, card->Soundbank selection, delete cancel, no console errors; human accepted prototype and implementation appearance; PR…
-- 06 Build the Soundbank editor screen with assign flow and plugin slots: at 0c35d0d: frontend typecheck, 36 Vitest tests and build pass; cargo test --workspace passes; Chromium+Vite checked Soundbank assign/unassign, multi-bank, type, key/pad picker, pitch+all notes, plugin/prompt, hidden Bar/Song toggle, no console warnings; human accepted…
-- 07 Build the Rec screen with audio toolbar and chop flow: at 701901b: human accepted appearance; frontend typecheck, 39 Vitest tests and build pass; cargo test --workspace passed at ed807e2; Chromium+Vite flow check passed with no console, page or network errors; captures 10-14 in frontend/prototypes/rec/screenshots; PR…
-- 08 Spike the sound, soundbank and plugin contract: at e007968: accepted contract in docs/decisions/sound-soundbank-plugin-contract.md; tickets 09-12 refined; git diff --check clean; cargo test --workspace --no-fail-fast ran with all suites passing except pre-existing cli synth_daemon failure (libtest_clap.so not found above…
-- 09 Add the audio, sound and soundbank library and CLI: at 052818f: new CLI library scenarios pass (catalog round-trip/validation, media dedup/cleanup, sound notes/cascade, Drum/Pad rules, import refs, playback resolution); updated import/daemon/playback/config tests pass; cargo test --workspace --no-fail-fast: 69 test targets pass,…
-- 10 Play Drum and Pad soundbanks through the instrument seam: at 2eae319: cargo test -p engine passes 97/97 including Drum/Pad playback, byte-identity, pitch mapping, pad CLAP load, failures and reload; cargo test --workspace --no-fail-fast passes 69 targets with only pre-existing cli synth_daemon failure (libtest_clap.so not found); cargo…
-- 11 Split audio into per-bar takes or files and chop sounds: at 1753875: split_chop CLI 5/5 + config test pass; workspace cargo test all pass except pre-existing synth_daemon libtest_clap.so failure; rustfmt touched files clean; clippy -D warnings blocked by pre-existing config/library/sounds.rs warning, no new warnings
-- 12 Store plugin chains and prompt requests for soundbanks and Rec audio: at f4983a9: cargo test --workspace --no-fail-fast exit 0 (73 suites ok, including new cli plugins_prompt 2/2 and synth effect 2/2); rustfmt --check clean on new files; cargo clippy for config/synth/cli shows no warnings in changed code (pre-existing config/library/sounds.rs…
-- 13 Review the UX epic and update the roadmap: at 2606b09: removed per-key plugin chains from soundbank schema/CLI/player; both Drum and Pad banks use one bank-wide chain, --key removed, --key input rejected; tests/docs updated; cargo test --workspace --no-fail-fast exit 0; PR #120
+The fixture-backed Tauri + React frontend and the library/soundbank backend contract behind it:
 
+- Desktop shell: Tauri + React/TypeScript app with the Carma mark and anthracite theme; top strip opens
+  Rec, Lib and Settings with a Song/Bar toggle, transport on Song/Bar and Undo on Rec.
+- Song: Beats, Pads (= Beats) and Bass takes lanes with a 32-bar ruler, add-clip bar/repeat picker
+  and repeated clip blocks (`A x 16`), playhead and play/stop; no soundbank selection.
+- Bar: Beat/Pad/Bass workspace with section libraries, note rows, step grids, note popovers with
+  instrument, soundbank, chord/octave, mute/solo, gain/pan, row-size and timeline controls.
+- Lib: Audio, Sounds and Soundbank tabs with search, AND-ed tags, soundbank All/Beats/Pads filter,
+  preview/play-stop, in-memory import cells, edit/delete menus and delete confirmation; Audio list
+  excludes recorded bass takes.
+- Sound: separate selected-sound screen with editable name and waveform, tags, Assign/Unassign,
+  pitch detection and assign-to-all-notes, AI prompt, plugin slots with fixture knobs/selectors/monitors
+  and resumable plugin-generation chat drafts.
+- Soundbank: separate screen with editable name, Drum/Pad type, multi-bank switching, Drum pad or
+  Pad key assignment pickers, bank plugin slots and AI prompt/generation chat.
+- Rec: in-memory Capture -> Chop audio editor with rename, duplicate, undo, save, simulated capture
+  and import, waveform zoom/pan and sample-level view, auto-proposed editable chop regions, save
+  selected chops into Lib Sounds filtered to the new chops, plugin slots and AI prompt.
+- Keyboard and MIDI input: Neovim-style multi-key sequences with pending hints and action feedback,
+  `?` keybindings overlay, roving list/picker navigation, `keybindings.md`, and hardware MIDI
+  control-surface input in the Tauri host mapped to frontend commands.
+- Prototypes: accepted pure HTML/CSS prototypes with screenshots under `frontend/prototypes/`
+  (`shell`, `design`, `bar-rows`, `screens`, `library`, `soundbank`, `rec`).
+- Backend contract and CLI: global library `audio`/`sound`/`soundbank` catalogs and validation,
+  Drum/Pad soundbank playback through the instrument seam with CLAP pad sources,
+  `project_audio list|show|remove|link|split` sources and `sound chop`, bank-wide soundbank plugin
+  chains, and `prompt` multi-turn plugin drafts. Frontend screens stay fixture-only until the
+  wiring epic.

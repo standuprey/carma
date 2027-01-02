@@ -136,4 +136,8 @@ Beats section, selects row 1, enters step mode, chooses step 4 and toggles it.
 | `Shift+[` `Shift+]` | Move the active chop start left or right by 1s |
 | `Ctrl+[` `Ctrl+]` | Move the active chop start left or right by 0.01s |
 | `,` `.` | Move the active chop end left or right by 0.1s |
+| `[` `]` | Move the Mold selection start left or right by 0.1s |
+| `Shift+[` `Shift+]` | Move the Mold selection start left or right by 1s |
+| `Ctrl+[` `Ctrl+]` | Move the Mold selection start left or right by 0.01s |
+| `,` `.` | Move the Mold selection end left or right by 0.1s |
 | `Esc` | Cancel chop mode |

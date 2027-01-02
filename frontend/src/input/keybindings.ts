@@ -123,4 +123,13 @@ export const KEYBINDING_GROUPS: KeybindingGroup[] = [
       { keys: "Esc", description: "Cancel chop mode" },
     ],
   },
+  {
+    title: "Mold step",
+    entries: [
+      { keys: "[ ]", description: "Move the Mold selection start left or right by 0.1s" },
+      { keys: "shift+[ ]", description: "Move the Mold selection start left or right by 1s" },
+      { keys: "ctrl+[ ]", description: "Move the Mold selection start left or right by 0.01s" },
+      { keys: ", .", description: "Move the Mold selection end left or right by 0.1s" },
+    ],
+  },
 ];

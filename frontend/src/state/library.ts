@@ -24,6 +24,7 @@ export interface LibrarySound {
   name: string;
   media: string;
   waveform: string;
+  duration: string;
   tags: string[];
 }
 
@@ -110,13 +111,13 @@ export function createInitialLibrary(): LibraryState {
       path: `${soundsRoot}/sounds.json`,
       mediaDir: `${soundsRoot}/media`,
       sounds: [
-        { id: "rust-kick", name: "Rust Kick", media: `${soundsRoot}/media/rust-kick.wav`, waveform: WAVE_3, tags: ["kick", "acoustic", "one-shot"] },
-        { id: "rust-snare", name: "Rust Snare", media: `${soundsRoot}/media/rust-snare.wav`, waveform: WAVE_4, tags: ["snare", "acoustic"] },
-        { id: "rust-hat", name: "Rust Hat", media: `${soundsRoot}/media/rust-hat.wav`, waveform: WAVE_1, tags: ["hat", "acoustic", "one-shot"] },
-        { id: "glass-bell", name: "Glass Bell", media: `${soundsRoot}/media/glass-bell.wav`, waveform: WAVE_2, tags: ["bell", "electronic"] },
-        { id: "moss-chord", name: "Moss Chord", media: `${soundsRoot}/media/moss-chord.wav`, waveform: WAVE_1, tags: ["chords", "warm", "pad"] },
-        { id: "ember-drone", name: "Ember Drone", media: `${soundsRoot}/media/ember-drone.wav`, waveform: WAVE_2, tags: ["drone", "dark", "pad"] },
-        { id: "field-snare", name: "Field Snare", media: `${soundsRoot}/media/field-snare.wav`, waveform: WAVE_3, tags: ["snare", "one-shot"] },
+        { id: "rust-kick", name: "Rust Kick", media: `${soundsRoot}/media/rust-kick.wav`, waveform: WAVE_3, duration: "0:02", tags: ["kick", "acoustic", "one-shot"] },
+        { id: "rust-snare", name: "Rust Snare", media: `${soundsRoot}/media/rust-snare.wav`, waveform: WAVE_4, duration: "0:02", tags: ["snare", "acoustic"] },
+        { id: "rust-hat", name: "Rust Hat", media: `${soundsRoot}/media/rust-hat.wav`, waveform: WAVE_1, duration: "0:01", tags: ["hat", "acoustic", "one-shot"] },
+        { id: "glass-bell", name: "Glass Bell", media: `${soundsRoot}/media/glass-bell.wav`, waveform: WAVE_2, duration: "0:04", tags: ["bell", "electronic"] },
+        { id: "moss-chord", name: "Moss Chord", media: `${soundsRoot}/media/moss-chord.wav`, waveform: WAVE_1, duration: "0:03", tags: ["chords", "warm", "pad"] },
+        { id: "ember-drone", name: "Ember Drone", media: `${soundsRoot}/media/ember-drone.wav`, waveform: WAVE_2, duration: "0:06", tags: ["drone", "dark", "pad"] },
+        { id: "field-snare", name: "Field Snare", media: `${soundsRoot}/media/field-snare.wav`, waveform: WAVE_3, duration: "0:02", tags: ["snare", "one-shot"] },
       ],
     },
     soundbanks: {
@@ -226,6 +227,7 @@ export function importLibrarySound(library: LibraryState, fileName: string): { l
     name: fileName,
     media: `${library.sounds.mediaDir}/${fileName}`,
     waveform: WAVE_1,
+    duration: "0:00",
     tags: ["imported"],
   };
   return {
