@@ -44,8 +44,15 @@ V1 core ops:
   fade       params {\"direction\":\"in\"|\"out\"} (linear over the region)
   trim       params {} — current becomes only the selected region
   reverse    params {} — reverses frame order in the region
-Other ops in the epic are added by later tickets. Malformed ops fail naming
-op[i] and leave dst untouched; reruns are byte-identical.
+  slice      params {} — stores the selected region as a new named buffer;
+             requires \"name\" and leaves the current buffer unchanged
+  mix        params {\"source\":{\"ref\":\"<name>\"},\"gain\":<finite, default 1.0>}
+             — adds the named buffer into the target region, clamping at encode
+  replace    params {\"source\":{\"ref\":\"<name>\"}} — replaces the target region
+             with the full named buffer, changing the current length
+Named buffers are snapshots of earlier op results and stay unchanged.
+Malformed ops fail naming op[i] and leave dst untouched; reruns are
+byte-identical.
 
 Prints {\"dst\":...,\"frames\":...,\"sample_rate\":...,\"channels\":...}.
 
