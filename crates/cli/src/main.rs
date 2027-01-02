@@ -11,6 +11,7 @@ use interfaces::{Engine, SAMPLE_RATE};
 mod libcli;
 mod plugincli;
 mod vkey;
+mod wavcli;
 
 /// Top-level help: the command index. Every command routes `--help`/`-h` to its
 /// own dedicated rubrics below; a usage error points at the right one instead of
@@ -51,6 +52,8 @@ COMMANDS:
                                 manage global effect plugins
     prompt start|message|edit|list|show|remove|apply
                                 manage global multi-turn plugin drafts
+    wav apply <src> <dst> <ops.json>
+                                apply waveform operations to a new WAV
     instrument add|list         register an external CLAP library into a project
                                 and list the registered instruments
     daemon                      run the daemon until SIGINT/SIGTERM
@@ -688,6 +691,8 @@ fn help_for(parts: &[&str]) -> Option<&'static str> {
         ["plugin"] => plugincli::help_page("plugin"),
         ["prompt"] => plugincli::help_page("prompt"),
         ["soundbank", "plugin"] => plugincli::help_page("soundbank_plugin"),
+        ["wav"] => wavcli::help_page("wav"),
+        ["wav", "apply"] => wavcli::help_page("wav_apply"),
         ["instrument"] => Some(INSTRUMENT_HELP),
         ["instrument", "add"] => Some(INSTRUMENT_ADD_HELP),
         ["instrument", "list"] => Some(INSTRUMENT_LIST_HELP),
@@ -771,6 +776,7 @@ _carma() {
       'soundbank:manage global soundbanks'
       'plugin:manage global effect plugins'
       'prompt:manage global multi-turn plugin drafts'
+      'wav:apply waveform operations to a WAV'
       'render:render the timeline non-realtime to files'
       'instrument:register CLAP instrument libraries'
       'daemon:run the daemon until SIGINT/SIGTERM'
@@ -851,6 +857,8 @@ _carma() {
         split) opts=(--bar -c --config) ;;
         *) opts=(-c --config) ;;
       esac ;;
+    wav)
+      if (( CURRENT == 3 )); then _values 'subcommand' apply; return; fi ;;
     record)
       opts=(-p --port --input-port -o --output --out -c --config) ;;
     metronome)
@@ -877,7 +885,7 @@ _carma() {
   cmd="${COMP_WORDS[1]}"
 
   if (( COMP_CWORD == 1 )); then
-    COMPREPLY=( $(compgen -W 'devices port create record metronome config history import audio project_audio sound soundbank plugin prompt render instrument daemon synth vkey status send help completions' -- "$cur") )
+    COMPREPLY=( $(compgen -W 'devices port create record metronome config history import audio project_audio sound soundbank plugin prompt wav render instrument daemon synth vkey status send help completions' -- "$cur") )
     return
   fi
 
@@ -983,6 +991,11 @@ _carma() {
         split) opts='--bar -c --config' ;;
         *) opts='-c --config' ;;
       esac ;;
+    wav)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W 'apply' -- "$cur") )
+        return
+      fi ;;
     plugin)
       if (( COMP_CWORD == 2 )); then
         COMPREPLY=( $(compgen -W 'list show remove duplicate' -- "$cur") )
@@ -1025,6 +1038,7 @@ complete -c carma -n '__fish_use_subcommand' -a 'sound' -d 'manage global playab
 complete -c carma -n '__fish_use_subcommand' -a 'soundbank' -d 'manage global soundbanks'
 complete -c carma -n '__fish_use_subcommand' -a 'plugin' -d 'manage global effect plugins'
 complete -c carma -n '__fish_use_subcommand' -a 'prompt' -d 'manage global multi-turn plugin drafts'
+complete -c carma -n '__fish_use_subcommand' -a 'wav' -d 'apply waveform operations to a WAV'
 complete -c carma -n '__fish_use_subcommand' -a 'render' -d 'render the timeline non-realtime to files'
 complete -c carma -n '__fish_use_subcommand' -a 'instrument' -d 'register CLAP instrument libraries'
 complete -c carma -n '__fish_use_subcommand' -a 'daemon' -d 'run the daemon'
@@ -1050,6 +1064,7 @@ complete -c carma -n '__fish_seen_subcommand_from soundbank; and test (count (co
 complete -c carma -n '__fish_seen_subcommand_from soundbank; and __fish_seen_subcommand_from plugin; and test (count (commandline -opc)) -le 3' -a 'add remove enable disable refresh'
 complete -c carma -n '__fish_seen_subcommand_from plugin; and test (count (commandline -opc)) -le 2' -a 'list show remove duplicate'
 complete -c carma -n '__fish_seen_subcommand_from prompt; and test (count (commandline -opc)) -le 2' -a 'start message edit list show remove apply'
+complete -c carma -n '__fish_seen_subcommand_from wav; and test (count (commandline -opc)) -le 2' -a 'apply'
 
 # Per-command options.
 complete -c carma -n '__fish_seen_subcommand_from record' -s p -l port -l input-port -d 'input alias or output alias for its monitor'
@@ -1184,6 +1199,7 @@ fn main() -> ExitCode {
         "soundbank" => libcli::soundbank(args),
         "plugin" => plugincli::plugin(args),
         "prompt" => plugincli::prompt(args),
+        "wav" => wavcli::wav(args),
         "render" => render(args),
         "instrument" => instrument(args),
         "daemon" => daemon(args),

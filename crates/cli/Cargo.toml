@@ -17,6 +17,7 @@ daemon = { workspace = true }
 import = { workspace = true }
 render = { workspace = true }
 synth = { workspace = true }
+wav = { workspace = true }
 audio-io = { workspace = true }
 instrument = { workspace = true }
 crossterm = "0.29"

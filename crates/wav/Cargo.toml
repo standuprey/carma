@@ -2,6 +2,7 @@
 name = "wav"
 version.workspace = true
 edition.workspace = true
-description = "WAV/RIFF container read: header parsing and f32 sample decode"
+description = "WAV/RIFF container read/write: header parsing, f32 sample decode, 24-bit writer and deterministic waveform ops"
 
 [dependencies]
+serde_json.workspace = true
