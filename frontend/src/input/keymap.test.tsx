@@ -92,11 +92,12 @@ describe("keyboard keymaps", () => {
     expect(screen.getAllByRole("button", { name: "Beat instrument Snare" })).toHaveLength(2);
   });
 
-  it("cycles Lib cards by pressing the same first letter again", () => {
+  it("cycles Lib cards by pressing the same first letter again", async () => {
     render(<App />);
     press("n");
     press("l");
     press("2");
+    await screen.findByRole("button", { name: "Edit Rust Kick" });
     press("f");
     expect(document.activeElement).toHaveAttribute("aria-label", "Edit Rust Kick");
     press("r", document.activeElement ?? document.body);
@@ -134,11 +135,11 @@ describe("keyboard keymaps", () => {
     expect(screen.queryByRole("dialog", { name: "Add Beat clip" })).not.toBeInTheDocument();
   });
 
-  it("moves the Mold selection with chop-style frame keys and lists them in help", () => {
+  it("moves the Mold selection with chop-style frame keys and lists them in help", async () => {
     render(<App />);
     press("n");
     press("l");
-    fireEvent.click(screen.getByRole("button", { name: "Edit Rain Loop" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Rain Loop" }));
     press("n");
     press("r");
     fireEvent.click(screen.getByRole("tab", { name: /Mold/ }));

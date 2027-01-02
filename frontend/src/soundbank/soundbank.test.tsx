@@ -7,16 +7,16 @@ function openLib() {
   fireEvent.click(screen.getByRole("button", { name: "Lib" }));
 }
 
-function openSoundbankFromSoundbankTab(name: string) {
+async function openSoundbankFromSoundbankTab(name: string) {
   openLib();
   fireEvent.click(screen.getByRole("tab", { name: /Soundbank/ }));
-  fireEvent.click(screen.getByRole("button", { name: `Edit ${name}` }));
+  fireEvent.click(await screen.findByRole("button", { name: `Edit ${name}` }));
 }
 
-function openSoundbankFromSound(name: string) {
+async function openSoundbankFromSound(name: string) {
   openLib();
   fireEvent.click(screen.getByRole("tab", { name: /Sounds/ }));
-  fireEvent.click(screen.getByRole("button", { name: `Edit ${name}` }));
+  fireEvent.click(await screen.findByRole("button", { name: `Edit ${name}` }));
 }
 
 function pressKeys(...keys: string[]) {
@@ -43,8 +43,8 @@ function dragSoundSelection(from: number, to: number) {
 }
 
 describe("Soundbank screen", () => {
-  it("separates the Sound and Soundbank pages and keeps edits in memory", () => {
-    openSoundbankFromSoundbankTab("Moss Pad");
+  it("separates the Sound and Soundbank pages and keeps edits in memory", async () => {
+    await openSoundbankFromSoundbankTab("Moss Pad");
 
     expect(screen.getByRole("heading", { name: "Soundbank" })).toBeInTheDocument();
     expect(screen.getByLabelText("Soundbank name")).toHaveValue("Moss Pad");
@@ -68,8 +68,8 @@ describe("Soundbank screen", () => {
     expect(screen.getByLabelText("Sound name")).toHaveValue("Moss Chord Wide");
   });
 
-  it("assigns and unassigns the selected sound from the current soundbank", () => {
-    openSoundbankFromSound("Moss Chord");
+  it("assigns and unassigns the selected sound from the current soundbank", async () => {
+    await openSoundbankFromSound("Moss Chord");
 
     expect(screen.getByRole("button", { name: "Unassign" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Unassign" }));
@@ -95,8 +95,8 @@ describe("Soundbank screen", () => {
     expect(screen.getByRole("button", { name: "Assign sound to C3" })).toBeInTheDocument();
   });
 
-  it("assigns sounds to drum pads and keys and switches the explicit type", () => {
-    openSoundbankFromSoundbankTab("Rust Kit");
+  it("assigns sounds to drum pads and keys and switches the explicit type", async () => {
+    await openSoundbankFromSoundbankTab("Rust Kit");
 
     expect(screen.getByRole("button", { name: "Drum" })).toHaveAttribute("aria-pressed", "true");
     expect(within(screen.getByRole("button", { name: "Replace sound on Pad 1" })).getByText("Rust Kick")).toBeInTheDocument();
@@ -118,8 +118,8 @@ describe("Soundbank screen", () => {
     expect(screen.getByRole("button", { name: "Replace sound on Pad 1" })).toBeInTheDocument();
   });
 
-  it("previews plugin slots with components and opens the generating discussion", () => {
-    openSoundbankFromSoundbankTab("Moss Pad");
+  it("previews plugin slots with components and opens the generating discussion", async () => {
+    await openSoundbankFromSoundbankTab("Moss Pad");
     expect(within(screen.getByRole("region", { name: "Plugin slots" })).getByText("Tape Saturation")).toBeInTheDocument();
     expect(screen.getByText("Drive")).toBeInTheDocument();
     expect(screen.getByText("Room Reverb")).toBeInTheDocument();
@@ -143,8 +143,8 @@ describe("Soundbank screen", () => {
     expect(screen.queryByRole("complementary", { name: "Plugin generation chat" })).not.toBeInTheDocument();
   });
 
-  it("keeps plugin slots independent on the Sound and Soundbank pages and records a sound prompt", () => {
-    openSoundbankFromSoundbankTab("Moss Pad");
+  it("keeps plugin slots independent on the Sound and Soundbank pages and records a sound prompt", async () => {
+    await openSoundbankFromSoundbankTab("Moss Pad");
 
     fireEvent.click(screen.getByRole("button", { name: "Add plugin slot" }));
     expect(screen.getByRole("button", { name: "Remove plugin slot plugin4" })).toBeInTheDocument();
@@ -174,8 +174,8 @@ describe("Soundbank screen", () => {
     expect(screen.getByRole("button", { name: "Remove plugin slot plugin4" })).toBeInTheDocument();
   });
 
-  it("detects pitch on the selected sound and assigns that sound to all available notes when pitch is defined", () => {
-    openSoundbankFromSound("Field Snare");
+  it("detects pitch on the selected sound and assigns that sound to all available notes when pitch is defined", async () => {
+    await openSoundbankFromSound("Field Snare");
 
     expect(screen.getByLabelText("Sound name")).toHaveValue("Field Snare");
     expect(screen.getByText("Not detected")).toBeInTheDocument();
@@ -195,7 +195,7 @@ describe("Soundbank screen", () => {
   });
 
   it("opens Edit waveform on the selected sound, cancels without changes, and applies Trim to update it", async () => {
-    openSoundbankFromSound("Moss Chord");
+    await openSoundbankFromSound("Moss Chord");
     const waveBefore = document.querySelector(".sound-wave path")?.getAttribute("d");
     fireEvent.click(screen.getByRole("button", { name: "Edit waveform" }));
     expect(screen.getByRole("button", { name: "Trim" })).toBeDisabled();

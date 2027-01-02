@@ -1,6 +1,11 @@
 import "@testing-library/jest-dom/vitest";
-import { afterEach } from "vitest";
+import { afterEach, beforeEach } from "vitest";
+import { seedLibraryFallback } from "./seedCatalog";
 import { cleanup } from "@testing-library/react";
+
+beforeEach(() => {
+  seedLibraryFallback();
+});
 
 afterEach(() => {
   cleanup();

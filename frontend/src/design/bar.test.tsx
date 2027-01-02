@@ -26,8 +26,9 @@ describe("Bar rows", () => {
     expect(within(beatSection).queryByRole("button", { name: /Beat B/ })).not.toBeInTheDocument();
   });
 
-  it("updates mute, gain and a single row's kit in memory", () => {
+  it("updates mute, gain and a single row's kit in memory", async () => {
     render(<App />);
+    await screen.findByRole("button", { name: "Hat kit Rust Kit" });
     const mute = screen.getByRole("button", { name: "Mute beat" });
     fireEvent.click(mute);
     expect(mute).toHaveAttribute("aria-pressed", "true");
@@ -44,8 +45,9 @@ describe("Bar rows", () => {
     expect(screen.getByRole("button", { name: "Kick kit Rust Kit" })).toBeInTheDocument();
   });
 
-  it("offers CLAP fixtures on pad note kits and selects notes, chords and octaves", () => {
+  it("offers CLAP fixtures on pad note kits and selects notes, chords and octaves", async () => {
     render(<App />);
+    await screen.findByRole("button", { name: "Hat kit Rust Kit" });
     fireEvent.click(screen.getByRole("button", { name: "Pad note C4" }));
     const padOptions = screen.getByRole("group", { name: "Pad note C4 options" });
     fireEvent.click(within(padOptions).getByRole("button", { name: "C#" }));

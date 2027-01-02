@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type Dispatch } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type Dispatch } from "react";
 import { Play, Search, Square, X } from "lucide-react";
 import {
   LIBRARY_TAGS,
@@ -6,6 +6,12 @@ import {
   filterSoundbanksByType,
   findFirstSoundbankForSound,
   soundbankTypeLabel,
+  loadLibrary,
+  importAudioFile,
+  importSoundFile,
+  deleteAudioCommand,
+  deleteSoundCommand,
+  deleteSoundbankCommand,
   type LibraryAudio,
   type LibrarySound,
   type LibrarySoundbank,
@@ -15,6 +21,7 @@ import {
 import type { ShellAction, ShellState } from "../state/shellState";
 import { useKeymap } from "../input/keymap";
 import RovingList from "../input/RovingList";
+import { selectedFilePath } from "../platform";
 import "./library.css";
 
 type ItemKind = "audio" | "sound" | "soundbank";
@@ -58,7 +65,26 @@ export default function LibraryScreen({ state, dispatch }: LibraryScreenProps) {
   const [soundbankFilter, setSoundbankFilter] = useState<SoundbankFilter>("all");
   const [preview, setPreview] = useState<PreviewState | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+
+  const refresh = useCallback(async () => {
+    try {
+      const next = await loadLibrary();
+      dispatch({ type: "setLibrary", library: next });
+      setError(null);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    }
+  }, [dispatch]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const showError = (caught: unknown) => {
+    setError(caught instanceof Error ? caught.message : String(caught));
+  };
 
   const counts: Record<LibraryTab, number> = {
     audios: library.audios.audios.length,
@@ -84,28 +110,39 @@ export default function LibraryScreen({ state, dispatch }: LibraryScreenProps) {
     setPreview((current) => (current?.kind === kind && current.id === id ? null : { kind, id, name }));
   };
 
-  const handleFile = (kind: "audios" | "sounds") => (event: ChangeEvent<HTMLInputElement>) => {
+  const handleFile = (kind: "audios" | "sounds") => async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0];
-    if (file) {
-      dispatch({
-        type: kind === "audios" ? "importLibraryAudio" : "importLibrarySound",
-        name: file.name,
-      });
-    }
     event.currentTarget.value = "";
+    if (!file) return;
+    try {
+      const next =
+        kind === "audios"
+          ? await importAudioFile(selectedFilePath(file), file.name)
+          : await importSoundFile(selectedFilePath(file), file.name);
+      dispatch({ type: "setLibrary", library: next });
+      setError(null);
+    } catch (caught) {
+      showError(caught);
+    }
   };
 
-  const confirmDelete = () => {
+  const confirmDelete = async () => {
     if (!pendingDelete) return;
-    if (pendingDelete.kind === "audio") {
-      dispatch({ type: "deleteLibraryAudio", id: pendingDelete.id });
-    } else if (pendingDelete.kind === "sound") {
-      dispatch({ type: "deleteLibrarySound", id: pendingDelete.id });
-    } else {
-      dispatch({ type: "deleteLibrarySoundbank", id: pendingDelete.id });
-    }
-    if (preview?.kind === pendingDelete.kind && preview.id === pendingDelete.id) {
-      setPreview(null);
+    const target = pendingDelete;
+    try {
+      const next =
+        target.kind === "audio"
+          ? await deleteAudioCommand(target.id)
+          : target.kind === "sound"
+            ? await deleteSoundCommand(target.id)
+            : await deleteSoundbankCommand(target.id);
+      dispatch({ type: "setLibrary", library: next });
+      if (preview?.kind === target.kind && preview.id === target.id) {
+        setPreview(null);
+      }
+      setError(null);
+    } catch (caught) {
+      showError(caught);
     }
     setPendingDelete(null);
   };
@@ -405,6 +442,14 @@ export default function LibraryScreen({ state, dispatch }: LibraryScreenProps) {
             {visibleCount} {TAB_NOUNS[tab]}
           </span>
         </div>
+        {error && (
+          <div className="lib-error" role="alert">
+            <span>{error}</span>
+            <button type="button" className="btn ghost small" onClick={() => void refresh()}>
+              Retry
+            </button>
+          </div>
+        )}
 
         <div className="lib-grid-wrap">
           {tab === "soundbanks" && soundbankEntries.length === 0 && (
@@ -443,7 +488,7 @@ export default function LibraryScreen({ state, dispatch }: LibraryScreenProps) {
         <div className="modal-confirm" role="dialog" aria-modal="true" aria-label={`Delete ${pendingDelete.name}?`}>
           <div className="modal-card">
             <h2>Delete “{pendingDelete.name}”?</h2>
-            <p>This removes it from the in-memory library. Nothing is written to disk.</p>
+            <p>This removes it from the global library and its WAV file.</p>
             <RovingList className="modal-actions">
               <button type="button" className="btn" data-list-item autoFocus onClick={() => setPendingDelete(null)}>Cancel</button>
               <button type="button" className="btn danger" data-list-item onClick={confirmDelete}>Delete</button>

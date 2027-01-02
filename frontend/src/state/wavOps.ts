@@ -55,15 +55,21 @@ export interface WavApplyArgs {
   waveform: string;
   durationSeconds: number;
   ops: WavOpsDocument;
+  src?: string;
+  dst?: string;
 }
 
-export interface WavApplyResult {
+export interface WavFileInfo {
   waveform: string;
   duration: string;
   durationSeconds: number;
   frames: number;
   sampleRate: number;
   channels: number;
+}
+
+export interface WavApplyResult extends WavFileInfo {
+  dst?: string;
 }
 
 export const WAV_SAMPLE_RATE = 48000;

@@ -19,3 +19,4 @@ tauri = { version = "2", features = [] }
 midir = "0.10"
 serde.workspace = true
 serde_json.workspace = true
+wav = { workspace = true }

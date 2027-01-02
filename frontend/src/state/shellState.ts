@@ -103,6 +103,7 @@ export type ShellAction =
   | { type: "openScreen"; screen: Screen }
   | { type: "openLibrarySoundbank"; target: LibraryTarget }
   | { type: "openLibraryAudio"; id: string }
+  | { type: "setLibrary"; library: LibraryState }
   | { type: "importLibraryAudio"; name: string }
   | { type: "importLibrarySound"; name: string }
   | { type: "deleteLibraryAudio"; id: string }
@@ -809,6 +810,52 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
           ? { audio: recAudioFromLibraryAudio(audio), saved: true, history: [], wavOpen: false }
           : createInitialRecState(),
         librarySelection: { ...state.librarySelection, audioId: action.id },
+      };
+    }
+    case "setLibrary": {
+      const validSounds = new Set(action.library.sounds.sounds.map((sound) => sound.id));
+      let soundbank = state.soundbank;
+      const fresh =
+        action.library.soundbanks.soundbanks.some((bank) => !soundbank.keysByBank[bank.id])
+          ? createInitialSoundbankEditor(action.library)
+          : null;
+      if (fresh) {
+        soundbank = {
+          ...soundbank,
+          keysByBank: { ...soundbank.keysByBank, ...fresh.keysByBank },
+          padsByBank: { ...soundbank.padsByBank, ...fresh.padsByBank },
+          pluginSlotsByBank: { ...soundbank.pluginSlotsByBank, ...fresh.pluginSlotsByBank },
+          draftIdByBank: { ...soundbank.draftIdByBank, ...fresh.draftIdByBank },
+          pitchBySound: { ...soundbank.pitchBySound, ...fresh.pitchBySound },
+          pluginSlotsBySound: { ...soundbank.pluginSlotsBySound, ...fresh.pluginSlotsBySound },
+          draftIdBySound: { ...soundbank.draftIdBySound, ...fresh.draftIdBySound },
+        };
+      }
+      const prune = (assignments: Record<string, string | null>) =>
+        Object.fromEntries(
+          Object.entries(assignments).map(([key, soundId]) => [
+            key,
+            soundId && validSounds.has(soundId) ? soundId : null,
+          ]),
+        );
+      const keepValid = <T,>(entries: Record<string, T>) =>
+        Object.fromEntries(Object.entries(entries).filter(([soundId]) => validSounds.has(soundId)));
+      soundbank = {
+        ...soundbank,
+        keysByBank: Object.fromEntries(
+          Object.entries(soundbank.keysByBank).map(([bankId, assignments]) => [bankId, prune(assignments)]),
+        ),
+        padsByBank: Object.fromEntries(
+          Object.entries(soundbank.padsByBank).map(([bankId, assignments]) => [bankId, prune(assignments)]),
+        ),
+        pluginSlotsBySound: keepValid(soundbank.pluginSlotsBySound),
+        draftIdBySound: keepValid(soundbank.draftIdBySound),
+        pitchBySound: keepValid(soundbank.pitchBySound),
+      };
+      return {
+        ...state,
+        library: action.library,
+        soundbank,
       };
     }
     case "importLibraryAudio":
