@@ -403,7 +403,7 @@ written atomically (temp beside `dst`, fsync, rename) and validation errors
 name `op[i]` (top-level document errors name the ops file) while leaving
 existing `dst` untouched. Runs with no daemon, device, project or library;
 see [docs/wav-ops.md](docs/wav-ops.md) for the full contract and `fn` grammar
-and [docs/tests/15-wav.md](docs/tests/15-wav.md) for the listening sheet.
+and [docs/tests/14-wav.md](docs/tests/14-wav.md) for the listening sheet.
 `carma wav apply` is file-in/file-out and registers nothing: `carma sound chop`
 remains the global-audio region→`lib/sounds` wrapper (sharing the same region
 slicing and 24-bit write path with `audio split`/`project_audio split`), and
