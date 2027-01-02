@@ -30,13 +30,23 @@ enum Region {
 enum OpKind {
     Gain(f64),
     Normalize(f64),
-    Fade { out: bool },
+    Fade {
+        out: bool,
+    },
     Trim,
     Reverse,
     Slice,
-    Mix { source: String, gain: f64 },
-    Replace { source: String },
-    PitchShift { semitones: f64, preserve_duration: bool },
+    Mix {
+        source: String,
+        gain: f64,
+    },
+    Replace {
+        source: String,
+    },
+    PitchShift {
+        semitones: f64,
+        preserve_duration: bool,
+    },
     TimeStretch(f64),
     Fn(Expr),
 }
@@ -559,7 +569,7 @@ pub fn apply_ops(src: &Path, dst: &Path, ops_path: &Path) -> Result<ApplySummary
     }
     let ops_text = std::fs::read_to_string(ops_path)
         .map_err(|e| format!("cannot read ops document {}: {e}", ops_path.display()))?;
-    let ops = parse_document(&ops_text)?;
+    let ops = parse_document(&ops_text).map_err(|e| format!("{}: {e}", ops_path.display()))?;
 
     let wav = parse_wav(src)?;
     validate_coding(src, &wav)?;

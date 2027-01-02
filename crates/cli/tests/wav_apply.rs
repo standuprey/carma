@@ -413,6 +413,10 @@ fn malformed_ops_fail_naming_the_index_and_leave_existing_dst_untouched() {
         &["wav", "apply", "in.wav", "dst.wav", "ops.json"],
     ));
     assert!(err.contains("JSON") || err.contains("json"), "{err}");
+    assert!(
+        err.contains("ops.json"),
+        "top-level error must name the ops document: {err}"
+    );
     assert_eq!(std::fs::read(dir.join("dst.wav")).unwrap(), b"keep");
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -1218,7 +1222,9 @@ fn pitch_shift_without_preserve_duration_scales_length_and_pitch() {
     let sine = sine_wave(frames, 48_000, 440.0, 0.5);
     write_wav_24(&dir.join("in.wav"), 1, 48_000, &sine);
 
-    for (semitones, expected_frames, expected_hz) in [(12, 24_000usize, 880.0), (-12, 96_000usize, 220.0)] {
+    for (semitones, expected_frames, expected_hz) in
+        [(12, 24_000usize, 880.0), (-12, 96_000usize, 220.0)]
+    {
         std::fs::write(
             dir.join("ops.json"),
             format!(
@@ -1232,7 +1238,10 @@ fn pitch_shift_without_preserve_duration_scales_length_and_pitch() {
         ));
         assert_eq!(out["frames"], expected_frames as u64);
         let facts = read_wav(&dir.join("out.wav"));
-        assert_eq!((facts.bits, facts.channels, facts.frames), (24, 1, expected_frames));
+        assert_eq!(
+            (facts.bits, facts.channels, facts.frames),
+            (24, 1, expected_frames)
+        );
         let got = estimate_frequency(&facts, 0, expected_frames / 10, expected_frames * 8 / 10);
         assert_freq_near(got, expected_hz, "pitch-shift without preserve duration");
     }
@@ -1242,10 +1251,19 @@ fn pitch_shift_without_preserve_duration_scales_length_and_pitch() {
         r#"{"ops":[{"op":"pitch-shift","region":{"start":0,"end":48000},"params":{"semitones":12,"preserve_duration":"no"}}]}"#,
     )
     .unwrap();
-    let err = fail(&carma(&dir, &["wav", "apply", "in.wav", "bad.wav", "ops.json"]));
+    let err = fail(&carma(
+        &dir,
+        &["wav", "apply", "in.wav", "bad.wav", "ops.json"],
+    ));
     assert!(err.contains("op[0]"), "error must name op index: {err}");
-    assert!(err.contains("preserve_duration"), "error must name param: {err}");
-    assert!(!dir.join("bad.wav").exists(), "failed apply must not write dst");
+    assert!(
+        err.contains("preserve_duration"),
+        "error must name param: {err}"
+    );
+    assert!(
+        !dir.join("bad.wav").exists(),
+        "failed apply must not write dst"
+    );
     std::fs::remove_dir_all(&dir).ok();
 }
 
