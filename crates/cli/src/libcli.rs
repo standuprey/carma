@@ -5,7 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use config::library::{self, load_audios, load_soundbanks, load_sounds, BankType, NoteChange};
+use config::library::{
+    self, load_audios, load_soundbanks, load_sounds, BankType, MediaUpdate, NoteChange,
+};
 use serde_json::{json, Value};
 
 const AUDIO_HELP: &str = "\
@@ -13,6 +15,7 @@ carma audio — manage global audio files and split audio by bars
 
 USAGE:
     carma audio add <name> <file> [--id <id>]
+    carma audio set <id> [--name <name>] [--file <wav>]
     carma audio split <input> [--bar <n>] [--bpm <bpm>]
     carma audio list
     carma audio show <id>
@@ -143,7 +146,7 @@ carma sound — manage global playable sounds
 
 USAGE:
     carma sound add <name> <file> [--id <id>] [--gain <g>] [--note <0..127>]
-    carma sound set <id> [--name <name>] [--gain <g>] [--note <0..127> | --clear-note]
+    carma sound set <id> [--name <name>] [--gain <g>] [--note <0..127> | --clear-note] [--file <wav>]
     carma sound chop <audio-id> <name> --start <frame> --end <frame> [--id <sound-id>]
     carma sound list
     carma sound show <id>
@@ -234,6 +237,7 @@ pub fn audio(mut args: impl Iterator<Item = String>) -> ExitCode {
     };
     match sub.as_str() {
         "add" => audio_add(args),
+        "set" => audio_set(args),
         "split" => audio_split(args),
         "list" => {
             if let Some(extra) = args.next() {
@@ -300,6 +304,101 @@ fn audio_add(mut args: impl Iterator<Item = String>) -> ExitCode {
     match import::add_audio(name, &file, id.as_deref()) {
         Ok((entry, _)) => print_json(&entry.to_value()),
         Err(e) => fail("audio add failed", e),
+    }
+}
+
+static STAGE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Validates a replacement WAV and copies it to a hidden staging file beside
+/// the target catalog media so the swap stays same-filesystem and atomic.
+fn stage_replacement(input: &Path, dir: &Path) -> Result<(PathBuf, library::LibraryFacts), String> {
+    let wav = wav::parse_wav(input)?;
+    wav::validate_coding(input, &wav)?;
+    if wav.sample_rate != interfaces::SAMPLE_RATE || !(wav.channels == 1 || wav.channels == 2) {
+        return Err(format!(
+            "{} must be a 48 kHz mono or stereo WAV",
+            input.display()
+        ));
+    }
+    let bytes_per_sample = u64::from(wav.bits / 8);
+    let bytes_per_frame = u64::from(wav.channels) * bytes_per_sample;
+    if bytes_per_frame == 0 || wav.data_bytes % bytes_per_frame != 0 {
+        return Err(format!("{} has truncated sample data", input.display()));
+    }
+    std::fs::create_dir_all(dir)
+        .map_err(|e| format!("create catalog dir {}: {e}", dir.display()))?;
+    let seq = STAGE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temp = dir.join(format!(".incoming.{}.{seq}.wav", std::process::id()));
+    if let Err(e) = std::fs::copy(input, &temp) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("cannot read {}: {e}", input.display()));
+    }
+    if let Err(e) = std::fs::File::open(&temp).and_then(|f| f.sync_all()) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("sync {}: {e}", temp.display()));
+    }
+    Ok((
+        temp.clone(),
+        library::LibraryFacts {
+            sample_rate: wav.sample_rate,
+            channels: wav.channels,
+            frames: wav.data_bytes / bytes_per_frame,
+        },
+    ))
+}
+
+fn audio_set(mut args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma audio --help' for usage";
+    let mut id: Option<String> = None;
+    let mut name: Option<String> = None;
+    let mut file: Option<PathBuf> = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--name" => match take_value(&arg, &mut args, HINT) {
+                Ok(v) => name = Some(v),
+                Err(c) => return c,
+            },
+            "--file" => match take_value(&arg, &mut args, HINT) {
+                Ok(v) => file = Some(PathBuf::from(v)),
+                Err(c) => return c,
+            },
+            "--help" | "-h" => {
+                println!("{AUDIO_HELP}");
+                return ExitCode::SUCCESS;
+            }
+            other if other.starts_with('-') => {
+                return usage(&format!("unknown option: {other}"), HINT)
+            }
+            other => {
+                if id.is_some() {
+                    return usage(&format!("unexpected argument: {other}"), HINT);
+                }
+                id = Some(other.to_string());
+            }
+        }
+    }
+    let Some(id) = id else {
+        return usage("audio set needs an id", HINT);
+    };
+    let staged = match file {
+        Some(path) => match stage_replacement(&path, &config::audios_dir()) {
+            Ok(staged) => Some(staged),
+            Err(e) => return fail("audio set failed", e),
+        },
+        None => None,
+    };
+    let media = staged.as_ref().map(|(path, facts)| MediaUpdate {
+        staged: path.as_path(),
+        facts: *facts,
+    });
+    match library::set_audio(&id, name.as_deref(), media) {
+        Ok(entry) => print_json(&entry.to_value()),
+        Err(e) => {
+            if let Some((path, _)) = staged {
+                let _ = std::fs::remove_file(path);
+            }
+            fail("audio set failed", e)
+        }
     }
 }
 
@@ -431,6 +530,7 @@ fn sound_set(mut args: impl Iterator<Item = String>) -> ExitCode {
     let mut gain: Option<f64> = None;
     let mut note = NoteChange::Keep;
     let mut note_flag = false;
+    let mut file: Option<PathBuf> = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--name" => match take_value(&arg, &mut args, hint) {
@@ -455,6 +555,10 @@ fn sound_set(mut args: impl Iterator<Item = String>) -> ExitCode {
                         Err(c) => return c,
                     }
                 }
+                Err(c) => return c,
+            },
+            "--file" => match take_value(&arg, &mut args, hint) {
+                Ok(v) => file = Some(PathBuf::from(v)),
                 Err(c) => return c,
             },
             "--clear-note" => {
@@ -482,9 +586,25 @@ fn sound_set(mut args: impl Iterator<Item = String>) -> ExitCode {
     let Some(id) = id else {
         return usage("sound set needs an id", hint);
     };
-    match library::set_sound(&id, name.as_deref(), gain, note) {
+    let staged = match file {
+        Some(path) => match stage_replacement(&path, &config::sounds_dir()) {
+            Ok(staged) => Some(staged),
+            Err(e) => return fail("sound set failed", e),
+        },
+        None => None,
+    };
+    let media = staged.as_ref().map(|(path, facts)| MediaUpdate {
+        staged: path.as_path(),
+        facts: *facts,
+    });
+    match library::set_sound(&id, name.as_deref(), gain, note, media) {
         Ok(entry) => print_json(&entry.to_value()),
-        Err(e) => fail("sound set failed", e),
+        Err(e) => {
+            if let Some((path, _)) = staged {
+                let _ = std::fs::remove_file(path);
+            }
+            fail("sound set failed", e)
+        }
     }
 }
 

@@ -668,3 +668,139 @@ fn import_appends_project_refs_and_audio_track_resolves_library_frames() {
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn audio_and_sound_set_update_names_and_replace_media_atomically() {
+    let (dir, data) = scratch("set_media");
+    let first = dir.join("first.wav");
+    let second = dir.join("second.wav");
+    let corrupt = dir.join("corrupt.wav");
+    write_wav(&first, 48_000, 24, 100, 0.25);
+    write_wav(&second, 48_000, 24, 240, 0.75);
+    std::fs::write(&corrupt, b"not a wav").unwrap();
+
+    let audio = ok_json(&carma(
+        &dir,
+        &data,
+        &["audio", "add", "Original", first.to_str().unwrap()],
+    ));
+    let audio_id = audio["id"].as_str().unwrap().to_string();
+    let audio_media = data.join("lib/audios").join(audio["path"].as_str().unwrap());
+    assert_eq!(audio["frames"], 100);
+
+    let renamed = ok_json(&carma(
+        &dir,
+        &data,
+        &["audio", "set", &audio_id, "--name", "Renamed"],
+    ));
+    assert_eq!(renamed["name"], "Renamed");
+    assert_eq!(renamed["frames"], 100);
+
+    let replaced = ok_json(&carma(
+        &dir,
+        &data,
+        &[
+            "audio",
+            "set",
+            &audio_id,
+            "--file",
+            second.to_str().unwrap(),
+        ],
+    ));
+    assert_eq!(replaced["name"], "Renamed");
+    assert_eq!(replaced["frames"], 240);
+    assert_eq!(replaced["sample_rate"], 48_000);
+    assert_eq!(replaced["channels"], 2);
+    assert_eq!(
+        std::fs::read(&audio_media).unwrap(),
+        std::fs::read(&second).unwrap()
+    );
+
+    let audio_catalog = data.join("lib/audios/audios.json");
+    let before_audio = std::fs::read(&audio_catalog).unwrap();
+    let before_audio_media = std::fs::read(&audio_media).unwrap();
+    let err = fail(&carma(
+        &dir,
+        &data,
+        &[
+            "audio",
+            "set",
+            &audio_id,
+            "--file",
+            corrupt.to_str().unwrap(),
+        ],
+    ));
+    assert!(err.contains("corrupt.wav"), "{err}");
+    assert_eq!(std::fs::read(&audio_catalog).unwrap(), before_audio);
+    assert_eq!(std::fs::read(&audio_media).unwrap(), before_audio_media);
+    let missing = fail(&carma(
+        &dir,
+        &data,
+        &["audio", "set", "nope", "--name", "Nope"],
+    ));
+    assert!(missing.contains("unknown audio id nope"), "{missing}");
+
+    let sound = ok_json(&carma(
+        &dir,
+        &data,
+        &[
+            "sound",
+            "add",
+            "Kick",
+            first.to_str().unwrap(),
+            "--gain",
+            "1.5",
+            "--note",
+            "36",
+        ],
+    ));
+    let sound_id = sound["id"].as_str().unwrap().to_string();
+    let sound_media = data.join("lib/sounds").join(sound["path"].as_str().unwrap());
+
+    let updated = ok_json(&carma(
+        &dir,
+        &data,
+        &[
+            "sound",
+            "set",
+            &sound_id,
+            "--name",
+            "Kick Drum",
+            "--file",
+            second.to_str().unwrap(),
+        ],
+    ));
+    assert_eq!(updated["name"], "Kick Drum");
+    assert_eq!(updated["gain"], 1.5);
+    assert_eq!(updated["note"], 36);
+    assert_eq!(
+        std::fs::read(&sound_media).unwrap(),
+        std::fs::read(&second).unwrap()
+    );
+
+    let sound_catalog = data.join("lib/sounds/sounds.json");
+    let before_sound = std::fs::read(&sound_catalog).unwrap();
+    let before_sound_media = std::fs::read(&sound_media).unwrap();
+    let err = fail(&carma(
+        &dir,
+        &data,
+        &[
+            "sound",
+            "set",
+            &sound_id,
+            "--file",
+            corrupt.to_str().unwrap(),
+        ],
+    ));
+    assert!(err.contains("corrupt.wav"), "{err}");
+    assert_eq!(std::fs::read(&sound_catalog).unwrap(), before_sound);
+    assert_eq!(std::fs::read(&sound_media).unwrap(), before_sound_media);
+    let missing = fail(&carma(
+        &dir,
+        &data,
+        &["sound", "set", "nope", "--name", "Nope"],
+    ));
+    assert!(missing.contains("unknown sound id nope"), "{missing}");
+
+    std::fs::remove_dir_all(&dir).ok();
+}

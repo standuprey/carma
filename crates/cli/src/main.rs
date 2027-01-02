@@ -38,7 +38,7 @@ COMMANDS:
                                 inspect or move through project snapshots
     import <file>...            convert audio files into the global library and
                                 append project source references
-    audio add|split|list|show|remove
+    audio add|set|split|list|show|remove
                                 manage global audio files and split by bars
     project_audio list|show|remove|link|split
                                 manage project-local audio sources
@@ -819,16 +819,17 @@ _carma() {
     completions)
       if (( CURRENT == 3 )); then _values 'shell' zsh bash fish; return; fi ;;
     audio)
-      if (( CURRENT == 3 )); then _values 'subcommand' add split list show remove; return; fi
+      if (( CURRENT == 3 )); then _values 'subcommand' add set split list show remove; return; fi
       case "${words[3]}" in
         split) opts=(--bar --bpm -c --config) ;;
+        set) opts=(--name --file) ;;
         *) opts=(--id) ;;
       esac ;;
     sound)
       if (( CURRENT == 3 )); then _values 'subcommand' add set chop list show remove; return; fi
       case "${words[3]}" in
         chop) opts=(--start --end --id) ;;
-        *) opts=(--id --gain --note --name --clear-note) ;;
+        *) opts=(--id --gain --note --name --clear-note --file) ;;
       esac ;;
     soundbank)
       if (( CURRENT == 3 )); then _values 'subcommand' add set duplicate remove list show assign unassign plugin; return; fi
@@ -933,11 +934,12 @@ _carma() {
       fi ;;
     audio)
       if (( COMP_CWORD == 2 )); then
-        COMPREPLY=( $(compgen -W 'add split list show remove' -- "$cur") )
+        COMPREPLY=( $(compgen -W 'add set split list show remove' -- "$cur") )
         return
       fi
       case "${COMP_WORDS[2]}" in
         split) opts='--bar --bpm' ;;
+        set) opts='--name --file' ;;
         *) opts='--id' ;;
       esac ;;
     sound)
@@ -947,7 +949,7 @@ _carma() {
       fi
       case "${COMP_WORDS[2]}" in
         chop) opts='--start --end --id' ;;
-        *) opts='--id --gain --note --name --clear-note' ;;
+        *) opts='--id --gain --note --name --clear-note --file' ;;
       esac ;;
     soundbank)
       if (( COMP_CWORD == 2 )); then
@@ -1057,7 +1059,7 @@ complete -c carma -n '__fish_seen_subcommand_from config; and test (count (comma
 complete -c carma -n '__fish_seen_subcommand_from history; and test (count (commandline -opc)) -le 2' -a 'list restore undo redo'
 complete -c carma -n '__fish_seen_subcommand_from port; and test (count (commandline -opc)) -le 2' -a 'list bind unbind'
 complete -c carma -n '__fish_seen_subcommand_from completions; and test (count (commandline -opc)) -le 2' -a 'zsh bash fish'
-complete -c carma -n '__fish_seen_subcommand_from audio; and test (count (commandline -opc)) -le 2' -a 'add split list show remove'
+complete -c carma -n '__fish_seen_subcommand_from audio; and test (count (commandline -opc)) -le 2' -a 'add set split list show remove'
 complete -c carma -n '__fish_seen_subcommand_from project_audio; and test (count (commandline -opc)) -le 2' -a 'list show remove link split'
 complete -c carma -n '__fish_seen_subcommand_from sound; and test (count (commandline -opc)) -le 2' -a 'add set chop list show remove'
 complete -c carma -n '__fish_seen_subcommand_from soundbank; and test (count (commandline -opc)) -le 2' -a 'add set duplicate remove list show assign unassign plugin'
@@ -1073,6 +1075,9 @@ complete -c carma -n '__fish_seen_subcommand_from record; or __fish_seen_subcomm
 complete -c carma -n '__fish_seen_subcommand_from audio; and __fish_seen_subcommand_from split' -l bar -r -d 'bars per slice'
 complete -c carma -n '__fish_seen_subcommand_from project_audio; and __fish_seen_subcommand_from split' -l bar -r -d 'bars per slice'
 complete -c carma -n '__fish_seen_subcommand_from audio; and __fish_seen_subcommand_from split' -l bpm -r -d 'standalone tempo override'
+complete -c carma -n '__fish_seen_subcommand_from audio; and __fish_seen_subcommand_from set' -l name -r -d 'audio name'
+complete -c carma -n '__fish_seen_subcommand_from audio; and __fish_seen_subcommand_from set' -l file -r -d 'replacement wav'
+complete -c carma -n '__fish_seen_subcommand_from sound; and __fish_seen_subcommand_from set' -l file -r -d 'replacement wav'
 complete -c carma -n '__fish_seen_subcommand_from sound; and __fish_seen_subcommand_from chop' -l start -r -d 'first frame'
 complete -c carma -n '__fish_seen_subcommand_from sound; and __fish_seen_subcommand_from chop' -l end -r -d 'frame after region'
 complete -c carma -n '__fish_seen_subcommand_from sound; and __fish_seen_subcommand_from chop' -l id -r -d 'explicit sound id'
