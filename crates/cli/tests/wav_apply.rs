@@ -535,6 +535,11 @@ fn help_and_completions_document_wav_apply() {
                 "slice",
                 "mix",
                 "replace",
+                "fn",
+                "expr",
+                "sample_rate",
+                "clamp",
+                "nesting",
             ],
         ),
         (vec!["help", "wav"], vec!["apply"]),
@@ -778,6 +783,348 @@ fn compose_ops_reject_bad_refs_and_params_naming_the_op_index() {
             "doc {idx} must not touch dst"
         );
         assert!(temp_leftovers(&dir).is_empty(), "doc {idx} left temp files");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn fn_tone_inversion_ramp_channel_formula_clamping_and_rerun_determinism() {
+    let dir = scratch("fn_core");
+    let frames = 68usize;
+    let mut input = vec![0i32; frames * 2];
+    for f in 48..60 {
+        input[f * 2] = 2_097_152;
+        input[f * 2 + 1] = -2_097_152;
+    }
+    for f in 64..frames {
+        input[f * 2] = 1_234_567 + f as i32;
+        input[f * 2 + 1] = -765_432 - f as i32;
+    }
+    write_wav_24(&dir.join("in.wav"), 2, 48_000, &input);
+    std::fs::write(
+        dir.join("ops.json"),
+        r#"{"ops":[
+  {"op":"fn","region":{"start":0,"end":48},"params":{"expr":"0.5 * sin(2 * pi * 440 * t)"}},
+  {"op":"fn","region":{"start":48,"end":52},"params":{"expr":"-x"}},
+  {"op":"fn","region":{"start":52,"end":56},"params":{"expr":"i / n"}},
+  {"op":"fn","region":{"start":56,"end":60},"params":{"expr":"ch"}},
+  {"op":"fn","region":{"start":60,"end":64},"params":{"expr":"ch * 4 - 2"}}
+]}"#,
+    )
+    .unwrap();
+    let out = ok_json(&carma(
+        &dir,
+        &["wav", "apply", "in.wav", "out.wav", "ops.json"],
+    ));
+    assert_eq!(out["frames"], 68);
+    let facts = read_wav(&dir.join("out.wav"));
+    for f in 0..48usize {
+        let t = f as f64 / 48_000.0;
+        let phase = 2.0 * std::f64::consts::PI * 440.0 * t;
+        let expected = (0.5 * phase.sin()) as f32;
+        for c in 0..2usize {
+            assert_eq!(
+                facts.samples[f * 2 + c],
+                encode24(expected),
+                "tone frame {f} channel {c}"
+            );
+        }
+    }
+    for f in 48..52usize {
+        for c in 0..2usize {
+            let value = decode24(input[f * 2 + c]);
+            assert_eq!(
+                facts.samples[f * 2 + c],
+                encode24(-value),
+                "invert frame {f} channel {c}"
+            );
+        }
+    }
+    for f in 52..56usize {
+        let expected = (f - 52) as f32 / 4.0;
+        for c in 0..2usize {
+            assert_eq!(
+                facts.samples[f * 2 + c],
+                encode24(expected),
+                "ramp frame {f} channel {c}"
+            );
+        }
+    }
+    for f in 56..60usize {
+        assert_eq!(facts.samples[f * 2], encode24(0.0), "left ch frame {f}");
+        assert_eq!(
+            facts.samples[f * 2 + 1],
+            encode24(1.0),
+            "right ch frame {f}"
+        );
+    }
+    for f in 60..64usize {
+        assert_eq!(facts.samples[f * 2], encode24(-1.0), "clamp low frame {f}");
+        assert_eq!(
+            facts.samples[f * 2 + 1],
+            encode24(1.0),
+            "clamp high frame {f}"
+        );
+    }
+    for f in 64..frames {
+        for c in 0..2usize {
+            assert_eq!(
+                facts.samples[f * 2 + c],
+                encode24(decode24(input[f * 2 + c])),
+                "untouched tail frame {f} channel {c}"
+            );
+        }
+    }
+    let first = std::fs::read(dir.join("out.wav")).unwrap();
+    ok_json(&carma(
+        &dir,
+        &["wav", "apply", "in.wav", "out.wav", "ops.json"],
+    ));
+    assert_eq!(
+        std::fs::read(dir.join("out.wav")).unwrap(),
+        first,
+        "rerun must be byte-identical"
+    );
+    assert!(temp_leftovers(&dir).is_empty());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn fn_evaluates_every_function_and_remaining_variable() {
+    let dir = scratch("fn_math");
+    let frames = 13usize;
+    let input = vec![2_097_152i32; frames];
+    write_wav_24(&dir.join("in.wav"), 1, 44_100, &input);
+    std::fs::write(
+        dir.join("ops.json"),
+        r#"{"ops":[
+  {"op":"fn","region":{"start":0,"end":1},"params":{"expr":"sample_rate * 0.00001"}},
+  {"op":"fn","region":{"start":1,"end":2},"params":{"expr":"pi * 0.1"}},
+  {"op":"fn","region":{"start":2,"end":3},"params":{"expr":"e * 0.1"}},
+  {"op":"fn","region":{"start":3,"end":4},"params":{"expr":"sin(x)"}},
+  {"op":"fn","region":{"start":4,"end":5},"params":{"expr":"cos(x)"}},
+  {"op":"fn","region":{"start":5,"end":6},"params":{"expr":"tan(x)"}},
+  {"op":"fn","region":{"start":6,"end":7},"params":{"expr":"abs(-x)"}},
+  {"op":"fn","region":{"start":7,"end":8},"params":{"expr":"sqrt(x)"}},
+  {"op":"fn","region":{"start":8,"end":9},"params":{"expr":"floor(x + 0.5)"}},
+  {"op":"fn","region":{"start":9,"end":10},"params":{"expr":"ceil(x)"}},
+  {"op":"fn","region":{"start":10,"end":11},"params":{"expr":"min(x, 0.1)"}},
+  {"op":"fn","region":{"start":11,"end":12},"params":{"expr":"max(x, 0.9)"}},
+  {"op":"fn","region":{"start":12,"end":13},"params":{"expr":"clamp(x, 0, 0.1)"}}
+]}"#,
+    )
+    .unwrap();
+    ok_json(&carma(
+        &dir,
+        &["wav", "apply", "in.wav", "out.wav", "ops.json"],
+    ));
+    let facts = read_wav(&dir.join("out.wav"));
+    let x = f64::from(decode24(2_097_152));
+    let expected: Vec<f64> = vec![
+        44_100.0 * 0.00001,
+        std::f64::consts::PI * 0.1,
+        std::f64::consts::E * 0.1,
+        x.sin(),
+        x.cos(),
+        x.tan(),
+        (-x).abs(),
+        x.sqrt(),
+        (x + 0.5).floor(),
+        x.ceil(),
+        x.min(0.1),
+        x.max(0.9),
+        0.1,
+    ];
+    for (f, value) in expected.into_iter().enumerate() {
+        assert_eq!(
+            facts.samples[f],
+            encode24(value as f32),
+            "function/variable frame {f}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn fn_edits_named_ref_buffer_with_region_relative_index_and_length() {
+    let dir = scratch("fn_ref");
+    let input: Vec<i32> = (0..10).map(|f| (f - 5) * 200_000).collect();
+    write_wav_24(&dir.join("in.wav"), 1, 48_000, &input);
+    std::fs::write(
+        dir.join("ops.json"),
+        r#"{"ops":[
+  {"op":"slice","region":{"start":2,"end":6},"params":{},"name":"seg"},
+  {"op":"fn","region":{"ref":"seg"},"params":{"expr":"x + i * 0.125"},"name":"shifted"},
+  {"op":"fn","region":{"ref":"shifted"},"params":{"expr":"x * 0.5"}}
+]}"#,
+    )
+    .unwrap();
+    let out = ok_json(&carma(
+        &dir,
+        &["wav", "apply", "in.wav", "out.wav", "ops.json"],
+    ));
+    assert_eq!(out["frames"], 4);
+    let facts = read_wav(&dir.join("out.wav"));
+    assert_eq!(facts.frames, 4);
+    for j in 0..4usize {
+        let shifted = (f64::from(decode24(input[2 + j])) + j as f64 * 0.125) as f32;
+        let expected = (f64::from(shifted) * 0.5) as f32;
+        assert_eq!(facts.samples[j], encode24(expected), "ref frame {j}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn fn_errors_name_the_op_index_and_leave_dst_untouched() {
+    let dir = scratch("fn_err");
+    write_wav_24(
+        &dir.join("in.wav"),
+        2,
+        48_000,
+        &[1000, -1000, 2000, -2000, 3000, -3000, 4000, -4000],
+    );
+    std::fs::write(dir.join("dst.wav"), b"keep").unwrap();
+
+    let nested = format!("{}x{}", "(".repeat(33), ")".repeat(33));
+    let long = format!("{} + x", "x".repeat(1024));
+    let tokens = (0..150).map(|_| "x").collect::<Vec<_>>().join("+");
+    let nodes = (0..33).map(|_| "x").collect::<Vec<_>>().join("+");
+    let huge = format!("1{}", "0".repeat(39));
+    let dynamic = [
+        (
+            format!(
+                r#"{{"ops":[{{"op":"fn","region":{{"start":0,"end":2}},"params":{{"expr":"{long}"}}}}]}}"#
+            ),
+            vec!["op[0]", "length"],
+        ),
+        (
+            format!(
+                r#"{{"ops":[{{"op":"fn","region":{{"start":0,"end":2}},"params":{{"expr":"{tokens}"}}}}]}}"#
+            ),
+            vec!["op[0]", "token"],
+        ),
+        (
+            format!(
+                r#"{{"ops":[{{"op":"fn","region":{{"start":0,"end":2}},"params":{{"expr":"{nodes}"}}}}]}}"#
+            ),
+            vec!["op[0]", "node"],
+        ),
+        (
+            format!(
+                r#"{{"ops":[{{"op":"fn","region":{{"start":0,"end":2}},"params":{{"expr":"{nested}"}}}}]}}"#
+            ),
+            vec!["op[0]", "nest"],
+        ),
+        (
+            format!(
+                r#"{{"ops":[{{"op":"fn","region":{{"start":0,"end":2}},"params":{{"expr":"{huge}"}}}}]}}"#
+            ),
+            vec!["op[0]", "non-finite", "frame 0", "channel 0"],
+        ),
+    ];
+    let static_docs: &[(&str, &[&str])] = &[
+        (
+            r#"{"ops":[{"op":"fn","region":{"start":0,"end":2},"params":{}}]}"#,
+            &["op[0]", "expr"],
+        ),
+        (
+            r#"{"ops":[{"op":"fn","region":{"start":0,"end":2},"params":{"expr":5}}]}"#,
+            &["op[0]", "expr"],
+        ),
+        (
+            r#"{"ops":[{"op":"fn","region":{"start":0,"end":2},"params":{"expr":""}}]}"#,
+            &["op[0]", "expr"],
+        ),
+        (
+            r#"{"ops":[{"op":"fn","region":{"start":0,"end":2},"params":{"expr":"   "}}]}"#,
+            &["op[0]", "expr"],
+        ),
+        (
+            r#"{"ops":[{"op":"fn","region":{"start":0,"end":2},"params":{"expr":"x","bogus":1}}]}"#,
+            &["op[0]", "bogus"],
+        ),
+        (
+            r#"{"ops":[{"op":"fn","region":{"start":0,"end":2},"params":{"expr":"x +"}}]}"#,
+            &["op[0]", "syntax"],
+        ),
+        (
+            r#"{"ops":[{"op":"fn","region":{"start":0,"end":2},"params":{"expr":"1 + * 2"}}]}"#,
+            &["op[0]", "syntax"],
+        ),
+        (
+            r#"{"ops":[{"op":"fn","region":{"start":0,"end":2},"params":{"expr":"y + x"}}]}"#,
+            &["op[0]", "unknown identifier", "y"],
+        ),
+        (
+            r#"{"ops":[{"op":"fn","region":{"start":0,"end":2},"params":{"expr":"foo(x)"}}]}"#,
+            &["op[0]", "unknown function", "foo"],
+        ),
+        (
+            r#"{"ops":[{"op":"fn","region":{"start":0,"end":2},"params":{"expr":"sin(x, x)"}}]}"#,
+            &["op[0]", "sin", "argument"],
+        ),
+        (
+            r#"{"ops":[{"op":"fn","region":{"start":0,"end":2},"params":{"expr":"clamp(x, 0, 1, 2)"}}]}"#,
+            &["op[0]", "clamp", "argument"],
+        ),
+        (
+            r#"{"ops":[{"op":"fn","region":{"ref":"nope"},"params":{"expr":"x"}}]}"#,
+            &["op[0]", "nope"],
+        ),
+        (
+            r#"{"ops":[{"op":"fn","region":{"start":0,"end":2},"params":{"expr":"1 / 0"}}]}"#,
+            &["op[0]", "non-finite", "frame 0", "channel 0"],
+        ),
+        (
+            r#"{"ops":[{"op":"fn","region":{"start":0,"end":2},"params":{"expr":"sqrt(-1)"}}]}"#,
+            &["op[0]", "non-finite", "frame 0", "channel 0"],
+        ),
+        (
+            r#"{"ops":[{"op":"fn","region":{"start":0,"end":2},"params":{"expr":"min(1 / 0, 0)"}}]}"#,
+            &["op[0]", "non-finite", "frame 0", "channel 0"],
+        ),
+        (
+            r#"{"ops":[
+  {"op":"gain","region":{"start":0,"end":4},"params":{"gain":1.0}},
+  {"op":"fn","region":{"start":0,"end":4},"params":{"expr":"1 / (i - 1)"}}
+]}"#,
+            &["op[1]", "non-finite", "frame 1", "channel 0"],
+        ),
+    ];
+    for (idx, (doc, needles)) in static_docs.iter().enumerate() {
+        std::fs::write(dir.join("ops.json"), doc).unwrap();
+        let err = fail(&carma(
+            &dir,
+            &["wav", "apply", "in.wav", "dst.wav", "ops.json"],
+        ));
+        for needle in *needles {
+            assert!(err.contains(needle), "doc {idx}: {err} needs {needle}");
+        }
+        assert_eq!(
+            std::fs::read(dir.join("dst.wav")).unwrap(),
+            b"keep",
+            "doc {idx} must not touch dst"
+        );
+        assert!(temp_leftovers(&dir).is_empty(), "doc {idx} left temp files");
+    }
+    for (idx, (doc, needles)) in dynamic.iter().enumerate() {
+        std::fs::write(dir.join("ops.json"), doc).unwrap();
+        let err = fail(&carma(
+            &dir,
+            &["wav", "apply", "in.wav", "dst.wav", "ops.json"],
+        ));
+        for needle in needles {
+            assert!(err.contains(needle), "dynamic {idx}: {err} needs {needle}");
+        }
+        assert_eq!(
+            std::fs::read(dir.join("dst.wav")).unwrap(),
+            b"keep",
+            "dynamic {idx} must not touch dst"
+        );
+        assert!(
+            temp_leftovers(&dir).is_empty(),
+            "dynamic {idx} left temp files"
+        );
     }
     std::fs::remove_dir_all(&dir).ok();
 }
