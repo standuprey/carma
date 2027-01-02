@@ -1,3 +1,9 @@
+import { libraryMediaPath, runCarma } from "../platform";
+import { registerLibraryFallback } from "./libraryFallback";
+import { getWavInfo } from "./wav";
+
+registerLibraryFallback();
+
 export type LibraryTab = "audios" | "sounds" | "soundbanks";
 export type SoundbankType = "drum" | "pad";
 export type SoundbankFilter = "all" | "beats" | "pads";
@@ -16,6 +22,10 @@ export interface LibraryAudio {
   media: string;
   waveform: string;
   duration: string;
+  durationSeconds?: number;
+  frames?: number;
+  sampleRate?: number;
+  channels?: number;
   tags: string[];
 }
 
@@ -25,6 +35,10 @@ export interface LibrarySound {
   media: string;
   waveform: string;
   duration: string;
+  durationSeconds?: number;
+  frames?: number;
+  sampleRate?: number;
+  channels?: number;
   tags: string[];
 }
 
@@ -100,38 +114,16 @@ export function createInitialLibrary(): LibraryState {
     audios: {
       path: `${audiosRoot}/audios.json`,
       mediaDir: `${audiosRoot}/media`,
-      audios: [
-        { id: "rain-loop", name: "Rain Loop", media: `${audiosRoot}/media/rain-loop.wav`, waveform: WAVE_4, duration: "0:30", tags: ["outdoor", "loop"] },
-        { id: "vocal-hum", name: "Vocal Hum", media: `${audiosRoot}/media/vocal-hum.wav`, waveform: WAVE_1, duration: "0:09", tags: ["vocal", "recorded"] },
-        { id: "drum-bus", name: "Drum Bus", media: `${audiosRoot}/media/drum-bus.wav`, waveform: WAVE_2, duration: "0:14", tags: ["drums", "loop"] },
-        { id: "guitar-sketch", name: "Guitar Sketch", media: `${audiosRoot}/media/guitar-sketch.wav`, waveform: WAVE_3, duration: "0:11", tags: ["guitar", "recorded"] },
-      ],
+      audios: [],
     },
     sounds: {
       path: `${soundsRoot}/sounds.json`,
       mediaDir: `${soundsRoot}/media`,
-      sounds: [
-        { id: "rust-kick", name: "Rust Kick", media: `${soundsRoot}/media/rust-kick.wav`, waveform: WAVE_3, duration: "0:02", tags: ["kick", "acoustic", "one-shot"] },
-        { id: "rust-snare", name: "Rust Snare", media: `${soundsRoot}/media/rust-snare.wav`, waveform: WAVE_4, duration: "0:02", tags: ["snare", "acoustic"] },
-        { id: "rust-hat", name: "Rust Hat", media: `${soundsRoot}/media/rust-hat.wav`, waveform: WAVE_1, duration: "0:01", tags: ["hat", "acoustic", "one-shot"] },
-        { id: "glass-bell", name: "Glass Bell", media: `${soundsRoot}/media/glass-bell.wav`, waveform: WAVE_2, duration: "0:04", tags: ["bell", "electronic"] },
-        { id: "moss-chord", name: "Moss Chord", media: `${soundsRoot}/media/moss-chord.wav`, waveform: WAVE_1, duration: "0:03", tags: ["chords", "warm", "pad"] },
-        { id: "ember-drone", name: "Ember Drone", media: `${soundsRoot}/media/ember-drone.wav`, waveform: WAVE_2, duration: "0:06", tags: ["drone", "dark", "pad"] },
-        { id: "field-snare", name: "Field Snare", media: `${soundsRoot}/media/field-snare.wav`, waveform: WAVE_3, duration: "0:02", tags: ["snare", "one-shot"] },
-      ],
+      sounds: [],
     },
     soundbanks: {
       path: `${soundbanksRoot}/soundbanks.json`,
-      soundbanks: [
-        { id: "rust-kit", name: "Rust Kit", type: "drum", color: "#e07a5f", soundIds: ["rust-kick", "rust-snare", "rust-hat"], tags: ["drums", "acoustic"] },
-        { id: "glass-kit", name: "Glass Kit", type: "drum", color: "#9b8ce8", soundIds: ["glass-bell", "ember-drone"], tags: ["drums", "electronic"] },
-        { id: "deep-kit", name: "Deep Kit", type: "drum", color: "#4fb8a6", soundIds: ["moss-chord", "ember-drone"], tags: ["drums", "deep"] },
-        { id: "break-kit", name: "Break Kit", type: "drum", color: "#6aa7e8", soundIds: ["rust-snare", "rust-hat", "rust-kick"], tags: ["drums", "break"] },
-        { id: "moss-pad", name: "Moss Pad", type: "pad", color: "#9fbfa9", soundIds: ["moss-chord"], tags: ["pad", "warm"] },
-        { id: "ember-pad", name: "Ember Pad", type: "pad", color: "#e8b86a", soundIds: ["ember-drone"], tags: ["pad", "dark"] },
-        { id: "night-pad", name: "Night Pad", type: "pad", color: "#8e8ea8", soundIds: ["glass-bell"], tags: ["pad", "dark"] },
-        { id: "dust-pad", name: "Dust Pad", type: "pad", color: "#c9a87c", soundIds: ["moss-chord"], tags: ["pad", "dusty"] },
-      ],
+      soundbanks: [],
     },
   };
 }
@@ -268,4 +260,150 @@ export function deleteLibrarySoundbank(library: LibraryState, id: string): Libra
       soundbanks: library.soundbanks.soundbanks.filter((bank) => bank.id !== id),
     },
   };
+}
+
+
+interface RawAudio {
+  id: string;
+  name: string;
+  path: string;
+  sample_rate: number;
+  channels: number;
+  frames: number;
+}
+
+interface RawSound {
+  id: string;
+  name: string;
+  path: string;
+  gain?: number;
+  note?: number;
+}
+
+interface RawBank {
+  id: string;
+  name: string;
+  type: SoundbankType;
+  color: string;
+  keys: { key: number; sound: string; gain?: number }[];
+}
+
+async function loadAudioCatalog(): Promise<LibraryAudio[]> {
+  const response = await runCarma<{ audios: RawAudio[] }>(["audio", "list"]);
+  return Promise.all(
+    response.audios.map(async (entry) => {
+      const media = await libraryMediaPath("audios", entry.path);
+      const info = await getWavInfo(media);
+      return {
+        id: entry.id,
+        name: entry.name,
+        media,
+        waveform: info.waveform,
+        duration: info.duration,
+        durationSeconds: info.durationSeconds,
+        frames: info.frames,
+        sampleRate: info.sampleRate,
+        channels: info.channels,
+        tags: [],
+      };
+    }),
+  );
+}
+
+async function loadSoundCatalog(): Promise<LibrarySound[]> {
+  const response = await runCarma<{ sounds: RawSound[] }>(["sound", "list"]);
+  return Promise.all(
+    response.sounds.map(async (entry) => {
+      const media = await libraryMediaPath("sounds", entry.path);
+      const info = await getWavInfo(media);
+      return {
+        id: entry.id,
+        name: entry.name,
+        media,
+        waveform: info.waveform,
+        duration: info.duration,
+        durationSeconds: info.durationSeconds,
+        frames: info.frames,
+        sampleRate: info.sampleRate,
+        channels: info.channels,
+        tags: [],
+      };
+    }),
+  );
+}
+
+function loadSoundbankCatalog(entries: RawBank[]): LibrarySoundbank[] {
+  return entries.map((bank) => ({
+    id: bank.id,
+    name: bank.name,
+    type: bank.type,
+    color: bank.color,
+    soundIds: Array.from(new Set(bank.keys.map((key) => key.sound))),
+    tags: [],
+  }));
+}
+
+export async function loadLibrary(): Promise<LibraryState> {
+  const [audios, sounds, banks] = await Promise.all([
+    loadAudioCatalog(),
+    loadSoundCatalog(),
+    runCarma<{ soundbanks: RawBank[] }>(["soundbank", "list"]),
+  ]);
+  const current = createInitialLibrary();
+  return {
+    audios: { ...current.audios, audios },
+    sounds: { ...current.sounds, sounds },
+    soundbanks: { ...current.soundbanks, soundbanks: loadSoundbankCatalog(banks.soundbanks) },
+  };
+}
+
+export async function refreshLibrary(): Promise<LibraryState> {
+  return loadLibrary();
+}
+
+export async function importAudioFile(filePath: string, name?: string): Promise<LibraryState> {
+  const label = name ?? filePath.split(/[\\/]/).pop() ?? filePath;
+  await runCarma(["audio", "add", label, filePath]);
+  return loadLibrary();
+}
+
+export async function importSoundFile(filePath: string, name?: string): Promise<LibraryState> {
+  const label = name ?? filePath.split(/[\\/]/).pop() ?? filePath;
+  await runCarma(["sound", "add", label, filePath]);
+  return loadLibrary();
+}
+
+export async function deleteAudioCommand(id: string): Promise<LibraryState> {
+  await runCarma(["audio", "remove", id]);
+  return loadLibrary();
+}
+
+export async function deleteSoundCommand(id: string): Promise<LibraryState> {
+  await runCarma(["sound", "remove", id]);
+  return loadLibrary();
+}
+
+export async function deleteSoundbankCommand(id: string): Promise<LibraryState> {
+  await runCarma(["soundbank", "remove", id]);
+  return loadLibrary();
+}
+
+export async function renameAudioCommand(id: string, name: string): Promise<LibraryState> {
+  await runCarma(["audio", "set", id, "--name", name]);
+  return loadLibrary();
+}
+
+export async function renameSoundCommand(id: string, name: string): Promise<LibraryState> {
+  await runCarma(["sound", "set", id, "--name", name]);
+  return loadLibrary();
+}
+
+export async function saveAudioWavCommand(id: string, wavPath: string): Promise<LibraryState> {
+  await runCarma(["audio", "set", id, "--file", wavPath]);
+  return loadLibrary();
+}
+
+export async function saveSoundWavCommand(id: string, wavPath: string): Promise<LibraryState> {
+  await runCarma(["sound", "set", id, "--file", wavPath]);
+  return loadLibrary();
 }

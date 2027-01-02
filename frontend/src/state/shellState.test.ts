@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createInitialLibrary } from "./library";
 import { createInitialState, reducer, STEPS_PER_BAR } from "./shellState";
 import type { ShellState } from "./shellState";
 
@@ -114,7 +115,35 @@ describe("shell state", () => {
   });
 
   it("synchronizes soundbank sound ids with the active Drum or Pad surface on type changes", () => {
-    let state = createInitialState();
+    const base = createInitialLibrary();
+    const library = {
+      ...base,
+      sounds: {
+        ...base.sounds,
+        sounds: ["rust-kick", "rust-snare", "rust-hat", "ember-drone"].map((id) => ({
+          id,
+          name: id,
+          media: `${id}.wav`,
+          waveform: "M0 12 L120 12",
+          duration: "0:02",
+          tags: [],
+        })),
+      },
+      soundbanks: {
+        ...base.soundbanks,
+        soundbanks: [
+          {
+            id: "rust-kit",
+            name: "Rust Kit",
+            type: "drum" as const,
+            color: "#e07a5f",
+            soundIds: ["rust-kick", "rust-snare", "rust-hat"],
+            tags: [],
+          },
+        ],
+      },
+    };
+    let state = reducer(createInitialState(), { type: "setLibrary", library });
     state = reducer(state, { type: "openLibrarySoundbank", target: { kind: "soundbank", id: "rust-kit" } });
     expect(state.library.soundbanks.soundbanks.find((bank) => bank.id === "rust-kit")?.soundIds).toEqual([
       "rust-kick",

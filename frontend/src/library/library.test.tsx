@@ -1,14 +1,17 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import App from "../App";
+import { resetLibraryFallback } from "../state/libraryFallback";
+import { loadLibrary, renameAudioCommand, renameSoundCommand } from "../state/library";
 
-function openLib() {
+async function openLib() {
   render(<App />);
   fireEvent.click(screen.getByRole("button", { name: "Lib" }));
+  await screen.findByRole("button", { name: "Edit Rain Loop" });
 }
 
-function openLibTab(name: RegExp) {
-  openLib();
+async function openLibTab(name: RegExp) {
+  await openLib();
   fireEvent.click(screen.getByRole("tab", { name }));
 }
 
@@ -17,24 +20,20 @@ function pressKeys(...keys: string[]) {
 }
 
 describe("Lib screen", () => {
-  it("switches tabs and narrows items with search, tags and the soundbank filter", () => {
-    openLib();
+  it("loads real catalogs and switches tabs with search and the soundbank filter", async () => {
+    await openLib();
     expect(screen.getByRole("heading", { name: "Lib" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: /Sounds/ }));
 
-    expect(screen.getByText("Rust Kick")).toBeInTheDocument();
+    await screen.findByText("Rust Kick");
     const search = screen.getByLabelText("Search library");
     fireEvent.change(search, { target: { value: "snare" } });
     expect(screen.getByText("Rust Snare")).toBeInTheDocument();
     expect(screen.getByText("Field Snare")).toBeInTheDocument();
     expect(screen.queryByText("Rust Kick")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "acoustic" }));
-    expect(screen.getByText("Rust Snare")).toBeInTheDocument();
-    expect(screen.queryByText("Field Snare")).not.toBeInTheDocument();
-
     fireEvent.click(screen.getByRole("tab", { name: /Soundbank/ }));
-    expect(screen.getByText("Rust Kit")).toBeInTheDocument();
+    await screen.findByText("Rust Kit");
     expect(screen.getByText("Moss Pad")).toBeInTheDocument();
     expect(within(screen.getByText("Rust Kit").closest("article") as HTMLElement).getByText("Beat")).toBeInTheDocument();
     expect(within(screen.getByText("Moss Pad").closest("article") as HTMLElement).getByText("Pad")).toBeInTheDocument();
@@ -53,8 +52,8 @@ describe("Lib screen", () => {
     expect(screen.queryByText("Rust Kit")).not.toBeInTheDocument();
   });
 
-  it("previews one card at a time with play/stop and a toast close button", () => {
-    openLib();
+  it("previews one card at a time with play/stop and a toast close button", async () => {
+    await openLib();
 
     fireEvent.click(screen.getByRole("button", { name: "Preview Rain Loop" }));
     const status = screen.getByRole("status", { name: "Preview" });
@@ -79,20 +78,27 @@ describe("Lib screen", () => {
     expect(screen.queryByRole("status", { name: "Preview" })).not.toBeInTheDocument();
   });
 
-  it("clears soundbank assignments when a library sound is deleted", () => {
-    openLibTab(/Sounds/);
+  it("clears soundbank assignments when a library sound is deleted", async () => {
+    await openLibTab(/Sounds/);
+    await screen.findByText("Rust Kick");
     fireEvent.click(screen.getByRole("button", { name: "Delete Rust Kick" }));
     fireEvent.click(within(screen.getByRole("dialog", { name: "Delete Rust Kick?" })).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByText("Rust Kick")).not.toBeInTheDocument());
+
+    const library = await loadLibrary();
+    const kit = library.soundbanks.soundbanks.find((bank) => bank.id === "rust-kit");
+    expect(kit?.soundIds).not.toContain("rust-kick");
+    expect(kit?.soundIds).toContain("rust-snare");
 
     fireEvent.click(screen.getByRole("tab", { name: /Soundbank/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Edit Rust Kit" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Rust Kit" }));
     expect(screen.getByRole("button", { name: "Assign sound to Pad 1" })).toBeInTheDocument();
     expect(screen.queryByText("Unknown sound")).not.toBeInTheDocument();
     expect(within(screen.getByRole("button", { name: "Replace sound on Pad 2" })).getByText("Rust Snare")).toBeInTheDocument();
   });
 
-  it("asks for confirmation before deleting and keeps the item on cancel", () => {
-    openLib();
+  it("asks for confirmation before deleting and keeps the item on cancel", async () => {
+    await openLib();
 
     fireEvent.click(screen.getByRole("button", { name: "Delete Rain Loop" }));
     let dialog = screen.getByRole("dialog", { name: "Delete Rain Loop?" });
@@ -103,25 +109,52 @@ describe("Lib screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete Rain Loop" }));
     dialog = screen.getByRole("dialog", { name: "Delete Rain Loop?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
-    expect(screen.queryByText("Rain Loop")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Rain Loop")).not.toBeInTheDocument());
   });
 
-  it("imports an audio and a sound from the trailing add cell", () => {
-    openLib();
+  it("imports an audio and a sound from the trailing add cell and reports failures", async () => {
+    await openLib();
     fireEvent.change(screen.getByLabelText("Import audio file"), {
       target: { files: [new File(["audio"], "guitar-take.wav", { type: "audio/wav" })] },
     });
-    expect(screen.getByText("guitar-take.wav")).toBeInTheDocument();
+    expect(await screen.findByText("guitar-take.wav")).toBeInTheDocument();
+
+    const before = screen.getByRole("tab", { name: /Audio/ }).textContent;
+    fireEvent.change(screen.getByLabelText("Import audio file"), {
+      target: { files: [new File(["bad"], "corrupt.wav", { type: "audio/wav" })] },
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("corrupt.wav");
+    expect(screen.getByRole("tab", { name: /Audio/ }).textContent).toBe(before);
+    expect(screen.queryByText("corrupt.wav")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: /Sounds/ }));
+    await screen.findByText("Rust Kick");
     fireEvent.change(screen.getByLabelText("Import sound file"), {
       target: { files: [new File(["audio"], "rim-shot.wav", { type: "audio/wav" })] },
     });
-    expect(screen.getByText("rim-shot.wav")).toBeInTheDocument();
+    expect(await screen.findByText("rim-shot.wav")).toBeInTheDocument();
   });
 
-  it("opens the Soundbank screen from a pad soundbank and the Sound screen via n d", () => {
-    openLibTab(/Soundbank/);
+  it("renames audio and sound entries through the set commands", async () => {
+    const renamedAudio = await renameAudioCommand("rain-loop", "Rain Loop Clean");
+    expect(renamedAudio.audios.audios.find((item) => item.id === "rain-loop")?.name).toBe("Rain Loop Clean");
+    const renamedSound = await renameSoundCommand("rust-kick", "Kick");
+    expect(renamedSound.sounds.sounds.find((item) => item.id === "rust-kick")?.name).toBe("Kick");
+    await expect(renameSoundCommand("missing", "Nope")).rejects.toThrow("missing");
+  });
+
+  it("shows no fixture library data when the catalogs are empty", async () => {
+    resetLibraryFallback();
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Lib" }));
+    expect(await screen.findByText("0 audios")).toBeInTheDocument();
+    expect(screen.queryByText("Rain Loop")).not.toBeInTheDocument();
+    expect(screen.queryByText("Rust Kick")).not.toBeInTheDocument();
+  });
+
+  it("opens the Soundbank screen from a pad soundbank and the Sound screen via n d", async () => {
+    await openLibTab(/Soundbank/);
+    await screen.findByText("Moss Pad");
     fireEvent.click(screen.getByRole("button", { name: "Edit Moss Pad" }));
     expect(screen.getByRole("heading", { name: "Soundbank" })).toBeInTheDocument();
     expect(screen.getByLabelText("Soundbank name")).toHaveValue("Moss Pad");
@@ -131,8 +164,9 @@ describe("Lib screen", () => {
     expect(screen.getByLabelText("Sound name")).toHaveValue("Moss Chord");
   });
 
-  it("opens the Soundbank screen from a beat soundbank with no sound selected", () => {
-    openLibTab(/Soundbank/);
+  it("opens the Soundbank screen from a beat soundbank with no sound selected", async () => {
+    await openLibTab(/Soundbank/);
+    await screen.findByText("Rust Kit");
     fireEvent.click(screen.getByRole("button", { name: "Edit Rust Kit" }));
     expect(screen.getByLabelText("Soundbank name")).toHaveValue("Rust Kit");
     expect(screen.getByRole("button", { name: "Drum" })).toHaveAttribute("aria-pressed", "true");
@@ -141,9 +175,9 @@ describe("Lib screen", () => {
     expect(screen.getByLabelText("Sound name")).toBeDisabled();
   });
 
-  it("opens the Sound screen from a sound, or empty when unassigned", () => {
-    openLibTab(/Sounds/);
-    fireEvent.click(screen.getByRole("button", { name: "Edit Glass Bell" }));
+  it("opens the Sound screen from a sound, or empty when unassigned", async () => {
+    await openLibTab(/Sounds/);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Glass Bell" }));
     expect(screen.getByRole("heading", { name: "Sound" })).toBeInTheDocument();
     expect(screen.getByLabelText("Sound name")).toHaveValue("Glass Bell");
     pressKeys("n", "k");
@@ -151,15 +185,15 @@ describe("Lib screen", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Back to Lib" }));
     fireEvent.click(screen.getByRole("tab", { name: /Sounds/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Edit Field Snare" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Field Snare" }));
     expect(screen.getByLabelText("Sound name")).toHaveValue("Field Snare");
     expect(screen.queryByRole("button", { name: "Unassign" })).not.toBeInTheDocument();
     pressKeys("n", "k");
     expect(screen.getByLabelText("Soundbank name")).toHaveValue("New Pad Bank");
   });
 
-  it("opens Rec with the selected audio", () => {
-    openLib();
+  it("opens Rec with the selected audio", async () => {
+    await openLib();
     fireEvent.click(screen.getByRole("button", { name: "Edit Rain Loop" }));
     expect(screen.getByRole("heading", { name: "Rec" })).toBeInTheDocument();
     expect(screen.getByLabelText("Audio name")).toHaveValue("Rain Loop");

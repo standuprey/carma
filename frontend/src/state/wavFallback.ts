@@ -159,5 +159,20 @@ function applyFallback(args: WavApplyArgs): WavApplyResult {
 }
 
 export function registerWavFallback(): void {
-  registerFallback("wav_apply", (args) => applyFallback(args as unknown as WavApplyArgs));
+  registerFallback("wav_apply", (args) => {
+    const request = (args?.request ?? args) as unknown as WavApplyArgs;
+    return applyFallback(request);
+  });
+  registerFallback("wav_info", (args) => {
+    const path = String(args?.path ?? "");
+    return {
+      waveform: "M0 12 L120 12",
+      duration: "0:00",
+      durationSeconds: 0,
+      frames: 0,
+      sampleRate: WAV_SAMPLE_RATE,
+      channels: 2,
+      path,
+    };
+  });
 }

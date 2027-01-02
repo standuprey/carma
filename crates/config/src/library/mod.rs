@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 pub use audios::{
     AudioEntry, add_audio_from_temp, audio_file, delete_audio_entry, get_audio, load_audios,
     load_audios_at, move_audio_into_library, remove_audio, remove_audio_at,
-    rollback_audio_registration,
+    rollback_audio_registration, set_audio,
 };
 pub use drafts::{
     DraftEntry, DraftMessage, append_draft_message, apply_draft, edit_draft, get_draft,
@@ -39,6 +39,8 @@ use crate::data::{
     sounds_dir,
 };
 use crate::project::slugify;
+use interfaces::ConfigError;
+use store::entry_err;
 
 /// Metadata of a validated 48 kHz mono/stereo WAV file entering a catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +48,67 @@ pub struct LibraryFacts {
     pub sample_rate: u32,
     pub channels: u16,
     pub frames: u64,
+}
+
+/// A validated replacement WAV staged beside its catalog media.
+#[derive(Clone, Copy)]
+pub struct MediaUpdate<'a> {
+    pub staged: &'a Path,
+    pub facts: LibraryFacts,
+}
+
+static SWAP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn hidden_beside(target: &Path, tag: &str) -> PathBuf {
+    let name = target.file_name().and_then(|n| n.to_str()).unwrap_or("media");
+    let dir = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let seq = SWAP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    dir.join(format!(".{name}.{tag}.{}.{seq}", std::process::id()))
+}
+
+/// Validates a replacement WAV's facts against the library contract.
+pub(crate) fn check_media_facts(collection: &str, idx: usize, facts: LibraryFacts) -> Result<(), ConfigError> {
+    if facts.sample_rate != interfaces::SAMPLE_RATE || !(facts.channels == 1 || facts.channels == 2) {
+        return Err(entry_err(
+            collection,
+            idx,
+            "media must be a 48 kHz mono or stereo WAV",
+        ));
+    }
+    Ok(())
+}
+
+/// Replaces `dir/existing` with `staged` after keeping a backup, so a failed
+/// catalog write can restore the previous media unchanged.
+pub(crate) fn swap_media(
+    dir: &Path,
+    existing: &str,
+    staged: &Path,
+) -> Result<PathBuf, ConfigError> {
+    let target = dir.join(existing);
+    let backup = hidden_beside(&target, "bak");
+    std::fs::rename(&target, &backup).map_err(|e| {
+        ConfigError::Io(format!(
+            "stage existing media {}: {e}",
+            target.display()
+        ))
+    })?;
+    if let Err(e) = std::fs::rename(staged, &target) {
+        let _ = std::fs::rename(&backup, &target);
+        return Err(ConfigError::Io(format!(
+            "replace media {}: {e}",
+            target.display()
+        )));
+    }
+    Ok(backup)
+}
+
+pub(crate) fn restore_media(backup: &Path, target: &Path) {
+    let _ = std::fs::remove_file(target);
+    let _ = std::fs::rename(backup, target);
 }
 
 /// Default id for `name`: `slugify(name)`, then `-1`, `-2`, ... until free.

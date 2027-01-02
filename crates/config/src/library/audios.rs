@@ -8,7 +8,10 @@ use serde_json::{json, Value};
 use super::store::{
     check_id, check_media_path, check_name, entry_err, lock_open, read_entries, write_entries,
 };
-use super::{audios_catalog_path, audios_dir, dedup_media_path, dedup_name, LibraryFacts};
+use super::{
+    audios_catalog_path, audios_dir, check_media_facts, dedup_media_path, dedup_name,
+    restore_media, swap_media, LibraryFacts, MediaUpdate,
+};
 
 /// One `audios[]` entry: raw imported/recorded audio in the global library.
 #[derive(Debug, Clone, PartialEq)]
@@ -265,6 +268,56 @@ fn copy_synced(src: &Path, dst: &Path) -> Result<(), ConfigError> {
     file.sync_all()
         .map_err(|e| ConfigError::Io(format!("sync take: {e}")))?;
     Ok(())
+}
+
+/// Updates one global audio's name and/or replaces its WAV atomically under
+/// the catalog lock. Unknown ids fail naming the id; invalid input leaves the
+/// catalog and media unchanged.
+pub fn set_audio(
+    id: &str,
+    name: Option<&str>,
+    media: Option<MediaUpdate>,
+) -> Result<AudioEntry, ConfigError> {
+    let path = audios_catalog_path();
+    let _lock = lock_open(&path)?;
+    let mut entries = load_audios_at(&path)?;
+    let idx = entries
+        .iter()
+        .position(|e| e.id == id)
+        .ok_or_else(|| ConfigError::InvalidJson(format!("audios: unknown audio id {id}")))?;
+    if let Some(name) = name {
+        check_name("audios", idx, name)?;
+    }
+    if let Some(media) = media {
+        check_media_facts("audios", idx, media.facts)?;
+    }
+    let mut updated = entries[idx].clone();
+    if let Some(name) = name {
+        updated.name = name.to_string();
+    }
+    let dir = audios_dir();
+    let backup = match media {
+        Some(media) => {
+            let backup = swap_media(&dir, &updated.path, media.staged)?;
+            updated.sample_rate = media.facts.sample_rate;
+            updated.channels = media.facts.channels;
+            updated.frames = media.facts.frames;
+            Some(backup)
+        }
+        None => None,
+    };
+    entries[idx] = updated.clone();
+    let raw: Vec<Value> = entries.iter().map(AudioEntry::to_value).collect();
+    if let Err(e) = write_entries(&path, "audios", &raw) {
+        if let Some(backup) = &backup {
+            restore_media(backup, &dir.join(&updated.path));
+        }
+        return Err(e);
+    }
+    if let Some(backup) = backup {
+        let _ = std::fs::remove_file(backup);
+    }
+    Ok(updated)
 }
 
 /// Removes one audio entry and its owned WAV. Unknown id errors naming it.

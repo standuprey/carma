@@ -2,10 +2,10 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { describe, expect, it, vi } from "vitest";
 import App from "../App";
 
-function openLibAudio(name: string) {
+async function openLibAudio(name: string) {
   render(<App />);
   fireEvent.click(screen.getByRole("button", { name: "Lib" }));
-  fireEvent.click(screen.getByRole("button", { name: `Edit ${name}` }));
+  fireEvent.click(await screen.findByRole("button", { name: `Edit ${name}` }));
 }
 
 
@@ -27,7 +27,7 @@ function dragSelect(box: Element, from: number, to: number) {
 }
 
 describe("Rec screen", () => {
-  it("opens empty from the top nav and creates or imports in-memory audio", () => {
+  it("opens empty from the top nav and creates or imports in-memory audio", async () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "Rec" }));
 
@@ -51,16 +51,16 @@ describe("Rec screen", () => {
     expect(screen.getByLabelText("Audio name")).toHaveValue("vocal-take.wav");
   });
 
-  it("returns to Lib from an audio opened in the library", () => {
-    openLibAudio("Rain Loop");
+  it("returns to Lib from an audio opened in the library", async () => {
+    await openLibAudio("Rain Loop");
     expect(screen.getByLabelText("Audio name")).toHaveValue("Rain Loop");
     fireEvent.click(screen.getByRole("button", { name: "Back to Lib" }));
     expect(screen.getByRole("tab", { name: /Audio/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("button", { name: "Edit Rain Loop" })).toBeInTheDocument();
   });
 
-  it("renames, saves, duplicates, adds plugins and records a pending prompt in memory", () => {
-    openLibAudio("Rain Loop");
+  it("renames, saves, duplicates, adds plugins and records a pending prompt in memory", async () => {
+    await openLibAudio("Rain Loop");
     expect(screen.getByLabelText("Audio name")).toHaveValue("Rain Loop");
     expect(screen.queryByText("Audio selected")).not.toBeInTheDocument();
 
@@ -101,7 +101,7 @@ describe("Rec screen", () => {
     expect(screen.getByRole("button", { name: "Edit Rain Loop Clean copy" })).toBeInTheDocument();
   });
 
-  it("shows the capture and chop flow states", () => {
+  it("shows the capture and chop flow states", async () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "Rec" }));
     expect(screen.getByRole("tab", { name: /Capture/ })).toHaveAttribute("aria-selected", "true");
@@ -134,8 +134,8 @@ describe("Rec screen", () => {
     expect(screen.getByRole("tab", { name: /Capture/ })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("keeps a resumable plugin draft id with a renameable provisional name", () => {
-    openLibAudio("Rain Loop");
+  it("keeps a resumable plugin draft id with a renameable provisional name", async () => {
+    await openLibAudio("Rain Loop");
     const prompt = screen.getByLabelText("AI prompt");
     fireEvent.change(prompt, { target: { value: "Make a tape delay" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -168,8 +168,8 @@ describe("Rec screen", () => {
     expect(within(sidebar).getByText(/plugin-1/)).toBeInTheDocument();
   });
 
-  it("zooms and pans the waveform sample", () => {
-    openLibAudio("Rain Loop");
+  it("zooms and pans the waveform sample", async () => {
+    await openLibAudio("Rain Loop");
     expect(screen.getByLabelText("Waveform zoom")).toHaveTextContent("1×");
     expect(screen.queryByLabelText("Waveform position")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
@@ -194,8 +194,8 @@ describe("Rec screen", () => {
     expect(screen.getByRole("button", { name: "Zoom in" })).toBeDisabled();
   });
 
-  it("edits auto-proposed chop regions and saves selected chops into a filtered Lib Sounds view", () => {
-    openLibAudio("Rain Loop");
+  it("edits auto-proposed chop regions and saves selected chops into a filtered Lib Sounds view", async () => {
+    await openLibAudio("Rain Loop");
 
     expect(screen.getByRole("button", { name: "Duplicate" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Save audio" })).toBeEnabled();
@@ -254,7 +254,7 @@ describe("Rec screen", () => {
     expect(screen.getByText("Rain Loop chop 1")).toBeInTheDocument();
   });
 
-  it("shows the Capture, Mold and Chop tabs with Mold enabled only with audio and not recording", () => {
+  it("shows the Capture, Mold and Chop tabs with Mold enabled only with audio and not recording", async () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "Rec" }));
     expect(screen.getByRole("tab", { name: /Capture/ })).toHaveAttribute("aria-selected", "true");
@@ -282,7 +282,7 @@ describe("Rec screen", () => {
   });
 
   it("selects a wav range, enables operations, applies Trim directly and Undo restores the audio", async () => {
-    openLibAudio("Rain Loop");
+    await openLibAudio("Rain Loop");
     fireEvent.click(screen.getByRole("tab", { name: /Mold/ }));
     expect(screen.getByRole("button", { name: "Trim" })).toBeDisabled();
     expect(screen.getByText(/No selection/)).toBeInTheDocument();
@@ -305,7 +305,7 @@ describe("Rec screen", () => {
   });
 
   it("shows one param form at a time and reports indexed apply failures without changing audio", async () => {
-    openLibAudio("Rain Loop");
+    await openLibAudio("Rain Loop");
     fireEvent.click(screen.getByRole("tab", { name: /Mold/ }));
     dragSelect(document.querySelector(".wave-box") as HTMLElement, 0.1, 0.3);
     fireEvent.click(screen.getByRole("button", { name: "Gain" }));
@@ -327,7 +327,7 @@ describe("Rec screen", () => {
   });
 
   it("pitch shift preserves duration by default and changes duration when Preserve duration is unchecked", async () => {
-    openLibAudio("Rain Loop");
+    await openLibAudio("Rain Loop");
     fireEvent.click(screen.getByRole("tab", { name: /Mold/ }));
     dragSelect(document.querySelector(".wave-box") as HTMLElement, 0, 0.2);
     fireEvent.click(screen.getByRole("button", { name: "Pitch shift" }));
@@ -343,8 +343,8 @@ describe("Rec screen", () => {
     await waitFor(() => expect(document.querySelector(".wave-duration")).toHaveTextContent("0:27"));
   });
 
-  it("moves from Mold to Chop with the Chop button next to Cancel", () => {
-    openLibAudio("Rain Loop");
+  it("moves from Mold to Chop with the Chop button next to Cancel", async () => {
+    await openLibAudio("Rain Loop");
     fireEvent.click(screen.getByRole("tab", { name: /Mold/ }));
     const summary = screen.getByText(/Selection|No selection/);
     expect(summary).toBeInTheDocument();

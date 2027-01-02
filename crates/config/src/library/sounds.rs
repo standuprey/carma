@@ -11,7 +11,10 @@ use super::store::{
     check_gain, check_id, check_media_path, check_name, entry_err, lock_open, read_entries,
     write_entries,
 };
-use super::{dedup_media_path, dedup_name, sounds_catalog_path, sounds_dir, LibraryFacts};
+use super::{
+    check_media_facts, dedup_media_path, dedup_name, restore_media, sounds_catalog_path,
+    sounds_dir, swap_media, LibraryFacts, MediaUpdate,
+};
 
 /// One `sounds[]` entry: a playable WAV, gain and optional native MIDI note.
 #[derive(Debug, Clone, PartialEq)]
@@ -208,6 +211,7 @@ pub fn set_sound(
     name: Option<&str>,
     gain: Option<f64>,
     note: NoteChange,
+    media: Option<MediaUpdate>,
 ) -> Result<SoundEntry, ConfigError> {
     let path = sounds_catalog_path();
     let _lock = lock_open(&path)?;
@@ -216,13 +220,14 @@ pub fn set_sound(
         .iter()
         .position(|e| e.id == id)
         .ok_or_else(|| ConfigError::InvalidJson(format!("sounds: unknown sound id {id}")))?;
+    let mut updated = entries[idx].clone();
     if let Some(name) = name {
         check_name("sounds", idx, name)?;
-        entries[idx].name = name.to_string();
+        updated.name = name.to_string();
     }
     if let Some(gain) = gain {
         check_gain("sounds", idx, gain)?;
-        entries[idx].gain = gain;
+        updated.gain = gain;
     }
     match note {
         NoteChange::Keep => {}
@@ -230,13 +235,30 @@ pub fn set_sound(
             if n > 127 {
                 return Err(entry_err("sounds", idx, "note must be an integer 0..=127"));
             }
-            entries[idx].note = Some(n);
+            updated.note = Some(n);
         }
-        NoteChange::Clear => entries[idx].note = None,
+        NoteChange::Clear => updated.note = None,
     }
+    if let Some(media) = media {
+        check_media_facts("sounds", idx, media.facts)?;
+    }
+    let dir = sounds_dir();
+    let backup = match media {
+        Some(media) => Some(swap_media(&dir, &updated.path, media.staged)?),
+        None => None,
+    };
+    entries[idx] = updated.clone();
     let raw: Vec<Value> = entries.iter().map(SoundEntry::to_value).collect();
-    write_entries(&path, "sounds", &raw)?;
-    Ok(entries[idx].clone())
+    if let Err(e) = write_entries(&path, "sounds", &raw) {
+        if let Some(backup) = &backup {
+            restore_media(backup, &dir.join(&updated.path));
+        }
+        return Err(e);
+    }
+    if let Some(backup) = backup {
+        let _ = std::fs::remove_file(backup);
+    }
+    Ok(updated)
 }
 
 /// One soundbank whose key assignments were pruned by a sound removal.
