@@ -781,8 +781,8 @@ body:has(#working:target) .saved-pill {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 14px 14px;
   border-top: 1px solid var(--border);
+  margin-top: 16px;
 }
 
 .plugin-rack.disabled {

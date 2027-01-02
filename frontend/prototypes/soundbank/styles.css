@@ -1010,11 +1010,6 @@ body:has(#empty:target) #view-empty {
   font-size: 10px;
 }
 
-/* Plugin rack: sized to hold real CLAP/VST plugin UIs */
-.plugin-rack {
-  margin-top: 14px;
-}
-
 .plugin-row {
   display: flex;
   flex-wrap: wrap;
