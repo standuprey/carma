@@ -112,10 +112,10 @@ describe("Rec screen", () => {
     expect(screen.getByLabelText("Input 1")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Start recording" }));
-    expect(screen.getByRole("tab", { name: /Wav/ })).toBeDisabled();
+    expect(screen.getByRole("tab", { name: /Mold/ })).toBeDisabled();
     expect(screen.getByRole("tab", { name: /Chop/ })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
-    expect(screen.getByRole("tab", { name: /Wav/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /Mold/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("button", { name: "Gain" })).toBeDisabled();
     expect(screen.queryByLabelText("Select Chop 1")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
@@ -254,22 +254,22 @@ describe("Rec screen", () => {
     expect(screen.getByText("Rain Loop chop 1")).toBeInTheDocument();
   });
 
-  it("shows the Capture, Wav and Chop tabs with Wav enabled only with audio and not recording", () => {
+  it("shows the Capture, Mold and Chop tabs with Mold enabled only with audio and not recording", () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "Rec" }));
     expect(screen.getByRole("tab", { name: /Capture/ })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: /Wav/ })).toBeDisabled();
+    expect(screen.getByRole("tab", { name: /Mold/ })).toBeDisabled();
     expect(screen.getByRole("tab", { name: /Chop/ })).toBeDisabled();
 
     fireEvent.click(screen.getByRole("button", { name: "Start recording" }));
-    expect(screen.getByRole("tab", { name: /Wav/ })).toBeDisabled();
+    expect(screen.getByRole("tab", { name: /Mold/ })).toBeDisabled();
     expect(screen.getByRole("tab", { name: /Chop/ })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
-    expect(screen.getByRole("tab", { name: /Wav/ })).toBeEnabled();
+    expect(screen.getByRole("tab", { name: /Mold/ })).toBeEnabled();
     expect(screen.getByRole("tab", { name: /Chop/ })).toBeEnabled();
 
-    fireEvent.click(screen.getByRole("tab", { name: /Wav/ }));
-    expect(screen.getByRole("tab", { name: /Wav/ })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("tab", { name: /Mold/ }));
+    expect(screen.getByRole("tab", { name: /Mold/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByLabelText("Select Chop 1")).not.toBeInTheDocument();
     for (const name of ["Normalize", "Gain", "Fade", "Trim", "Reverse", "Pitch shift", "Time stretch", "Formula"]) {
       expect(screen.getByRole("button", { name })).toBeInTheDocument();
@@ -283,7 +283,7 @@ describe("Rec screen", () => {
 
   it("selects a wav range, enables operations, applies Trim directly and Undo restores the audio", async () => {
     openLibAudio("Rain Loop");
-    fireEvent.click(screen.getByRole("tab", { name: /Wav/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Mold/ }));
     expect(screen.getByRole("button", { name: "Trim" })).toBeDisabled();
     expect(screen.getByText(/No selection/)).toBeInTheDocument();
 
@@ -306,7 +306,7 @@ describe("Rec screen", () => {
 
   it("shows one param form at a time and reports indexed apply failures without changing audio", async () => {
     openLibAudio("Rain Loop");
-    fireEvent.click(screen.getByRole("tab", { name: /Wav/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Mold/ }));
     dragSelect(document.querySelector(".wave-box") as HTMLElement, 0.1, 0.3);
     fireEvent.click(screen.getByRole("button", { name: "Gain" }));
     expect(screen.getByRole("button", { name: "Gain" })).toHaveClass("active");

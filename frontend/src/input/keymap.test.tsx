@@ -134,14 +134,14 @@ describe("keyboard keymaps", () => {
     expect(screen.queryByRole("dialog", { name: "Add Beat clip" })).not.toBeInTheDocument();
   });
 
-  it("moves the Wav selection with chop-style frame keys and lists them in help", () => {
+  it("moves the Mold selection with chop-style frame keys and lists them in help", () => {
     render(<App />);
     press("n");
     press("l");
     fireEvent.click(screen.getByRole("button", { name: "Edit Rain Loop" }));
     press("n");
     press("r");
-    fireEvent.click(screen.getByRole("tab", { name: /Wav/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Mold/ }));
     const box = document.querySelector(".wave-box") as HTMLElement;
     vi.spyOn(box, "getBoundingClientRect").mockReturnValue({
       left: 0,
@@ -168,7 +168,7 @@ describe("keyboard keymaps", () => {
     expect(screen.getByText(/Selection 0:04.09 – 0:08.9/)).toBeInTheDocument();
     press("?");
     const dialog = screen.getByRole("dialog", { name: "Keybindings" });
-    expect(dialog).toHaveTextContent("Move the Wav selection start left or right by 0.1s");
-    expect(dialog).toHaveTextContent("Move the Wav selection end left or right by 0.1s");
+    expect(dialog).toHaveTextContent("Move the Mold selection start left or right by 0.1s");
+    expect(dialog).toHaveTextContent("Move the Mold selection end left or right by 0.1s");
   });
 });

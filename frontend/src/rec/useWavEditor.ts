@@ -142,14 +142,14 @@ export function useWavEditor({
   useKeymap(
     keymap && selection
       ? [
-          { keys: ["["], label: "Move Wav selection start left 0.1s", run: () => moveSelectionEdge("start", -0.1) },
-          { keys: ["]"], label: "Move Wav selection start right 0.1s", run: () => moveSelectionEdge("start", 0.1) },
-          { keys: ["shift+["], label: "Move Wav selection start left 1s", run: () => moveSelectionEdge("start", -1) },
-          { keys: ["shift+]"], label: "Move Wav selection start right 1s", run: () => moveSelectionEdge("start", 1) },
-          { keys: ["ctrl+["], label: "Move Wav selection start left 0.01s", run: () => moveSelectionEdge("start", -0.01) },
-          { keys: ["ctrl+]"], label: "Move Wav selection start right 0.01s", run: () => moveSelectionEdge("start", 0.01) },
-          { keys: [","], label: "Move Wav selection end left 0.1s", run: () => moveSelectionEdge("end", -0.1) },
-          { keys: ["."], label: "Move Wav selection end right 0.1s", run: () => moveSelectionEdge("end", 0.1) },
+          { keys: ["["], label: "Move Mold selection start left 0.1s", run: () => moveSelectionEdge("start", -0.1) },
+          { keys: ["]"], label: "Move Mold selection start right 0.1s", run: () => moveSelectionEdge("start", 0.1) },
+          { keys: ["shift+["], label: "Move Mold selection start left 1s", run: () => moveSelectionEdge("start", -1) },
+          { keys: ["shift+]"], label: "Move Mold selection start right 1s", run: () => moveSelectionEdge("start", 1) },
+          { keys: ["ctrl+["], label: "Move Mold selection start left 0.01s", run: () => moveSelectionEdge("start", -0.01) },
+          { keys: ["ctrl+]"], label: "Move Mold selection start right 0.01s", run: () => moveSelectionEdge("start", 0.01) },
+          { keys: [","], label: "Move Mold selection end left 0.1s", run: () => moveSelectionEdge("end", -0.1) },
+          { keys: ["."], label: "Move Mold selection end right 0.1s", run: () => moveSelectionEdge("end", 0.1) },
         ]
       : [],
   );

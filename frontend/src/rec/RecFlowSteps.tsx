@@ -59,7 +59,7 @@ export default function RecFlowSteps({ audio, dispatch, toolbar, step: activeSte
             onClick={() => chooseStep("wav")}
           >
             <span className="rec-flow-tab-step">2</span>
-            <span>Wav</span>
+            <span>Mold</span>
           </button>
           <button
             type="button"

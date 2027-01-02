@@ -20,7 +20,7 @@ export default function WavOperationsPanel({
   return (
     <div className="wav-panel">
       <div className="wav-panel-head">
-        <span>Wav operations</span>
+        <span>Mold operations</span>
         <span className="wav-panel-meta">
           {headSummary === "selection" ? editor.summary : "One operation on the selected region"}
           {onCancel && (
