@@ -471,10 +471,10 @@ fn soundbank_plugin_add(mut args: impl Iterator<Item = String>) -> ExitCode {
     }
 }
 
-fn soundbank_plugin_mutate(mut args: impl Iterator<Item = String>, action: &str) -> ExitCode {
+fn soundbank_plugin_mutate(args: impl Iterator<Item = String>, action: &str) -> ExitCode {
     let hint = "\n\ntry 'carma soundbank --help' for usage";
     let mut positional: Vec<String> = Vec::new();
-    while let Some(arg) = args.next() {
+    for arg in args {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!("{SOUNDBANK_PLUGIN_HELP}");
@@ -504,10 +504,10 @@ fn soundbank_plugin_mutate(mut args: impl Iterator<Item = String>, action: &str)
     }
 }
 
-fn soundbank_plugin_refresh(mut args: impl Iterator<Item = String>) -> ExitCode {
+fn soundbank_plugin_refresh(args: impl Iterator<Item = String>) -> ExitCode {
     let hint = "\n\ntry 'carma soundbank --help' for usage";
     let mut positional: Vec<String> = Vec::new();
-    while let Some(arg) = args.next() {
+    for arg in args {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!("{SOUNDBANK_PLUGIN_HELP}");

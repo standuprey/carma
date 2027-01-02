@@ -32,11 +32,12 @@ rate and channels (overwriting on success, leaving an existing dst untouched
 on failure); <src> is never modified and dst resolving to src is refused.
 
 <ops.json> is {\"ops\":[{\"op\":<name>,\"region\":<region>,\"params\":{...},
-\"name\":<optional>}, ...]}. A region is {\"start\":<frame>,\"end\":<frame>}
+\"name\":<optional>}, ...]}. \"params\" may be omitted when empty. A region
+is {\"start\":<frame>,\"end\":<frame>}
 (0-based half-open frames) or {\"ref\":\"<name>\"} for a prior op's named
 result. The working buffer starts as src; each op's result becomes the next
 working buffer; a unique name stores that result for later refs. Final
-working buffer is written.
+working buffer is written. See docs/wav-ops.md for the full contract.
 
 V1 core ops:
   gain       params {\"gain\":<finite linear multiplier>}
@@ -75,8 +76,8 @@ V1 core ops:
              argument counts and non-finite results fail naming op[i]
              (non-finite also reports frame/channel) and leave dst untouched.
 Named buffers are snapshots of earlier op results and stay unchanged.
-Malformed ops fail naming op[i] and leave dst untouched; reruns are
-byte-identical.
+Malformed ops fail naming op[i] and leave dst untouched; document-level
+errors name the ops file. Reruns are byte-identical.
 
 Prints {\"dst\":...,\"frames\":...,\"sample_rate\":...,\"channels\":...}.
 
