@@ -9,6 +9,9 @@ The first deliverable was a recording CLI for a Focusrite Scarlett Solo. It
 grows toward a headless DAW: every module (clock, audio I/O, recorder,
 engine, transport) is a crate behind a trait, and the frontend is a thin
 client over a JSONL socket protocol (see "Listening to daemon events").
+The Tauri + React desktop frontend lives in `frontend/`; the current screens
+run over fixed in-memory fixtures and are not wired to the daemon or library
+commands yet.
 
 ## Why this exists
 
@@ -41,6 +44,9 @@ Built for one user first; if it serves others, good.
   e.g. `pipewire` / `libpipewire-devel` on most distros). Required for real
   hardware capture and playback. For a Scarlett: connect it, leave the default
   routing alone, and confirm it appears in `carma devices`.
+- **Node and pnpm** for the web frontend and its tests; a Tauri Linux host also
+  needs the Tauri system dependencies (WebKitGTK and friends) for
+  `tauri:build`.
 - **`$XDG_RUNTIME_DIR`** (set on any normal session). The daemon binds its
   control socket under `$XDG_RUNTIME_DIR/carma/<slug>.sock`, falling back to
   `/tmp` when unset.
@@ -135,6 +141,75 @@ carma instrument add ~/plug/surge-xt.clap --id surge
 carma config set tracks[0].channel.instrument surge
 ```
 
+## Frontend
+
+`frontend/` is the Tauri + React/TypeScript desktop UI for the beat-pad-bass
+sequencer described on the Carma tldraw UX board:
+<https://www.tldraw.com/f/qxT-v6K0RG3-cCsm2ZYa8>. The top strip opens
+`Rec`, `Lib`, `Settings` and the `Song/Bar` toggle; `Soundbank` opens from a
+Lib card:
+
+- **Song**: three sequence lanes (`Beats`, `Pads (= Beats)`, `Bass takes`)
+  that start empty with a four-bar `+` control; picking a bar and repeat count
+  writes a block such as `A x 16`. The ruler shows 32 bars by default and
+  scrolls horizontally as the song grows; Song carries no soundbank selection.
+- **Bar**: the beat-making workspace with section libraries, note rows, step
+  grids, per-note soundbank pickers, mute/solo, gain and pan controls, and
+  optional CLAP-instrument fixtures on pad rows.
+- **Lib**: `Audio`, `Sounds` and `Soundbank` tabs with search, AND-ed tags,
+  the soundbank `All / Beats / Pads` filter, preview/delete card actions,
+  in-memory import cells, and delete confirmation. Audio lists imported/raw
+  library audio only, not recorded bass takes.
+- **Sound**: separate screen with editable selected sound, assign/unassign,
+  pitch detection, plugin generation chat prompt and sound plugin slots.
+- **Soundbank**: separate screen with editable soundbank name and Drum/Pad
+  type, key or pad assignments, multi-bank switching and soundbank plugin
+  slots. Plugin slots preview fixture plugins with component grids and a
+  pencil opening the generating chat on Rec, Sound and Soundbank. Prompt
+  drafts keep a generated plugin id, renameable provisional name, stopped
+  state and resumable conversation.
+- **Rec**: one in-memory audio item with a Capture → Chop flow, rename,
+  duplicate, undo, save audio, simulated capture/import, chop regions saved into
+  Lib/sounds, plugin slots and a plugin generation chat.
+- **Settings** is a placeholder for now.
+
+All of these screens are frontend-only over fixed sample fixtures: there is
+no audio output, recording, file import persistence, daemon connection or
+real plugin/model call yet. Bar edits, Rec state and library changes reset on
+reload. The Tauri host under `frontend/src-tauri/` currently adds only
+hardware MIDI control-surface input (emitting normalized `midi-control`
+events); it has no daemon IPC commands.
+
+Run the frontend in a browser with Vite:
+
+```sh
+pnpm --dir frontend install
+pnpm --dir frontend run dev      # http://localhost:1420
+pnpm --dir frontend run typecheck
+pnpm --dir frontend run build
+pnpm --dir frontend run test
+```
+
+The Tauri desktop host sits beside it:
+
+```sh
+pnpm --dir frontend run tauri:dev
+pnpm --dir frontend run tauri:build
+cargo check -p carma-frontend
+```
+
+Accepted pure HTML/CSS prototypes are kept under `frontend/prototypes/`:
+`shell/`, `design/`, `bar-rows/`, `screens/`, `library/`, `soundbank/` and
+`rec/`, each with its own README and screenshots in `screenshots/` (including
+the implementation captures for Rec and Soundbank). Open any `index.html`
+directly in a browser; these prototypes also have no audio, file or daemon
+side effects. The tldraw board above is the authoritative layout reference;
+the accepted prototypes record the settled look and feel. Keyboard navigation
+and multi-key sequences are documented in [keybindings.md](keybindings.md) and
+shown in the app with `?`. See
+[docs/tests/13-ux-library.md](docs/tests/13-ux-library.md) for the manual
+frontend/library CLI run sheet.
+
 ## The CLI
 
 Every command has its own help: `carma help` (or no arguments) lists the
@@ -155,8 +230,22 @@ carma metronome                   play the click until Ctrl-C
 carma config get|set              read or write a project JSON value
 carma history list|restore|undo|redo
                                   inspect or move through project snapshots
-carma import <file>...            convert audio files into media/ and register
-                                  them as sources
+carma import <file>...            convert audio files into the global library
+                                  and append project source references
+carma audio add|split|list|show|remove
+                                  manage global audio files; split standalone WAVs
+carma project_audio list|show|remove|link|split
+                                  manage project-local audio sources and takes
+carma sound add|set|chop|list|show|remove
+                                  manage global playable sounds
+carma soundbank add|set|duplicate|remove|list|show|assign|unassign
+                                  manage global soundbanks
+carma soundbank plugin add|remove|enable|disable|refresh
+                                  manage soundbank effect-plugin chains
+carma plugin list|show|remove|duplicate
+                                  manage global effect plugins
+carma prompt start|message|edit|list|show|remove|apply
+                                  manage global multi-turn plugin drafts
 carma render                      render the timeline offline to mixdown + stems
 carma instrument add|list         register an external CLAP plugin library into a
                                   project and list the registered instruments
@@ -229,6 +318,11 @@ input alias for hardware capture or a declared output alias to capture that
 sink's monitor; without `-p` the first `ports.inputs` alias is used. Prints a
 live per-beat indicator (`|` downbeat, `.` other beats) and a summary of
 written frames on exit. A write failure or full disk mid-take fails the take.
+This standalone command writes a plain project media take; a daemon take
+stopped after `send record` is registered into the global audio library and
+appended as a `{id, audio}` project source reference (or source+clip for an
+audio `--track` target), and that write-back failure leaves the take in place
+and announces an error without failing stop.
 
 **`metronome`** — plays the click to the project's `metronome.output.port`
 alias without recording, until Ctrl-C or `--bars`.
@@ -265,11 +359,100 @@ stopped before a swap; a failed or timed-out stop aborts without touching
 walkthrough.
 
 **`import <file>...`** — decodes MP3, OGG/Vorbis, FLAC, AIFF, and WAV at any
-supported rate, converts them to 48 kHz / 24-bit PCM WAV under `media/`, and
-registers one `sources[]` entry per file. Inputs already in 48k/24-bit WAV are
-copied without re-encoding. Prints one line per import; a corrupt file fails
-the whole import and leaves the document untouched. Runs in-process, never
-through the daemon.
+supported rate, converts them into the global audio library
+(`$CARMA_DATA_DIR/lib/audios/`) as 48 kHz / 24-bit PCM WAV, and appends one
+project `sources[]` reference `{id, audio}` per file. Inputs already in
+48k/24-bit WAV are copied without re-encoding. Prints one line per import; a
+corrupt file fails the whole import and leaves both the library and the
+document untouched. Runs in-process, never through the daemon.
+
+**`audio add|split|list|show|remove`** — manage global raw audio files in
+`lib/audios/audios.json` with their WAVs beside the catalog. `add <name>
+<file> [--id <id>]` converts/copies to 48k/24-bit WAV (preserving the input
+basename with `-1`/`-2` dedup), `list`/`show <id>` print compact JSON,
+`remove <id>` deletes the entry and its owned WAV. `audio split <input> [--bar
+<n>] [--bpm <bpm>] [-c <project.json>]` cuts a 48 kHz WAV into bar-length
+slices (default 1 bar, final partial bar included) without modifying the
+source: standalone it writes `<stem>_bar_x.wav` (single bar) or
+`<stem>_bar_x_to_y.wav` (multi-bar) beside the input using
+4/4 at 120 BPM (or `--bpm`), refuses existing targets, and prints
+`{"files":[...]}`. Project-scoped splitting lives on
+`carma project_audio split`.
+
+**`sound add|set|chop|list|show|remove`** — manage global playable sounds in
+`lib/sounds/sounds.json`, each owning a WAV beside the catalog. `add <name>
+<file> [--id <id>] [--gain <g>] [--note <0..127>]` converts/copies the media
+with basename dedup; `set <id> [--name] [--gain] [--note <0..127>|--clear-note]`
+edits metadata; `chop <audio-id> <name> --start <frame> --end <frame> [--id
+<sound-id>]` writes the exact frame region of a global 48 kHz audio as a new
+48 kHz/24-bit WAV under `lib/sounds/` and registers a new sound without
+touching the source audio or its catalog; `remove <id>` deletes the sound and
+its owned WAV, prunes key assignments in every global soundbank, and reports
+them under `pruned`. `gain` is finite `0.0..=4.0` (default `1.0`); `note` is
+an optional native MIDI pitch.
+
+**`project_audio list|show|remove|link|split`** — manage project-local
+audio sources in `project.json` (`sources[]`). `list [-c <project.json>]`
+prints every source in document order; `show <id>` prints one entry;
+`remove <id>` deletes the entry and its owned project-local WAV without
+touching the global library; `link <audio-id>` checks the global library and
+appends a `{id, audio}` reference with a deduped id; `split <input> [--bar
+<n>] [-c <project.json>]` slices a WAV path or global audio id using the
+project tempo/meter maps, writes
+`media/bass/<date>_take_<index>_bar_x.wav` or `..._bar_x_to_y.wav` and registers `bass_take`
+sources (`kind`, `recording`, `bar_start`, `bar_end`) under one project
+commit, printing `{"sources":[...]}`.
+
+**`soundbank add|set|duplicate|remove|list|show|assign|unassign`** — manage
+global soundbanks in `lib/soundbanks/soundbanks.json`. `add <name> --type
+drum|pad [--id] [--color <token>]`, `set <id> [--name] [--type] [--color]`,
+`duplicate <id> [--name <name>] [--new-id <id>]`, `remove|show|list`,
+`assign <bank> <key> <sound> [--gain <g>]` and `unassign <bank> <key>`.
+Keys are 0..127 and stay sorted; Drum banks allow distinct sounds per key,
+Pad banks require one sound across their keys; colors are lowercase tokens.
+Catalog writes are locked and atomic; validation errors name the catalog
+entry and leave the file unchanged.
+
+**`soundbank plugin add|remove|enable|disable|refresh`** — manage the ordered
+CLAP effect-plugin chain on a whole soundbank (both Drum and Pad banks use the
+same bank-wide chain). Each instance entry stores `{slot, plugin, state}`;
+states are `activated` (processing), `ready` (validated/bypassed), `loading`
+(artifact missing) or `failed` (invalid artifact/parameters). `add <bank>
+--plugin <plugin-id> [--slot] [--bypass]` picks the lowest free `plugin<n>`
+slot when omitted; `enable`/`disable` toggle `ready`/`activated`; `refresh`
+re-validates artifacts. `loading`/`failed` slots fail the next plan/reload
+naming bank/slot; edits apply at the next plan or reload.
+
+**`plugin list|show|remove|duplicate`** — manage global effect plugins in
+`lib/plugins/plugins.json` with `.clap` artifacts beside it. Definitions
+carry a fixed 240x160 UI manifest (`continuous` knob, `selector` knob,
+`monitor` controls on an 8 px grid) validated against the artifact at add,
+apply and plan time. `duplicate <id> [--name] [--new-id]` copies definition
+and artifact with `derived_from` set to the source; `remove <id>` refuses
+while a soundbank slot or draft `base_plugin` references it and names the
+references.
+
+**`prompt start|message|edit|list|show|remove|apply`** — manage global
+multi-turn plugin drafts in `lib/plugins/drafts.json`. `start [--name]
+[--base-plugin <id>] [--ui <file|json>]` creates a `discussing` draft (empty
+240x160 UI by default); `message <id> --role user|assistant <content>`
+appends ordered messages; `edit <id> [--name] [--ui]`, `list`, `show`,
+`remove`; `apply <id> --artifact <path.clap>` validates draft name/UI and the
+effect artifact/parameters, copies the artifact into `lib/plugins/` deduped,
+creates a reusable plugin (`derived_from` = `base_plugin` when set), and marks
+the draft `applied`. Invalid drafts/artifacts change nothing and stay
+`discussing`; drafts never compile plugins or mutate chains/assets.
+
+All library/plugin/draft commands print compact JSON and require no project
+file unless noted. The shared library root is `$CARMA_DATA_DIR/lib/` (default
+`~/.carma/lib/`): `audios/audios.json`, `sounds/sounds.json`,
+`soundbanks/soundbanks.json`, `plugins/plugins.json` and
+`plugins/drafts.json`, with media/artifacts beside them. Missing catalogs
+read empty; each write uses a sidecar lock and temp+fsync+rename; IDs default
+to slugified names with `-1`/`-2` dedup. The frontend screens remain
+fixture-only and do not call these commands yet; pitch detection,
+time-stretch DSP, plugin compilation and LLM drafting are out of scope, and
+there is no `send record --bass` (bass takes are created by `project_audio split`).
 
 **`render`** — renders the timeline offline without a daemon, device, or socket: one mixdown named
 after the project folder plus one pre-bus stem per track with clips into `--output-dir` (default
@@ -576,18 +759,25 @@ Tracks come in two kinds: `"audio"` tracks hold sample-locked audio clips
 (`position`/`length` in audio ticks), `"midi"` tracks hold note clips
 (pitch, velocity, gate) positioned in fractional beats on the click-grid
 machinery, so a tempo/meter change relocates them with the grid. A midi
-track's `channel.instrument` references an `instruments[]` id; without it
-the track renders through the built-in tone voice.
+track's `channel.instrument` references a project `instruments[]` id and
+`channel.soundbank` references a global `soundbanks[]` id; they are mutually
+exclusive, and with neither the track renders through the built-in tone
+voice. `sources[]` entries are either a global `{id, audio}` reference or a
+project-local path (legacy audio or `kind: "bass_take"` slices); sounds,
+soundbanks, plugins and prompt drafts live only in `~/.carma/lib/`, never in
+`project.json`.
 
 Transport state (position, active take, trips) lives in daemon memory, never
 in the file. `config set` and the authoring commands are the persistence
 paths; the one sanctioned session write-back is `stop`, which registers
-finalized audio takes into `sources[]` (and, for a `--track` audio take,
-appends the take's clip on that track in the same critical section), merges
+finalized non-bass audio takes into the global audio library and appends
+`{id, audio}` refs to `sources[]` (for a `--track` audio take it appends the
+take's source and clip on that track in the same critical section), merges
 a notes-only take's episode into its midi track as one clip, and merges an
 armed playback pass's captured automation episode into `automation` (takes
 themselves never capture automation). A take without `--track` never places
-a clip. Frontends read the live state from the daemon's event stream (see
+a clip; takes outside the project `media/` folder are not registered.
+Frontends read the live state from the daemon's event stream (see
 "Listening to daemon events") and from `status` snapshots.
 
 ## Architecture
@@ -602,9 +792,11 @@ crates/
   recorder    WAV capture (48 kHz / 24-bit)
   engine      facade: plan, route, run a take or playback session
   playback    clip rendering, seamless loop regions
-  import      media decoding -> media/ WAVs -> sources[]
+  config::library  global audios/sounds/soundbanks/plugins/drafts catalogs
+  import      media decoding -> lib/audios WAVs, bar split and sound chop
   instrument  register external CLAP libraries -> ~/.carma/instruments/ -> instruments[]
-  synth       plugin host: midi socket transport, tone voice + CLAP sessions
+  synth       plugin host: midi socket transport, tone voice, CLAP effects and
+              Drum/Pad soundbank rendering
   wav         standalone WAV framing used by recorder/playback
   protocol    JSONL envelope, request/response types
   daemon      long-lived engine process + control socket
@@ -617,6 +809,9 @@ scripts) able to talk to a running daemon over the socket.
 
 ## Status
 
-Active development toward a headless DAW. See `docs/direction.md` for the
+Active development toward a headless DAW. The CLI, global sound/soundbank
+library, soundbank playback, bar-split bass takes, chop-to-sounds, plugin
+chains/prompt drafts and the fixture-backed Tauri/React UX are in place; the
+frontend is not yet connected to the backend. See `docs/direction.md` for the
 roadmap, `docs/history.md` for closed epics, and the manual run sheets in
 `docs/tests/` for the hardware verification procedures.
