@@ -341,3 +341,13 @@ The fixture-backed Tauri + React frontend and the library/soundbank backend cont
   `project_audio list|show|remove|link|split` sources and `sound chop`, bank-wide soundbank plugin
   chains, and `prompt` multi-turn plugin drafts. Frontend screens stay fixture-only until the
   wiring epic.
+
+## 14. carma wav: waveform editor (closed 2027-01-02)
+
+- 00 Add `carma wav apply` and core waveform ops on the shared WAV writer: at 8948114: cargo test (workspace) passed; wav_apply 7/7 and split_chop 6/6 passed; cargo clippy -p wav --all-targets --no-deps -D warnings passed; cargo clippy -p cli --all-targets --no-deps -D warnings with pre-existing while-let lint allowed passed; rustfmt check on touched…
+- 01 Compose named waveform buffers with slice, mix and replace: at 50e577a: cargo test (workspace) passed; wav_apply 10/10; cargo clippy -p wav --all-targets --no-deps -D warnings passed; cargo clippy -p cli --all-targets --no-deps -A clippy::while-let-on-iterator -D warnings passed (3 pre-existing while-let lints outside touches); cargo fmt…
+- 02 Evaluate per-sample `fn` expressions over a waveform region: at f5a3313: cargo test --workspace passed; wav_apply 14/14 (fn tone/inversion/ramp/channel/ref/math/errors/help); cargo clippy -p wav --all-targets --no-deps -D warnings passed; cargo clippy -p cli --all-targets --no-deps -A clippy::while-let-on-iterator -D warnings passed;…
+- 03 Add pitch-shift and time-stretch ops with deterministic DSP: at 6a8accf: cargo test --workspace passed; cargo test -p cli --test wav_apply 18/18 passed; cargo clippy -p wav -p cli --all-targets --no-deps with pre-existing while-let lint allowed passed; cargo fmt --check -p wav -p cli passed
+- 04 Add wav operations to the Rec and Sound screens: at latest commit: frontend test 70/70, typecheck and build passed; Capture CTAs right-aligned with inputs left; Cancel is the left action in Mold and Chop; frontend checks passed. Cargo.lock warnings fixed and cargo test --workspace passed at f4e43f3.
+- 05 Review the wav editor epic, document the ops contract, and add a listening sheet: at a9dca6f: cargo test --workspace passed; cargo clippy -p wav -p cli -p import --all-targets --no-deps -- -D warnings passed; cargo fmt --check -p wav -p cli -p import passed; npm --prefix frontend run typecheck, build and test passed (70 tests); manual CLI sheet…
+
