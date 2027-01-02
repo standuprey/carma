@@ -1,0 +1,246 @@
+.wav-selection {
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  border: 1px solid rgba(159, 191, 169, 0.8);
+  border-radius: 5px;
+  background: rgba(159, 191, 169, 0.14);
+}
+
+.wav-selection .region-tag {
+  position: absolute;
+  top: 5px;
+  left: 7px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(18, 21, 24, 0.78);
+  color: var(--sage);
+  font-size: 9.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.wav-selection .handle {
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 34px;
+  margin-top: -17px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.wav-selection .handle::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--sage);
+  box-shadow: 0 0 0 1px rgba(18, 21, 24, 0.55);
+  content: "";
+}
+
+.wav-selection .handle.left { left: -4px; }
+.wav-selection .handle.right { right: -4px; }
+
+.wav-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.wav-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--faint);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.wav-panel-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: var(--dim);
+}
+
+.wav-panel-meta .btn {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 9.5px;
+}
+
+.wav-op-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wav-op-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wav-op-btn:hover { background: var(--surface-3); }
+
+.wav-op-btn.active {
+  border-color: rgba(159, 191, 169, 0.65);
+  background: rgba(159, 191, 169, 0.2);
+  color: #dcece1;
+}
+
+.wav-op-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+  pointer-events: none;
+}
+
+.wav-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid rgba(159, 191, 169, 0.38);
+  border-radius: 8px;
+  background: rgba(159, 191, 169, 0.05);
+}
+
+.wav-form-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wav-form-title {
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.wav-form-range {
+  color: var(--dim);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+}
+
+.wav-form-fields {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.op-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--faint);
+  font-size: 8.5px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.op-field input,
+.op-field select {
+  height: 28px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  outline: none;
+}
+
+.op-field input:focus,
+.op-field select:focus {
+  border-color: rgba(159, 191, 169, 0.5);
+}
+
+.op-field.narrow input { width: 92px; }
+.op-field.choice select {
+  width: 92px;
+  appearance: none;
+  padding-right: 22px;
+}
+.op-field.expression { flex: 1; min-width: 240px; }
+.op-field.expression input { width: 100%; }
+
+.wav-form-fields .btn {
+  height: 28px;
+  padding: 0 12px;
+  font-size: 11px;
+}
+
+.wav-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid rgba(224, 122, 95, 0.45);
+  border-radius: 8px;
+  background: rgba(224, 122, 95, 0.09);
+  color: #f0a08d;
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.wav-error strong {
+  display: block;
+  color: #ffc0b0;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.wav-error code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+}
+
+.sound-wav-editor {
+  display: flex;
+  flex-direction: column;
+  padding: 0 14px 4px;
+}
+
+.sound-wav-editor .wav-panel {
+  padding: 0 0 8px;
+  border-top: 0;
+}
+
+.sound-wave .wav-selection {
+  top: 6px;
+  bottom: 6px;
+}

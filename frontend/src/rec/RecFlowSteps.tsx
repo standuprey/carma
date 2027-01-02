@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent, type Dispatch, type ReactNode } from "react";
+import type { ChangeEvent, Dispatch, ReactNode } from "react";
 import type { RecAudio } from "../state/rec";
 import type { ShellAction } from "../state/shellState";
 import RecCaptureBar from "./RecCaptureBar";
@@ -7,39 +7,33 @@ interface RecFlowStepsProps {
   audio: RecAudio | null;
   dispatch: Dispatch<ShellAction>;
   toolbar?: ReactNode;
+  step: "capture" | "wav" | "chop";
+  wavSummary?: string;
 }
 
-type FlowStep = "capture" | "chop";
-
-export default function RecFlowSteps({ audio, dispatch, toolbar }: RecFlowStepsProps) {
-  const [chosenStep, setChosenStep] = useState<FlowStep | null>(null);
-  const chopping = Boolean(audio?.chopping);
+export default function RecFlowSteps({ audio, dispatch, toolbar, step: activeStep, wavSummary }: RecFlowStepsProps) {
   const selectedCount = audio?.regions.filter((region) => region.selected && region.end > region.start).length ?? 0;
-  const defaultStep: FlowStep = !audio || audio.recording ? "capture" : "chop";
-  const activeStep = chosenStep ?? defaultStep;
+  const canUseAudioSteps = Boolean(audio && !audio.recording);
 
   const handleImport = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0];
-    if (file) {
-      setChosenStep(null);
-      dispatch({ type: "recImportAudio", name: file.name });
-    }
+    if (file) dispatch({ type: "recImportAudio", name: file.name });
     event.currentTarget.value = "";
   };
 
   const captureState = activeStep === "capture" ? "active" : audio ? "done" : "locked";
-  const chopState = activeStep === "chop" ? "active" : audio && !audio.recording ? "available" : "locked";
+  const wavState = activeStep === "wav" ? "active" : canUseAudioSteps ? "available" : "locked";
+  const chopState = activeStep === "chop" ? "active" : canUseAudioSteps ? "available" : "locked";
 
-  const chooseStep = (step: FlowStep) => {
+  const chooseStep = (step: "capture" | "wav" | "chop") => {
+    if (step === activeStep) return;
     if (step === "capture") {
-      if (chopping) dispatch({ type: "recCancelChop" });
-      setChosenStep("capture");
+      dispatch({ type: "recCancelChop" });
       return;
     }
-    if (audio && !audio.recording) {
-      if (!chopping) dispatch({ type: "recEnterChop" });
-      setChosenStep("chop");
-    }
+    if (!canUseAudioSteps) return;
+    if (step === "wav") dispatch({ type: "recOpenWav" });
+    if (step === "chop") dispatch({ type: "recEnterChop" });
   };
 
   return (
@@ -59,12 +53,23 @@ export default function RecFlowSteps({ audio, dispatch, toolbar }: RecFlowStepsP
           <button
             type="button"
             role="tab"
-            aria-selected={activeStep === "chop"}
-            className={`rec-flow-tab ${chopState}`}
-            disabled={!audio || audio.recording}
-            onClick={() => chooseStep("chop")}
+            aria-selected={activeStep === "wav"}
+            className={`rec-flow-tab ${wavState}`}
+            disabled={!canUseAudioSteps}
+            onClick={() => chooseStep("wav")}
           >
             <span className="rec-flow-tab-step">2</span>
+            <span>Wav</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeStep === "chop"}
+            className={`rec-flow-tab ${chopState}`}
+            disabled={!canUseAudioSteps}
+            onClick={() => chooseStep("chop")}
+          >
+            <span className="rec-flow-tab-step">3</span>
             <span>Chop</span>
           </button>
         </div>
@@ -79,10 +84,7 @@ export default function RecFlowSteps({ audio, dispatch, toolbar }: RecFlowStepsP
                 type="button"
                 className={`record-btn${audio?.recording ? " active" : ""}`}
                 aria-label={audio?.recording ? "Stop recording" : "Start recording"}
-                onClick={() => {
-                  setChosenStep(null);
-                  dispatch({ type: "recStartOrStop" });
-                }}
+                onClick={() => dispatch({ type: "recStartOrStop" })}
               >
                 <span className="rec-dot" aria-hidden="true" />
                 {audio?.recording ? "Stop" : "Rec"}
@@ -99,6 +101,17 @@ export default function RecFlowSteps({ audio, dispatch, toolbar }: RecFlowStepsP
               </label>
             </div>
             <RecCaptureBar />
+          </div>
+        ) : activeStep === "wav" ? (
+          <div className="rec-flow-save">
+            <span className="rec-flow-summary">{wavSummary ?? "One operation on the selected region"}</span>
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={() => dispatch({ type: "recCancelChop" })}
+            >
+              Cancel
+            </button>
           </div>
         ) : (
           <div className="rec-flow-save">
@@ -117,10 +130,7 @@ export default function RecFlowSteps({ audio, dispatch, toolbar }: RecFlowStepsP
             <button
               type="button"
               className="btn ghost"
-              onClick={() => {
-                dispatch({ type: "recCancelChop" });
-                setChosenStep("capture");
-              }}
+              onClick={() => dispatch({ type: "recCancelChop" })}
             >
               Cancel
             </button>

@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import App from "../App";
 
 function openLib() {
@@ -21,6 +21,25 @@ function openSoundbankFromSound(name: string) {
 
 function pressKeys(...keys: string[]) {
   for (const key of keys) fireEvent.keyDown(document.body, { key });
+}
+
+
+function dragSoundSelection(from: number, to: number) {
+  const box = document.querySelector(".sound-wave") as HTMLElement;
+  vi.spyOn(box, "getBoundingClientRect").mockReturnValue({
+    left: 0,
+    width: 1000,
+    top: 0,
+    height: 112,
+    right: 1000,
+    bottom: 112,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  });
+  fireEvent.pointerDown(box, { clientX: from * 1000, clientY: 50, pointerId: 1 });
+  fireEvent.pointerMove(box, { clientX: to * 1000, clientY: 50, pointerId: 1 });
+  fireEvent.pointerUp(box, { clientX: to * 1000, clientY: 50, pointerId: 1 });
 }
 
 describe("Soundbank screen", () => {
@@ -173,5 +192,28 @@ describe("Soundbank screen", () => {
     expect(within(screen.getByRole("button", { name: "Replace sound on B3" })).getByText("Field Snare")).toBeInTheDocument();
     pressKeys("n", "d");
     expect(screen.getByRole("button", { name: "Unassign" })).toBeInTheDocument();
+  });
+
+  it("opens Edit waveform on the selected sound, cancels without changes, and applies Trim to update it", async () => {
+    openSoundbankFromSound("Moss Chord");
+    const waveBefore = document.querySelector(".sound-wave path")?.getAttribute("d");
+    fireEvent.click(screen.getByRole("button", { name: "Edit waveform" }));
+    expect(screen.getByRole("button", { name: "Trim" })).toBeDisabled();
+    dragSoundSelection(0.333, 0.666);
+    expect(screen.getByRole("button", { name: "Trim" })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Gain" }));
+    expect(screen.getByLabelText("Gain")).toHaveValue("1.0");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("button", { name: "Trim" })).not.toBeInTheDocument();
+    expect(document.querySelector(".sound-wave path")?.getAttribute("d")).toBe(waveBefore);
+    expect(screen.getByLabelText("Sound duration")).toHaveTextContent("0:03");
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit waveform" }));
+    dragSoundSelection(0.333, 0.666);
+    fireEvent.click(screen.getByRole("button", { name: "Trim" }));
+    await waitFor(() => expect(screen.getByLabelText("Sound duration")).toHaveTextContent("0:01"));
+    expect(document.querySelector(".sound-wave path")?.getAttribute("d")).not.toBe(waveBefore);
+    expect(screen.getByRole("button", { name: "Trim" })).toBeEnabled();
   });
 });

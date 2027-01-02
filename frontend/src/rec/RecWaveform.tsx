@@ -1,18 +1,21 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { formatRecTime, type RecAudio } from "../state/rec";
+import type { WavSelection } from "../state/wav";
 import { useKeymap } from "../input/keymap";
 
 interface RecWaveformProps {
   audio: RecAudio | null;
   onUpdateRegion?: (id: string, patch: { start?: number; end?: number; selected?: boolean }) => void;
   onAddRegionAt?: (seconds: number) => void;
+  selection?: WavSelection | null;
+  onSelectionChange?: (selection: WavSelection | null) => void;
 }
 
 const MIN_ZOOM = 1;
 const SAMPLE_RATE = 48000;
 const MIN_VISIBLE_SAMPLES = 16;
 
-export default function RecWaveform({ audio, onUpdateRegion, onAddRegionAt }: RecWaveformProps) {
+export default function RecWaveform({ audio, onUpdateRegion, onAddRegionAt, selection, onSelectionChange }: RecWaveformProps) {
   const [zoom, setZoom] = useState(1);
   const [viewStart, setViewStart] = useState(0);
   const total = audio && audio.durationSeconds > 0 ? audio.durationSeconds : 12;
@@ -40,6 +43,14 @@ export default function RecWaveform({ audio, onUpdateRegion, onAddRegionAt }: Re
   }, [audio?.durationSeconds]);
 
   const waveBoxRef = useRef<HTMLDivElement>(null);
+  const selectionDrag = useRef<{ startTime: number; rectWidth: number; visible: number } | null>(null);
+  const selectionEdgeDrag = useRef<{
+    edge: "start" | "end";
+    startX: number;
+    startTime: number;
+    rectWidth: number;
+    visible: number;
+  } | null>(null);
   const drag = useRef<{
     id: string;
     edge: "start" | "end";
@@ -112,6 +123,67 @@ export default function RecWaveform({ audio, onUpdateRegion, onAddRegionAt }: Re
     }
   };
 
+  const roundTime = (value: number) => Math.round(value * 1000) / 1000;
+  const timeFromEvent = (event: ReactPointerEvent<HTMLDivElement>, rect: DOMRect) => {
+    const fraction = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+    return roundTime(Math.min(total, Math.max(0, viewStart + fraction * visibleDuration)));
+  };
+  const beginSelection = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!onSelectionChange || audio.chopping || event.button !== 0) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    const time = timeFromEvent(event, rect);
+    selectionDrag.current = { startTime: time, rectWidth: rect.width, visible: visibleDuration };
+    onSelectionChange({ start: time, end: time });
+  };
+  const moveSelection = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!selectionDrag.current || !onSelectionChange) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const time = timeFromEvent(event, rect);
+    const start = Math.min(selectionDrag.current.startTime, time);
+    const end = Math.max(selectionDrag.current.startTime, time);
+    onSelectionChange({ start, end });
+  };
+  const endSelection = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const dragState = selectionDrag.current;
+    selectionDrag.current = null;
+    if (!dragState || !onSelectionChange) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const time = timeFromEvent(event, rect);
+    if (Math.abs(time - dragState.startTime) <= 1 / SAMPLE_RATE) onSelectionChange(null);
+  };
+  const beginSelectionEdge = (event: ReactPointerEvent<HTMLButtonElement>, edge: "start" | "end") => {
+    if (!onSelectionChange || !selection) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = waveBoxRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    selectionEdgeDrag.current = {
+      edge,
+      startX: event.clientX,
+      startTime: selection[edge],
+      rectWidth: rect.width,
+      visible: visibleDuration,
+    };
+  };
+  const moveSelectionEdge = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const dragState = selectionEdgeDrag.current;
+    if (!dragState || !selection || !onSelectionChange) return;
+    event.stopPropagation();
+    const delta = ((event.clientX - dragState.startX) / dragState.rectWidth) * dragState.visible;
+    const value = roundTime(Math.min(total, Math.max(0, dragState.startTime + delta)));
+    const next = { ...selection, [dragState.edge]: value };
+    if (next.end > next.start) onSelectionChange(next);
+  };
+  const endSelectionEdge = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    selectionEdgeDrag.current = null;
+  };
+
   return (
     <div className={`wave-stage${audio.chopping ? " chopping" : ""}`}>
       <div className="wave-toolbar">
@@ -136,6 +208,10 @@ export default function RecWaveform({ audio, onUpdateRegion, onAddRegionAt }: Re
       <div
         ref={waveBoxRef}
         className={`wave-box${audio.recording ? " recording" : ""}${audio.chopping ? " chop-box" : ""}`}
+        onPointerDown={beginSelection}
+        onPointerMove={moveSelection}
+        onPointerUp={endSelection}
+        onPointerCancel={endSelection}
         onDoubleClick={(event) => {
           if (!audio.chopping || !onAddRegionAt) return;
           const rect = event.currentTarget.getBoundingClientRect();
@@ -155,6 +231,37 @@ export default function RecWaveform({ audio, onUpdateRegion, onAddRegionAt }: Re
           <path className="wave-fill" d={audio.waveform} />
           <path className="wave-line" d={audio.waveform} />
         </svg>
+        {selection && selection.end > selection.start && !audio.chopping && (
+          <div
+            className="wav-selection"
+            style={{
+              left: `${((selection.start - viewStart) / visibleDuration) * 100}%`,
+              width: `${((selection.end - selection.start) / visibleDuration) * 100}%`,
+            }}
+          >
+            <span className="region-tag">
+              Selection · {Math.round((selection.end - selection.start) * SAMPLE_RATE)} frames
+            </span>
+            <button
+              type="button"
+              className="handle left"
+              aria-label="Selection start handle"
+              onPointerDown={(event) => beginSelectionEdge(event, "start")}
+              onPointerMove={moveSelectionEdge}
+              onPointerUp={endSelectionEdge}
+              onPointerCancel={endSelectionEdge}
+            />
+            <button
+              type="button"
+              className="handle right"
+              aria-label="Selection end handle"
+              onPointerDown={(event) => beginSelectionEdge(event, "end")}
+              onPointerMove={moveSelectionEdge}
+              onPointerUp={endSelectionEdge}
+              onPointerCancel={endSelectionEdge}
+            />
+          </div>
+        )}
         {audio.chopping &&
           audio.regions.map((region, index) => {
             if (region.end < viewStart || region.start > viewStart + visibleDuration) return null;

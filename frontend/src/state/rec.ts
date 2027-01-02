@@ -18,6 +18,7 @@ export interface RecChopRegion {
 export interface RecAudio {
   libraryId: string | null;
   name: string;
+  media: string;
   waveform: string;
   duration: string;
   durationSeconds: number;
@@ -32,10 +33,11 @@ export interface RecState {
   audio: RecAudio | null;
   saved: boolean;
   history: RecAudio[];
+  wavOpen: boolean;
 }
 
 export function createInitialRecState(): RecState {
-  return { audio: null, saved: false, history: [] };
+  return { audio: null, saved: false, history: [], wavOpen: false };
 }
 
 function durationSeconds(duration: string): number {
@@ -49,6 +51,7 @@ export function recAudioFromLibraryAudio(audio: LibraryAudio): RecAudio {
   return {
     libraryId: audio.id,
     name: audio.name,
+    media: audio.media,
     waveform: audio.waveform,
     duration: audio.duration,
     durationSeconds: seconds,
@@ -62,6 +65,7 @@ export function recAudioFromLibraryAudio(audio: LibraryAudio): RecAudio {
 
 function withAudio(rec: RecState, audio: RecAudio, saved = false): RecState {
   return {
+    ...rec,
     audio,
     saved,
     history: rec.audio ? [...rec.history, rec.audio] : rec.history,
@@ -96,7 +100,7 @@ export function duplicateRecAudio(rec: RecState, library: LibraryState): RecStat
     pluginSlots: [...DEFAULT_REC_PLUGIN_SLOTS],
     draftId: null,
   };
-  return withAudio(rec, copy);
+  return { ...withAudio(rec, copy), wavOpen: false };
 }
 
 function uniqueId(name: string, existing: Set<string>, fallback: string): string {
@@ -171,6 +175,7 @@ function recordedAudio(name: string): RecAudio {
   return {
     libraryId: null,
     name,
+    media: `~/.carma/lib/audios/media/${name.toLowerCase().replace(/\s+/g, "-")}.wav`,
     waveform: LIBRARY_AUDIO_WAVES[0],
     duration: "0:04",
     durationSeconds: 4,
@@ -186,7 +191,7 @@ export function toggleRecRecording(rec: RecState, library: LibraryState): RecSta
   if (rec.audio?.recording) {
     return enterRecChop({ ...rec, audio: { ...rec.audio, recording: false } });
   }
-  return withAudio(rec, recordedAudio(nextRecName(library)));
+  return { ...withAudio(rec, recordedAudio(nextRecName(library))), wavOpen: false };
 }
 
 export function importRecAudio(
@@ -198,7 +203,7 @@ export function importRecAudio(
   const imported = result.library.audios.audios.find((audio) => audio.id === result.id);
   if (!imported) return { rec, library };
   return {
-    rec: { ...rec, audio: recAudioFromLibraryAudio(imported), saved: true, history: [] },
+    rec: { ...rec, audio: recAudioFromLibraryAudio(imported), saved: true, history: [], wavOpen: false },
     library: result.library,
   };
 }
@@ -287,12 +292,33 @@ export function enterRecChop(rec: RecState): RecState {
     rec.audio.regions.length > 0
       ? rec.audio.regions
       : proposeChopRegions(rec.audio.waveform, rec.audio.durationSeconds);
-  return { ...rec, audio: { ...rec.audio, chopping: true, regions } };
+  return { ...rec, wavOpen: false, audio: { ...rec.audio, chopping: true, regions } };
 }
 
 export function cancelRecChop(rec: RecState): RecState {
+  if (!rec.audio) return { ...rec, wavOpen: false };
+  return { ...rec, wavOpen: false, audio: { ...rec.audio, chopping: false } };
+}
+
+export function openRecWav(rec: RecState): RecState {
+  if (!rec.audio || rec.audio.recording) return rec;
+  return { ...rec, wavOpen: true, audio: { ...rec.audio, chopping: false } };
+}
+
+export function applyRecAudio(
+  rec: RecState,
+  patch: Pick<RecAudio, "waveform" | "duration" | "durationSeconds">,
+): RecState {
   if (!rec.audio) return rec;
-  return { ...rec, audio: { ...rec.audio, chopping: false } };
+  const updated: RecAudio = {
+    ...rec.audio,
+    waveform: patch.waveform,
+    duration: patch.duration,
+    durationSeconds: patch.durationSeconds,
+    chopping: false,
+    regions: [],
+  };
+  return withAudio(rec, updated);
 }
 
 export function addRecRegion(rec: RecState, at?: number): RecState {
@@ -388,12 +414,13 @@ export function saveRecChops(
       name,
       media: `${library.sounds.mediaDir}/${id}.wav`,
       waveform: rec.audio?.waveform ?? LIBRARY_AUDIO_WAVES[0],
+      duration: "0:00",
       tags: ["chop"],
     };
   });
   const soundIds = newSounds.map((sound) => sound.id);
   return {
-    rec: { ...rec, audio: { ...rec.audio, chopping: false } },
+    rec: { ...rec, wavOpen: false, audio: { ...rec.audio, chopping: false } },
     library: {
       ...library,
       sounds: { ...library.sounds, sounds: [...library.sounds.sounds, ...newSounds] },

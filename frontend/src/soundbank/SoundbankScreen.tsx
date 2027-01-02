@@ -1,4 +1,4 @@
-import { useState, type Dispatch, type FormEvent } from "react";
+import { useEffect, useState, type Dispatch, type FormEvent } from "react";
 import { ChevronLeft, Pencil } from "lucide-react";
 import type { ShellAction, ShellState } from "../state/shellState";
 import {
@@ -16,6 +16,10 @@ import type { PluginDraft } from "../state/drafts";
 import { useKeymap } from "../input/keymap";
 import RovingList from "../input/RovingList";
 import AiDiscussionSidebar from "../components/AiDiscussionSidebar";
+import SoundWaveform from "./SoundWaveform";
+import WavOperationsPanel from "../rec/WavOperationsPanel";
+import { useWavEditor } from "../rec/useWavEditor";
+import { parseDurationLabel } from "../state/wav";
 import "../components/pluginSlots.css";
 import "./soundbank.css";
 
@@ -33,10 +37,32 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
   const [prompt, setPrompt] = useState("");
   const [discussionSlot, setDiscussionSlot] = useState<string | null>(null);
   const [draftOpen, setDraftOpen] = useState(false);
+  const [wavEditing, setWavEditing] = useState(false);
 
   const selectedSound = librarySelection.soundId
     ? library.sounds.sounds.find((sound) => sound.id === librarySelection.soundId) ?? null
     : null;
+  useEffect(() => {
+    setWavEditing(false);
+  }, [selectedSound?.id, view]);
+  const wavEditor = useWavEditor({
+    media: selectedSound?.media ?? "",
+    waveform: selectedSound?.waveform ?? "",
+    durationSeconds: selectedSound ? parseDurationLabel(selectedSound.duration) : 0,
+    enabled: view === "sound" && wavEditing && Boolean(selectedSound),
+    keymap: view === "sound" && wavEditing && Boolean(selectedSound),
+    resetKey: `${view}:${selectedSound?.id ?? "none"}:${wavEditing ? "open" : "closed"}`,
+    onApplied: (result) => {
+      if (selectedSound) {
+        dispatch({
+          type: "soundApplyWav",
+          id: selectedSound.id,
+          waveform: result.waveform,
+          duration: result.duration,
+        });
+      }
+    },
+  });
   const currentBank = librarySelection.soundbankId
     ? library.soundbanks.soundbanks.find((bank) => bank.id === librarySelection.soundbankId) ?? null
     : null;
@@ -183,11 +209,21 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
 
             {selectedSound ? (
               <>
-                <div className="sound-wave">
-                  <svg viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true">
-                    <path d={selectedSound.waveform} />
-                  </svg>
-                </div>
+                <SoundWaveform
+                  sound={selectedSound}
+                  selection={wavEditing ? wavEditor.selection : null}
+                  onSelectionChange={wavEditing ? wavEditor.setSelection : undefined}
+                />
+                {wavEditing && (
+                  <div className="sound-wav-editor">
+                    <WavOperationsPanel
+                      editor={wavEditor}
+                      subject="Sound"
+                      headSummary="selection"
+                      onCancel={() => setWavEditing(false)}
+                    />
+                  </div>
+                )}
                 <div className="sound-body">
                   <label className="field">
                     <span className="field-label">Sound name</span>
@@ -219,6 +255,13 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
                         Unassign
                       </button>
                     )}
+                    <button
+                      type="button"
+                      className={`btn${wavEditing ? " primary" : ""}`}
+                      onClick={() => setWavEditing(true)}
+                    >
+                      Edit waveform
+                    </button>
                   </div>
                   <div className="pitch-block">
                     <div className="pitch-row">
@@ -277,6 +320,7 @@ export default function SoundbankScreen({ state, dispatch }: SoundbankScreenProp
                   </p>
                   <div className="action-row">
                     <button type="button" className="btn primary" disabled>Assign</button>
+                    <button type="button" className="btn" disabled>Edit waveform</button>
                   </div>
                 </div>
               </>
