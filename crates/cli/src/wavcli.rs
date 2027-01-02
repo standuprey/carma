@@ -1,0 +1,135 @@
+//! CLI surface for standalone waveform editing: `carma wav apply`.
+//! Argument parsing and presentation live here; the WAV read/write and ops
+//! engine live in the `wav` crate.
+
+use std::path::Path;
+use std::process::ExitCode;
+
+use serde_json::{json, Value};
+
+const WAV_HELP: &str = "\
+carma wav — deterministic waveform editing over sample-frame regions
+
+USAGE:
+    carma wav apply <src> <dst> <ops.json>
+
+Applies an ops.json document to a supported WAV (16/24-bit PCM or 32-bit
+float, mono/stereo) and writes a new deterministic 24-bit PCM WAV at the
+source sample rate and channel count. Runs standalone: no daemon, device,
+project or library. Never edits src in place. Run `carma wav apply --help`
+for the core ops and the ops document shape. Outputs compact JSON.
+";
+
+const WAV_APPLY_HELP: &str = "\
+carma wav apply — apply a waveform ops document to a new WAV file
+
+USAGE:
+    carma wav apply <src> <dst> <ops.json>
+
+<src> is a supported WAV: 16/24-bit PCM or 32-bit float, mono or stereo, any
+sample rate. <dst> is written atomically as 24-bit PCM at the source sample
+rate and channels (overwriting on success, leaving an existing dst untouched
+on failure); <src> is never modified and dst resolving to src is refused.
+
+<ops.json> is {\"ops\":[{\"op\":<name>,\"region\":<region>,\"params\":{...},
+\"name\":<optional>}, ...]}. A region is {\"start\":<frame>,\"end\":<frame>}
+(0-based half-open frames) or {\"ref\":\"<name>\"} for a prior op's named
+result. The working buffer starts as src; each op's result becomes the next
+working buffer; a unique name stores that result for later refs. Final
+working buffer is written.
+
+V1 core ops:
+  gain       params {\"gain\":<finite linear multiplier>}
+  normalize  params {\"peak\":<linear target in (0,1], default 1.0>}
+  fade       params {\"direction\":\"in\"|\"out\"} (linear over the region)
+  trim       params {} — current becomes only the selected region
+  reverse    params {} — reverses frame order in the region
+Other ops in the epic are added by later tickets. Malformed ops fail naming
+op[i] and leave dst untouched; reruns are byte-identical.
+
+Prints {\"dst\":...,\"frames\":...,\"sample_rate\":...,\"channels\":...}.
+
+OPTIONS:
+    -h, --help    print this help
+";
+
+fn print_json(value: &Value) -> ExitCode {
+    match serde_json::to_string(value) {
+        Ok(s) => {
+            println!("{s}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("json failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn fail(prefix: &str, err: impl std::fmt::Display) -> ExitCode {
+    eprintln!("{prefix}: {err}");
+    ExitCode::FAILURE
+}
+
+fn usage(msg: &str, hint: &str) -> ExitCode {
+    eprintln!("{msg}{hint}");
+    ExitCode::from(2)
+}
+
+/// Entrypoint for `carma wav ...`.
+pub fn wav(mut args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma wav --help' for usage";
+    let Some(sub) = args.next() else {
+        return usage("missing wav subcommand", HINT);
+    };
+    match sub.as_str() {
+        "apply" => wav_apply(args),
+        "--help" | "-h" => {
+            println!("{WAV_HELP}");
+            ExitCode::SUCCESS
+        }
+        other => usage(&format!("unknown wav subcommand: {other}"), HINT),
+    }
+}
+
+fn wav_apply(args: impl Iterator<Item = String>) -> ExitCode {
+    const HINT: &str = "\n\ntry 'carma wav apply --help' for usage";
+    let mut positional: Vec<String> = Vec::new();
+    for arg in args {
+        match arg.as_str() {
+            "--help" | "-h" => {
+                println!("{WAV_APPLY_HELP}");
+                return ExitCode::SUCCESS;
+            }
+            other if other.starts_with('-') => {
+                return usage(&format!("unknown option: {other}"), HINT);
+            }
+            other => positional.push(other.to_string()),
+        }
+    }
+    if positional.len() != 3 {
+        return usage("wav apply needs <src> <dst> <ops.json>", HINT);
+    }
+    match wav::apply_ops(
+        Path::new(&positional[0]),
+        Path::new(&positional[1]),
+        Path::new(&positional[2]),
+    ) {
+        Ok(summary) => print_json(&json!({
+            "dst": summary.dst.display().to_string(),
+            "frames": summary.frames,
+            "sample_rate": summary.sample_rate,
+            "channels": summary.channels,
+        })),
+        Err(e) => fail("wav apply failed", e),
+    }
+}
+
+/// Shared help lookup for `carma help wav [apply]`.
+pub fn help_page(topic: &str) -> Option<&'static str> {
+    match topic {
+        "wav" => Some(WAV_HELP),
+        "wav_apply" => Some(WAV_APPLY_HELP),
+        _ => None,
+    }
+}

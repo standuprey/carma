@@ -1,0 +1,558 @@
+//! Command-boundary scenarios for `carma wav apply`: standalone deterministic
+//! waveform operations over frame regions, named result refs, output format,
+//! indexed validation errors, in-place refusal, atomic overwrite and cleanup.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn scratch(label: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("carma_wav_apply_{label}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn carma(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_carma"))
+        .args(args)
+        .current_dir(dir)
+        .env("CARMA_DATA_DIR", dir.join("data"))
+        .output()
+        .expect("carma must run")
+}
+
+fn ok_json(out: &Output) -> serde_json::Value {
+    assert!(
+        out.status.success(),
+        "expected success, stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "stdout must be compact JSON: {e}; got {}",
+            String::from_utf8_lossy(&out.stdout)
+        )
+    })
+}
+
+fn fail(out: &Output) -> String {
+    assert!(!out.status.success(), "expected failure, got success");
+    String::from_utf8_lossy(&out.stderr).to_string()
+}
+
+fn wav_header(format: u16, bits: u16, channels: u16, rate: u32, body_len: usize) -> Vec<u8> {
+    let block_align = channels * bits / 8;
+    let mut bytes = Vec::with_capacity(44 + body_len);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&((36 + body_len) as u32).to_le_bytes());
+    bytes.extend_from_slice(b"WAVE");
+    bytes.extend_from_slice(b"fmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&format.to_le_bytes());
+    bytes.extend_from_slice(&channels.to_le_bytes());
+    bytes.extend_from_slice(&rate.to_le_bytes());
+    bytes.extend_from_slice(&(rate * u32::from(block_align)).to_le_bytes());
+    bytes.extend_from_slice(&block_align.to_le_bytes());
+    bytes.extend_from_slice(&bits.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&(body_len as u32).to_le_bytes());
+    bytes
+}
+
+fn write_wav_24(path: &Path, channels: u16, rate: u32, samples: &[i32]) {
+    let mut bytes = wav_header(1, 24, channels, rate, samples.len() * 3);
+    for &sample in samples {
+        bytes.extend_from_slice(&sample.to_le_bytes()[..3]);
+    }
+    std::fs::write(path, bytes).unwrap();
+}
+
+fn write_wav_16(path: &Path, channels: u16, rate: u32, samples: &[i16]) {
+    let mut bytes = wav_header(1, 16, channels, rate, samples.len() * 2);
+    for &sample in samples {
+        bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    std::fs::write(path, bytes).unwrap();
+}
+
+#[derive(Debug)]
+struct WavFacts {
+    format: u16,
+    bits: u16,
+    channels: u16,
+    rate: u32,
+    frames: usize,
+    samples: Vec<i32>,
+}
+
+fn read_wav(path: &Path) -> WavFacts {
+    let bytes = std::fs::read(path).unwrap();
+    assert!(bytes.len() >= 44 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE");
+    let format = u16::from_le_bytes([bytes[20], bytes[21]]);
+    let channels = u16::from_le_bytes([bytes[22], bytes[23]]);
+    let rate = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]);
+    let bits = u16::from_le_bytes([bytes[34], bytes[35]]);
+    let data_bytes = u32::from_le_bytes([bytes[40], bytes[41], bytes[42], bytes[43]]) as usize;
+    let spb = usize::from(bits / 8);
+    let frames = data_bytes / (usize::from(channels) * spb);
+    let mut samples = Vec::with_capacity(frames * usize::from(channels));
+    for i in 0..frames * usize::from(channels) {
+        let off = 44 + i * spb;
+        let raw = match (format, bits) {
+            (1, 16) => i32::from(i16::from_le_bytes([bytes[off], bytes[off + 1]])),
+            (1, 24) => {
+                let mut raw = i32::from(bytes[off])
+                    | (i32::from(bytes[off + 1]) << 8)
+                    | (i32::from(bytes[off + 2]) << 16);
+                if raw & 0x80_0000 != 0 {
+                    raw -= 0x100_0000;
+                }
+                raw
+            }
+            _ => panic!("unexpected output coding {format}/{bits}"),
+        };
+        samples.push(raw);
+    }
+    WavFacts {
+        format,
+        bits,
+        channels,
+        rate,
+        frames,
+        samples,
+    }
+}
+
+fn decode24(raw: i32) -> f32 {
+    raw as f32 / 8_388_608.0
+}
+
+fn encode24(sample: f32) -> i32 {
+    (f64::from(sample.clamp(-1.0, 1.0)) * 8_388_607.0) as i32
+}
+
+fn temp_leftovers(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.contains(".tmp."))
+        .collect()
+}
+
+#[test]
+fn applies_core_ops_named_refs_and_reruns_byte_identical() {
+    let dir = scratch("core");
+    let frames = 600usize;
+    let mut input = Vec::with_capacity(frames * 2);
+    for f in 0..frames {
+        input.push(f as i32 * 1_000 - 300_000);
+        input.push(100_000 - f as i32 * 500);
+    }
+    write_wav_24(&dir.join("in.wav"), 2, 48_000, &input);
+    let src_before = std::fs::read(dir.join("in.wav")).unwrap();
+    std::fs::write(
+        dir.join("ops.json"),
+        r#"{"ops":[
+  {"op":"trim","region":{"start":100,"end":500},"params":{},"name":"body"},
+  {"op":"reverse","region":{"ref":"body"},"params":{},"name":"reversed"},
+  {"op":"gain","region":{"ref":"reversed"},"params":{"gain":0.5}}
+]}"#,
+    )
+    .unwrap();
+
+    let out = ok_json(&carma(
+        &dir,
+        &["wav", "apply", "in.wav", "out.wav", "ops.json"],
+    ));
+    assert_eq!(out["dst"], "out.wav");
+    assert_eq!(out["frames"], 400);
+    assert_eq!(out["sample_rate"], 48_000);
+    assert_eq!(out["channels"], 2);
+
+    let facts = read_wav(&dir.join("out.wav"));
+    assert_eq!(
+        (
+            facts.format,
+            facts.bits,
+            facts.channels,
+            facts.rate,
+            facts.frames
+        ),
+        (1, 24, 2, 48_000, 400)
+    );
+    for j in 0..400usize {
+        let source_frame = 499 - j;
+        for c in 0..2usize {
+            let raw = input[source_frame * 2 + c];
+            let expected = encode24(decode24(raw) * 0.5);
+            assert_eq!(
+                facts.samples[j * 2 + c],
+                expected,
+                "output frame {j} channel {c}"
+            );
+        }
+    }
+    assert_eq!(
+        std::fs::read(dir.join("in.wav")).unwrap(),
+        src_before,
+        "source unchanged"
+    );
+
+    let first_bytes = std::fs::read(dir.join("out.wav")).unwrap();
+    let again = ok_json(&carma(
+        &dir,
+        &["wav", "apply", "in.wav", "out.wav", "ops.json"],
+    ));
+    assert_eq!(again, out);
+    assert_eq!(
+        std::fs::read(dir.join("out.wav")).unwrap(),
+        first_bytes,
+        "rerun must be byte-identical"
+    );
+    assert!(temp_leftovers(&dir).is_empty());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn chains_two_apply_runs_and_preserves_source_rate_on_16_bit_input() {
+    let dir = scratch("chain");
+    let input: Vec<i16> = (0..12).map(|i| (i as i16 - 6) * 1_000).collect();
+    write_wav_16(&dir.join("in.wav"), 1, 44_100, &input);
+    std::fs::write(
+        dir.join("gain.json"),
+        r#"{"ops":[{"op":"gain","region":{"start":0,"end":12},"params":{"gain":0.5}}]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("reverse.json"),
+        r#"{"ops":[{"op":"reverse","region":{"start":0,"end":12},"params":{}}]}"#,
+    )
+    .unwrap();
+
+    let first = ok_json(&carma(
+        &dir,
+        &["wav", "apply", "in.wav", "half.wav", "gain.json"],
+    ));
+    assert_eq!(first["frames"], 12);
+    assert_eq!(first["sample_rate"], 44_100);
+    assert_eq!(first["channels"], 1);
+    let second = ok_json(&carma(
+        &dir,
+        &["wav", "apply", "half.wav", "out.wav", "reverse.json"],
+    ));
+    assert_eq!(second["frames"], 12);
+
+    let facts = read_wav(&dir.join("out.wav"));
+    assert_eq!(
+        (facts.bits, facts.channels, facts.rate, facts.frames),
+        (24, 1, 44_100, 12)
+    );
+    let half = read_wav(&dir.join("half.wav"));
+    for j in 0..12usize {
+        let source = f32::from(input[j]) / 32_768.0;
+        assert_eq!(half.samples[j], encode24(source * 0.5), "half frame {j}");
+    }
+    for j in 0..12usize {
+        let half_raw = encode24(f32::from(input[11 - j]) / 32_768.0 * 0.5);
+        assert_eq!(facts.samples[j], encode24(decode24(half_raw)), "frame {j}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn normalize_and_fade_apply_linearly_inside_the_region_only() {
+    let dir = scratch("shape");
+    let frames = 100usize;
+    let mut input = vec![0i32; frames];
+    // Distinct reversable frames 10..14.
+    input[10] = 100_000;
+    input[11] = 200_000;
+    input[12] = 300_000;
+    input[13] = 400_000;
+    // Fade-in region 0..4.
+    input[0] = 500_000;
+    input[1] = 500_000;
+    input[2] = 500_000;
+    input[3] = 500_000;
+    // Normalize region 40..80: max absolute is 0.25 at frame 50.
+    input[50] = 2_097_152;
+    input[60] = -1_048_576;
+    // Silent normalize region 80..90 stays silent.
+    write_wav_24(&dir.join("in.wav"), 1, 48_000, &input);
+    std::fs::write(
+        dir.join("ops.json"),
+        r#"{"ops":[
+  {"op":"fade","region":{"start":0,"end":4},"params":{"direction":"in"}},
+  {"op":"reverse","region":{"start":10,"end":14},"params":{}},
+  {"op":"normalize","region":{"start":40,"end":80},"params":{"peak":0.5}},
+  {"op":"normalize","region":{"start":80,"end":90},"params":{}}
+]}"#,
+    )
+    .unwrap();
+
+    let summary = ok_json(&carma(
+        &dir,
+        &["wav", "apply", "in.wav", "out.wav", "ops.json"],
+    ));
+    assert_eq!(summary["frames"], 100);
+    let facts = read_wav(&dir.join("out.wav"));
+
+    // Fade in: 0 -> 1 across the 4 frames, outside the region unchanged.
+    for (i, factor) in [0.0f32, 1.0 / 3.0, 2.0 / 3.0, 1.0].into_iter().enumerate() {
+        assert_eq!(
+            facts.samples[i],
+            encode24(decode24(input[i]) * factor),
+            "fade frame {i}"
+        );
+    }
+    assert_eq!(facts.samples[4], encode24(decode24(input[4])));
+
+    // Reverse 10..14.
+    for i in 0..4usize {
+        assert_eq!(
+            facts.samples[10 + i],
+            encode24(decode24(input[13 - i])),
+            "reverse frame {}",
+            10 + i
+        );
+    }
+
+    // Normalize 40..80 to peak 0.5 linear; max 0.25 scales by 2.
+    for i in 40..80usize {
+        let expected = if i == 50 || i == 60 {
+            encode24(decode24(input[i]) * 2.0)
+        } else {
+            encode24(decode24(input[i]))
+        };
+        assert_eq!(facts.samples[i], expected, "normalize frame {i}");
+    }
+    assert_eq!(encode24(0.5), facts.samples[50]);
+    assert_eq!(encode24(-0.25), facts.samples[60]);
+
+    // Silent region stays silent; outside 40..80 remains unchanged.
+    for (offset, sample) in facts.samples[80..90].iter().enumerate() {
+        assert_eq!(*sample, 0, "silent normalize frame {}", 80 + offset);
+    }
+    for i in (14..40).chain(90..100) {
+        assert_eq!(
+            facts.samples[i],
+            encode24(decode24(input[i])),
+            "untouched frame {i}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn malformed_ops_fail_naming_the_index_and_leave_existing_dst_untouched() {
+    let dir = scratch("malformed");
+    write_wav_24(&dir.join("in.wav"), 1, 48_000, &[1000, -1000, 2000, -2000]);
+    std::fs::write(dir.join("dst.wav"), b"keep").unwrap();
+
+    let bad_docs: &[(&str, &[&str])] = &[
+        (
+            r#"{"ops":[{"op":"nope","region":{"start":0,"end":1},"params":{}}]}"#,
+            &["op[0]", "nope"],
+        ),
+        (
+            r#"{"ops":[
+  {"op":"gain","region":{"start":0,"end":1},"params":{"gain":1.0}},
+  {"op":"reverse","region":{"ref":"nope"},"params":{}}
+]}"#,
+            &["op[1]", "nope"],
+        ),
+        (
+            r#"{"ops":[
+  {"op":"reverse","region":{"start":0,"end":1},"name":"x"},
+  {"op":"gain","region":{"start":0,"end":1},"params":{"gain":1.0},"name":"x"}
+]}"#,
+            &["op[1]", "duplicate"],
+        ),
+        (
+            r#"{"ops":[{"op":"reverse","region":{"start":0,"end":99},"params":{}}]}"#,
+            &["op[0]", "region"],
+        ),
+        (
+            r#"{"ops":[{"op":"reverse","region":{"start":2,"end":2},"params":{}}]}"#,
+            &["op[0]", "region"],
+        ),
+        (
+            r#"{"ops":[{"op":"gain","region":{"start":0,"end":2},"params":{}}]}"#,
+            &["op[0]", "gain"],
+        ),
+        (
+            r#"{"ops":[{"op":"normalize","region":{"start":0,"end":2},"params":{"peak":0}}]}"#,
+            &["op[0]", "peak"],
+        ),
+        (
+            r#"{"ops":[{"op":"fade","region":{"start":0,"end":2},"params":{"direction":"sideways"}}]}"#,
+            &["op[0]", "direction"],
+        ),
+    ];
+    for (idx, (doc, needles)) in bad_docs.iter().enumerate() {
+        std::fs::write(dir.join("ops.json"), doc).unwrap();
+        let err = fail(&carma(
+            &dir,
+            &["wav", "apply", "in.wav", "dst.wav", "ops.json"],
+        ));
+        for needle in *needles {
+            assert!(err.contains(needle), "doc {idx}: {err} needs {needle}");
+        }
+        assert_eq!(
+            std::fs::read(dir.join("dst.wav")).unwrap(),
+            b"keep",
+            "doc {idx} must not touch dst"
+        );
+        assert!(temp_leftovers(&dir).is_empty(), "doc {idx} left temp files");
+    }
+
+    std::fs::write(dir.join("ops.json"), b"{not json").unwrap();
+    let err = fail(&carma(
+        &dir,
+        &["wav", "apply", "in.wav", "dst.wav", "ops.json"],
+    ));
+    assert!(err.contains("JSON") || err.contains("json"), "{err}");
+    assert_eq!(std::fs::read(dir.join("dst.wav")).unwrap(), b"keep");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn refuses_in_place_and_reports_unsupported_or_truncated_inputs() {
+    let dir = scratch("badinput");
+    write_wav_24(&dir.join("in.wav"), 1, 48_000, &[1000, -1000, 2000, -2000]);
+    let original = std::fs::read(dir.join("in.wav")).unwrap();
+    std::fs::write(
+        dir.join("ops.json"),
+        r#"{"ops":[{"op":"gain","region":{"start":0,"end":4},"params":{"gain":1.0}}]}"#,
+    )
+    .unwrap();
+
+    let err = fail(&carma(
+        &dir,
+        &["wav", "apply", "in.wav", "in.wav", "ops.json"],
+    ));
+    assert!(err.contains("same") || err.contains("in place"), "{err}");
+    assert_eq!(std::fs::read(dir.join("in.wav")).unwrap(), original);
+    assert!(temp_leftovers(&dir).is_empty());
+
+    // Unsupported 8-bit PCM WAV.
+    let bad_wav = dir.join("bad.wav");
+    let mut bytes = wav_header(1, 8, 1, 48_000, 4);
+    bytes.extend_from_slice(&[0, 1, 2, 3]);
+    std::fs::write(&bad_wav, bytes).unwrap();
+    std::fs::write(dir.join("dst.wav"), b"keep").unwrap();
+    let err = fail(&carma(
+        &dir,
+        &["wav", "apply", "bad.wav", "dst.wav", "ops.json"],
+    ));
+    assert!(
+        err.contains("bad.wav") && err.contains("bit depth 8"),
+        "{err}"
+    );
+    assert_eq!(std::fs::read(dir.join("dst.wav")).unwrap(), b"keep");
+
+    // Truncated data chunk.
+    let truncated = dir.join("truncated.wav");
+    let mut bytes = original.clone();
+    bytes.truncate(bytes.len() - 3);
+    std::fs::write(&truncated, bytes).unwrap();
+    let err = fail(&carma(
+        &dir,
+        &["wav", "apply", "truncated.wav", "dst.wav", "ops.json"],
+    ));
+    assert!(
+        err.contains("truncated.wav") && err.contains("truncated"),
+        "{err}"
+    );
+    assert_eq!(std::fs::read(dir.join("dst.wav")).unwrap(), b"keep");
+
+    // Missing source.
+    let err = fail(&carma(
+        &dir,
+        &["wav", "apply", "missing.wav", "dst.wav", "ops.json"],
+    ));
+    assert!(err.contains("missing.wav"), "{err}");
+    assert_eq!(std::fs::read(dir.join("dst.wav")).unwrap(), b"keep");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn overwrites_atomically_and_cleans_temp_on_failure() {
+    let dir = scratch("atomic");
+    write_wav_24(&dir.join("in.wav"), 1, 48_000, &[1000, -1000, 2000, -2000]);
+    std::fs::write(
+        dir.join("ops.json"),
+        r#"{"ops":[{"op":"gain","region":{"start":0,"end":4},"params":{"gain":1.0}}]}"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("dst.wav"), b"old bytes").unwrap();
+
+    let summary = ok_json(&carma(
+        &dir,
+        &["wav", "apply", "in.wav", "dst.wav", "ops.json"],
+    ));
+    assert_eq!(summary["frames"], 4);
+    assert_eq!(read_wav(&dir.join("dst.wav")).frames, 4);
+    assert!(temp_leftovers(&dir).is_empty());
+
+    // A directory at dst makes rename fail after the temp is written.
+    let blocker = dir.join("blocked.wav");
+    std::fs::create_dir_all(&blocker).unwrap();
+    let err = fail(&carma(
+        &dir,
+        &["wav", "apply", "in.wav", "blocked.wav", "ops.json"],
+    ));
+    assert!(err.contains("blocked.wav"), "{err}");
+    assert!(blocker.is_dir());
+    assert!(
+        temp_leftovers(&dir).is_empty(),
+        "failed rename must clean temp: {:?}",
+        temp_leftovers(&dir)
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn help_and_completions_document_wav_apply() {
+    let dir = scratch("help");
+    for (args, needles) in [
+        (
+            vec!["wav", "--help"],
+            vec!["apply", "<src>", "<dst>", "<ops.json>"],
+        ),
+        (
+            vec!["wav", "apply", "--help"],
+            vec![
+                "<src>",
+                "<dst>",
+                "<ops.json>",
+                "gain",
+                "normalize",
+                "fade",
+                "trim",
+                "reverse",
+            ],
+        ),
+        (vec!["help", "wav"], vec!["apply"]),
+        (vec!["help", "wav", "apply"], vec!["<ops.json>"]),
+    ] {
+        let out = carma(&dir, &args);
+        assert!(out.status.success(), "{args:?} help failed");
+        let text = String::from_utf8_lossy(&out.stdout);
+        for needle in needles {
+            assert!(text.contains(needle), "{args:?} help needs {needle}");
+        }
+    }
+    let missing = carma(&dir, &["wav"]);
+    assert_eq!(missing.status.code(), Some(2));
+
+    for shell in ["zsh", "bash", "fish"] {
+        let out = carma(&dir, &["completions", shell]);
+        assert!(out.status.success());
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("wav"), "{shell} completions need wav");
+        assert!(text.contains("apply"), "{shell} completions need apply");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}

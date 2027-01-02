@@ -3,17 +3,14 @@
 //! temp+sync+rename outputs and no source mutation.
 
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use config::{BassSlice, BassTake, FileConfig};
 use interfaces::SAMPLE_RATE;
 use metronome::{ClickLine, ClickLineConfig, ClickTone};
 
-use super::{stage_temp, sync_file, write_48k};
-
-static SPLIT_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+use super::stage_temp;
 
 struct InputAudio {
     path: PathBuf,
@@ -131,59 +128,6 @@ fn slice_spans(
     Ok(out)
 }
 
-fn write_pcm24_file(
-    target: &Path,
-    channels: u16,
-    sample_rate: u32,
-    body: &[u8],
-) -> Result<(), String> {
-    let data_len = u32::try_from(body.len()).map_err(|_| {
-        format!(
-            "cannot write {}: WAV 4 GiB RIFF size limit exceeded",
-            target.display()
-        )
-    })?;
-    let riff_size = 36u32.checked_add(data_len).ok_or_else(|| {
-        format!(
-            "cannot write {}: WAV 4 GiB RIFF size limit exceeded",
-            target.display()
-        )
-    })?;
-    let block_align = channels * 3;
-    let byte_rate = sample_rate
-        .checked_mul(u32::from(block_align))
-        .ok_or_else(|| {
-            format!(
-                "cannot write {}: invalid WAV header sizes",
-                target.display()
-            )
-        })?;
-    let mut file =
-        File::create(target).map_err(|e| format!("cannot write {}: {e}", target.display()))?;
-    let written = (|| -> std::io::Result<()> {
-        file.write_all(b"RIFF")?;
-        file.write_all(&riff_size.to_le_bytes())?;
-        file.write_all(b"WAVE")?;
-        file.write_all(b"fmt ")?;
-        file.write_all(&16u32.to_le_bytes())?;
-        file.write_all(&1u16.to_le_bytes())?;
-        file.write_all(&channels.to_le_bytes())?;
-        file.write_all(&sample_rate.to_le_bytes())?;
-        file.write_all(&byte_rate.to_le_bytes())?;
-        file.write_all(&block_align.to_le_bytes())?;
-        file.write_all(&24u16.to_le_bytes())?;
-        file.write_all(b"data")?;
-        file.write_all(&data_len.to_le_bytes())?;
-        file.write_all(body)?;
-        file.sync_all()
-    })();
-    if let Err(e) = written {
-        let _ = std::fs::remove_file(target);
-        return Err(format!("cannot write {}: {e}", target.display()));
-    }
-    Ok(())
-}
-
 fn write_region_wav(
     audio: &InputAudio,
     start_frame: u64,
@@ -214,7 +158,7 @@ fn write_region_wav(
         let mut body = vec![0u8; len_usize];
         file.read_exact(&mut body)
             .map_err(|e| format!("cannot read {}: {e}", audio.path.display()))?;
-        write_pcm24_file(target, audio.wav.channels, audio.wav.sample_rate, &body)
+        wav::write_pcm24_body(target, audio.wav.channels, audio.wav.sample_rate, &body)
     } else {
         let all = wav::decode_wav_frames(&audio.path, &audio.wav)?;
         let ch = usize::from(audio.wav.channels);
@@ -223,23 +167,13 @@ fn write_region_wav(
         if end.saturating_mul(ch) > all.len() {
             return Err("region exceeds audio frames".into());
         }
-        write_48k(target, &all[start * ch..end * ch], audio.wav.channels)?;
-        sync_file(target)?;
-        Ok(())
+        wav::write_pcm24_file(
+            target,
+            &all[start * ch..end * ch],
+            audio.wav.channels,
+            audio.wav.sample_rate,
+        )
     }
-}
-
-fn temp_beside(target: &Path) -> PathBuf {
-    let name = target
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("slice.wav");
-    let seq = SPLIT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let parent = target
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    parent.join(format!(".{name}.tmp.{}.{seq}", std::process::id()))
 }
 
 /// Splits a standalone 48 kHz WAV into `<stem>_bar_x.wav` (single bar) or
@@ -286,7 +220,7 @@ pub fn split_standalone(
 
     let mut created: Vec<PathBuf> = Vec::new();
     for (span, target) in spans.iter().zip(&targets) {
-        let tmp = temp_beside(target);
+        let tmp = wav::temp_beside(target);
         if let Err(e) = write_region_wav(&audio, span.start_frame, span.end_frame, &tmp) {
             let _ = std::fs::remove_file(&tmp);
             for p in &created {
