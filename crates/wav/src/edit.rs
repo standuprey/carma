@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::expr::{self, Expr, Vars};
 use crate::{decode_wav_frames, parse_wav, validate_coding, write_pcm24_atomic};
 
 /// What [`apply_ops`] wrote.
@@ -34,6 +35,7 @@ enum OpKind {
     Slice,
     Mix { source: String, gain: f64 },
     Replace { source: String },
+    Fn(Expr),
 }
 
 #[derive(Debug, Clone)]
@@ -252,6 +254,14 @@ fn parse_op(
                 source: parse_source_ref(params, op_name, idx)?,
             }
         }
+        "fn" => {
+            check_only_params(params, &["expr"], idx)?;
+            let source = params
+                .get("expr")
+                .and_then(Value::as_str)
+                .ok_or_else(|| err("fn requires string \"expr\"".into()))?;
+            OpKind::Fn(expr::compile(source, idx)?)
+        }
         other => return Err(format!("op[{idx}]: unknown op \"{other}\"")),
     };
     Ok(ParsedOp { name, region, kind })
@@ -320,6 +330,7 @@ fn apply_parsed(
     ops: &[ParsedOp],
     mut current: Vec<f32>,
     channels: usize,
+    sample_rate: u32,
 ) -> Result<Vec<f32>, String> {
     let mut names: HashMap<String, Vec<f32>> = HashMap::new();
     for (idx, op) in ops.iter().enumerate() {
@@ -415,6 +426,34 @@ fn apply_parsed(
                 next.extend_from_slice(&current[sample_end..]);
                 current = next;
             }
+            OpKind::Fn(expr) => {
+                let frames = end - start;
+                for offset in 0..frames {
+                    let frame = start + offset;
+                    for channel in 0..channels {
+                        let sample_index = frame * channels + channel;
+                        let vars = Vars {
+                            x: f64::from(current[sample_index]),
+                            i: offset as u64,
+                            n: frames as u64,
+                            ch: channel as u32,
+                            sample_rate,
+                        };
+                        let value = expr.eval(vars).map_err(|()| {
+                            format!(
+                                "op[{idx}]: non-finite result at frame {offset} channel {channel}"
+                            )
+                        })?;
+                        let sample = value as f32;
+                        if !sample.is_finite() {
+                            return Err(format!(
+                                "op[{idx}]: non-finite result at frame {offset} channel {channel}"
+                            ));
+                        }
+                        current[sample_index] = sample;
+                    }
+                }
+            }
             OpKind::Slice => unreachable!("slice handled above"),
         }
         if let Some(name) = &op.name {
@@ -447,7 +486,7 @@ pub fn apply_ops(src: &Path, dst: &Path, ops_path: &Path) -> Result<ApplySummary
     }
     let samples = decode_wav_frames(src, &wav)?;
     let channels = usize::from(wav.channels);
-    let output = apply_parsed(&ops, samples, channels)?;
+    let output = apply_parsed(&ops, samples, channels, wav.sample_rate)?;
     let frames = (output.len() / channels) as u64;
     write_pcm24_atomic(dst, &output, wav.channels, wav.sample_rate)?;
     Ok(ApplySummary {

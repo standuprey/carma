@@ -13,6 +13,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 mod edit;
+mod expr;
 mod write;
 
 pub use edit::{apply_ops, ApplySummary};

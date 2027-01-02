@@ -50,6 +50,19 @@ V1 core ops:
              — adds the named buffer into the target region, clamping at encode
   replace    params {\"source\":{\"ref\":\"<name>\"}} — replaces the target region
              with the full named buffer, changing the current length
+  fn         params {\"expr\":\"<formula>\"} — evaluates the formula per
+             sample per channel over the region; result becomes current
+             and may be named. Deterministic and bounded; no clamping until
+             final encode.
+             Variables: x (input sample), i (0-based frame in region),
+             n (region frames), t (i / sample_rate), ch (0-based channel),
+             sample_rate. Constants: pi, e. Arithmetic in f64 cast to f32.
+             Operators: + - * /, unary -, parentheses. Functions: sin, cos,
+             tan, abs, sqrt, floor, ceil, min, max (2 args), clamp (3 args).
+             Bounds: expr <= 1024 bytes, <= 256 tokens, nesting <= 32,
+             <= 64 AST nodes. Syntax errors, unknown names/functions, wrong
+             argument counts and non-finite results fail naming op[i]
+             (non-finite also reports frame/channel) and leave dst untouched.
 Named buffers are snapshots of earlier op results and stay unchanged.
 Malformed ops fail naming op[i] and leave dst untouched; reruns are
 byte-identical.
