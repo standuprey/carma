@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::dsp;
 use crate::expr::{self, Expr, Vars};
 use crate::{decode_wav_frames, parse_wav, validate_coding, write_pcm24_atomic};
 
@@ -35,6 +36,8 @@ enum OpKind {
     Slice,
     Mix { source: String, gain: f64 },
     Replace { source: String },
+    PitchShift(f64),
+    TimeStretch(f64),
     Fn(Expr),
 }
 
@@ -254,6 +257,24 @@ fn parse_op(
                 source: parse_source_ref(params, op_name, idx)?,
             }
         }
+        "pitch-shift" => {
+            check_only_params(params, &["semitones"], idx)?;
+            let semitones = params
+                .get("semitones")
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| err("pitch-shift requires finite numeric \"semitones\"".into()))?;
+            OpKind::PitchShift(semitones)
+        }
+        "time-stretch" => {
+            check_only_params(params, &["factor"], idx)?;
+            let factor = params
+                .get("factor")
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .ok_or_else(|| err("factor must be a finite number > 0".into()))?;
+            OpKind::TimeStretch(factor)
+        }
         "fn" => {
             check_only_params(params, &["expr"], idx)?;
             let source = params
@@ -423,6 +444,40 @@ fn apply_parsed(
                     Vec::with_capacity(sample_start + src.len() + current.len() - sample_end);
                 next.extend_from_slice(&current[..sample_start]);
                 next.extend_from_slice(&src);
+                next.extend_from_slice(&current[sample_end..]);
+                current = next;
+            }
+            OpKind::PitchShift(semitones) => {
+                let frames = end - start;
+                let shifted = dsp::pitch_shift(
+                    &current[sample_start..sample_end],
+                    channels,
+                    frames,
+                    *semitones,
+                    idx,
+                )?;
+                current[sample_start..sample_end].copy_from_slice(&shifted);
+            }
+            OpKind::TimeStretch(factor) => {
+                let frames = end - start;
+                let stretched = dsp::time_stretch(
+                    &current[sample_start..sample_end],
+                    channels,
+                    frames,
+                    *factor,
+                    idx,
+                )?;
+                let new_frames = stretched.len() / channels;
+                let total_frames = current.len() / channels;
+                let new_total = (total_frames - frames)
+                    .checked_add(new_frames)
+                    .ok_or_else(|| format!("op[{idx}]: time-stretch frame-count overflow"))?;
+                let capacity = new_total
+                    .checked_mul(channels)
+                    .ok_or_else(|| format!("op[{idx}]: time-stretch frame-count overflow"))?;
+                let mut next = Vec::with_capacity(capacity);
+                next.extend_from_slice(&current[..sample_start]);
+                next.extend_from_slice(&stretched);
                 next.extend_from_slice(&current[sample_end..]);
                 current = next;
             }
