@@ -161,24 +161,34 @@ Lib card:
   in-memory import cells, and delete confirmation. Audio lists imported/raw
   library audio only, not recorded bass takes.
 - **Sound**: separate screen with editable selected sound, assign/unassign,
-  pitch detection, plugin generation chat prompt and sound plugin slots.
+  pitch detection, plugin generation chat prompt and sound plugin slots. With
+  a sound selected, `Edit waveform` opens the wav operations editor for that
+  sound (selection + operation buttons + single param form; Apply updates
+  waveform/duration, Cancel closes without changes).
 - **Soundbank**: separate screen with editable soundbank name and Drum/Pad
   type, key or pad assignments, multi-bank switching and soundbank plugin
   slots. Plugin slots preview fixture plugins with component grids and a
   pencil opening the generating chat on Rec, Sound and Soundbank. Prompt
   drafts keep a generated plugin id, renameable provisional name, stopped
   state and resumable conversation.
-- **Rec**: one in-memory audio item with a Capture → Chop flow, rename,
+- **Rec**: one in-memory audio item with a Capture → Mold → Chop flow, rename,
   duplicate, undo, save audio, simulated capture/import, chop regions saved into
-  Lib/sounds, plugin slots and a plugin generation chat.
+  Lib/sounds, plugin slots and a plugin generation chat. `2 Mold` lets you
+  select a waveform region and apply one wav operation (`Normalize`, `Gain`,
+  `Fade`, `Trim`, `Reverse`, `Pitch shift` with optional `Preserve duration`,
+  `Time stretch`, `Formula`); Apply updates the waveform/duration and pushes
+  the pre-apply audio onto Undo, Cancel returns to Capture without changing
+  audio, and failures show the indexed error with audio unchanged.
 - **Settings** is a placeholder for now.
 
 All of these screens are frontend-only over fixed sample fixtures: there is
 no audio output, recording, file import persistence, daemon connection or
-real plugin/model call yet. Bar edits, Rec state and library changes reset on
-reload. The Tauri host under `frontend/src-tauri/` currently adds only
-hardware MIDI control-surface input (emitting normalized `midi-control`
-events); it has no daemon IPC commands.
+real plugin/model call yet. Wav operations go through `frontend/src/platform.ts`
+and use a deterministic, side-effect-free browser fallback that updates the
+in-memory waveform/duration (no file is written). Bar edits, Rec state and
+library changes reset on reload. The Tauri host under `frontend/src-tauri/`
+currently adds only hardware MIDI control-surface input (emitting normalized
+`midi-control` events); it has no daemon IPC commands.
 
 Run the frontend in a browser with Vite:
 
@@ -246,6 +256,8 @@ carma plugin list|show|remove|duplicate
                                   manage global effect plugins
 carma prompt start|message|edit|list|show|remove|apply
                                   manage global multi-turn plugin drafts
+carma wav apply <src> <dst> <ops.json>
+                                  apply waveform operations to a new WAV
 carma render                      render the timeline offline to mixdown + stems
 carma instrument add|list         register an external CLAP plugin library into a
                                   project and list the registered instruments
@@ -378,6 +390,24 @@ source: standalone it writes `<stem>_bar_x.wav` (single bar) or
 4/4 at 120 BPM (or `--bpm`), refuses existing targets, and prints
 `{"files":[...]}`. Project-scoped splitting lives on
 `carma project_audio split`.
+
+**`wav apply <src> <dst> <ops.json>`** — standalone deterministic waveform
+editor: a single pass over `<src>` (16/24-bit PCM or 32-bit float, mono/stereo,
+any sample rate) writing a new 24-bit PCM WAV at the source rate/channels,
+never editing in place. `<ops.json>` is the `{"ops":[...]}` document with
+half-open frame regions or prior named-buffer refs, `slice`/`mix`/`replace`
+composition, `normalize`/`gain`/`fade`/`trim`/`reverse`, `pitch-shift`,
+`time-stretch` and the bounded per-sample `fn` formula op; stdout is compact
+JSON `{"dst":...,"frames":...,"sample_rate":...,"channels":...}`. Output is
+written atomically (temp beside `dst`, fsync, rename) and validation errors
+name `op[i]` (top-level document errors name the ops file) while leaving
+existing `dst` untouched. Runs with no daemon, device, project or library;
+see [docs/wav-ops.md](docs/wav-ops.md) for the full contract and `fn` grammar
+and [docs/tests/15-wav.md](docs/tests/15-wav.md) for the listening sheet.
+`carma wav apply` is file-in/file-out and registers nothing: `carma sound chop`
+remains the global-audio region→`lib/sounds` wrapper (sharing the same region
+slicing and 24-bit write path with `audio split`/`project_audio split`), and
+`carma sound add <name> <file>` registers arbitrary edited WAVs as sounds.
 
 **`sound add|set|chop|list|show|remove`** — manage global playable sounds in
 `lib/sounds/sounds.json`, each owning a WAV beside the catalog. `add <name>
@@ -797,7 +827,8 @@ crates/
   instrument  register external CLAP libraries -> ~/.carma/instruments/ -> instruments[]
   synth       plugin host: midi socket transport, tone voice, CLAP effects and
               Drum/Pad soundbank rendering
-  wav         standalone WAV framing used by recorder/playback
+  wav         WAV/RIFF read/write, shared 24-bit writer and deterministic
+              waveform ops (`carma wav apply`; region writes used by split/chop)
   protocol    JSONL envelope, request/response types
   daemon      long-lived engine process + control socket
   cli         the `carma` front end (this README's commands)
@@ -810,8 +841,9 @@ scripts) able to talk to a running daemon over the socket.
 ## Status
 
 Active development toward a headless DAW. The CLI, global sound/soundbank
-library, soundbank playback, bar-split bass takes, chop-to-sounds, plugin
-chains/prompt drafts and the fixture-backed Tauri/React UX are in place; the
-frontend is not yet connected to the backend. See `docs/direction.md` for the
+library, soundbank playback, bar-split bass takes, chop-to-sounds, standalone
+wav editor (`carma wav apply`), plugin chains/prompt drafts and the
+fixture-backed Tauri/React UX are in place; the frontend is not yet connected
+to the backend. See `docs/direction.md` for the
 roadmap, `docs/history.md` for closed epics, and the manual run sheets in
 `docs/tests/` for the hardware verification procedures.
