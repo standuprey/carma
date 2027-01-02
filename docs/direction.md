@@ -52,7 +52,30 @@ second in-repo CLAP instrument, not a native voice.
 - The tool surface it drives are the deterministic contracts built earlier: `config set`, wav
   apply, `note`/`autom`, `create`, `render` — no daemon changes, no engine AI.
 
-## 19. Misc backlog (rolling)
+## 19. Voice/stem separation with Demucs
+
+Offline separation of a recorded or imported audio source into vocals and instrumental stems:
+
+- CLI-first, no daemon or live path: a separation command takes a WAV path or library audio id and
+  writes two canonical 48 kHz 24-bit WAVs — vocals and instrumental — alongside the output
+  conventions of the wav/import crates, registering them as library audios or project audio sources
+  (the input is never modified).
+- Separation runs Demucs v4 with the `htdemucs_ft` model in two-stem mode (`--two-stems vocals`,
+  yielding `vocals` and `no_vocals`), reusing the working Python/Poetry helper from
+  `~/Projects/carmaok/` (`demucs ^4.0.1`, `numpy`). The external Python runtime stays behind a
+  narrow `Separator` seam like `audio-io`: the core/CLI layer only sees `Separator::separate(input,
+  output_dir, progress)`; tests inject a fake separator and no Python process runs in the default
+  test path.
+- Progress and failure semantics: normalize Demucs' multi-pass progress (model bag of 4 passes) to
+  monotonic 0–100 percent on stdout/stderr progress lines ending at 100; a non-zero exit or missing
+  stem fails naming the last Demucs error line and leaves no partial outputs (temp dir + atomic
+  copy/rename), and first-run model weight download is part of the run, not a separate install step.
+- Surface and setup: `carma separate` help documents the helper environment install (`poetry
+  install` in the separation helper, or a managed venv) and a clear error when `demucs` is missing;
+  only two stems (vocals/instrumental) and the `htdemucs_ft` model, no stem mixing/remixing editor,
+  other models or four-stem output.
+
+## 20. Misc backlog (rolling)
 
 No project of its own: items ship as their own small T0/T1s, or move into a natural home in an
 earlier epic when one appears. Currently:
