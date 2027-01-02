@@ -33,11 +33,13 @@ import {
 import {
   addRecPluginSlot,
   addRecRegion,
+  applyRecAudio,
   cancelRecChop,
   createInitialRecState,
   duplicateRecAudio,
   enterRecChop,
   importRecAudio,
+  openRecWav,
   recAudioFromLibraryAudio,
   removeRecPluginSlot,
   removeRecRegion,
@@ -108,6 +110,7 @@ export type ShellAction =
   | { type: "deleteLibrarySoundbank"; id: string }
   | { type: "selectSoundbank"; id: string }
   | { type: "renameSound"; id: string; name: string }
+  | { type: "soundApplyWav"; id: string; waveform: string; duration: string }
   | { type: "renameSoundbank"; name: string }
   | { type: "setSoundbankType"; bankType: SoundbankType }
   | { type: "assignSound"; target: SoundbankAssignmentTarget; soundId: string }
@@ -130,6 +133,8 @@ export type ShellAction =
   | { type: "recUndo" }
   | { type: "recEnterChop" }
   | { type: "recCancelChop" }
+  | { type: "recOpenWav" }
+  | { type: "recApplyWav"; waveform: string; duration: string; durationSeconds: number }
   | { type: "recAddRegion"; at?: number }
   | { type: "recUpdateRegion"; id: string; patch: Partial<Pick<RecChopRegion, "start" | "end" | "selected">> }
   | { type: "recRemoveRegion"; id: string }
@@ -801,7 +806,7 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
         ...stopPlayback(state),
         screen: "rec",
         rec: audio
-          ? { audio: recAudioFromLibraryAudio(audio), saved: true, history: [] }
+          ? { audio: recAudioFromLibraryAudio(audio), saved: true, history: [], wavOpen: false }
           : createInitialRecState(),
         librarySelection: { ...state.librarySelection, audioId: action.id },
       };
@@ -858,6 +863,21 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
     }
     case "renameSound":
       return renameSound(state, action.id, action.name);
+    case "soundApplyWav":
+      return {
+        ...state,
+        library: {
+          ...state.library,
+          sounds: {
+            ...state.library.sounds,
+            sounds: state.library.sounds.sounds.map((sound) =>
+              sound.id === action.id
+                ? { ...sound, waveform: action.waveform, duration: action.duration }
+                : sound,
+            ),
+          },
+        },
+      };
     case "renameSoundbank":
       return renameSoundbank(state, action.name);
     case "setSoundbankType":
@@ -917,6 +937,10 @@ export function reducer(state: ShellState, action: ShellAction): ShellState {
       return { ...state, rec: enterRecChop(state.rec) };
     case "recCancelChop":
       return { ...state, rec: cancelRecChop(state.rec) };
+    case "recOpenWav":
+      return { ...state, rec: openRecWav(state.rec) };
+    case "recApplyWav":
+      return { ...state, rec: applyRecAudio(state.rec, action) };
     case "recAddRegion":
       return { ...state, rec: addRecRegion(state.rec, action.at) };
     case "recUpdateRegion":

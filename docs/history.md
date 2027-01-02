@@ -310,3 +310,34 @@ Closed as the first epic of the carma T2 collection (T1 project `render`, PRs #9
 - 02 Capture a sink monitor through an output alias: at 195242d: cargo test --workspace green; cargo clippy -p engine -p cli -p daemon --all-targets -- -D warnings passed; rustfmt applied to touched files
 - 03 Review portable port bindings, document them, and add the run sheet: at 31e1921: review complete, no production defects, stale comments fixed; run sheet fake A1-A3 PASS, real Scarlett B1-B4 DEFERRED (not attached); cargo test --workspace green; clippy audio-io/config/engine/cli -D warnings passed; rustfmt --check touched files passed
 
+## 13. Frontend UX: Song, Bar, Library, Soundbank and Rec (closed 2027-01-01)
+
+The fixture-backed Tauri + React frontend and the library/soundbank backend contract behind it:
+
+- Desktop shell: Tauri + React/TypeScript app with the Carma mark and anthracite theme; top strip opens
+  Rec, Lib and Settings with a Song/Bar toggle, transport on Song/Bar and Undo on Rec.
+- Song: Beats, Pads (= Beats) and Bass takes lanes with a 32-bar ruler, add-clip bar/repeat picker
+  and repeated clip blocks (`A x 16`), playhead and play/stop; no soundbank selection.
+- Bar: Beat/Pad/Bass workspace with section libraries, note rows, step grids, note popovers with
+  instrument, soundbank, chord/octave, mute/solo, gain/pan, row-size and timeline controls.
+- Lib: Audio, Sounds and Soundbank tabs with search, AND-ed tags, soundbank All/Beats/Pads filter,
+  preview/play-stop, in-memory import cells, edit/delete menus and delete confirmation; Audio list
+  excludes recorded bass takes.
+- Sound: separate selected-sound screen with editable name and waveform, tags, Assign/Unassign,
+  pitch detection and assign-to-all-notes, AI prompt, plugin slots with fixture knobs/selectors/monitors
+  and resumable plugin-generation chat drafts.
+- Soundbank: separate screen with editable name, Drum/Pad type, multi-bank switching, Drum pad or
+  Pad key assignment pickers, bank plugin slots and AI prompt/generation chat.
+- Rec: in-memory Capture -> Chop audio editor with rename, duplicate, undo, save, simulated capture
+  and import, waveform zoom/pan and sample-level view, auto-proposed editable chop regions, save
+  selected chops into Lib Sounds filtered to the new chops, plugin slots and AI prompt.
+- Keyboard and MIDI input: Neovim-style multi-key sequences with pending hints and action feedback,
+  `?` keybindings overlay, roving list/picker navigation, `keybindings.md`, and hardware MIDI
+  control-surface input in the Tauri host mapped to frontend commands.
+- Prototypes: accepted pure HTML/CSS prototypes with screenshots under `frontend/prototypes/`
+  (`shell`, `design`, `bar-rows`, `screens`, `library`, `soundbank`, `rec`).
+- Backend contract and CLI: global library `audio`/`sound`/`soundbank` catalogs and validation,
+  Drum/Pad soundbank playback through the instrument seam with CLAP pad sources,
+  `project_audio list|show|remove|link|split` sources and `sound chop`, bank-wide soundbank plugin
+  chains, and `prompt` multi-turn plugin drafts. Frontend screens stay fixture-only until the
+  wiring epic.

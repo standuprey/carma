@@ -7,6 +7,8 @@ import RecFlowSteps from "./RecFlowSteps";
 import RecWaveform from "./RecWaveform";
 import RecChopPanel from "./RecChopPanel";
 import RecPluginRack from "./RecPluginRack";
+import WavOperationsPanel from "./WavOperationsPanel";
+import { useWavEditor } from "./useWavEditor";
 
 interface RecScreenProps {
   state: ShellState;
@@ -16,6 +18,22 @@ interface RecScreenProps {
 export default function RecScreen({ state, dispatch }: RecScreenProps) {
   const audio = state.rec.audio;
   const chopping = Boolean(audio?.chopping);
+  const activeStep = audio && !audio.recording && state.rec.wavOpen ? "wav" : chopping ? "chop" : "capture";
+  const wavEditor = useWavEditor({
+    media: audio?.media ?? "",
+    waveform: audio?.waveform ?? "",
+    durationSeconds: audio?.durationSeconds ?? 0,
+    enabled: activeStep === "wav" && Boolean(audio && !audio.recording),
+    keymap: activeStep === "wav" && Boolean(audio && !audio.recording),
+    resetKey: `${audio?.libraryId ?? audio?.name ?? "none"}:${activeStep === "wav" ? "wav" : "off"}`,
+    onApplied: (result) =>
+      dispatch({
+        type: "recApplyWav",
+        waveform: result.waveform,
+        duration: result.duration,
+        durationSeconds: result.durationSeconds,
+      }),
+  });
   const activeRegion = () => {
     if (!audio) return null;
     const active = document.activeElement;
@@ -128,8 +146,19 @@ export default function RecScreen({ state, dispatch }: RecScreenProps) {
             audio={audio}
             dispatch={dispatch}
             toolbar={<RecToolbar audio={audio} dispatch={dispatch} />}
+            step={activeStep}
+            wavSummary={wavEditor.summary}
           />
-          {audio && chopping ? (
+          {audio && activeStep === "wav" ? (
+            <>
+              <RecWaveform
+                audio={audio}
+                selection={wavEditor.selection}
+                onSelectionChange={wavEditor.setSelection}
+              />
+              <WavOperationsPanel editor={wavEditor} />
+            </>
+          ) : audio && chopping ? (
             <>
               <RecWaveform
                 audio={audio}

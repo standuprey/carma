@@ -133,4 +133,42 @@ describe("keyboard keymaps", () => {
     press("Escape", document.activeElement ?? document.body);
     expect(screen.queryByRole("dialog", { name: "Add Beat clip" })).not.toBeInTheDocument();
   });
+
+  it("moves the Mold selection with chop-style frame keys and lists them in help", () => {
+    render(<App />);
+    press("n");
+    press("l");
+    fireEvent.click(screen.getByRole("button", { name: "Edit Rain Loop" }));
+    press("n");
+    press("r");
+    fireEvent.click(screen.getByRole("tab", { name: /Mold/ }));
+    const box = document.querySelector(".wave-box") as HTMLElement;
+    vi.spyOn(box, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      width: 1000,
+      top: 0,
+      height: 100,
+      right: 1000,
+      bottom: 100,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    fireEvent.pointerDown(box, { clientX: 100, clientY: 50, pointerId: 1 });
+    fireEvent.pointerMove(box, { clientX: 300, clientY: 50, pointerId: 1 });
+    fireEvent.pointerUp(box, { clientX: 300, clientY: 50, pointerId: 1 });
+    expect(screen.getByText(/Selection 0:03.0 – 0:09.0/)).toBeInTheDocument();
+    press("]");
+    expect(screen.getByText(/Selection 0:03.1 – 0:09.0/)).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "}", shiftKey: true });
+    expect(screen.getByText(/Selection 0:04.1 – 0:09.0/)).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "[", ctrlKey: true });
+    expect(screen.getByText(/Selection 0:04.09 – 0:09.0/)).toBeInTheDocument();
+    press(",");
+    expect(screen.getByText(/Selection 0:04.09 – 0:08.9/)).toBeInTheDocument();
+    press("?");
+    const dialog = screen.getByRole("dialog", { name: "Keybindings" });
+    expect(dialog).toHaveTextContent("Move the Mold selection start left or right by 0.1s");
+    expect(dialog).toHaveTextContent("Move the Mold selection end left or right by 0.1s");
+  });
 });

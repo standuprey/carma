@@ -152,13 +152,15 @@ pub fn time_stretch(
     Ok(wsola(input, channels, frames, out_frames, factor))
 }
 
-/// Shifts `input` by `semitones` (ratio `2^(semitones/12)`) while keeping the
-/// same frame count.
+/// Shifts `input` by `semitones` (ratio `2^(semitones/12)`). With
+/// `preserve_duration` the region keeps its frame count; otherwise output
+/// frames scale by `1 / ratio` like resampled playback.
 pub fn pitch_shift(
     input: &[f32],
     channels: usize,
     frames: usize,
     semitones: f64,
+    preserve_duration: bool,
     idx: usize,
 ) -> Result<Vec<f32>, String> {
     if semitones == 0.0 {
@@ -169,6 +171,23 @@ pub fn pitch_shift(
         return Err(format!(
             "op[{idx}]: pitch-shift semitones {semitones} out of range"
         ));
+    }
+    if !preserve_duration {
+        let out_frames = stretched_frames(idx, frames, 1.0 / ratio, "pitch-shift semitones")?;
+        let mut out = vec![0.0f32; out_frames * channels];
+        let scale = frames as f64 / out_frames as f64;
+        for frame in 0..out_frames {
+            let pos = frame as f64 * scale;
+            let i0 = (pos.floor() as usize).min(frames - 1);
+            let i1 = (i0 + 1).min(frames - 1);
+            let frac = (pos - i0 as f64) as f32;
+            for c in 0..channels {
+                let a = input[i0 * channels + c];
+                let b = input[i1 * channels + c];
+                out[frame * channels + c] = a + (b - a) * frac;
+            }
+        }
+        return Ok(out);
     }
     let stretch_factor = ratio;
     let stretched_len = stretched_frames(idx, frames, stretch_factor, "pitch-shift semitones")?;

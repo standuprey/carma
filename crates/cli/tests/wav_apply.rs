@@ -1212,6 +1212,44 @@ fn pitch_shift_keeps_frame_count_and_moves_a_sine_fundamental() {
 }
 
 #[test]
+fn pitch_shift_without_preserve_duration_scales_length_and_pitch() {
+    let dir = scratch("pitch_resample");
+    let frames = 48_000usize;
+    let sine = sine_wave(frames, 48_000, 440.0, 0.5);
+    write_wav_24(&dir.join("in.wav"), 1, 48_000, &sine);
+
+    for (semitones, expected_frames, expected_hz) in [(12, 24_000usize, 880.0), (-12, 96_000usize, 220.0)] {
+        std::fs::write(
+            dir.join("ops.json"),
+            format!(
+                r#"{{"ops":[{{"op":"pitch-shift","region":{{"start":0,"end":{frames}}},"params":{{"semitones":{semitones},"preserve_duration":false}}}}]}}"#
+            ),
+        )
+        .unwrap();
+        let out = ok_json(&carma(
+            &dir,
+            &["wav", "apply", "in.wav", "out.wav", "ops.json"],
+        ));
+        assert_eq!(out["frames"], expected_frames as u64);
+        let facts = read_wav(&dir.join("out.wav"));
+        assert_eq!((facts.bits, facts.channels, facts.frames), (24, 1, expected_frames));
+        let got = estimate_frequency(&facts, 0, expected_frames / 10, expected_frames * 8 / 10);
+        assert_freq_near(got, expected_hz, "pitch-shift without preserve duration");
+    }
+
+    std::fs::write(
+        dir.join("ops.json"),
+        r#"{"ops":[{"op":"pitch-shift","region":{"start":0,"end":48000},"params":{"semitones":12,"preserve_duration":"no"}}]}"#,
+    )
+    .unwrap();
+    let err = fail(&carma(&dir, &["wav", "apply", "in.wav", "bad.wav", "ops.json"]));
+    assert!(err.contains("op[0]"), "error must name op index: {err}");
+    assert!(err.contains("preserve_duration"), "error must name param: {err}");
+    assert!(!dir.join("bad.wav").exists(), "failed apply must not write dst");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn time_stretch_scales_length_preserves_stereo_pitch_and_reruns_identically() {
     let dir = scratch("stretch_sine");
     let frames = 12_000usize;

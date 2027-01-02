@@ -36,7 +36,7 @@ enum OpKind {
     Slice,
     Mix { source: String, gain: f64 },
     Replace { source: String },
-    PitchShift(f64),
+    PitchShift { semitones: f64, preserve_duration: bool },
     TimeStretch(f64),
     Fn(Expr),
 }
@@ -258,13 +258,21 @@ fn parse_op(
             }
         }
         "pitch-shift" => {
-            check_only_params(params, &["semitones"], idx)?;
+            check_only_params(params, &["semitones", "preserve_duration"], idx)?;
             let semitones = params
                 .get("semitones")
                 .and_then(Value::as_f64)
                 .filter(|v| v.is_finite())
                 .ok_or_else(|| err("pitch-shift requires finite numeric \"semitones\"".into()))?;
-            OpKind::PitchShift(semitones)
+            let preserve_duration = match params.get("preserve_duration") {
+                None => true,
+                Some(Value::Bool(value)) => *value,
+                Some(_) => return Err(err("preserve_duration must be a boolean".into())),
+            };
+            OpKind::PitchShift {
+                semitones,
+                preserve_duration,
+            }
         }
         "time-stretch" => {
             check_only_params(params, &["factor"], idx)?;
@@ -447,16 +455,36 @@ fn apply_parsed(
                 next.extend_from_slice(&current[sample_end..]);
                 current = next;
             }
-            OpKind::PitchShift(semitones) => {
+            OpKind::PitchShift {
+                semitones,
+                preserve_duration,
+            } => {
                 let frames = end - start;
                 let shifted = dsp::pitch_shift(
                     &current[sample_start..sample_end],
                     channels,
                     frames,
                     *semitones,
+                    *preserve_duration,
                     idx,
                 )?;
-                current[sample_start..sample_end].copy_from_slice(&shifted);
+                if *preserve_duration {
+                    current[sample_start..sample_end].copy_from_slice(&shifted);
+                } else {
+                    let new_frames = shifted.len() / channels;
+                    let total_frames = current.len() / channels;
+                    let new_total = (total_frames - frames)
+                        .checked_add(new_frames)
+                        .ok_or_else(|| format!("op[{idx}]: pitch-shift frame-count overflow"))?;
+                    let capacity = new_total
+                        .checked_mul(channels)
+                        .ok_or_else(|| format!("op[{idx}]: pitch-shift frame-count overflow"))?;
+                    let mut next = Vec::with_capacity(capacity);
+                    next.extend_from_slice(&current[..sample_start]);
+                    next.extend_from_slice(&shifted);
+                    next.extend_from_slice(&current[sample_end..]);
+                    current = next;
+                }
             }
             OpKind::TimeStretch(factor) => {
                 let frames = end - start;

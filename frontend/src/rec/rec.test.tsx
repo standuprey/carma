@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import App from "../App";
 
@@ -6,6 +6,24 @@ function openLibAudio(name: string) {
   render(<App />);
   fireEvent.click(screen.getByRole("button", { name: "Lib" }));
   fireEvent.click(screen.getByRole("button", { name: `Edit ${name}` }));
+}
+
+
+function dragSelect(box: Element, from: number, to: number) {
+  vi.spyOn(box as HTMLElement, "getBoundingClientRect").mockReturnValue({
+    left: 0,
+    width: 1000,
+    top: 0,
+    height: 100,
+    right: 1000,
+    bottom: 100,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  });
+  fireEvent.pointerDown(box, { clientX: from * 1000, clientY: 50, pointerId: 1 });
+  fireEvent.pointerMove(box, { clientX: to * 1000, clientY: 50, pointerId: 1 });
+  fireEvent.pointerUp(box, { clientX: to * 1000, clientY: 50, pointerId: 1 });
 }
 
 describe("Rec screen", () => {
@@ -94,11 +112,12 @@ describe("Rec screen", () => {
     expect(screen.getByLabelText("Input 1")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Start recording" }));
+    expect(screen.getByRole("tab", { name: /Mold/ })).toBeDisabled();
     expect(screen.getByRole("tab", { name: /Chop/ })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
-    expect(screen.getByRole("tab", { name: /Chop/ })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByLabelText("Select Chop 1")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save chops" })).toBeEnabled();
+    expect(screen.getByRole("tab", { name: /Mold/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: "Gain" })).toBeDisabled();
+    expect(screen.queryByLabelText("Select Chop 1")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
 
     fireEvent.click(screen.getByRole("tab", { name: /Capture/ }));
@@ -233,5 +252,105 @@ describe("Rec screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear new chops filter" }));
     expect(screen.getByText("Rust Kick")).toBeInTheDocument();
     expect(screen.getByText("Rain Loop chop 1")).toBeInTheDocument();
+  });
+
+  it("shows the Capture, Mold and Chop tabs with Mold enabled only with audio and not recording", () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Rec" }));
+    expect(screen.getByRole("tab", { name: /Capture/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /Mold/ })).toBeDisabled();
+    expect(screen.getByRole("tab", { name: /Chop/ })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Start recording" }));
+    expect(screen.getByRole("tab", { name: /Mold/ })).toBeDisabled();
+    expect(screen.getByRole("tab", { name: /Chop/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
+    expect(screen.getByRole("tab", { name: /Mold/ })).toBeEnabled();
+    expect(screen.getByRole("tab", { name: /Chop/ })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Mold/ }));
+    expect(screen.getByRole("tab", { name: /Mold/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByLabelText("Select Chop 1")).not.toBeInTheDocument();
+    for (const name of ["Normalize", "Gain", "Fade", "Trim", "Reverse", "Pitch shift", "Time stretch", "Formula"]) {
+      expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    }
+    expect(screen.queryByRole("button", { name: /Slice|Mix|Replace/ })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("tab", { name: /Capture/ })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("selects a wav range, enables operations, applies Trim directly and Undo restores the audio", async () => {
+    openLibAudio("Rain Loop");
+    fireEvent.click(screen.getByRole("tab", { name: /Mold/ }));
+    expect(screen.getByRole("button", { name: "Trim" })).toBeDisabled();
+    expect(screen.getByText(/No selection/)).toBeInTheDocument();
+
+    dragSelect(document.querySelector(".wave-box") as HTMLElement, 0, 0.2);
+    expect(screen.getByText(/Selection 0:00.0 – 0:06.0 · 288,000 frames/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Trim" })).toBeEnabled();
+    const beforeWave = document.querySelector(".wave-line")?.getAttribute("d");
+    expect(document.querySelector(".wave-duration")).toHaveTextContent("0:30");
+
+    fireEvent.click(screen.getByRole("button", { name: "Trim" }));
+    await waitFor(() => expect(document.querySelector(".wave-duration")).toHaveTextContent("0:06"));
+    expect(document.querySelector(".wave-line")?.getAttribute("d")).not.toBe(beforeWave);
+    expect(screen.getByText(/Selection 0:00.0 – 0:06.0/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Apply" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(document.querySelector(".wave-duration")).toHaveTextContent("0:30");
+    expect(document.querySelector(".wave-line")?.getAttribute("d")).toBe(beforeWave);
+  });
+
+  it("shows one param form at a time and reports indexed apply failures without changing audio", async () => {
+    openLibAudio("Rain Loop");
+    fireEvent.click(screen.getByRole("tab", { name: /Mold/ }));
+    dragSelect(document.querySelector(".wave-box") as HTMLElement, 0.1, 0.3);
+    fireEvent.click(screen.getByRole("button", { name: "Gain" }));
+    expect(screen.getByRole("button", { name: "Gain" })).toHaveClass("active");
+    expect(screen.getByLabelText("Gain")).toHaveValue("1.0");
+    expect(screen.getByRole("button", { name: "Apply" })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("Gain"), { target: { value: "0.5" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Formula" }));
+    expect(screen.getByLabelText("Expression")).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Expression"), { target: { value: "x *" } });
+    const beforeWave = document.querySelector(".wave-line")?.getAttribute("d");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.getByText(/op\[0\]:/)).toBeInTheDocument());
+    expect(document.querySelector(".wave-duration")).toHaveTextContent("0:30");
+    expect(document.querySelector(".wave-line")?.getAttribute("d")).toBe(beforeWave);
+    expect(screen.getByRole("button", { name: "Formula" })).toHaveClass("active");
+  });
+
+  it("pitch shift preserves duration by default and changes duration when Preserve duration is unchecked", async () => {
+    openLibAudio("Rain Loop");
+    fireEvent.click(screen.getByRole("tab", { name: /Mold/ }));
+    dragSelect(document.querySelector(".wave-box") as HTMLElement, 0, 0.2);
+    fireEvent.click(screen.getByRole("button", { name: "Pitch shift" }));
+    expect(screen.getByLabelText("Preserve duration")).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(document.querySelector(".wave-duration")).toHaveTextContent("0:30"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Pitch shift" }));
+    fireEvent.change(screen.getByLabelText("Semitones"), { target: { value: "12" } });
+    fireEvent.click(screen.getByLabelText("Preserve duration"));
+    expect(screen.getByLabelText("Preserve duration")).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(document.querySelector(".wave-duration")).toHaveTextContent("0:27"));
+  });
+
+  it("moves from Mold to Chop with the Chop button next to Cancel", () => {
+    openLibAudio("Rain Loop");
+    fireEvent.click(screen.getByRole("tab", { name: /Mold/ }));
+    const summary = screen.getByText(/Selection|No selection/);
+    expect(summary).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Chop" }));
+    expect(screen.getByRole("tab", { name: /Chop/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: "Save chops" })).toBeEnabled();
+    expect(screen.getByLabelText("Select Chop 1")).toBeInTheDocument();
   });
 });
