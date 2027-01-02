@@ -1,15 +1,22 @@
-//! WAV/RIFF container reading: parse the header and decode sample data to
-//! interleaved f32 in `[-1, 1]`. This is the shared read side of the WAV
-//! format — the streaming take writer lives in `recorder` (`WavRecorder`),
-//! the 48 kHz playback source in `playback` (`WavSource`) and media
-//! conversion in `import`. Rate policy is the consumer's: `playback` demands
-//! 48 kHz, `import` accepts any rate and converts.
+//! WAV/RIFF container reading and writing: parse the header and decode sample
+//! data to interleaved f32 in `[-1, 1]`, write 24-bit PCM WAVs through one
+//! shared writer, and run deterministic waveform ops over frame regions. The
+//! streaming take writer lives in `recorder` (`WavRecorder`), the 48 kHz
+//! playback source in `playback` (`WavSource`) and media conversion in
+//! `import`. Rate policy is the consumer's: `playback` demands 48 kHz,
+//! `import` accepts any rate and converts.
 
 #![forbid(unsafe_code)]
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+
+mod edit;
+mod write;
+
+pub use edit::{apply_ops, ApplySummary};
+pub use write::{temp_beside, write_pcm24_atomic, write_pcm24_body, write_pcm24_file};
 
 /// Raw header facts for one WAV file. `data_start` is the byte offset of the
 /// data-chunk payload and `data_bytes` its length. Consumers decide the rate
