@@ -720,10 +720,10 @@ fn soundbank_assign(mut args: impl Iterator<Item = String>) -> ExitCode {
     }
 }
 
-fn soundbank_unassign(mut args: impl Iterator<Item = String>) -> ExitCode {
+fn soundbank_unassign(args: impl Iterator<Item = String>) -> ExitCode {
     let hint = "\n\ntry 'carma soundbank --help' for usage";
     let mut positional: Vec<String> = Vec::new();
-    while let Some(arg) = args.next() {
+    for arg in args {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!("{SOUNDBANK_HELP}");
