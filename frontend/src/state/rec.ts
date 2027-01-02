@@ -189,7 +189,7 @@ function recordedAudio(name: string): RecAudio {
 
 export function toggleRecRecording(rec: RecState, library: LibraryState): RecState {
   if (rec.audio?.recording) {
-    return enterRecChop({ ...rec, audio: { ...rec.audio, recording: false } });
+    return openRecWav({ ...rec, audio: { ...rec.audio, recording: false } });
   }
   return { ...withAudio(rec, recordedAudio(nextRecName(library))), wavOpen: false };
 }

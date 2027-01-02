@@ -112,11 +112,12 @@ describe("Rec screen", () => {
     expect(screen.getByLabelText("Input 1")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Start recording" }));
+    expect(screen.getByRole("tab", { name: /Wav/ })).toBeDisabled();
     expect(screen.getByRole("tab", { name: /Chop/ })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
-    expect(screen.getByRole("tab", { name: /Chop/ })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByLabelText("Select Chop 1")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save chops" })).toBeEnabled();
+    expect(screen.getByRole("tab", { name: /Wav/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: "Gain" })).toBeDisabled();
+    expect(screen.queryByLabelText("Select Chop 1")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
 
     fireEvent.click(screen.getByRole("tab", { name: /Capture/ }));
