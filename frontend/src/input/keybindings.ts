@@ -123,4 +123,13 @@ export const KEYBINDING_GROUPS: KeybindingGroup[] = [
       { keys: "Esc", description: "Cancel chop mode" },
     ],
   },
+  {
+    title: "Wav step",
+    entries: [
+      { keys: "[ ]", description: "Move the Wav selection start left or right by 0.1s" },
+      { keys: "shift+[ ]", description: "Move the Wav selection start left or right by 1s" },
+      { keys: "ctrl+[ ]", description: "Move the Wav selection start left or right by 0.01s" },
+      { keys: ", .", description: "Move the Wav selection end left or right by 0.1s" },
+    ],
+  },
 ];
