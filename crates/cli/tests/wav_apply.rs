@@ -532,6 +532,9 @@ fn help_and_completions_document_wav_apply() {
                 "fade",
                 "trim",
                 "reverse",
+                "slice",
+                "mix",
+                "replace",
             ],
         ),
         (vec!["help", "wav"], vec!["apply"]),
@@ -553,6 +556,228 @@ fn help_and_completions_document_wav_apply() {
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(text.contains("wav"), "{shell} completions need wav");
         assert!(text.contains("apply"), "{shell} completions need apply");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn slice_mix_replace_compose_buffers_as_in_the_example() {
+    let dir = scratch("compose");
+    let (a, b) = (2400usize, 2400usize);
+    let mut input = Vec::with_capacity((a + b) * 2);
+    for f in 0..a {
+        input.push((f as i32 - 1200) * 100);
+        input.push((2400 - f as i32) * 90);
+    }
+    for f in 0..b {
+        input.push(500_000 + f as i32 * 50);
+        input.push(-500_000 - f as i32 * 25);
+    }
+    write_wav_24(&dir.join("in.wav"), 2, 48_000, &input);
+    std::fs::write(
+        dir.join("ops.json"),
+        r#"{"ops":[
+  {"op":"slice","region":{"start":0,"end":2400},"params":{},"name":"a"},
+  {"op":"slice","region":{"start":2400,"end":4800},"params":{},"name":"b"},
+  {"op":"replace","region":{"start":0,"end":2400},"params":{"source":{"ref":"b"}}},
+  {"op":"replace","region":{"start":2400,"end":4800},"params":{"source":{"ref":"a"}},"name":"swapped"},
+  {"op":"mix","region":{"start":0,"end":2400},"params":{"source":{"ref":"a"},"gain":0.5}}
+]}"#,
+    )
+    .unwrap();
+    let out = ok_json(&carma(
+        &dir,
+        &["wav", "apply", "in.wav", "out.wav", "ops.json"],
+    ));
+    assert_eq!(out["frames"], 4800);
+    let facts = read_wav(&dir.join("out.wav"));
+    assert_eq!(facts.frames, 4800);
+    for f in 0..a {
+        for c in 0..2usize {
+            let b_value = decode24(input[(a + f) * 2 + c]);
+            let a_value = decode24(input[f * 2 + c]);
+            let expected = encode24(b_value + 0.5 * a_value);
+            assert_eq!(
+                facts.samples[f * 2 + c],
+                expected,
+                "mixed first half frame {f} channel {c}"
+            );
+        }
+    }
+    for f in 0..a {
+        for c in 0..2usize {
+            let a_value = decode24(input[f * 2 + c]);
+            assert_eq!(
+                facts.samples[(a + f) * 2 + c],
+                encode24(a_value),
+                "second half frame {f} channel {c}"
+            );
+        }
+    }
+    let first = std::fs::read(dir.join("out.wav")).unwrap();
+    ok_json(&carma(
+        &dir,
+        &["wav", "apply", "in.wav", "out.wav", "ops.json"],
+    ));
+    assert_eq!(std::fs::read(dir.join("out.wav")).unwrap(), first);
+    assert!(temp_leftovers(&dir).is_empty());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn mix_clamps_only_at_encode_and_snapshots_stay_immutable() {
+    let dir = scratch("mixclip");
+    // [a0..a3] as input; slice a, gain 0.5 through a ref, replace with snapshot a.
+    let input = [8_000_000i32, 4_000_000, 1_000_000, -8_000_000];
+    write_wav_24(&dir.join("in.wav"), 1, 48_000, &input);
+
+    // Full-scale + full-scale stays above 1.0 in float; a following gain of
+    // 0.25 lands at 0.5 instead of clipping to 1.0 first.
+    let loud = [8_388_607i32, -8_388_607, 2_000_000, 0];
+    write_wav_24(&dir.join("loud.wav"), 1, 48_000, &loud);
+    std::fs::write(
+        dir.join("mix.json"),
+        r#"{"ops":[
+  {"op":"slice","region":{"start":0,"end":4},"params":{},"name":"src"},
+  {"op":"mix","region":{"start":0,"end":4},"params":{"source":{"ref":"src"}}},
+  {"op":"gain","region":{"start":0,"end":4},"params":{"gain":0.25}}
+]}"#,
+    )
+    .unwrap();
+    ok_json(&carma(
+        &dir,
+        &["wav", "apply", "loud.wav", "clipped.wav", "mix.json"],
+    ));
+    let facts = read_wav(&dir.join("clipped.wav"));
+    for (f, &raw) in loud.iter().enumerate() {
+        let expected = encode24(decode24(raw) * 2.0 * 0.25);
+        assert_eq!(facts.samples[f], expected, "unclamped float frame {f}");
+    }
+
+    // A bare mix at full scale clips at 24-bit encode.
+    std::fs::write(
+        dir.join("clip.json"),
+        r#"{"ops":[
+  {"op":"slice","region":{"start":0,"end":4},"params":{},"name":"src"},
+  {"op":"mix","region":{"start":0,"end":4},"params":{"source":{"ref":"src"}}}
+]}"#,
+    )
+    .unwrap();
+    ok_json(&carma(
+        &dir,
+        &["wav", "apply", "loud.wav", "clipped.wav", "clip.json"],
+    ));
+    let facts = read_wav(&dir.join("clipped.wav"));
+    let expected: Vec<i32> = loud
+        .iter()
+        .map(|&raw| encode24(decode24(raw) * 2.0))
+        .collect();
+    assert_eq!(facts.samples, expected);
+
+    // Named snapshots are not changed by later ops: gain through ref a
+    // produces the current, then replacing with ref a restores the original.
+    std::fs::write(
+        dir.join("snap.json"),
+        r#"{"ops":[
+  {"op":"slice","region":{"start":0,"end":4},"params":{},"name":"a"},
+  {"op":"gain","region":{"ref":"a"},"params":{"gain":0.5}},
+  {"op":"replace","region":{"start":0,"end":2},"params":{"source":{"ref":"a"}}}
+]}"#,
+    )
+    .unwrap();
+    let out = ok_json(&carma(
+        &dir,
+        &["wav", "apply", "in.wav", "snap.wav", "snap.json"],
+    ));
+    assert_eq!(out["frames"], 6);
+    let facts = read_wav(&dir.join("snap.wav"));
+    let full: Vec<i32> = input.iter().map(|&raw| encode24(decode24(raw))).collect();
+    let halves: Vec<i32> = input
+        .iter()
+        .map(|&raw| encode24(decode24(raw) * 0.5))
+        .collect();
+    assert_eq!(
+        facts.samples,
+        vec![full[0], full[1], full[2], full[3], halves[2], halves[3]]
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn compose_ops_reject_bad_refs_and_params_naming_the_op_index() {
+    let dir = scratch("compose_err");
+    write_wav_24(&dir.join("in.wav"), 1, 48_000, &[1000, -1000, 2000, -2000]);
+    std::fs::write(dir.join("dst.wav"), b"keep").unwrap();
+    let bad_docs: &[(&str, &[&str])] = &[
+        (
+            r#"{"ops":[{"op":"mix","region":{"start":0,"end":2},"params":{"source":{"ref":"future"}}}]}"#,
+            &["op[0]", "future"],
+        ),
+        (
+            r#"{"ops":[
+  {"op":"slice","region":{"start":0,"end":2},"params":{},"name":"a"},
+  {"op":"mix","region":{"start":0,"end":2},"params":{"source":{"ref":"later"}}},
+  {"op":"slice","region":{"start":0,"end":2},"params":{},"name":"later"}
+]}"#,
+            &["op[1]", "later"],
+        ),
+        (
+            r#"{"ops":[{"op":"slice","region":{"start":0,"end":2},"params":{}}]}"#,
+            &["op[0]", "name"],
+        ),
+        (
+            r#"{"ops":[{"op":"slice","region":{"start":0,"end":2},"params":{},"name":""}]}"#,
+            &["op[0]", "name"],
+        ),
+        (
+            r#"{"ops":[
+  {"op":"slice","region":{"start":0,"end":2},"params":{},"name":"a"},
+  {"op":"slice","region":{"start":0,"end":2},"params":{},"name":"a"}
+]}"#,
+            &["op[1]", "duplicate"],
+        ),
+        (
+            r#"{"ops":[{"op":"slice","region":{"start":2,"end":2},"params":{},"name":"a"}]}"#,
+            &["op[0]", "region"],
+        ),
+        (
+            r#"{"ops":[{"op":"slice","region":{"start":0,"end":9},"params":{},"name":"a"}]}"#,
+            &["op[0]", "region"],
+        ),
+        (
+            r#"{"ops":[{"op":"mix","region":{"start":0,"end":2},"params":{}}]}"#,
+            &["op[0]", "source"],
+        ),
+        (
+            r#"{"ops":[{"op":"replace","region":{"start":0,"end":2},"params":{"source":"a"}}]}"#,
+            &["op[0]", "source"],
+        ),
+        (
+            r#"{"ops":[
+  {"op":"replace","region":{"start":0,"end":2},"params":{"source":{"ref":"nope"}}}
+]}"#,
+            &["op[0]", "nope"],
+        ),
+        (
+            r#"{"ops":[{"op":"mix","region":{"start":0,"end":2},"params":{"source":{"ref":"a"},"bogus":1}}]}"#,
+            &["op[0]", "bogus"],
+        ),
+    ];
+    for (idx, (doc, needles)) in bad_docs.iter().enumerate() {
+        std::fs::write(dir.join("ops.json"), doc).unwrap();
+        let err = fail(&carma(
+            &dir,
+            &["wav", "apply", "in.wav", "dst.wav", "ops.json"],
+        ));
+        for needle in *needles {
+            assert!(err.contains(needle), "doc {idx}: {err} needs {needle}");
+        }
+        assert_eq!(
+            std::fs::read(dir.join("dst.wav")).unwrap(),
+            b"keep",
+            "doc {idx} must not touch dst"
+        );
+        assert!(temp_leftovers(&dir).is_empty(), "doc {idx} left temp files");
     }
     std::fs::remove_dir_all(&dir).ok();
 }

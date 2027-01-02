@@ -31,6 +31,9 @@ enum OpKind {
     Fade { out: bool },
     Trim,
     Reverse,
+    Slice,
+    Mix { source: String, gain: f64 },
+    Replace { source: String },
 }
 
 #[derive(Debug, Clone)]
@@ -111,6 +114,32 @@ fn check_only_params(
         }
     }
     Ok(())
+}
+
+fn parse_source_ref(
+    params: &serde_json::Map<String, Value>,
+    op_name: &str,
+    idx: usize,
+) -> Result<String, String> {
+    let err = |msg: &str| format!("op[{idx}]: {msg}");
+    let source = params
+        .get("source")
+        .ok_or_else(|| {
+            err(&format!(
+                "{op_name} requires params.source {{\"ref\":\"<name>\"}}"
+            ))
+        })?
+        .as_object()
+        .ok_or_else(|| err("source must be an object {{\"ref\":\"<name>\"}}"))?;
+    if source.len() != 1 || !source.contains_key("ref") {
+        return Err(err("source must be {{\"ref\":\"<name>\"}}"));
+    }
+    source
+        .get("ref")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| err("source ref must be a non-empty string"))
 }
 
 fn parse_op(
@@ -198,6 +227,31 @@ fn parse_op(
             check_only_params(params, &[], idx)?;
             OpKind::Reverse
         }
+        "slice" => {
+            check_only_params(params, &[], idx)?;
+            if name.is_none() {
+                return Err(err("slice requires a non-empty \"name\"".into()));
+            }
+            OpKind::Slice
+        }
+        "mix" => {
+            check_only_params(params, &["source", "gain"], idx)?;
+            let source = parse_source_ref(params, op_name, idx)?;
+            let gain = match params.get("gain") {
+                None => 1.0,
+                Some(v) => v
+                    .as_f64()
+                    .filter(|g| g.is_finite())
+                    .ok_or_else(|| err("gain must be a finite number".into()))?,
+            };
+            OpKind::Mix { source, gain }
+        }
+        "replace" => {
+            check_only_params(params, &["source"], idx)?;
+            OpKind::Replace {
+                source: parse_source_ref(params, op_name, idx)?,
+            }
+        }
         other => return Err(format!("op[{idx}]: unknown op \"{other}\"")),
     };
     Ok(ParsedOp { name, region, kind })
@@ -225,6 +279,43 @@ fn parse_document(text: &str) -> Result<Vec<ParsedOp>, String> {
     Ok(parsed)
 }
 
+fn frame_bounds(idx: usize, start: u64, end: u64, frames: usize) -> Result<(usize, usize), String> {
+    let start =
+        usize::try_from(start).map_err(|_| format!("op[{idx}]: region start out of range"))?;
+    let end = usize::try_from(end).map_err(|_| format!("op[{idx}]: region end out of range"))?;
+    if start >= end || end > frames {
+        return Err(format!(
+            "op[{idx}]: region {start}..{end} is outside 0..{frames} frames"
+        ));
+    }
+    Ok((start, end))
+}
+
+fn apply_slice(
+    idx: usize,
+    name: &str,
+    region: &Region,
+    current: &[f32],
+    channels: usize,
+    names: &mut HashMap<String, Vec<f32>>,
+) -> Result<(), String> {
+    let (start, end, source): (usize, usize, &[f32]) = match region {
+        Region::Ref(ref_name) => {
+            let named = names
+                .get(ref_name)
+                .ok_or_else(|| format!("op[{idx}]: unknown region ref \"{ref_name}\""))?;
+            (0, named.len() / channels, named.as_slice())
+        }
+        Region::Frames { start, end } => {
+            let (start, end) = frame_bounds(idx, *start, *end, current.len() / channels)?;
+            (start, end, current)
+        }
+    };
+    let extracted = source[start * channels..end * channels].to_vec();
+    names.insert(name.to_string(), extracted);
+    Ok(())
+}
+
 fn apply_parsed(
     ops: &[ParsedOp],
     mut current: Vec<f32>,
@@ -232,6 +323,11 @@ fn apply_parsed(
 ) -> Result<Vec<f32>, String> {
     let mut names: HashMap<String, Vec<f32>> = HashMap::new();
     for (idx, op) in ops.iter().enumerate() {
+        if matches!(op.kind, OpKind::Slice) {
+            let name = op.name.as_deref().expect("slice is parsed with a name");
+            apply_slice(idx, name, &op.region, &current, channels, &mut names)?;
+            continue;
+        }
         let (start, end) = match &op.region {
             Region::Ref(name) => {
                 let named = names
@@ -243,24 +339,14 @@ fn apply_parsed(
                 (0usize, frames)
             }
             Region::Frames { start, end } => {
-                let frames = current.len() / channels;
-                let start = usize::try_from(*start)
-                    .map_err(|_| format!("op[{idx}]: region start out of range"))?;
-                let end = usize::try_from(*end)
-                    .map_err(|_| format!("op[{idx}]: region end out of range"))?;
-                if start >= end || end > frames {
-                    return Err(format!(
-                        "op[{idx}]: region {start}..{end} is outside 0..{frames} frames"
-                    ));
-                }
-                (start, end)
+                frame_bounds(idx, *start, *end, current.len() / channels)?
             }
         };
         let sample_start = start * channels;
         let sample_end = end * channels;
-        match op.kind {
+        match &op.kind {
             OpKind::Gain(gain) => {
-                let gain = gain as f32;
+                let gain = *gain as f32;
                 for sample in &mut current[sample_start..sample_end] {
                     *sample *= gain;
                 }
@@ -270,7 +356,7 @@ fn apply_parsed(
                     .iter()
                     .fold(0.0f32, |max, sample| max.max(sample.abs()));
                 if max_abs > 0.0 {
-                    let scale = peak as f32 / max_abs;
+                    let scale = *peak as f32 / max_abs;
                     for sample in &mut current[sample_start..sample_end] {
                         *sample *= scale;
                     }
@@ -284,7 +370,7 @@ fn apply_parsed(
                     } else {
                         (frame - start) as f32 / (frames - 1) as f32
                     };
-                    let factor = if out { 1.0 - progress } else { progress };
+                    let factor = if *out { 1.0 - progress } else { progress };
                     for channel in 0..channels {
                         current[frame * channels + channel] *= factor;
                     }
@@ -303,6 +389,33 @@ fn apply_parsed(
                     }
                 }
             }
+            OpKind::Mix { source, gain } => {
+                let src = names
+                    .get(source)
+                    .ok_or_else(|| format!("op[{idx}]: unknown source ref \"{source}\""))?
+                    .clone();
+                let gain = *gain as f32;
+                let frames = (end - start).min(src.len() / channels);
+                for frame in 0..frames {
+                    for channel in 0..channels {
+                        current[(start + frame) * channels + channel] +=
+                            src[frame * channels + channel] * gain;
+                    }
+                }
+            }
+            OpKind::Replace { source } => {
+                let src = names
+                    .get(source)
+                    .ok_or_else(|| format!("op[{idx}]: unknown source ref \"{source}\""))?
+                    .clone();
+                let mut next =
+                    Vec::with_capacity(sample_start + src.len() + current.len() - sample_end);
+                next.extend_from_slice(&current[..sample_start]);
+                next.extend_from_slice(&src);
+                next.extend_from_slice(&current[sample_end..]);
+                current = next;
+            }
+            OpKind::Slice => unreachable!("slice handled above"),
         }
         if let Some(name) = &op.name {
             names.insert(name.clone(), current.clone());
