@@ -1,0 +1,384 @@
+/* Shared plugin slot styles used by the Rec and Soundbank screens. */
+.plugin-rack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.plugin-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 0;
+}
+
+.plugin-slot {
+  display: flex;
+  flex: 0 0 310px;
+  flex-direction: column;
+  width: 310px;
+  max-width: 310px;
+  min-width: 310px;
+  height: 350px;
+  min-height: 350px;
+  max-height: 350px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.plugin-slot:hover {
+  border-color: var(--border-strong);
+}
+
+.plugin-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, var(--surface-3), var(--surface-2));
+}
+
+.plugin-title {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+
+.plugin-name {
+  overflow: hidden;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plugin-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+}
+
+.plugin-slot-delete,
+.plugin-slot-edit {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.plugin-slot-edit:hover,
+.plugin-slot-delete:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.plugin-slot-edit {
+  color: var(--sage);
+}
+
+.plugin-slot-delete:disabled,
+.plugin-slot-edit:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.plugin-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 0;
+  padding: 0;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.018) 25%, transparent 25%, transparent 50%, rgba(255, 255, 255, 0.018) 50%, rgba(255, 255, 255, 0.018) 75%, transparent 75%),
+    rgba(0, 0, 0, 0.12);
+  background-size: 18px 18px;
+}
+
+.plugin-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-rows: repeat(6, minmax(0, 1fr));
+  gap: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.plugin-grid-cell {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.plugin-control {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  font-family: inherit;
+  color: var(--text);
+  user-select: none;
+}
+
+.knob-control {
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.knob-control:focus-visible,
+.selector-control:focus-within {
+  outline: 2px solid rgba(159, 191, 169, 0.65);
+  outline-offset: 2px;
+}
+
+.knob-dial {
+  width: 26px;
+  height: 26px;
+  flex: none;
+}
+
+.knob-track {
+  fill: var(--surface-2);
+  stroke: var(--border-strong);
+  stroke-width: 3;
+}
+
+.knob-value {
+  fill: none;
+  stroke: var(--sage);
+  stroke-linecap: round;
+  stroke-width: 3;
+}
+
+.knob-needle {
+  stroke: var(--text);
+  stroke-linecap: round;
+  stroke-width: 1.8;
+}
+
+.plugin-control-label {
+  width: 100%;
+  overflow: hidden;
+  color: var(--dim);
+  font-size: 8px;
+  line-height: 1.1;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.knob-selector-ring {
+  fill: none;
+  stroke: var(--pad);
+  stroke-linecap: round;
+  stroke-width: 3;
+}
+
+.selector-knob {
+  gap: 0;
+}
+
+.selector-label {
+  color: var(--sage);
+}
+
+.monitor-control {
+  position: relative;
+  align-items: stretch;
+  justify-content: stretch;
+  padding: 0;
+  background:
+    linear-gradient(rgba(159, 191, 169, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(159, 191, 169, 0.06) 1px, transparent 1px),
+    rgba(0, 0, 0, 0.25);
+  background-size: 12px 12px;
+}
+
+.monitor-control svg {
+  width: 100%;
+  height: 100%;
+}
+
+.monitor-wave {
+  fill: none;
+  stroke: var(--sage);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  animation: monitor-pulse 2.4s ease-in-out infinite alternate;
+}
+
+.monitor-label {
+  position: absolute;
+  top: 4px;
+  left: 5px;
+  max-width: calc(100% - 10px);
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+@keyframes monitor-pulse {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}
+
+.plugin-empty {
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.plugin-hint {
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.plugin-slot.add {
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-style: dashed;
+  background: rgba(0, 0, 0, 0.12);
+  color: var(--dim);
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.plugin-slot.add:hover {
+  border-color: rgba(159, 191, 169, 0.55);
+  color: var(--sage);
+}
+
+.plugin-slot.add:disabled {
+  opacity: 0.42;
+  cursor: default;
+  pointer-events: none;
+}
+
+.plugin-add-plus {
+  display: inline-grid;
+  place-items: center;
+  width: auto;
+  height: auto;
+  border: 0;
+  border-radius: 0;
+  color: inherit;
+  font-size: 32px;
+  font-weight: 300;
+  line-height: 1;
+  text-align: center;
+}
+
+.plugin-add-label {
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.panel.plugin-rack {
+  margin-top: 28px;
+  gap: 0;
+}
+
+.panel.plugin-rack.disabled {
+  opacity: 0.5;
+}
+
+.panel.plugin-rack .plugin-row {
+  padding: 10px 14px 12px;
+}
+
+.plugin-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0 14px 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.plugin-prompt .prompt-row {
+  display: flex;
+  gap: 7px;
+}
+
+.plugin-prompt .prompt-row .text-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.plugin-prompt .hint {
+  margin: 0;
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.plugin-draft-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 14px 12px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--dim);
+  font-size: 10.5px;
+}
+
+.plugin-draft-row code {
+  color: var(--sage);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9px;
+}
+
+.plugin-draft-resume {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.plugin-draft-resume:hover {
+  border-color: var(--sage);
+  color: var(--sage);
+}

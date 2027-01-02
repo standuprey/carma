@@ -1,0 +1,46 @@
+import type { Dispatch } from "react";
+import type { RecAudio } from "../state/rec";
+import type { ShellAction } from "../state/shellState";
+
+interface RecToolbarProps {
+  audio: RecAudio | null;
+  dispatch: Dispatch<ShellAction>;
+}
+
+export default function RecToolbar({ audio, dispatch }: RecToolbarProps) {
+  const unavailable = !audio;
+
+  return (
+    <header className="rec-toolbar">
+      <label className="name-field">
+        <input
+          className="name-input"
+          type="text"
+          value={audio?.name ?? ""}
+          placeholder="No audio selected"
+          aria-label="Audio name"
+          disabled={!audio}
+          onChange={(event) => dispatch({ type: "recRename", name: event.currentTarget.value })}
+        />
+      </label>
+      <div className="toolbar" role="group" aria-label="Audio toolbar">
+        <button
+          type="button"
+          className="tool-btn"
+          disabled={unavailable}
+          onClick={() => dispatch({ type: "recDuplicate" })}
+        >
+          Duplicate
+        </button>
+        <button
+          type="button"
+          className="tool-btn"
+          disabled={unavailable}
+          onClick={() => dispatch({ type: "recSave" })}
+        >
+          Save audio
+        </button>
+      </div>
+    </header>
+  );
+}

@@ -8,6 +8,8 @@ use std::process::ExitCode;
 use engine::CarmaEngine;
 use interfaces::{Engine, SAMPLE_RATE};
 
+mod libcli;
+mod plugincli;
 mod vkey;
 
 /// Top-level help: the command index. Every command routes `--help`/`-h` to its
@@ -33,8 +35,22 @@ COMMANDS:
     config get|set              read or write a project JSON value
     history list|restore|undo|redo
                                 inspect or move through project snapshots
-    import <file>...            convert audio files into media/ and register them
-                                as sources
+    import <file>...            convert audio files into the global library and
+                                append project source references
+    audio add|split|list|show|remove
+                                manage global audio files and split by bars
+    project_audio list|show|remove|link|split
+                                manage project-local audio sources
+    sound add|set|chop|list|show|remove
+                                manage global playable sounds
+    soundbank add|set|duplicate|remove|list|show|assign|unassign
+                                manage global soundbanks
+    soundbank plugin add|remove|enable|disable|refresh
+                                manage soundbank effect-plugin chains
+    plugin list|show|remove|duplicate
+                                manage global effect plugins
+    prompt start|message|edit|list|show|remove|apply
+                                manage global multi-turn plugin drafts
     instrument add|list         register an external CLAP library into a project
                                 and list the registered instruments
     daemon                      run the daemon until SIGINT/SIGTERM
@@ -211,16 +227,17 @@ OPTIONS:
 ";
 
 const IMPORT_HELP: &str = "\
-carma import <file>... — convert audio files into media/ and register them as sources
+carma import <file>... — convert audio files into the global library and project
 
 USAGE:
     carma import <file>... [-c <project.json>]
 
 Converts each input audio file — a WAV at any supported coding/rate, or a
-compressed format (mp3, ogg/vorbis, flac, aiff) — into <project>/media/ as a
-48 kHz / 24-bit PCM WAV and appends one sources[] entry per file. An input
-that already is a 48k/24-bit WAV is copied without re-encoding. A corrupt or
-undecodable input fails the whole import and the document stays untouched.
+compressed format (mp3, ogg/vorbis, flac, aiff) — into the global audio
+library as a 48 kHz / 24-bit PCM WAV and appends one {id, audio} sources[]
+reference per file. An input that already is a 48k/24-bit WAV is copied
+without re-encoding. A corrupt or undecodable input fails the whole import
+and leaves both the library and the document untouched.
 
 OPTIONS:
     -c, --config <file>   project file (default: project.json)
@@ -657,6 +674,20 @@ fn help_for(parts: &[&str]) -> Option<&'static str> {
         ["history", "undo"] => Some(HISTORY_UNDO_HELP),
         ["history", "redo"] => Some(HISTORY_REDO_HELP),
         ["import"] => Some(IMPORT_HELP),
+        ["audio"] => libcli::help_page("audio"),
+        ["audio", "split"] => libcli::help_page("audio_split"),
+        ["project_audio"] => libcli::help_page("project_audio"),
+        ["project_audio", "list"] => libcli::help_page("project_audio_list"),
+        ["project_audio", "show"] => libcli::help_page("project_audio_show"),
+        ["project_audio", "remove"] => libcli::help_page("project_audio_remove"),
+        ["project_audio", "link"] => libcli::help_page("project_audio_link"),
+        ["project_audio", "split"] => libcli::help_page("project_audio_split"),
+        ["sound"] => libcli::help_page("sound"),
+        ["sound", "chop"] => libcli::help_page("sound_chop"),
+        ["soundbank"] => libcli::help_page("soundbank"),
+        ["plugin"] => plugincli::help_page("plugin"),
+        ["prompt"] => plugincli::help_page("prompt"),
+        ["soundbank", "plugin"] => plugincli::help_page("soundbank_plugin"),
         ["instrument"] => Some(INSTRUMENT_HELP),
         ["instrument", "add"] => Some(INSTRUMENT_ADD_HELP),
         ["instrument", "list"] => Some(INSTRUMENT_LIST_HELP),
@@ -734,6 +765,12 @@ _carma() {
       'config:read or write project JSON values'
       'history:inspect or move through project snapshots'
       'import:register media files as sources'
+      'audio:manage global audio files and split by bars'
+      'project_audio:manage project-local audio sources'
+      'sound:manage global playable sounds'
+      'soundbank:manage global soundbanks'
+      'plugin:manage global effect plugins'
+      'prompt:manage global multi-turn plugin drafts'
       'render:render the timeline non-realtime to files'
       'instrument:register CLAP instrument libraries'
       'daemon:run the daemon until SIGINT/SIGTERM'
@@ -775,6 +812,45 @@ _carma() {
       esac ;;
     completions)
       if (( CURRENT == 3 )); then _values 'shell' zsh bash fish; return; fi ;;
+    audio)
+      if (( CURRENT == 3 )); then _values 'subcommand' add split list show remove; return; fi
+      case "${words[3]}" in
+        split) opts=(--bar --bpm -c --config) ;;
+        *) opts=(--id) ;;
+      esac ;;
+    sound)
+      if (( CURRENT == 3 )); then _values 'subcommand' add set chop list show remove; return; fi
+      case "${words[3]}" in
+        chop) opts=(--start --end --id) ;;
+        *) opts=(--id --gain --note --name --clear-note) ;;
+      esac ;;
+    soundbank)
+      if (( CURRENT == 3 )); then _values 'subcommand' add set duplicate remove list show assign unassign plugin; return; fi
+      case "${words[3]}" in
+        add) opts=(--type --id --color) ;;
+        set) opts=(--name --type --color) ;;
+        duplicate) opts=(--name --new-id) ;;
+        assign) opts=(--gain) ;;
+        plugin)
+          if (( CURRENT == 4 )); then _values 'subcommand' add remove enable disable refresh; return; fi
+          case "${words[4]}" in
+            add) opts=(--plugin --key --slot --bypass) ;;
+            remove|enable|disable|refresh) opts=(--key) ;;
+          esac ;;
+        *) opts=() ;;
+      esac ;;
+    plugin)
+      if (( CURRENT == 3 )); then _values 'subcommand' list show remove duplicate; return; fi
+      opts=(--name --new-id) ;;
+    prompt)
+      if (( CURRENT == 3 )); then _values 'subcommand' start message edit list show remove apply; return; fi
+      opts=(--name --base-plugin --ui --role --artifact) ;;
+    project_audio)
+      if (( CURRENT == 3 )); then _values 'subcommand' list show remove link split; return; fi
+      case "${words[3]}" in
+        split) opts=(--bar -c --config) ;;
+        *) opts=(-c --config) ;;
+      esac ;;
     record)
       opts=(-p --port --input-port -o --output --out -c --config) ;;
     metronome)
@@ -801,7 +877,7 @@ _carma() {
   cmd="${COMP_WORDS[1]}"
 
   if (( COMP_CWORD == 1 )); then
-    COMPREPLY=( $(compgen -W 'devices port create record metronome config history import render instrument daemon synth vkey status send help completions' -- "$cur") )
+    COMPREPLY=( $(compgen -W 'devices port create record metronome config history import audio project_audio sound soundbank plugin prompt render instrument daemon synth vkey status send help completions' -- "$cur") )
     return
   fi
 
@@ -847,6 +923,78 @@ _carma() {
         COMPREPLY=( $(compgen -W 'zsh bash fish' -- "$cur") )
         return
       fi ;;
+    audio)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W 'add split list show remove' -- "$cur") )
+        return
+      fi
+      case "${COMP_WORDS[2]}" in
+        split) opts='--bar --bpm' ;;
+        *) opts='--id' ;;
+      esac ;;
+    sound)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W 'add set chop list show remove' -- "$cur") )
+        return
+      fi
+      case "${COMP_WORDS[2]}" in
+        chop) opts='--start --end --id' ;;
+        *) opts='--id --gain --note --name --clear-note' ;;
+      esac ;;
+    soundbank)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W 'add set duplicate remove list show assign unassign plugin' -- "$cur") )
+        return
+      fi
+      case "${COMP_WORDS[2]}" in
+        add) opts='--type --id --color' ;;
+        set) opts='--name --type --color' ;;
+        duplicate) opts='--name --new-id' ;;
+        assign) opts='--gain' ;;
+        plugin)
+          if (( COMP_CWORD == 3 )); then
+            COMPREPLY=( $(compgen -W 'add remove enable disable refresh' -- "$cur") )
+            return
+          fi
+          case "${COMP_WORDS[3]}" in
+            add) opts='--plugin --key --slot --bypass' ;;
+            *) opts='--key' ;;
+          esac ;;
+        *) opts='' ;;
+      esac ;;
+    plugin)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W 'list show remove duplicate' -- "$cur") )
+        return
+      fi
+      opts='--name --new-id' ;;
+    prompt)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W 'start message edit list show remove apply' -- "$cur") )
+        return
+      fi
+      opts='--name --base-plugin --ui --role --artifact' ;;
+    project_audio)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W 'list show remove link split' -- "$cur") )
+        return
+      fi
+      case "${COMP_WORDS[2]}" in
+        split) opts='--bar -c --config' ;;
+        *) opts='-c --config' ;;
+      esac ;;
+    plugin)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W 'list show remove duplicate' -- "$cur") )
+        return
+      fi
+      opts='--name --new-id' ;;
+    prompt)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W 'start message edit list show remove apply' -- "$cur") )
+        return
+      fi
+      opts='--name --base-plugin --ui --role --artifact' ;;
     record) opts='-p --port --input-port -o --output --out -c --config' ;;
     metronome) opts='--bpm --bars -c --config' ;;
     render) opts='--from --to --bars --format --output-dir -c --config' ;;
@@ -871,6 +1019,12 @@ complete -c carma -n '__fish_use_subcommand' -a 'metronome' -d 'play the metrono
 complete -c carma -n '__fish_use_subcommand' -a 'config' -d 'read or write project JSON values'
 complete -c carma -n '__fish_use_subcommand' -a 'history' -d 'project snapshot timeline'
 complete -c carma -n '__fish_use_subcommand' -a 'import' -d 'register media files as sources'
+complete -c carma -n '__fish_use_subcommand' -a 'audio' -d 'manage global audio files and split by bars'
+complete -c carma -n '__fish_use_subcommand' -a 'project_audio' -d 'manage project-local audio sources'
+complete -c carma -n '__fish_use_subcommand' -a 'sound' -d 'manage global playable sounds'
+complete -c carma -n '__fish_use_subcommand' -a 'soundbank' -d 'manage global soundbanks'
+complete -c carma -n '__fish_use_subcommand' -a 'plugin' -d 'manage global effect plugins'
+complete -c carma -n '__fish_use_subcommand' -a 'prompt' -d 'manage global multi-turn plugin drafts'
 complete -c carma -n '__fish_use_subcommand' -a 'render' -d 'render the timeline non-realtime to files'
 complete -c carma -n '__fish_use_subcommand' -a 'instrument' -d 'register CLAP instrument libraries'
 complete -c carma -n '__fish_use_subcommand' -a 'daemon' -d 'run the daemon'
@@ -889,11 +1043,24 @@ complete -c carma -n '__fish_seen_subcommand_from config; and test (count (comma
 complete -c carma -n '__fish_seen_subcommand_from history; and test (count (commandline -opc)) -le 2' -a 'list restore undo redo'
 complete -c carma -n '__fish_seen_subcommand_from port; and test (count (commandline -opc)) -le 2' -a 'list bind unbind'
 complete -c carma -n '__fish_seen_subcommand_from completions; and test (count (commandline -opc)) -le 2' -a 'zsh bash fish'
+complete -c carma -n '__fish_seen_subcommand_from audio; and test (count (commandline -opc)) -le 2' -a 'add split list show remove'
+complete -c carma -n '__fish_seen_subcommand_from project_audio; and test (count (commandline -opc)) -le 2' -a 'list show remove link split'
+complete -c carma -n '__fish_seen_subcommand_from sound; and test (count (commandline -opc)) -le 2' -a 'add set chop list show remove'
+complete -c carma -n '__fish_seen_subcommand_from soundbank; and test (count (commandline -opc)) -le 2' -a 'add set duplicate remove list show assign unassign plugin'
+complete -c carma -n '__fish_seen_subcommand_from soundbank; and __fish_seen_subcommand_from plugin; and test (count (commandline -opc)) -le 3' -a 'add remove enable disable refresh'
+complete -c carma -n '__fish_seen_subcommand_from plugin; and test (count (commandline -opc)) -le 2' -a 'list show remove duplicate'
+complete -c carma -n '__fish_seen_subcommand_from prompt; and test (count (commandline -opc)) -le 2' -a 'start message edit list show remove apply'
 
 # Per-command options.
 complete -c carma -n '__fish_seen_subcommand_from record' -s p -l port -l input-port -d 'input alias or output alias for its monitor'
 complete -c carma -n '__fish_seen_subcommand_from record' -s o -l output -l out -r -d 'output wav'
-complete -c carma -n '__fish_seen_subcommand_from record; or __fish_seen_subcommand_from metronome; or __fish_seen_subcommand_from render; or __fish_seen_subcommand_from config; or __fish_seen_subcommand_from history; or __fish_seen_subcommand_from send; or __fish_seen_subcommand_from import' -s c -l config -rF -d 'project file'
+complete -c carma -n '__fish_seen_subcommand_from record; or __fish_seen_subcommand_from metronome; or __fish_seen_subcommand_from render; or __fish_seen_subcommand_from config; or __fish_seen_subcommand_from history; or __fish_seen_subcommand_from send; or __fish_seen_subcommand_from import; or __fish_seen_subcommand_from audio; or __fish_seen_subcommand_from project_audio' -s c -l config -rF -d 'project file'
+complete -c carma -n '__fish_seen_subcommand_from audio; and __fish_seen_subcommand_from split' -l bar -r -d 'bars per slice'
+complete -c carma -n '__fish_seen_subcommand_from project_audio; and __fish_seen_subcommand_from split' -l bar -r -d 'bars per slice'
+complete -c carma -n '__fish_seen_subcommand_from audio; and __fish_seen_subcommand_from split' -l bpm -r -d 'standalone tempo override'
+complete -c carma -n '__fish_seen_subcommand_from sound; and __fish_seen_subcommand_from chop' -l start -r -d 'first frame'
+complete -c carma -n '__fish_seen_subcommand_from sound; and __fish_seen_subcommand_from chop' -l end -r -d 'frame after region'
+complete -c carma -n '__fish_seen_subcommand_from sound; and __fish_seen_subcommand_from chop' -l id -r -d 'explicit sound id'
 complete -c carma -n '__fish_seen_subcommand_from metronome' -l bpm -r -d 'tempo override'
 complete -c carma -n '__fish_seen_subcommand_from metronome' -l bars -r -d 'stop after this many bars'
 complete -c carma -n '__fish_seen_subcommand_from render' -l from -r -d 'start position'
@@ -905,6 +1072,17 @@ complete -c carma -n '__fish_seen_subcommand_from create; and __fish_seen_subcom
 complete -c carma -n '__fish_seen_subcommand_from create; and __fish_seen_subcommand_from midi-track audio-track' -l output -r -d 'bus id'
 complete -c carma -n '__fish_seen_subcommand_from port; and __fish_seen_subcommand_from bind' -l device -r -d 'device key, name or description'
 complete -c carma -n '__fish_seen_subcommand_from port; and __fish_seen_subcommand_from bind' -l channels -r -d 'comma-separated 1-based channels'
+complete -c carma -n '__fish_seen_subcommand_from soundbank; and __fish_seen_subcommand_from add' -l type -r -a 'drum pad' -d 'soundbank type'
+complete -c carma -n '__fish_seen_subcommand_from soundbank; and __fish_seen_subcommand_from add set' -l color -r -d 'palette color token'
+complete -c carma -n '__fish_seen_subcommand_from soundbank; and __fish_seen_subcommand_from assign' -l gain -r -d 'key gain 0..4'
+complete -c carma -n '__fish_seen_subcommand_from soundbank; and __fish_seen_subcommand_from plugin; and __fish_seen_subcommand_from add' -l plugin -r -d 'global plugin id'
+complete -c carma -n '__fish_seen_subcommand_from soundbank; and __fish_seen_subcommand_from plugin' -l slot -r -d 'chain slot name'
+complete -c carma -n '__fish_seen_subcommand_from soundbank; and __fish_seen_subcommand_from plugin' -l key -r -d 'MIDI key 0..127'
+complete -c carma -n '__fish_seen_subcommand_from soundbank; and __fish_seen_subcommand_from plugin; and __fish_seen_subcommand_from add' -l bypass -d 'add the slot ready/bypassed'
+complete -c carma -n '__fish_seen_subcommand_from prompt; and __fish_seen_subcommand_from start edit' -l ui -r -d 'UI manifest file or JSON'
+complete -c carma -n '__fish_seen_subcommand_from prompt; and __fish_seen_subcommand_from message' -l role -r -a 'user assistant' -d 'message role'
+complete -c carma -n '__fish_seen_subcommand_from prompt; and __fish_seen_subcommand_from apply' -l artifact -r -d '.clap artifact path'
+complete -c carma -n '__fish_seen_subcommand_from plugin; and __fish_seen_subcommand_from duplicate' -l new-id -r -d 'new plugin id'
 "##;
 
 /// `carma completions [<zsh|bash|fish>]`: prints the completion script for the
@@ -1000,6 +1178,12 @@ fn main() -> ExitCode {
         "config" => config(args),
         "history" => history(args),
         "import" => import_audio(args),
+        "audio" => libcli::audio(args),
+        "project_audio" => libcli::project_audio(args),
+        "sound" => libcli::sound(args),
+        "soundbank" => libcli::soundbank(args),
+        "plugin" => plugincli::plugin(args),
+        "prompt" => plugincli::prompt(args),
         "render" => render(args),
         "instrument" => instrument(args),
         "daemon" => daemon(args),

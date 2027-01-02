@@ -955,13 +955,12 @@ fn take_finalize_appends_a_source_and_broadcasts_a_staged_config_event() {
         .and_then(serde_json::Value::as_array)
         .unwrap();
     assert_eq!(sources.len(), 1);
-    assert!(sources[0]["path"]
-        .as_str()
-        .unwrap()
-        .starts_with("media/take_"));
-    assert_eq!(sources[0]["sample_rate"], 48000);
-    assert_eq!(sources[0]["channels"], 2);
-    assert_eq!(sources[0]["frames"], frames);
+    assert!(sources[0].get("path").is_none(), "library ref has no path");
+    let audio_id = sources[0]["audio"].as_str().expect("library audio ref");
+    let audio = config::library::get_audio(audio_id).unwrap();
+    assert_eq!(audio.sample_rate, 48000);
+    assert_eq!(audio.channels, 2);
+    assert_eq!(audio.frames, frames);
 
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -2434,6 +2433,24 @@ fn media_has_wav(dir: &Path) -> bool {
     media_wav_count(dir) > 0
 }
 
+/// Whether the project's last source is a library ref whose global audio file
+/// exists on disk.
+fn registered_audio_exists(config_path: &Path) -> bool {
+    let Ok(cfg) = config::FileConfig::open(config_path) else {
+        return false;
+    };
+    let Some(src) = cfg.sources().pop() else {
+        return false;
+    };
+    let Some(id) = src.audio else {
+        return false;
+    };
+    match config::library::get_audio(&id) {
+        Ok(audio) => config::library::audio_file(&audio).exists(),
+        Err(_) => false,
+    }
+}
+
 /// How many `.wav` files exist under `dir/media`.
 fn media_wav_count(dir: &Path) -> usize {
     let media = dir.join("media");
@@ -2540,7 +2557,14 @@ fn a_count_off_take_reports_count_off_then_recording_in_status_and_events() {
     let event = read_event(&mut reader);
     assert_eq!(event["type"], "state");
     assert_eq!(event["state"], "idle");
-    assert!(media_has_wav(&dir), "a normal take must finalize its WAV");
+    assert!(
+        registered_audio_exists(&shared.config_path),
+        "a normal take must finalize and register its WAV"
+    );
+    assert!(
+        !media_has_wav(&dir),
+        "the registered take moves out of project media"
+    );
 
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -2724,8 +2748,12 @@ fn a_restarted_take_still_completes_to_a_finalized_wav() {
     }
     assert_eq!(
         media_wav_count(&dir),
-        1,
-        "a completed take must finalize exactly its own WAV"
+        0,
+        "the completed take moves its WAV into the global audio library"
+    );
+    assert!(
+        registered_audio_exists(&shared.config_path),
+        "a completed take must register its WAV"
     );
 
     std::fs::remove_dir_all(&dir).ok();
@@ -3687,11 +3715,8 @@ fn autom_during_a_take_is_refused_and_nothing_merges() {
         .and_then(serde_json::Value::as_array)
         .unwrap();
     assert_eq!(sources.len(), 1);
-    assert!(sources[0]["path"]
-        .as_str()
-        .unwrap()
-        .starts_with("media/take_"));
-    assert_eq!(sources[0]["frames"], json!(frames));
+    let audio_id = sources[0]["audio"].as_str().expect("library audio ref");
+    assert_eq!(config::library::get_audio(audio_id).unwrap().frames, frames);
     assert!(
         cfg.get("automation").is_none(),
         "no automation must be written by a take"

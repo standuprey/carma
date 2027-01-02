@@ -2,126 +2,208 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import App from "../App";
 
-describe("Bar mode panels", () => {
-  it("renders the selected beat, pad and bass fixture content", () => {
+describe("Bar rows", () => {
+  it("renders the three sections with their libraries and note rows", () => {
     render(<App />);
-
-    const beatA = screen.getByLabelText("Beat editor A groove");
-    expect(within(beatA).getByRole("checkbox", { name: "Kick step 1" })).toBeChecked();
-    expect(within(beatA).getByRole("checkbox", { name: "Kick step 2" })).not.toBeChecked();
-
-    fireEvent.click(screen.getByRole("button", { name: /B half-time/ }));
-    const beatB = screen.getByLabelText("Beat editor B half-time");
-    expect(within(beatB).getByRole("checkbox", { name: "Kick step 1" })).toBeChecked();
-    expect(within(beatB).getByRole("checkbox", { name: "Kick step 5" })).not.toBeChecked();
-
-    fireEvent.click(screen.getByRole("button", { name: /C fill/ }));
-    const beatC = screen.getByLabelText("Beat editor C fill");
-    expect(within(beatC).getByRole("checkbox", { name: "Cowbell step 3" })).toBeChecked();
-
-    fireEvent.click(screen.getByRole("button", { name: /B Dm to G/ }));
-    const padB = screen.getByLabelText("Pad editor B Dm to G");
-    expect(within(padB).getByRole("checkbox", { name: "Pad 1 step 1" })).toBeChecked();
-    expect(within(padB).getByRole("checkbox", { name: "Pad 8 step 1" })).not.toBeChecked();
-
-    fireEvent.click(screen.getByRole("button", { name: /T2 Take 2/ }));
-    const bass = screen.getByLabelText("Bass editor T2 Take 2");
-    expect(bass.querySelector("path")).toHaveAttribute("d", expect.stringContaining("M0 40"));
+    expect(screen.getByLabelText("Beats section")).toBeInTheDocument();
+    expect(screen.getByLabelText("Pads section")).toBeInTheDocument();
+    expect(screen.getByLabelText("Bass section")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "A Beat A" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "A Pad A" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "A Take 1" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("Kick step 1")).toBeChecked();
+    expect(screen.getByLabelText("Pad note C4")).toBeInTheDocument();
   });
 
-  it("keeps unsaved beat and pad edits when switching library items", () => {
+  it("adds a note row after another and removes a library item", () => {
     render(<App />);
-    let beatA = screen.getByLabelText("Beat editor A groove");
-    fireEvent.click(within(beatA).getByRole("checkbox", { name: "Kick step 1" }));
+    const padSection = screen.getByLabelText("Pads section");
+    fireEvent.click(within(padSection).getByRole("button", { name: "Add row after C" }));
+    expect(within(padSection).getByRole("button", { name: "Pad note C#4" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /B half-time/ }));
-    fireEvent.click(screen.getByRole("button", { name: /A groove/ }));
-    beatA = screen.getByLabelText("Beat editor A groove");
-    expect(within(beatA).getByRole("checkbox", { name: "Kick step 1" })).not.toBeChecked();
-    expect(within(beatA).getByText("Edited")).toBeInTheDocument();
-
-    let padA = screen.getByLabelText("Pad editor A Am to F");
-    fireEvent.click(within(padA).getByRole("checkbox", { name: "Pad 7 step 1" }));
-
-    fireEvent.click(screen.getByRole("button", { name: /B Dm to G/ }));
-    fireEvent.click(screen.getByRole("button", { name: /A Am to F/ }));
-    padA = screen.getByLabelText("Pad editor A Am to F");
-    expect(within(padA).getByRole("checkbox", { name: "Pad 7 step 1" })).toBeChecked();
+    const beatSection = screen.getByLabelText("Beats section");
+    fireEvent.click(within(beatSection).getByRole("button", { name: "Delete Beat B" }));
+    expect(within(beatSection).queryByRole("button", { name: /Beat B/ })).not.toBeInTheDocument();
   });
 
-
-  it("navigates the beat grid by keyboard and closes save-as-new with Escape", () => {
+  it("updates mute, gain and a single row's kit in memory", () => {
     render(<App />);
-    const beatA = screen.getByLabelText("Beat editor A groove");
-    const grid = within(beatA).getByRole("grid", { name: "beat pattern grid" });
-    const kick1 = within(grid).getByRole("checkbox", { name: "Kick step 1" });
-    kick1.focus();
-    fireEvent.keyDown(kick1, { key: "ArrowRight" });
-    expect(within(grid).getByRole("checkbox", { name: "Kick step 2" })).toHaveFocus();
-    fireEvent.keyDown(within(grid).getByRole("checkbox", { name: "Kick step 2" }), { key: "ArrowDown" });
-    expect(within(grid).getByRole("checkbox", { name: "Snare step 2" })).toHaveFocus();
-    fireEvent.keyDown(within(grid).getByRole("checkbox", { name: "Snare step 2" }), { key: "End" });
-    expect(within(grid).getByRole("checkbox", { name: "Snare step 16" })).toHaveFocus();
+    const mute = screen.getByRole("button", { name: "Mute beat" });
+    fireEvent.click(mute);
+    expect(mute).toHaveAttribute("aria-pressed", "true");
 
-    fireEvent.click(kick1);
-    fireEvent.click(within(beatA).getByRole("button", { name: "Save as new" }));
-    const nameInput = within(beatA).getByLabelText("New beat name");
-    expect(nameInput).toHaveFocus();
-    fireEvent.keyDown(nameInput, { key: "Escape" });
-    expect(within(beatA).queryByLabelText("New beat name")).not.toBeInTheDocument();
-    expect(within(beatA).getByRole("button", { name: "Save as new" })).toHaveFocus();
+    const gain = screen.getByLabelText("beat gain");
+    fireEvent.change(gain, { target: { value: "3" } });
+    expect(gain).toHaveValue("3");
+
+    const hatKit = screen.getByRole("button", { name: "Hat kit Rust Kit" });
+    fireEvent.click(hatKit);
+    const hatOptions = screen.getByRole("group", { name: "Hat kit options" });
+    fireEvent.click(within(hatOptions).getByRole("button", { name: /Glass Kit/ }));
+    expect(screen.getByRole("button", { name: "Hat kit Glass Kit" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Kick kit Rust Kit" })).toBeInTheDocument();
   });
 
-  it("resets, saves and saves a beat edit as a new library beat", () => {
+  it("offers CLAP fixtures on pad note kits and selects notes, chords and octaves", () => {
     render(<App />);
-    let beatA = screen.getByLabelText("Beat editor A groove");
-    const kick = () => within(beatA).getByRole("checkbox", { name: "Kick step 1" });
-
-    fireEvent.click(kick());
-    expect(kick()).not.toBeChecked();
-    expect(within(beatA).getByText("Edited")).toBeInTheDocument();
-
-    fireEvent.click(within(beatA).getByRole("button", { name: "Reset" }));
-    expect(kick()).toBeChecked();
-    expect(within(beatA).queryByText("Edited")).not.toBeInTheDocument();
-
-    fireEvent.click(kick());
-    fireEvent.click(within(beatA).getByRole("button", { name: "Save" }));
-    expect(within(beatA).queryByText("Edited")).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /B half-time/ }));
-    fireEvent.click(screen.getByRole("button", { name: /A groove/ }));
-    beatA = screen.getByLabelText("Beat editor A groove");
-    expect(kick()).not.toBeChecked();
-
-    fireEvent.click(within(beatA).getByRole("checkbox", { name: "Kick step 5" }));
-    fireEvent.click(within(beatA).getByRole("button", { name: "Save as new" }));
-    fireEvent.change(within(beatA).getByLabelText("New beat name"), { target: { value: "my_beat" } });
-    fireEvent.click(within(beatA).getByRole("button", { name: "Create" }));
-
-    const newBeat = screen.getByLabelText("Beat editor D my_beat");
-    expect(screen.getByRole("button", { name: /D my_beat/ })).toHaveAttribute("aria-pressed", "true");
-    expect(within(newBeat).getByRole("checkbox", { name: "Kick step 5" })).not.toBeChecked();
-
-    fireEvent.click(screen.getByRole("button", { name: /A groove/ }));
-    beatA = screen.getByLabelText("Beat editor A groove");
-    expect(within(beatA).getByRole("checkbox", { name: "Kick step 5" })).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Pad note C4" }));
+    const padOptions = screen.getByRole("group", { name: "Pad note C4 options" });
+    fireEvent.click(within(padOptions).getByRole("button", { name: "C#" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Pad note C#4 options" })).getByRole("button", { name: "min" }));
+    expect(screen.getByRole("button", { name: "Pad note C#min4" })).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("group", { name: "Pad note C#min4 options" })).getByRole("button", { name: "5" }));
+    expect(screen.getByRole("button", { name: "Pad note C#min5" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "D kit Ember Pad" }));
+    const dKitOptions = screen.getByRole("group", { name: "D kit options" });
+    expect(within(dKitOptions).getByRole("button", { name: /Moss Pad/ })).toBeInTheDocument();
+    expect(within(dKitOptions).getByRole("button", { name: /Ember Pad/ })).toBeInTheDocument();
+    expect(within(dKitOptions).getByRole("button", { name: /Night Pad/ })).toBeInTheDocument();
+    expect(within(dKitOptions).getByRole("button", { name: /Dust Pad/ })).toBeInTheDocument();
+    expect(within(dKitOptions).queryByRole("button", { name: /Moss Kit/ })).not.toBeInTheDocument();
+    fireEvent.click(within(dKitOptions).getByRole("button", { name: /Test Counter/ }));
+    expect(screen.getByRole("button", { name: "D kit Test Counter" })).toBeInTheDocument();
   });
 
-  it("edits pads and changes the shared timeline length", () => {
+  it("closes the instrument popover after selecting an instrument", () => {
     render(<App />);
-    const padA = screen.getByLabelText("Pad editor A Am to F");
-    const pad7 = within(padA).getByRole("checkbox", { name: "Pad 7 step 1" });
+    fireEvent.click(screen.getByRole("button", { name: "Beat instrument Kick" }));
+    const options = screen.getByRole("group", { name: "Beat instrument Kick options" });
+    fireEvent.click(within(options).getByRole("button", { name: "Snare" }));
+    expect(screen.queryByRole("group", { name: "Beat instrument Kick options" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Beat instrument Snare" })).toHaveLength(2);
+  });
 
-    fireEvent.click(pad7);
-    expect(pad7).toBeChecked();
-    expect(within(padA).getByText("Edited")).toBeInTheDocument();
-    fireEvent.click(within(padA).getByRole("button", { name: "Save" }));
-    expect(within(padA).queryByText("Edited")).not.toBeInTheDocument();
+  it("silences and removes beat instrument rows from the popover", () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Beat instrument Kick" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Beat instrument Kick options" })).getByRole("button", {
+        name: "Silence",
+      }),
+    );
+    expect(screen.queryByRole("group", { name: "Beat instrument Kick options" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Kick step 1").closest('[role="row"]')).toHaveAttribute("data-muted", "true");
 
-    fireEvent.click(screen.getByRole("button", { name: "4" }));
-    expect(within(screen.getByLabelText("Timeline ruler")).getByText("4", { selector: ".tick" })).toBeInTheDocument();
-    expect(within(padA).queryByRole("checkbox", { name: "Pad 1 step 5" })).not.toBeInTheDocument();
-    expect(within(padA).getByRole("checkbox", { name: "Pad 1 step 4" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Beat instrument Kick" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Beat instrument Kick options" })).getByRole("button", {
+        name: "Unsilence",
+      }),
+    );
+    expect(screen.getByLabelText("Kick step 1").closest('[role="row"]')).toHaveAttribute("data-muted", "false");
+
+    fireEvent.click(screen.getByRole("button", { name: "Beat instrument Kick" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Beat instrument Kick options" })).getByRole("button", {
+        name: "Silence",
+      }),
+    );
+    expect(screen.getByLabelText("Kick step 1").closest('[role="row"]')).toHaveAttribute("data-muted", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Beat instrument Kick" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Beat instrument Kick options" })).getByRole("button", {
+        name: "Kick",
+      }),
+    );
+    expect(screen.getByLabelText("Kick step 1").closest('[role="row"]')).toHaveAttribute("data-muted", "false");
+
+    fireEvent.click(screen.getByRole("button", { name: "Beat instrument Kick" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Beat instrument Kick options" })).getByRole("button", {
+        name: "Remove",
+      }),
+    );
+    let dialog = screen.getByRole("dialog", { name: "Remove Kick?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Beat instrument Kick" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Beat instrument Kick" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Beat instrument Kick options" })).getByRole("button", {
+        name: "Remove",
+      }),
+    );
+    dialog = screen.getByRole("dialog", { name: "Remove Kick?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    expect(screen.queryByRole("button", { name: "Beat instrument Kick" })).not.toBeInTheDocument();
+  });
+
+  it("silences and removes pad rows from the popover", () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Pad note C4" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Pad note C4 options" })).getByRole("button", {
+        name: "Silence",
+      }),
+    );
+    expect(screen.queryByRole("group", { name: "Pad note C4 options" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("C step 1").closest('[role="row"]')).toHaveAttribute("data-muted", "true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Pad note C4" }));
+    expect(
+      within(screen.getByRole("group", { name: "Pad note C4 options" })).getByRole("button", {
+        name: "Unsilence",
+      }),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Pad note C4 options" })).getByRole("button", {
+        name: "Unsilence",
+      }),
+    );
+    expect(screen.getByLabelText("C step 1").closest('[role="row"]')).toHaveAttribute("data-muted", "false");
+
+    fireEvent.click(screen.getByRole("button", { name: "Pad note C4" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Pad note C4 options" })).getByRole("button", {
+        name: "Remove",
+      }),
+    );
+    let dialog = screen.getByRole("dialog", { name: "Remove C4?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Pad note C4" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Pad note C4" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Pad note C4 options" })).getByRole("button", {
+        name: "Remove",
+      }),
+    );
+    dialog = screen.getByRole("dialog", { name: "Remove C4?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    expect(screen.queryByRole("button", { name: "Pad note C4" })).not.toBeInTheDocument();
+  });
+
+  it("closes an open picker when clicking outside it", () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Pad note C4" }));
+    expect(screen.getByRole("group", { name: "Pad note C4 options" })).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByLabelText("Pads section"));
+    expect(screen.queryByRole("group", { name: "Pad note C4 options" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Hat kit Rust Kit" }));
+    expect(screen.getByRole("group", { name: "Hat kit options" })).toBeInTheDocument();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("group", { name: "Hat kit options" })).not.toBeInTheDocument();
+  });
+
+  it("keeps unsaved edits and section controls across screen navigation", () => {
+    render(<App />);
+    const step = screen.getByLabelText("Kick step 2");
+    expect(step).not.toBeChecked();
+    fireEvent.click(step);
+    const mute = screen.getByRole("button", { name: "Mute beat" });
+    fireEvent.click(mute);
+
+    fireEvent.click(screen.getByRole("button", { name: "Song" }));
+    fireEvent.click(screen.getByRole("button", { name: "Bar" }));
+    expect(screen.getByLabelText("Kick step 2")).toBeChecked();
+    expect(screen.getByRole("button", { name: "Mute beat" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("keeps bass takes in Bar when double-clicked", () => {
+    render(<App />);
+    fireEvent.doubleClick(screen.getByRole("button", { name: "B Take 2" }));
+    expect(screen.queryByRole("heading", { name: "Rec" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Bass section")).toBeInTheDocument();
   });
 });

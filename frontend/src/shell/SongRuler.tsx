@@ -1,13 +1,19 @@
 interface SongRulerProps {
   queued: boolean;
+  bars: number;
 }
 
-export default function SongRuler({ queued }: SongRulerProps) {
+export default function SongRuler({ queued, bars }: SongRulerProps) {
   return (
     <div className="song-ruler" aria-hidden="true">
-      {queued && <span className="queue-chip">queued</span>}
-      <div className="bar-numbers">
-        {Array.from({ length: 8 }, (_, index) => <span key={index}>{index + 1}</span>)}
+      <div className="song-ruler-side">{queued && <span className="queue-chip">queued</span>}</div>
+      <div
+        className="bar-numbers"
+        style={{ gridTemplateColumns: `repeat(${bars}, var(--bar-width))` }}
+      >
+        {Array.from({ length: bars }, (_, index) => (
+          <span key={index}>{index + 1}</span>
+        ))}
       </div>
     </div>
   );

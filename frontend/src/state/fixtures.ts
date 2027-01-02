@@ -1,9 +1,27 @@
 export type Section = "beat" | "pad" | "bass";
 export type Mode = "bar" | "song";
+export type Screen = Mode | "rec" | "lib" | "sound" | "soundbank" | "settings";
 
 export interface TimelineRow {
   label: string;
   steps: number[];
+  kitId?: string;
+  pan?: number;
+  chord?: string;
+  octave?: number;
+  muted?: boolean;
+}
+
+export interface Soundbank {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface ClapInstrument {
+  id: string;
+  name: string;
+  color: string;
 }
 
 export interface BeatPattern {
@@ -27,20 +45,28 @@ export interface BassTake {
   waveform: string;
 }
 
+export interface SongClip {
+  id: string;
+  itemId: string;
+  repeat: number;
+}
+
 export interface SongState {
-  beat: string[];
-  pad: string[];
-  bass: string[];
+  beat: SongClip[];
+  pad: SongClip[];
+  bass: SongClip[];
 }
 
 export interface Fixtures {
   beats: BeatPattern[];
   pads: PadPattern[];
   bassTakes: BassTake[];
+  soundbanks: Soundbank[];
+  clapInstruments: ClapInstrument[];
   song: SongState;
 }
 
-export const SONG_BARS = 8;
+export const SONG_BARS = 32;
 export const STEPS_PER_BAR = 16;
 export const TICK_MS = 125;
 
@@ -57,7 +83,7 @@ export function createInitialFixtures(): Fixtures {
       {
         id: "beat-a",
         label: "A",
-        name: "groove",
+        name: "Beat A",
         notes: [
           { label: "Kick", steps: [0, 4, 8, 12] },
           { label: "Snare", steps: [4, 12] },
@@ -68,7 +94,7 @@ export function createInitialFixtures(): Fixtures {
       {
         id: "beat-b",
         label: "B",
-        name: "half-time",
+        name: "Beat B",
         notes: [
           { label: "Kick", steps: [0, 8] },
           { label: "Snare", steps: [8, 15] },
@@ -79,7 +105,7 @@ export function createInitialFixtures(): Fixtures {
       {
         id: "beat-c",
         label: "C",
-        name: "fill",
+        name: "Beat C",
         notes: [
           { label: "Kick", steps: [0, 4, 8, 12] },
           { label: "Snare", steps: [4, 10, 12, 14] },
@@ -93,58 +119,55 @@ export function createInitialFixtures(): Fixtures {
       {
         id: "pad-a",
         label: "A",
-        name: "Am to F",
+        name: "Pad A",
         rows: [
-          { label: "Pad 1", steps: [0, 1, 2, 3, 8, 9, 10, 11] },
-          { label: "Pad 2", steps: [4, 5, 6, 7] },
-          { label: "Pad 3", steps: [12, 13, 14, 15] },
-          { label: "Pad 4", steps: [0, 4, 8, 12] },
-          { label: "Pad 5", steps: [2, 6, 10, 14] },
-          { label: "Pad 6", steps: [6, 14] },
-          { label: "Pad 7", steps: [] },
-          { label: "Pad 8", steps: [] },
+          { label: "C", steps: [0, 1, 2, 3, 8, 9, 10, 11] },
+          { label: "D", steps: [4, 5, 6, 7] },
+          { label: "E", steps: [12, 13, 14, 15] },
+          { label: "F", steps: [0, 4, 8, 12] },
         ],
       },
       {
         id: "pad-b",
         label: "B",
-        name: "Dm to G",
+        name: "Pad B",
         rows: [
-          { label: "Pad 1", steps: [0, 1, 2, 3, 4, 5, 6, 7] },
-          { label: "Pad 2", steps: [8, 9, 10, 11, 12, 13, 14, 15] },
-          { label: "Pad 3", steps: [0, 8] },
-          { label: "Pad 4", steps: [2, 3, 10, 11] },
-          { label: "Pad 5", steps: [4, 5, 6, 7, 12, 13, 14, 15] },
-          { label: "Pad 6", steps: [1, 5, 9, 13] },
-          { label: "Pad 7", steps: [15] },
-          { label: "Pad 8", steps: [] },
+          { label: "C", steps: [0, 1, 2, 3, 4, 5, 6, 7] },
+          { label: "D", steps: [8, 9, 10, 11, 12, 13, 14, 15] },
+          { label: "E", steps: [0, 8] },
+          { label: "F", steps: [2, 3, 10, 11] },
         ],
       },
       {
         id: "pad-c",
         label: "C",
-        name: "drone",
+        name: "Pad C",
         rows: [
-          { label: "Pad 1", steps: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] },
-          { label: "Pad 2", steps: [4, 5, 6, 7, 8, 9, 10, 11] },
-          { label: "Pad 3", steps: [0, 1, 8, 9] },
-          { label: "Pad 4", steps: [12, 13, 14, 15] },
-          { label: "Pad 5", steps: [2, 6, 10, 14] },
-          { label: "Pad 6", steps: [] },
-          { label: "Pad 7", steps: [] },
-          { label: "Pad 8", steps: [] },
+          { label: "C", steps: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] },
+          { label: "D", steps: [4, 5, 6, 7, 8, 9, 10, 11] },
+          { label: "E", steps: [0, 1, 8, 9] },
+          { label: "F", steps: [12, 13, 14, 15] },
         ],
       },
     ],
     bassTakes: [
-      { id: "bass-1", label: "T1", name: "Take 1", waveform: WAVE_1 },
-      { id: "bass-2", label: "T2", name: "Take 2", waveform: WAVE_2 },
-      { id: "bass-3", label: "T3", name: "Take 3", waveform: WAVE_3 },
+      { id: "bass-1", label: "A", name: "Take 1", waveform: WAVE_1 },
+      { id: "bass-2", label: "B", name: "Take 2", waveform: WAVE_2 },
+      { id: "bass-3", label: "C", name: "Take 3", waveform: WAVE_3 },
+    ],
+    soundbanks: [
+      { id: "rust", name: "Rust Kit", color: "#e07a5f" },
+      { id: "moss", name: "Moss Kit", color: "#9fbfa9" },
+      { id: "glass", name: "Glass Kit", color: "#9b8ce8" },
+    ],
+    clapInstruments: [
+      { id: "counter", name: "Test Counter", color: "#e8b86a" },
+      { id: "tail", name: "Test Tail", color: "#6aa7e8" },
     ],
     song: {
-      beat: ["beat-a", "beat-a", "beat-b", "beat-a", "beat-a", "beat-c", "beat-a", "beat-a"],
-      pad: ["pad-a", "pad-a", "pad-a", "pad-a", "pad-b", "pad-b", "pad-b", "pad-b"],
-      bass: ["bass-1", "bass-1", "bass-1", "bass-2", "bass-2", "bass-2", "bass-2", "bass-2"],
+      beat: [],
+      pad: [],
+      bass: [],
     },
   };
 }
@@ -154,8 +177,30 @@ export function itemLabel(fixtures: Fixtures, section: Section, id: string): str
   return list.find((item) => item.id === id)?.label ?? "?";
 }
 
+export function songClipBars(clips: SongClip[]): number {
+  return clips.reduce((total, clip) => total + clip.repeat, 0);
+}
+
+export function songLength(fixtures: Fixtures): number {
+  const longest = Math.max(
+    songClipBars(fixtures.song.beat),
+    songClipBars(fixtures.song.pad),
+    songClipBars(fixtures.song.bass),
+  );
+  return Math.max(SONG_BARS, longest);
+}
+
+export function songTimelineBars(fixtures: Fixtures): number {
+  const longest = Math.max(
+    songClipBars(fixtures.song.beat),
+    songClipBars(fixtures.song.pad),
+    songClipBars(fixtures.song.bass),
+  );
+  return Math.max(SONG_BARS, longest + 4);
+}
+
 export function cloneRows(rows: TimelineRow[]): TimelineRow[] {
-  return rows.map((row) => ({ label: row.label, steps: [...row.steps] }));
+  return rows.map((row) => ({ ...row, steps: [...row.steps] }));
 }
 
 export function nextItemLabel(items: { label: string }[]): string {

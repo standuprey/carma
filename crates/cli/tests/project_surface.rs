@@ -344,6 +344,12 @@ fn completions_cover_every_command_and_subcommand() {
             "status",
             "send",
             "port",
+            "audio",
+            "project_audio",
+            "sound",
+            "soundbank",
+            "plugin",
+            "prompt",
             "help",
             "completions",
         ] {
@@ -360,6 +366,16 @@ fn completions_cover_every_command_and_subcommand() {
             "redo",
             "bind",
             "unbind",
+            "split",
+            "chop",
+            "assign",
+            "unassign",
+            "refresh",
+            "enable",
+            "disable",
+            "apply",
+            "duplicate",
+            "link",
         ] {
             assert!(text.contains(sub), "{shell} script must name {sub}");
         }

@@ -16,12 +16,21 @@ use interfaces::{CHANNELS, SAMPLE_RATE};
 
 pub mod wire;
 
+mod soundbank;
+
+pub use soundbank::SoundbankInstrument;
+
 /// The CLAP hosting side of the midi seam. `unsafe_code` is denied across
 /// the crate and allowed only here, where the one unavoidable call — loading
 /// a user-configured CLAP library into the process — lives behind a safe,
 /// documented wrapper ([`host::load_entry`]).
 #[allow(unsafe_code)]
 pub mod host;
+
+/// Global audio-effect CLAP processing: validates plugin artifacts against a
+/// fixed UI manifest and runs stereo chains.
+#[allow(unsafe_code)]
+pub mod effect;
 
 /// One frame-stamped note: MIDI `pitch`/`velocity` 0–127, `start` on the
 /// session timeline in frames, `gate` the note's length in frames.

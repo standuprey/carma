@@ -1,18 +1,6 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
-
-function setNarrow(matches: boolean) {
-  Object.defineProperty(window, "matchMedia", {
-    writable: true,
-    configurable: true,
-    value: vi.fn().mockReturnValue({
-      matches,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    }),
-  });
-}
 
 afterEach(() => {
   vi.useRealTimers();
@@ -20,15 +8,16 @@ afterEach(() => {
 });
 
 describe("beat-making shell", () => {
-  it("renders the shell and reflects library selection in the editor", () => {
+  it("renders the shell and reflects library selection in the section", () => {
     render(<App />);
     expect(screen.getByTestId("app-root")).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Carma" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Beat editor A groove")).toBeInTheDocument();
+    expect(screen.getByLabelText("Beats section name")).toHaveValue("Beat A");
 
-    fireEvent.click(screen.getByRole("button", { name: /B half-time/ }));
-    expect(screen.getByRole("button", { name: /B half-time/ })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByLabelText("Beat editor B half-time")).toBeInTheDocument();
+    const beatB = screen.getByRole("button", { name: "B Beat B" });
+    fireEvent.click(beatB);
+    expect(beatB).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("Beats section name")).toHaveValue("Beat B");
   });
 
   it("stops Bar playback when switching to Song", () => {
@@ -40,68 +29,63 @@ describe("beat-making shell", () => {
     expect(screen.getByLabelText("Beat song lane")).toBeInTheDocument();
   });
 
-  it("queues a Song selection while playing and takes over on the next bar", () => {
-    vi.useFakeTimers();
+  it("keeps Song free of the available-bar list", () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "Song" }));
-    fireEvent.click(screen.getByRole("button", { name: "Play" }));
-    fireEvent.click(screen.getByRole("button", { name: /C fill/ }));
-    expect(screen.getByText("queued")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Available Beat items")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "C Beat C" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Beat song lane")).toBeInTheDocument();
+  });
 
-    act(() => {
-      vi.advanceTimersByTime(2000);
-    });
-
+  it("starts Song empty and adds repeated clips from the four-bar add button", () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Song" }));
     const lane = screen.getByLabelText("Beat song lane");
-    expect(within(lane).getAllByText("C")).toHaveLength(2);
-    expect(screen.queryByText("queued")).not.toBeInTheDocument();
+    const addButton = within(lane).getByRole("button", { name: "Add to Beat song" });
+    expect(addButton).toHaveStyle({ gridColumn: "1 / span 4" });
+    expect(within(lane).queryByText(/ x /)).not.toBeInTheDocument();
+    expect(screen.getByText("32")).toBeInTheDocument();
+
+    fireEvent.click(addButton);
+    fireEvent.change(screen.getByLabelText("Choose Beat bar"), { target: { value: "beat-b" } });
+    fireEvent.change(screen.getByLabelText("Repeat bars"), { target: { value: "16" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add clip" }));
+
+    expect(within(lane).getByText("B x 16")).toBeInTheDocument();
+    const nextAdd = within(lane).getByRole("button", { name: "Add to Beat song" });
+    expect(nextAdd).toHaveStyle({ gridColumn: "17 / span 4" });
+
+    fireEvent.click(nextAdd);
+    fireEvent.change(screen.getByLabelText("Choose Beat bar"), { target: { value: "beat-a" } });
+    fireEvent.change(screen.getByLabelText("Repeat bars"), { target: { value: "16" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add clip" }));
+    expect(within(lane).getByText("A x 16")).toBeInTheDocument();
+    expect(screen.getByText("36")).toBeInTheDocument();
   });
 
-  it("opens Add beat, filters entries, returns with Back and creates an in-memory beat", () => {
+  it("navigates top-strip screens and returns from placeholders to the previous screen", () => {
     render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: "Add beat" }));
-    expect(screen.getByRole("heading", { name: "Add beat" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Song" }));
+    expect(screen.getByLabelText("Beat song lane")).toBeInTheDocument();
+    expect(screen.getByLabelText("Pad song lane")).toBeInTheDocument();
+    expect(screen.getByLabelText("Bass song lane")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Mixer")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /chain/i })).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Search beat library"), { target: { value: "rain" } });
-    expect(screen.getAllByText("Rain outside").length).toBeGreaterThan(0);
-    expect(screen.queryByText("Dub kick loop")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Rec" }));
+    expect(screen.getByRole("heading", { name: "Rec" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Transport")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Lib" }));
+    expect(screen.getByRole("tab", { name: /Audio/ })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Transport")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("heading", { name: "Settings" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Transport")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(screen.queryByRole("heading", { name: "Add beat" })).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Add beat" }));
-    fireEvent.click(screen.getByRole("button", { name: "Create beat" }));
-    expect(screen.getByLabelText("Beat editor D New beat")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /D New beat/ })).toHaveAttribute("aria-pressed", "true");
-  });
-
-  it("filters and creates a pad in the Add pad view", () => {
-    render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: "Add pad" }));
-    fireEvent.click(screen.getByRole("button", { name: "long" }));
-    expect(screen.getByText("Drone")).toBeInTheDocument();
-    expect(screen.queryByText("Am to F")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Create pad" }));
-    expect(screen.getByLabelText("Pad editor D New pad")).toBeInTheDocument();
-  });
-
-  it("adds a bass take named after the picked file", () => {
-    render(<App />);
-    const input = screen.getByLabelText("Add bass file");
-    const file = new File(["audio"], "practice-bass.wav", { type: "audio/wav" });
-    fireEvent.change(input, { target: { files: [file] } });
-    expect(screen.getByRole("button", { name: /T4 practice-bass.wav/ })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByLabelText("Bass editor T4 practice-bass.wav")).toBeInTheDocument();
-  });
-
-  it("starts with libraries collapsed on narrow screens", () => {
-    setNarrow(true);
-    render(<App />);
-    const collapse = screen.getByRole("button", { name: "Expand beat library" });
-    expect(collapse).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("button", { name: /A groove/ })).not.toBeInTheDocument();
-
-    fireEvent.click(collapse);
-    expect(screen.getByRole("button", { name: /A groove/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Song" }));
+    expect(screen.getByLabelText("Beat song lane")).toBeInTheDocument();
+    expect(screen.getByLabelText("Transport")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Bar" }));
+    expect(screen.getByLabelText("Beats section name")).toHaveValue("Beat A");
   });
 });
