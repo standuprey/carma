@@ -11,6 +11,7 @@ import {
   type SoundbankFilter,
 } from "../state/library";
 import type { SoundbankAssignmentTarget } from "../state/soundbank";
+import RovingList from "../input/RovingList";
 
 interface SoundbankAssignModalProps {
   library: LibraryState;
@@ -74,42 +75,49 @@ export function SoundbankAssignModal({
               onChange={(event) => setQuery(event.target.value)}
             />
           </label>
-          <div className="tag-list">
+          <RovingList className="tag-list">
             {LIBRARY_TAGS.soundbanks.map((tag) => (
               <button
                 type="button"
                 key={tag}
                 className={`tag-chip${activeTags.includes(tag) ? " active" : ""}`}
+                data-list-item
+                data-list-name={tag}
                 aria-pressed={activeTags.includes(tag)}
                 onClick={() => toggleTag(tag)}
               >
                 {tag}
               </button>
             ))}
-          </div>
-          <div className="sb-filter" role="group" aria-label="Soundbank filter">
+          </RovingList>
+          <RovingList className="sb-filter" role="group" aria-label="Soundbank filter">
             {SOUNDBANK_FILTERS.map((entry) => (
               <button
                 type="button"
                 key={entry.id}
                 className={filter === entry.id ? "active" : ""}
+                data-list-item
+                data-list-name={entry.label}
                 aria-pressed={filter === entry.id}
                 onClick={() => setFilter(entry.id)}
               >
                 {entry.label}
               </button>
             ))}
-          </div>
+          </RovingList>
           <span className="modal-count">
             {entries.length} {entries.length === 1 ? "soundbank" : "soundbanks"}
           </span>
         </div>
-        <div className="modal-grid">
-          {entries.map((bank) => (
+        <RovingList className="modal-grid">
+          {entries.map((bank, index) => (
             <button
               type="button"
               key={bank.id}
               className={`pick-card${bank.id === currentBankId ? " current" : ""}`}
+              data-list-item
+              data-list-name={bank.name}
+              autoFocus={currentBankId ? bank.id === currentBankId : index === 0}
               onClick={() => onSelect(bank.id)}
             >
               <div className="pick-top">
@@ -133,7 +141,7 @@ export function SoundbankAssignModal({
               )}
             </button>
           ))}
-        </div>
+        </RovingList>
         <div className="modal-foot">
           <span>Selecting a card makes it the current soundbank. Unassign is available from the Soundbank screen.</span>
           <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
@@ -193,25 +201,27 @@ export function SoundPickerModal({
               onChange={(event) => setQuery(event.target.value)}
             />
           </label>
-          <div className="tag-list">
+          <RovingList className="tag-list">
             {LIBRARY_TAGS.sounds.map((tag) => (
               <button
                 type="button"
                 key={tag}
                 className={`tag-chip${activeTags.includes(tag) ? " active" : ""}`}
+                data-list-item
+                data-list-name={tag}
                 aria-pressed={activeTags.includes(tag)}
                 onClick={() => toggleTag(tag)}
               >
                 {tag}
               </button>
             ))}
-          </div>
+          </RovingList>
           <span className="modal-count">
             {entries.length} {entries.length === 1 ? "sound" : "sounds"}
           </span>
         </div>
-        <div className="modal-grid sounds">
-          {entries.map((sound) => {
+        <RovingList className="modal-grid sounds">
+          {entries.map((sound, index) => {
             const bank = findFirstSoundbankForSound(library, sound.id);
             const assignedHere = sound.id === assignedSoundId;
             return (
@@ -219,6 +229,9 @@ export function SoundPickerModal({
                 type="button"
                 key={sound.id}
                 className={`pick-card${assignedHere ? " current" : ""}`}
+                data-list-item
+                data-list-name={sound.name}
+                autoFocus={assignedSoundId ? sound.id === assignedSoundId : index === 0}
                 onClick={() => onSelect(sound.id)}
               >
                 <div className="sound-pick-head">
@@ -244,7 +257,7 @@ export function SoundPickerModal({
               </button>
             );
           })}
-        </div>
+        </RovingList>
         <div className="modal-foot">
           <span>Picking a sound autosaves the {assignmentNoun} assignment in memory.</span>
           <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>

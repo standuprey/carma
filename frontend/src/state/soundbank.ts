@@ -29,7 +29,9 @@ export interface SoundbankEditorState {
   keysByBank: Record<string, Record<string, string | null>>;
   padsByBank: Record<string, Record<string, string | null>>;
   pluginSlotsByBank: Record<string, string[]>;
-  pendingPromptByBank: Record<string, string | null>;
+  draftIdByBank: Record<string, string | null>;
+  pluginSlotsBySound: Record<string, string[]>;
+  draftIdBySound: Record<string, string | null>;
 }
 
 const PAD_KEY_SEED_ORDER: PadKeyNote[] = [
@@ -79,7 +81,9 @@ export function createInitialSoundbankEditor(library: LibraryState): SoundbankEd
   const keysByBank: Record<string, Record<string, string | null>> = {};
   const padsByBank: Record<string, Record<string, string | null>> = {};
   const pluginSlotsByBank: Record<string, string[]> = {};
-  const pendingPromptByBank: Record<string, string | null> = {};
+  const draftIdByBank: Record<string, string | null> = {};
+  const pluginSlotsBySound: Record<string, string[]> = {};
+  const draftIdBySound: Record<string, string | null> = {};
 
   for (const bank of library.soundbanks.soundbanks) {
     const keys = emptyKeyAssignments();
@@ -97,12 +101,14 @@ export function createInitialSoundbankEditor(library: LibraryState): SoundbankEd
     keysByBank[bank.id] = keys;
     padsByBank[bank.id] = pads;
     pluginSlotsByBank[bank.id] = [...DEFAULT_PLUGIN_SLOTS];
-    pendingPromptByBank[bank.id] = null;
+    draftIdByBank[bank.id] = null;
   }
 
   const pitchBySound: Record<string, string | null> = {};
   for (const sound of library.sounds.sounds) {
     pitchBySound[sound.id] = INITIAL_PITCH_BY_SOUND[sound.id] ?? null;
+    pluginSlotsBySound[sound.id] = [...DEFAULT_PLUGIN_SLOTS];
+    draftIdBySound[sound.id] = null;
   }
 
   return {
@@ -110,7 +116,9 @@ export function createInitialSoundbankEditor(library: LibraryState): SoundbankEd
     keysByBank,
     padsByBank,
     pluginSlotsByBank,
-    pendingPromptByBank,
+    draftIdByBank,
+    pluginSlotsBySound,
+    draftIdBySound,
   };
 }
 
@@ -120,7 +128,7 @@ export function addBankEditorEntries(editor: SoundbankEditorState, bankId: strin
     keysByBank: { ...editor.keysByBank, [bankId]: emptyKeyAssignments() },
     padsByBank: { ...editor.padsByBank, [bankId]: emptyPadAssignments() },
     pluginSlotsByBank: { ...editor.pluginSlotsByBank, [bankId]: [...DEFAULT_PLUGIN_SLOTS] },
-    pendingPromptByBank: { ...editor.pendingPromptByBank, [bankId]: null },
+    draftIdByBank: { ...editor.draftIdByBank, [bankId]: null },
   };
 }
 

@@ -42,8 +42,7 @@ struct EffectSpec {
 
 #[derive(Clone, Default)]
 struct ChainSpec {
-    pad: Vec<EffectSpec>,
-    keys: HashMap<u8, Vec<EffectSpec>>,
+    chain: Vec<EffectSpec>,
 }
 
 /// A chain of effect plugins owned by a dedicated worker thread (CLAP
@@ -138,8 +137,7 @@ impl Drop for EffectWorker {
 
 #[derive(Default)]
 struct EffectChains {
-    pad: Option<EffectWorker>,
-    keys: HashMap<u8, EffectWorker>,
+    chain: Option<EffectWorker>,
 }
 
 /// Per-key voices, effect chains and the remaining tail after the last
@@ -167,20 +165,14 @@ impl Clone for SoundbankInstrument {
 
 fn instantiate_specs(specs: &ChainSpec) -> Result<EffectChains, String> {
     let mut out = EffectChains::default();
-    if !specs.pad.is_empty() {
-        out.pad = Some(EffectWorker::start(specs.pad.clone())?);
-    }
-    for (key, chain) in &specs.keys {
-        if !chain.is_empty() {
-            out.keys.insert(*key, EffectWorker::start(chain.clone())?);
-        }
+    if !specs.chain.is_empty() {
+        out.chain = Some(EffectWorker::start(specs.chain.clone())?);
     }
     Ok(out)
 }
 
 fn load_chain(
     bank_id: &str,
-    scope: &str,
     entries: &[Value],
     plugins: &[PluginEntry],
 ) -> Result<Vec<EffectSpec>, String> {
@@ -189,7 +181,7 @@ fn load_chain(
         let slot = entry.get("slot").and_then(Value::as_str).unwrap_or("?");
         let plugin_id = entry.get("plugin").and_then(Value::as_str).unwrap_or("?");
         let state = entry.get("state").and_then(Value::as_str).unwrap_or("?");
-        let loc = format!("soundbank {bank_id} {scope}slot {slot}");
+        let loc = format!("soundbank {bank_id} slot {slot}");
         let plugin = plugins
             .iter()
             .find(|p| p.id == plugin_id)
@@ -293,21 +285,9 @@ impl SoundbankInstrument {
             }
         }
         let plugins = library::load_plugins().map_err(|e| format!("soundbank {id}: {e}"))?;
-        let mut specs = ChainSpec::default();
-        match bank.kind {
-            BankType::Drum => {
-                for key in &bank.keys {
-                    let scope = format!("key {} ", key.key);
-                    let chain_specs = load_chain(id, &scope, &key.plugins, &plugins)?;
-                    if !chain_specs.is_empty() {
-                        specs.keys.insert(key.key, chain_specs);
-                    }
-                }
-            }
-            BankType::Pad => {
-                specs.pad = load_chain(id, "", &bank.plugins, &plugins)?;
-            }
-        }
+        let specs = ChainSpec {
+            chain: load_chain(id, &bank.plugins, &plugins)?,
+        };
         let chains = instantiate_specs(&specs)?;
         Ok(Self {
             voices: Arc::new(voices),
@@ -362,32 +342,11 @@ impl Instrument for SoundbankInstrument {
         let window_end = position.saturating_add(frames as u64);
         let mut tail = 0u64;
         for note in notes {
-            if self.chains.keys.contains_key(&note.pitch) {
-                continue;
-            }
             if let Some(voice) = self.voices.get(&note.pitch) {
                 add_voice_note(voice, note, position, window_end, out, &mut tail);
             }
         }
-        let mut chained_keys: Vec<u8> = self.chains.keys.keys().copied().collect();
-        chained_keys.sort_unstable();
-        for key in chained_keys {
-            let mut scratch = vec![0.0f32; out.len()];
-            if let Some(voice) = self.voices.get(&key) {
-                for note in notes.iter().filter(|n| n.pitch == key) {
-                    add_voice_note(voice, note, position, window_end, &mut scratch, &mut tail);
-                }
-            }
-            if let Some(worker) = self.chains.keys.get_mut(&key) {
-                if worker.process(&mut scratch).is_err() {
-                    scratch.fill(0.0);
-                }
-            }
-            for (dst, src) in out.iter_mut().zip(scratch.iter()) {
-                *dst += *src;
-            }
-        }
-        if let Some(worker) = self.chains.pad.as_mut() {
+        if let Some(worker) = self.chains.chain.as_mut() {
             if worker.process(out).is_err() {
                 out.fill(0.0);
             }

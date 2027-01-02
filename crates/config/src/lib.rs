@@ -51,7 +51,8 @@ pub use project::{create_project, slugify, CreateError};
 pub use source::{
     append_audio_source, append_audio_source_and_clip, append_audio_take_clip, append_audio_track,
     append_midi_track, append_take_source, append_take_source_and_audio_clip, commit_bass_takes,
-    dedup_id, list_bass_takes, with_project_lock, BassSlice, BassTake, TakeSource,
+    dedup_id, get_project_source, list_project_sources, remove_project_source, with_project_lock,
+    BassSlice, BassTake, TakeSource,
 };
 pub use tracks::{
     clip_extent_beats, BusConfig, ClipConfig, DocTiming, InstrumentConfig, LoopConfig,

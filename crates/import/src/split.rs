@@ -242,9 +242,10 @@ fn temp_beside(target: &Path) -> PathBuf {
     parent.join(format!(".{name}.tmp.{}.{seq}", std::process::id()))
 }
 
-/// Splits a standalone 48 kHz WAV into `<stem>_bar_x_to_y.wav` files beside
-/// the input using a fixed 4/4 grid at `bpm`. Existing targets are refused
-/// before any new file is written; failures clean partial temp files.
+/// Splits a standalone 48 kHz WAV into `<stem>_bar_x.wav` (single bar) or
+/// `<stem>_bar_x_to_y.wav` (multi-bar) files beside the input using a fixed
+/// 4/4 grid at `bpm`. Existing targets are refused before any new file is
+/// written; failures clean partial temp files.
 pub fn split_standalone(
     input: &Path,
     bars_per_slice: u64,
@@ -271,10 +272,12 @@ pub fn split_standalone(
         .unwrap_or_else(|| Path::new("."));
     let mut targets = Vec::with_capacity(spans.len());
     for span in &spans {
-        let target = parent.join(format!(
-            "{stem}_bar_{}_to_{}.wav",
-            span.bar_start, span.bar_end
-        ));
+        let bar_suffix = if span.bar_start == span.bar_end {
+            span.bar_start.to_string()
+        } else {
+            format!("{}_to_{}", span.bar_start, span.bar_end)
+        };
+        let target = parent.join(format!("{stem}_bar_{bar_suffix}.wav"));
         if target.exists() {
             return Err(format!("split target {} already exists", target.display()));
         }

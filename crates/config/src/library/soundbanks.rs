@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use interfaces::ConfigError;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::sounds::load_sounds;
 use super::store::{check_id, check_name, entry_err, lock_open, read_entries, write_entries};
@@ -39,7 +39,6 @@ pub struct BankKey {
     pub key: u8,
     pub sound: String,
     pub gain: f64,
-    pub plugins: Vec<Value>,
 }
 
 /// One global soundbank entry.
@@ -139,7 +138,6 @@ impl SoundbankEntry {
                     "key": k.key,
                     "sound": k.sound,
                     "gain": k.gain,
-                    "plugins": k.plugins,
                 })
             })
             .collect();
@@ -242,18 +240,25 @@ impl SoundbankEntry {
                     &format!("keys[{ki}].gain must be a finite number in 0.0..=4.0"),
                 ));
             }
-            let plugins = parse_plugins(
-                k.get("plugins"),
-                collection,
-                idx,
-                &format!("keys[{ki}].plugins"),
-            )?;
-            keys.push(BankKey {
-                key,
-                sound,
-                gain,
-                plugins,
-            });
+            if let Some(value) = k.get("plugins") {
+                let arr = value.as_array().ok_or_else(|| {
+                    entry_err(
+                        collection,
+                        idx,
+                        &format!("keys[{ki}].plugins must be an array"),
+                    )
+                })?;
+                if !arr.is_empty() {
+                    return Err(entry_err(
+                        collection,
+                        idx,
+                        &format!(
+                            "keys[{ki}].plugins is not supported: plugin chains belong to the whole soundbank"
+                        ),
+                    ));
+                }
+            }
+            keys.push(BankKey { key, sound, gain });
         }
         let plugins = parse_plugins(obj.get("plugins"), collection, idx, "plugins")?;
         Ok(Self {
@@ -270,28 +275,8 @@ impl SoundbankEntry {
     pub fn validate_rules(&self, idx: usize, sound_ids: &[String]) -> Result<(), ConfigError> {
         let collection = "soundbanks";
         match self.kind {
-            BankType::Drum => {
-                if !self.plugins.is_empty() {
-                    return Err(entry_err(
-                        collection,
-                        idx,
-                        &format!("bank {}: drum bank plugins must be empty", self.id),
-                    ));
-                }
-            }
+            BankType::Drum => {}
             BankType::Pad => {
-                for k in &self.keys {
-                    if !k.plugins.is_empty() {
-                        return Err(entry_err(
-                            collection,
-                            idx,
-                            &format!(
-                                "bank {} key {}: pad key plugins must be empty",
-                                self.id, k.key
-                            ),
-                        ));
-                    }
-                }
                 let mut first: Option<&str> = None;
                 for k in &self.keys {
                     match first {
@@ -569,7 +554,6 @@ pub fn assign_key(
             key,
             sound: sound.to_string(),
             gain,
-            plugins: Vec::new(),
         });
     }
     bank.keys.sort_by_key(|k| k.key);

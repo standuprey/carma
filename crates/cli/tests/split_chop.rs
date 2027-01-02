@@ -1,7 +1,8 @@
-//! Command-boundary scenarios for `carma audio split`, `carma bass list` and
-//! `carma sound chop`: bar-grid slicing, naming, project-local bass-take
-//! sources, standalone `_bar_x_to_y` files, cleanup on failure, and exact
-//! region chop without touching source audio.
+//! Command-boundary scenarios for `carma audio split`, `carma project_audio`
+//! (`split`/`list`/`show`/`remove`/`link`) and
+//! `carma sound chop`: bar-grid slicing, naming, project-local sources,
+//! standalone `_bar_x_to_y` files, cleanup on failure, and exact region chop
+//! without touching source audio.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -133,15 +134,11 @@ fn standalone_split_writes_bar_files_with_bpm_and_refuses_overwrite() {
         .collect();
     assert_eq!(
         names,
-        vec![
-            "take_bar_1_to_1.wav",
-            "take_bar_2_to_2.wav",
-            "take_bar_3_to_3.wav"
-        ]
+        vec!["take_bar_1.wav", "take_bar_2.wav", "take_bar_3.wav"]
     );
-    let f1 = read_wav(&dir.join("take_bar_1_to_1.wav"));
-    let f2 = read_wav(&dir.join("take_bar_2_to_2.wav"));
-    let f3 = read_wav(&dir.join("take_bar_3_to_3.wav"));
+    let f1 = read_wav(&dir.join("take_bar_1.wav"));
+    let f2 = read_wav(&dir.join("take_bar_2.wav"));
+    let f3 = read_wav(&dir.join("take_bar_3.wav"));
     assert_eq!(
         (f1.rate, f1.channels, f1.bits, f1.frames),
         (48_000, 1, 24, 96_000)
@@ -176,7 +173,7 @@ fn standalone_split_writes_bar_files_with_bpm_and_refuses_overwrite() {
     // Existing target is refused and no other slice is created.
     let clash = dir.join("clash.wav");
     write_pattern_wav(&clash, 100_000);
-    let existing = dir.join("clash_bar_1_to_1.wav");
+    let existing = dir.join("clash_bar_1.wav");
     std::fs::write(&existing, b"keep").unwrap();
     let err = fail(&carma(
         &dir,
@@ -185,7 +182,7 @@ fn standalone_split_writes_bar_files_with_bpm_and_refuses_overwrite() {
     ));
     assert!(err.contains("exists") || err.contains("already"), "{err}");
     assert_eq!(std::fs::read(&existing).unwrap(), b"keep");
-    assert!(!dir.join("clash_bar_2_to_2.wav").exists());
+    assert!(!dir.join("clash_bar_2.wav").exists());
 
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -209,7 +206,7 @@ fn project_split_writes_bass_takes_lists_them_and_handles_failures() {
     let out = ok_json(&carma(
         &project,
         &data,
-        &["audio", "split", "media/take.wav", "--bar", "1"],
+        &["project_audio", "split", "media/take.wav", "--bar", "1"],
     ));
     let sources = out["sources"].as_array().expect("sources array");
     assert_eq!(sources.len(), 4);
@@ -223,7 +220,7 @@ fn project_split_writes_bass_takes_lists_them_and_handles_failures() {
     assert_eq!(date.len(), 10, "UTC YYYY-MM-DD date: {date}");
     for (i, src) in sources.iter().enumerate() {
         let bar = i + 1;
-        let name = format!("{date}_take_1_bar_{bar}_to_{bar}");
+        let name = format!("{date}_take_1_bar_{bar}");
         assert_eq!(src["id"], name.as_str());
         assert_eq!(src["name"], name.as_str());
         assert_eq!(src["recording"], format!("{date}_take_1").as_str());
@@ -240,16 +237,16 @@ fn project_split_writes_bass_takes_lists_them_and_handles_failures() {
     let first = read_wav(
         &project
             .join("media/bass")
-            .join(format!("{date}_take_1_bar_1_to_1.wav")),
+            .join(format!("{date}_take_1_bar_1.wav")),
     );
     assert_eq!(first.samples[0], 0);
     assert_eq!(std::fs::read(&input).unwrap(), original, "input unchanged");
 
-    // A second split picks the next date index; bass list keeps document order.
+    // A second split picks the next date index; project_audio list keeps order.
     let out = ok_json(&carma(
         &project,
         &data,
-        &["audio", "split", "media/take.wav", "--bar", "2"],
+        &["project_audio", "split", "media/take.wav", "--bar", "2"],
     ));
     let second = out["sources"].as_array().unwrap();
     assert_eq!(second.len(), 2);
@@ -265,7 +262,7 @@ fn project_split_writes_bass_takes_lists_them_and_handles_failures() {
     assert_eq!(second[1]["bar_end"], 4);
     assert_eq!(second[1]["frames"], 144_000);
 
-    let listed = ok_json(&carma(&project, &data, &["bass", "list"]));
+    let listed = ok_json(&carma(&project, &data, &["project_audio", "list"]));
     let list = listed["sources"].as_array().unwrap();
     assert_eq!(list.len(), 6);
     assert_eq!(list[0]["name"], sources[0]["name"]);
@@ -285,7 +282,7 @@ fn project_split_writes_bass_takes_lists_them_and_handles_failures() {
         &dir,
         &data,
         &[
-            "audio",
+            "project_audio",
             "split",
             added["id"].as_str().unwrap(),
             "-c",
@@ -295,7 +292,7 @@ fn project_split_writes_bass_takes_lists_them_and_handles_failures() {
     assert_eq!(global_split["sources"].as_array().unwrap().len(), 2);
     assert_eq!(
         global_split["sources"][0]["name"],
-        format!("{date}_take_3_bar_1_to_1").as_str()
+        format!("{date}_take_3_bar_1").as_str()
     );
     assert_eq!(std::fs::read(&raw_lib).unwrap(), raw_before);
 
@@ -303,14 +300,18 @@ fn project_split_writes_bass_takes_lists_them_and_handles_failures() {
     let bad = carma(
         &project,
         &data,
-        &["audio", "split", "media/take.wav", "--bpm", "90"],
+        &["project_audio", "split", "media/take.wav", "--bpm", "90"],
     );
     assert_eq!(bad.status.code(), Some(2));
 
     // Unknown input and a blocked media/bass path leave the document and
     // media untouched.
     let before_doc = std::fs::read(&project_json).unwrap();
-    let err = fail(&carma(&project, &data, &["audio", "split", "missing.wav"]));
+    let err = fail(&carma(
+        &project,
+        &data,
+        &["project_audio", "split", "missing.wav"],
+    ));
     assert!(
         err.contains("missing.wav") || err.contains("cannot open"),
         "{err}"
@@ -322,10 +323,120 @@ fn project_split_writes_bass_takes_lists_them_and_handles_failures() {
     write_pattern_wav(&blocked.join("take.wav"), 100_000);
     std::fs::write(blocked.join("media"), b"not a directory").unwrap();
     let before_blocked = std::fs::read(&blocked_doc).unwrap();
-    let err = fail(&carma(&blocked, &data, &["audio", "split", "take.wav"]));
+    let err = fail(&carma(
+        &blocked,
+        &data,
+        &["project_audio", "split", "take.wav"],
+    ));
     assert!(err.contains("media") || err.contains("create"), "{err}");
     assert_eq!(std::fs::read(&blocked_doc).unwrap(), before_blocked);
     assert_eq!(std::fs::read(&project_json).unwrap(), before_doc);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn project_audio_lists_shows_links_removes_and_splits() {
+    let (dir, data) = scratch("project_audio");
+    let project = dir.join("song");
+    std::fs::create_dir_all(&project).unwrap();
+    let project_json = project.join("project.json");
+    std::fs::write(
+        &project_json,
+        r#"{"sample_rate":48000,"ticks_per_second":282240000,"tempo":[{"at":{"beats":0},"bpm":120.0}],"meter":[{"at":{"beats":0},"numerator":4}],"sources":[],"tracks":[],"buses":[{"id":"bus-master","name":"Master","channel":{"output":{"port":"out"}}}]}"#,
+    )
+    .unwrap();
+    write_pattern_wav(&project.join("media/take.wav"), 192_000);
+
+    let split = ok_json(&carma(
+        &project,
+        &data,
+        &["project_audio", "split", "media/take.wav", "--bar", "1"],
+    ));
+    let sources = split["sources"].as_array().unwrap();
+    assert_eq!(sources.len(), 2);
+    let first_id = sources[0]["id"].as_str().unwrap().to_string();
+    let first_path = project.join(sources[0]["path"].as_str().unwrap());
+    assert!(first_path.is_file());
+
+    let listed = ok_json(&carma(&project, &data, &["project_audio", "list"]));
+    assert_eq!(listed["sources"].as_array().unwrap().len(), 2);
+
+    let shown = ok_json(&carma(
+        &project,
+        &data,
+        &["project_audio", "show", &first_id],
+    ));
+    assert_eq!(shown["id"], first_id.as_str());
+    assert_eq!(shown["kind"], "bass_take");
+
+    // Link a global library audio; it is a project reference, not a local file.
+    let raw = dir.join("raw.wav");
+    write_pattern_wav(&raw, 1_000);
+    let added = ok_json(&carma(
+        &dir,
+        &data,
+        &["audio", "add", "Raw Loop", raw.to_str().unwrap()],
+    ));
+    let audio_id = added["id"].as_str().unwrap();
+    let linked = ok_json(&carma(
+        &project,
+        &data,
+        &["project_audio", "link", audio_id],
+    ));
+    assert_eq!(linked["audio"], audio_id);
+    let link_id = linked["id"].as_str().unwrap().to_string();
+    let linked_show = ok_json(&carma(
+        &project,
+        &data,
+        &["project_audio", "show", &link_id],
+    ));
+    assert_eq!(linked_show["audio"], audio_id);
+
+    // Removing a local source deletes its owned WAV; removing a library link
+    // leaves the global audio catalog entry and file intact.
+    let removed = ok_json(&carma(
+        &project,
+        &data,
+        &["project_audio", "remove", &first_id],
+    ));
+    assert_eq!(removed["removed"], first_id.as_str());
+    assert!(!first_path.exists());
+    let removed_link = ok_json(&carma(
+        &project,
+        &data,
+        &["project_audio", "remove", &link_id],
+    ));
+    assert_eq!(removed_link["removed"], link_id.as_str());
+    let kept = ok_json(&carma(&dir, &data, &["audio", "show", audio_id]));
+    assert_eq!(kept["id"], audio_id);
+    let after = ok_json(&carma(&project, &data, &["project_audio", "list"]));
+    assert_eq!(after["sources"].as_array().unwrap().len(), 1);
+
+    let missing = fail(&carma(&project, &data, &["project_audio", "show", "nope"]));
+    assert!(missing.contains("nope"), "{missing}");
+    let missing_remove = fail(&carma(
+        &project,
+        &data,
+        &["project_audio", "remove", "nope"],
+    ));
+    assert!(missing_remove.contains("nope"), "{missing_remove}");
+
+    let bpm = carma(
+        &project,
+        &data,
+        &["project_audio", "split", "media/take.wav", "--bpm", "90"],
+    );
+    assert_eq!(bpm.status.code(), Some(2));
+
+    let no_project = dir.join("noproject");
+    std::fs::create_dir_all(&no_project).unwrap();
+    let err = fail(&carma(
+        &no_project,
+        &data,
+        &["project_audio", "split", raw.to_str().unwrap()],
+    ));
+    assert!(!err.is_empty());
 
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -443,16 +554,23 @@ fn sound_chop_writes_exact_region_and_leaves_source_authentic() {
 }
 
 #[test]
-fn help_and_completions_document_split_bass_list_and_chop() {
+fn help_and_completions_document_split_project_audio_and_chop() {
     let (dir, data) = scratch("help");
     for (args, needles) in [
         (vec!["audio", "--help"], vec!["split", "--bar", "--bpm"]),
+        (vec!["audio", "split", "--help"], vec!["--bar", "--bpm"]),
         (
-            vec!["audio", "split", "--help"],
-            vec!["--bar", "--bpm", "-c"],
+            vec!["project_audio", "--help"],
+            vec!["list", "show", "remove", "link", "split"],
         ),
-        (vec!["bass", "--help"], vec!["list", "-c"]),
-        (vec!["bass", "list", "--help"], vec!["-c"]),
+        (vec!["project_audio", "list", "--help"], vec!["-c"]),
+        (
+            vec!["project_audio", "split", "--help"],
+            vec!["--bar", "-c"],
+        ),
+        (vec!["project_audio", "show", "--help"], vec!["<id>"]),
+        (vec!["project_audio", "remove", "--help"], vec!["<id>"]),
+        (vec!["project_audio", "link", "--help"], vec!["<audio-id>"]),
         (vec!["sound", "--help"], vec!["chop"]),
         (
             vec!["sound", "chop", "--help"],
@@ -466,11 +584,13 @@ fn help_and_completions_document_split_bass_list_and_chop() {
             assert!(text.contains(needle), "{args:?} help needs {needle}");
         }
     }
+    let removed = carma(&dir, &data, &["bass", "--help"]);
+    assert_eq!(removed.status.code(), Some(2));
     for shell in ["zsh", "bash", "fish"] {
         let out = carma(&dir, &data, &["completions", shell]);
         assert!(out.status.success());
         let text = String::from_utf8_lossy(&out.stdout);
-        for needle in ["bass", "chop", "split"] {
+        for needle in ["project_audio", "link", "chop", "split"] {
             assert!(text.contains(needle), "{shell} completions need {needle}");
         }
         if shell == "fish" {
@@ -502,7 +622,7 @@ fn project_split_uses_tempo_and_meter_maps() {
     let out = ok_json(&carma(
         &project,
         &data,
-        &["audio", "split", "take.wav", "--bar", "1"],
+        &["project_audio", "split", "take.wav", "--bar", "1"],
     ));
     let sources = out["sources"].as_array().unwrap();
     assert_eq!(sources.len(), 3);

@@ -100,9 +100,6 @@ export function createInitialLibrary(): LibraryState {
       path: `${audiosRoot}/audios.json`,
       mediaDir: `${audiosRoot}/media`,
       audios: [
-        { id: "take-1", name: "Take 1", media: `${audiosRoot}/media/take-1.wav`, waveform: WAVE_1, duration: "0:12", tags: ["bass", "recorded"] },
-        { id: "take-2", name: "Take 2", media: `${audiosRoot}/media/take-2.wav`, waveform: WAVE_2, duration: "0:08", tags: ["bass", "recorded"] },
-        { id: "take-3", name: "Take 3", media: `${audiosRoot}/media/take-3.wav`, waveform: WAVE_3, duration: "0:16", tags: ["bass", "recorded", "loop"] },
         { id: "rain-loop", name: "Rain Loop", media: `${audiosRoot}/media/rain-loop.wav`, waveform: WAVE_4, duration: "0:30", tags: ["outdoor", "loop"] },
         { id: "vocal-hum", name: "Vocal Hum", media: `${audiosRoot}/media/vocal-hum.wav`, waveform: WAVE_1, duration: "0:09", tags: ["vocal", "recorded"] },
         { id: "drum-bus", name: "Drum Bus", media: `${audiosRoot}/media/drum-bus.wav`, waveform: WAVE_2, duration: "0:14", tags: ["drums", "loop"] },

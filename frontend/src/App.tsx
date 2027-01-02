@@ -9,19 +9,21 @@ import BarWorkspace from "./design/BarWorkspace";
 import { TIMELINE_LENGTHS } from "./design/timeline";
 import { useBarWorkspace } from "./design/useBarWorkspace";
 import { useShellState } from "./state/useShellState";
-import type { Section } from "./state/fixtures";
+import { songTimelineBars, type Screen, type Section } from "./state/fixtures";
 import type { Command } from "./input/commands";
-import { useKeyboardShortcuts } from "./input/useKeyboardShortcuts";
 import { useMidiControl } from "./input/useMidiControl";
+import { KeymapProvider, useKeymap } from "./input/keymap";
 import "./shell/shell.css";
 import "./design/bar.css";
 import "./rec/rec.css";
 
-export default function App() {
+function CarmaApp() {
   const { state, dispatch } = useShellState();
-  const { timelineLength, setTimelineLength, cycleRowSize } = useBarWorkspace();
+  const workspace = useBarWorkspace();
+  const { timelineLength, setTimelineLength, cycleRowSize } = workspace;
 
   const queued = Boolean(state.queued.beat || state.queued.pad || state.queued.bass);
+  const songBars = songTimelineBars(state.fixtures);
 
   const sections: { section: Section; title: string; items: { id: string; label: string; name: string }[] }[] = [
     { section: "beat", title: "Beat", items: state.fixtures.beats },
@@ -67,7 +69,21 @@ export default function App() {
   };
 
   useMidiControl(runCommand);
-  useKeyboardShortcuts(runCommand);
+  const navigate = (screen: Screen) => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    dispatch({ type: "openScreen", screen });
+  };
+  useKeymap([
+    { keys: ["space"], label: "Play or stop", run: () => dispatch({ type: "togglePlay" }) },
+    { keys: ["n", "b"], label: "Open Bar", run: () => navigate("bar") },
+    { keys: ["n", "s"], label: "Open Song", run: () => navigate("song") },
+    { keys: ["n", "l"], label: "Open Lib", run: () => navigate("lib") },
+    { keys: ["n", "d"], label: "Open Sound", run: () => navigate("sound") },
+    { keys: ["n", "k"], label: "Open Soundbank", run: () => navigate("soundbank") },
+    { keys: ["n", "r"], label: "Open Rec", run: () => navigate("rec") },
+    { keys: ["n", "g"], label: "Open Settings", run: () => navigate("settings") },
+    { keys: ["u"], label: "Undo last Rec edit", run: () => { if (state.screen === "rec") dispatch({ type: "recUndo" }); } },
+  ]);
 
   const activeScreen = state.screen === "bar" || state.screen === "song" ? state.screen : null;
 
@@ -88,33 +104,48 @@ export default function App() {
       />
 
       {activeScreen === "bar" && (
-        <BarWorkspace state={state} dispatch={dispatch} timelineLength={timelineLength} />
+        <BarWorkspace state={state} dispatch={dispatch} workspace={workspace} />
       )}
 
       {activeScreen === "song" && (
         <main className="song-screen">
-          <SongRuler queued={queued} />
-          {sections.map(({ section, title, items }) => (
-            <SongRow
-              key={section}
-              section={section}
-              title={title}
-              items={items}
-              slotIds={state.fixtures.song[section]}
-              fixtures={state.fixtures}
-              selectedId={state.selection[section]}
-              playing={state.playing}
-              bar={state.bar}
-              onSelect={(id) => dispatch({ type: "select", section, id })}
-            />
-          ))}
+          <div className="song-scroll">
+            <div className="song-board">
+              <SongRuler queued={queued} bars={songBars} />
+              {sections.map(({ section, title, items }) => (
+                <SongRow
+                  key={section}
+                  section={section}
+                  title={title}
+                  items={items}
+                  clips={state.fixtures.song[section]}
+                  bars={songBars}
+                  fixtures={state.fixtures}
+                  selectedId={state.selection[section]}
+                  playing={state.playing}
+                  bar={state.bar}
+                  onAddClip={(itemId, repeat) => dispatch({ type: "addSongClip", section, itemId, repeat })}
+                />
+              ))}
+            </div>
+          </div>
         </main>
       )}
 
       {state.screen === "rec" && <RecScreen state={state} dispatch={dispatch} />}
       {state.screen === "lib" && <LibraryScreen state={state} dispatch={dispatch} />}
-      {state.screen === "soundbank" && <SoundbankScreen state={state} dispatch={dispatch} />}
+      {(state.screen === "sound" || state.screen === "soundbank") && (
+        <SoundbankScreen state={state} dispatch={dispatch} />
+      )}
       {state.screen === "settings" && <PlaceholderScreen {...placeholders.settings} />}
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <KeymapProvider>
+      <CarmaApp />
+    </KeymapProvider>
   );
 }

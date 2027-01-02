@@ -1,6 +1,6 @@
 export type Section = "beat" | "pad" | "bass";
 export type Mode = "bar" | "song";
-export type Screen = Mode | "rec" | "lib" | "soundbank" | "settings";
+export type Screen = Mode | "rec" | "lib" | "sound" | "soundbank" | "settings";
 
 export interface TimelineRow {
   label: string;
@@ -9,6 +9,7 @@ export interface TimelineRow {
   pan?: number;
   chord?: string;
   octave?: number;
+  muted?: boolean;
 }
 
 export interface Soundbank {
@@ -44,10 +45,16 @@ export interface BassTake {
   waveform: string;
 }
 
+export interface SongClip {
+  id: string;
+  itemId: string;
+  repeat: number;
+}
+
 export interface SongState {
-  beat: string[];
-  pad: string[];
-  bass: string[];
+  beat: SongClip[];
+  pad: SongClip[];
+  bass: SongClip[];
 }
 
 export interface Fixtures {
@@ -59,7 +66,7 @@ export interface Fixtures {
   song: SongState;
 }
 
-export const SONG_BARS = 8;
+export const SONG_BARS = 32;
 export const STEPS_PER_BAR = 16;
 export const TICK_MS = 125;
 
@@ -158,9 +165,9 @@ export function createInitialFixtures(): Fixtures {
       { id: "tail", name: "Test Tail", color: "#6aa7e8" },
     ],
     song: {
-      beat: ["beat-a", "beat-a", "beat-b", "beat-a", "beat-a", "beat-c", "beat-a", "beat-a"],
-      pad: ["pad-a", "pad-a", "pad-a", "pad-a", "pad-b", "pad-b", "pad-b", "pad-b"],
-      bass: ["bass-1", "bass-1", "bass-1", "bass-2", "bass-2", "bass-2", "bass-2", "bass-2"],
+      beat: [],
+      pad: [],
+      bass: [],
     },
   };
 }
@@ -168,6 +175,28 @@ export function createInitialFixtures(): Fixtures {
 export function itemLabel(fixtures: Fixtures, section: Section, id: string): string {
   const list = section === "beat" ? fixtures.beats : section === "pad" ? fixtures.pads : fixtures.bassTakes;
   return list.find((item) => item.id === id)?.label ?? "?";
+}
+
+export function songClipBars(clips: SongClip[]): number {
+  return clips.reduce((total, clip) => total + clip.repeat, 0);
+}
+
+export function songLength(fixtures: Fixtures): number {
+  const longest = Math.max(
+    songClipBars(fixtures.song.beat),
+    songClipBars(fixtures.song.pad),
+    songClipBars(fixtures.song.bass),
+  );
+  return Math.max(SONG_BARS, longest);
+}
+
+export function songTimelineBars(fixtures: Fixtures): number {
+  const longest = Math.max(
+    songClipBars(fixtures.song.beat),
+    songClipBars(fixtures.song.pad),
+    songClipBars(fixtures.song.bass),
+  );
+  return Math.max(SONG_BARS, longest + 4);
 }
 
 export function cloneRows(rows: TimelineRow[]): TimelineRow[] {

@@ -94,7 +94,7 @@ file (basename `-1/-2` dedup).
 { "soundbanks": [
   { "id": "kit-a", "name": "Kit A", "type": "drum", "color": "blue",
     "keys": [
-      { "key": 0, "sound": "kick", "gain": 1.0, "plugins": [] }
+      { "key": 0, "sound": "kick", "gain": 1.0 }
     ],
     "plugins": [] }
 ] }
@@ -102,14 +102,14 @@ file (basename `-1/-2` dedup).
 
 - `name` non-empty; `type` exactly `"drum"` or `"pad"`; `color` lowercase palette
   token `[a-z][a-z0-9_-]*` default `"gray"`.
-- `keys[]`: `{key, sound, gain, plugins?}`; `key` integer `0..=127` unique in
-  the bank; `sound` names an existing `sounds[]` id; `gain` finite
-  `0.0..=4.0` default `1.0`; mutations keep keys sorted ascending. Drum: each
-  key triggers its sound at native pitch, `keys[].plugins` is that key's chain,
-  bank `plugins` must be empty. Pad: every key references the same single
-  sound (a second sound is a validation error naming bank/key), `keys[].plugins`
-  must be empty, bank `plugins` is the global chain, and keys pitch the sound
-  by `key - (sound.note ?? 60)` semitones. Empty soundbank legal.
+- `keys[]`: `{key, sound, gain}`; `key` integer `0..=127` unique in the bank;
+  `sound` names an existing `sounds[]` id; `gain` finite `0.0..=4.0` default
+  `1.0`; mutations keep keys sorted ascending. Drum: each key triggers its
+  sound at native pitch. Pad: every key references the same single sound (a
+  second sound is a validation error naming bank/key) and keys pitch the sound
+  by `key - (sound.note ?? 60)` semitones. Both bank types carry one bank-wide
+  `plugins` chain; per-key plugin chains are not supported. Empty soundbank
+  legal.
 - Soundbanks can act as playable instruments. A global bank stores no project
   instrument link: a project track/pad source chooses either a soundbank id
   (Drum or Pad) or a project `instruments[]` CLAP instrument id
@@ -173,16 +173,15 @@ slot.
 
 ### Plugin instances (soundbank slots)
 
-Every slot in `soundbanks[].plugins[]` (Pad global chain) or
-`soundbanks[].keys[].plugins[]` (Drum per-key chain) is a **plugin instance
-entry**:
+Every slot in `soundbanks[].plugins[]` (the bank-wide chain for both Drum and
+Pad banks) is a **plugin instance entry**:
 
 ```json
 { "slot": "plugin1", "plugin": "attack-shaper", "state": "activated" }
 ```
 
 - `plugin` references a global `plugins[]` id (not `instruments[]`); `slot` is
-  a non-empty label unique in its chain scope, default `plugin1`, `plugin2`, …
+  a non-empty label unique in the bank chain, default `plugin1`, `plugin2`, …
   (lowest unused positive integer). Order is array order.
 - `state` is required and one of:
   - `activated`: validated and processing in the chain;
@@ -253,45 +252,51 @@ Library commands are global (no `-c`); project commands take `-c`:
   `carma sound set <id> [--name] [--gain] [--note <0..127>|--clear-note]`,
   `carma sound list|show <id>|remove <id>`,
   `carma sound chop <audio-id> <name> --start <frame> --end <frame> [--id <sound-id>]`.
-- Audio split: `carma audio split <input> --bar <n> [--bpm <bpm>] [-c <project.json>]`;
-  `carma bass list [-c]`.
+- Project audio sources: `carma project_audio list|show <id>|remove <id>|link <audio-id> [-c]`
+  and `carma project_audio split <input> --bar <n> [-c]`; standalone audio slicing stays on
+  `carma audio split <input> --bar <n> [--bpm <bpm>]`.
 - Soundbanks: `carma soundbank add <name> --type drum|pad [--id] [--color]`,
   `set`, `duplicate`, `remove`, `list`, `show`,
   `assign <bank> <key> <sound> [--gain]`, `unassign <bank> <key>`.
 - Plugins: `carma plugin list|show <id>|remove <id>|duplicate <id> [--name] [--new-id]`,
-  `carma soundbank plugin add <bank> --plugin <plugin-id> [--key <n>] [--slot <name>] [--bypass]`,
-  `remove <bank> <slot> [--key]`, `enable|disable <bank> <slot> [--key]`,
-  `refresh <bank> [--key]`.
+  `carma soundbank plugin add <bank> --plugin <plugin-id> [--slot <name>] [--bypass]`,
+  `remove <bank> <slot>`, `enable|disable <bank> <slot>`,
+  `refresh <bank>`.
 - Prompt drafts: `carma prompt start [--name <name>] [--base-plugin <id>] [--ui <file|json>]`,
   `prompt message <id> --role user|assistant <content>`,
   `prompt edit <id> [--name] [--ui]`, `prompt list|show <id>|remove <id>`,
   `prompt apply <id> --artifact <path.clap>`; compact JSON outputs.
-- Bass takes: `carma bass list [-c]`; `carma audio split` creates them in
-  project scope. `send record --bass` is not part of this surface; standalone
-  `carma record` remains a plain file take.
+- Bass takes: `carma project_audio split` creates project-local takes and
+  `carma project_audio list` lists all project sources. `send record --bass`
+  is not part of this surface; standalone `carma record` remains a plain file
+  take.
 
 ## Audio split and chop
 
-- `carma audio split <input> --bar <n> [--bpm <bpm>] [-c <project.json>]`
-  splits a WAV into per-bar slices (`--bar` = positive integer bars per slice,
-  default 1). Input/global audio is never modified.
+- `carma project_audio split <input> --bar <n> [-c <project.json>]` writes
+  project-local slices, while standalone slicing stays on `carma audio split
+  <input> --bar <n> [--bpm <bpm>]` (`--bar` = positive integer bars per slice,
+  default 1). `carma project_audio list|show|remove|link` manages project-local
+  sources. Input/global audio is never modified.
 - Project scope applies when `-c` is given or `project.json` exists in cwd.
   `<input>` accepts a WAV path or a global audio id; bar boundaries come from
   the project tempo/meter maps with frame 0 = beat 0 (same click-grid
   arithmetic; final partial bar included). Slices write to
-  `<project>/media/bass/<date>_take_<index>_bar_x_to_y.wav` (temp+fsync+rename),
+  `<project>/media/bass/<date>_take_<index>_bar_x.wav` for single-bar slices or
+  `..._bar_x_to_y.wav` for multi-bar slices (temp+fsync+rename),
   with UTC split date `YYYY-MM-DD`, smallest positive `index` unused by
   existing bass takes for that date, and 1-based inclusive `x`/`y`. Each slice
   is registered in project `sources[]` as `{id, path, sample_rate, channels,
-  frames, kind:"bass_take", name:"<date>_take_<index>_bar_x_to_y",
-  recording:"<date>_take_<index>", bar_start:x, bar_end:y}`; slice id is the
+  frames, kind:"bass_take", name:"<date>_take_<index>_bar_x"
+  (or `..._bar_x_to_y` when x != y), recording:"<date>_take_<index>", bar_start:x, bar_end:y}`; slice id is the
   deduped name. All sources commit in one project-lock save; failure cleans new
   slice files and leaves input/document untouched. Output is
-  `{"sources":[...]}`. `carma bass list [-c]` prints bass-take sources as
-  `{"sources":[...]}` in document order.
+  `{"sources":[...]}`. `carma project_audio list [-c]` prints all project
+  sources in document order.
 - Standalone outside a project: `<input>` is a WAV file; grid is 4/4 at 120
   BPM by default with `--bpm <bpm>` override (`--bpm` rejected in project
-  scope); slices write beside the input as `<stem>_bar_x_to_y.wav` with
+  scope); slices write beside the input as `<stem>_bar_x.wav` (single bar) or
+  `<stem>_bar_x_to_y.wav` (multi-bar) with
   1-based inclusive bar range and final partial bar included; existing targets
   are refused; output is `{"files":[...]}`.
 - Chop: `carma sound chop <audio-id> <name> --start <frame> --end <frame>
@@ -309,7 +314,7 @@ Library commands are global (no `-c`); project commands take `-c`:
 | Lib `Audios` items / Rec audio item | global `audios[]` entry + WAV in `lib/audios/`; project timeline use adds `{id, audio}` source ref |
 | Lib `sounds` item (name, waveform, optional note) | global `sounds[]` entry + WAV in `lib/sounds/`; `note` optional detected MIDI pitch; waveform derived from WAV |
 | Lib `soundbanks` item (name, type, color, keys/pads) | global `soundbanks[]` entry; type filter maps to `drum`/`pad` |
-| Soundbank/Rec plugin slots `plugin1`, `plugin2` | global plugin definition + plugin instance entry in `soundbanks[].plugins[]` / `keys[].plugins[]` with `state` |
+| Soundbank/Rec plugin slots `plugin1`, `plugin2` | global plugin definition + plugin instance entry in `soundbanks[].plugins[]` with `state` |
 | Soundbank/Rec AI prompt | global `drafts[]` multi-turn conversation (new or `base_plugin` duplicate/modify); explicit apply produces a global plugin; no asset target |
 | CLAP instrument fixture in pad picker | project `instruments[]` entry registered by `carma instrument add`; pad source chooses `channel.instrument` vs `channel.soundbank` |
 | Bass takes (`BassTake`: id, label, name, waveform) | project-local `sources[]` entry with `kind:"bass_take"` + WAV in project `media/bass/`; label is UI shorthand, waveform derived |
@@ -323,17 +328,18 @@ Library commands are global (no `-c`); project commands take `-c`:
   non-bass take registration write global audios + project refs; validation,
   atomic writes and delete cascades.
 - Playback: soundbanks play through the instrument seam from global catalogs;
-  Drum per-key sounds; Pad single sound pitched by `key - (note ?? 60)`; pad
-  source choice `channel.soundbank` or project `channel.instrument` CLAP;
+  Drum per-key sounds; Pad single sound pitched by `key - (note ?? 60)`;
+  bank-wide effect chains for both types; pad source choice
+  `channel.soundbank` or project `channel.instrument` CLAP;
   staged edits at plan/`reload`; missing assets/instruments fail naming entry;
   deterministic byte-identical render/live tests.
-- Audio split and chop: `carma audio split` project-local bass take
-  split/naming/sources and standalone `_bar_x_to_y` files; `carma bass list`;
-  `carma sound chop` writes a new WAV in `lib/sounds/` + new global sound
+- Audio split and chop: `carma project_audio split/list/show/remove/link`
+  project-local sources, standalone `carma audio split` `_bar_x`/`_bar_x_to_y` files,
+  and `carma sound chop` writing a new WAV in `lib/sounds/` + new global sound
   without touching source audio.
 - Plugins and drafts: global plugin catalog + duplicate, fixed 240×160 UI
-  manifest (continuous knob, selector knob, monitor), plugin instance slots
-  with `state:loading|failed|ready|activated` and enable/disable/refresh, host
-  effect-session chain application at plan/reload, global multi-turn plugin
-  drafts with `base_plugin` and explicit artifact apply; project `instruments[]`
-  stays unchanged.
+  manifest (continuous knob, selector knob, monitor), bank-wide plugin
+  instance slots with `state:loading|failed|ready|activated` and
+  enable/disable/refresh, host effect-session chain application at plan/reload,
+  global multi-turn plugin drafts with `base_plugin` and explicit artifact
+  apply; project `instruments[]` stays unchanged.

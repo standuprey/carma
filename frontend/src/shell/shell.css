@@ -38,6 +38,13 @@ body {
 body {
   min-width: 800px;
   overflow-x: auto;
+  caret-color: transparent;
+}
+
+input,
+textarea,
+[contenteditable="true"] {
+  caret-color: auto;
 }
 
 .sr-only {
@@ -160,30 +167,8 @@ body {
   font-size: 9px;
 }
 
-.mini-meter {
-  display: flex;
-  gap: 2px;
-  height: 24px;
-  align-items: flex-end;
-}
-
-.mini-meter i {
-  width: 3px;
-  height: 30%;
-  border-radius: 2px;
-  background: var(--border-strong);
-}
-
-.app[data-playing="true"] .mini-meter i {
-  background: var(--sage);
-  animation: meter 0.75s ease-in-out infinite alternate;
-}
-
-.app[data-playing="true"] .mini-meter i + i {
-  animation-delay: 0.2s;
-}
-
 .top-actions {
+  grid-column: 3;
   justify-self: end;
   display: flex;
   align-items: center;
@@ -282,16 +267,19 @@ body {
 
 .song-ruler {
   display: grid;
-  grid-template-columns: 40px 180px minmax(0, 1fr);
-  gap: 10px;
+  grid-template-columns: 51px minmax(0, 1fr);
   flex: none;
   align-items: center;
-  padding: 0 12px;
+  padding-right: 10px;
+}
+
+.song-ruler-side {
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .queue-chip {
-  grid-column: 1;
-  justify-self: center;
   color: var(--sage);
   font-size: 9px;
   letter-spacing: 0.08em;
@@ -299,10 +287,7 @@ body {
 }
 
 .bar-numbers {
-  grid-column: 3;
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
-  gap: 4px;
   color: var(--faint);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 9px;
@@ -660,24 +645,48 @@ body {
 
 /* Song screen */
 .song-screen {
+  --bar-width: 42px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
   min-height: 0;
   padding: 10px 14px 14px;
   overflow: hidden;
 }
 
+.song-scroll {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.song-board {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: max-content;
+  min-height: 100%;
+}
+
 .song-row {
   display: grid;
-  grid-template-columns: 40px 180px minmax(0, 1fr);
-  gap: 10px;
+  grid-template-columns: 50px minmax(0, 1fr);
   align-items: stretch;
   flex: 1;
   min-height: 0;
-  padding: 10px;
+  padding: 10px 10px 10px 0;
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.song-row-side {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  display: flex;
+  align-items: stretch;
   background: var(--surface);
 }
 
@@ -696,73 +705,28 @@ body {
   letter-spacing: 0.04em;
 }
 
-.song-available {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 4px;
-  padding: 6px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface-2);
-}
-
-.song-pick {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 4px 6px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--dim);
-  font-family: inherit;
-  font-size: 11px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.song-pick:hover {
-  background: var(--surface-3);
-  color: var(--text);
-}
-
-.song-pick.selected {
-  border-color: var(--border-strong);
-  background: var(--surface-3);
-  color: var(--text);
-}
-
-.song-pick b {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 18px;
-  border-radius: 4px;
-  background: var(--surface);
-  color: var(--text);
-  font-size: 9px;
-}
-
 .song-sequence {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
-  gap: 4px;
+  gap: 0;
   align-items: stretch;
   min-width: 0;
-  overflow: hidden;
 }
 
 .seq-block {
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  margin: 1px;
+  overflow: hidden;
   border: 1px solid var(--border-strong);
   border-radius: 4px;
   background: var(--surface-2);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 11px;
   font-weight: 700;
+  white-space: nowrap;
 }
 
 .song-row.beat .seq-block {
@@ -802,6 +766,88 @@ body {
 .song-row.bass .seq-block.alt-2 {
   border-color: rgba(79, 184, 166, 0.75);
   background: rgba(79, 184, 166, 0.28);
+}
+
+.song-add-btn {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  margin: 1px;
+  padding: 0;
+  border: 1px dashed var(--border-strong);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.18);
+  color: var(--dim);
+  font-family: inherit;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.song-add-btn:hover,
+.song-add-btn[aria-expanded="true"] {
+  border-color: var(--sage);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.song-add-menu {
+  position: absolute;
+  top: 4px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 220px;
+  padding: 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface-3);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  font-size: 11px;
+}
+
+.song-add-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--dim);
+}
+
+.song-add-field select,
+.song-add-field input {
+  width: 128px;
+  padding: 4px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11px;
+}
+
+.song-add-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.song-add-actions button {
+  padding: 4px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.song-add-actions button.primary {
+  border-color: rgba(159, 191, 169, 0.6);
+  background: rgba(159, 191, 169, 0.16);
+  color: var(--sage);
 }
 
 .song-playhead {
@@ -890,10 +936,6 @@ body {
     --rail: var(--rail-collapsed);
   }
 
-  .mini-meter {
-    display: none;
-  }
-
   .transport {
     gap: 7px;
     padding: 3px 7px;
@@ -908,14 +950,17 @@ body {
     gap: 6px;
   }
 
-  .song-row,
+  .song-row {
+    grid-template-columns: 44px minmax(0, 1fr);
+  }
+
   .song-ruler {
-    grid-template-columns: 36px 150px minmax(0, 1fr);
+    grid-template-columns: 45px minmax(0, 1fr);
   }
 
   .song-screen {
+    --bar-width: 30px;
     padding: 6px;
-    gap: 6px;
   }
 
   .lib-head {

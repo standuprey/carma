@@ -547,22 +547,14 @@ fn soundbank_drum_pad_rules_operations_and_validation() {
 
     // Rule validation on malformed catalog files names the entry and leaves
     // the file unchanged.
-    let drum_plugins = br#"{"soundbanks":[{"id":"d","name":"D","type":"drum","color":"gray","keys":[],"plugins":[{"slot":"plugin1","plugin":"p","state":"activated"}]}]}"#;
-    std::fs::write(&bank_path, drum_plugins).unwrap();
+    let key_plugins = br#"{"soundbanks":[{"id":"d","name":"D","type":"drum","color":"gray","keys":[{"key":60,"sound":"lead","gain":1.0,"plugins":[{"slot":"plugin1","plugin":"p","state":"activated"}]}],"plugins":[]}]}"#;
+    std::fs::write(&bank_path, key_plugins).unwrap();
     let err = fail(&carma(&dir, &data, &["soundbank", "list"]));
     assert!(
-        err.contains("soundbanks[0]") && err.contains("drum bank plugins must be empty"),
+        err.contains("soundbanks[0]") && err.contains("whole soundbank"),
         "{err}"
     );
-    assert_eq!(std::fs::read(&bank_path).unwrap(), drum_plugins);
-
-    let pad_key_plugins = br#"{"soundbanks":[{"id":"p","name":"P","type":"pad","color":"gray","keys":[{"key":60,"sound":"lead","gain":1.0,"plugins":[{"slot":"plugin1","plugin":"x","state":"ready"}]}],"plugins":[]}]}"#;
-    std::fs::write(&bank_path, pad_key_plugins).unwrap();
-    let err = fail(&carma(&dir, &data, &["soundbank", "list"]));
-    assert!(
-        err.contains("soundbanks[0]") && err.contains("pad key plugins must be empty"),
-        "{err}"
-    );
+    assert_eq!(std::fs::read(&bank_path).unwrap(), key_plugins);
 
     let unknown_sound = br#"{"soundbanks":[{"id":"d","name":"D","type":"drum","color":"gray","keys":[{"key":1,"sound":"ghost","gain":1.0,"plugins":[]}],"plugins":[]}]}"#;
     std::fs::write(&bank_path, unknown_sound).unwrap();

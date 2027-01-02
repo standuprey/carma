@@ -25,7 +25,7 @@ export interface RecAudio {
   chopping: boolean;
   regions: RecChopRegion[];
   pluginSlots: string[];
-  pendingPrompt: string | null;
+  draftId: string | null;
 }
 
 export interface RecState {
@@ -45,17 +45,18 @@ function durationSeconds(duration: string): number {
 }
 
 export function recAudioFromLibraryAudio(audio: LibraryAudio): RecAudio {
+  const seconds = durationSeconds(audio.duration);
   return {
     libraryId: audio.id,
     name: audio.name,
     waveform: audio.waveform,
     duration: audio.duration,
-    durationSeconds: durationSeconds(audio.duration),
+    durationSeconds: seconds,
     recording: false,
-    chopping: false,
-    regions: [],
+    chopping: true,
+    regions: proposeChopRegions(audio.waveform, seconds),
     pluginSlots: [...DEFAULT_REC_PLUGIN_SLOTS],
-    pendingPrompt: null,
+    draftId: null,
   };
 }
 
@@ -90,10 +91,10 @@ export function duplicateRecAudio(rec: RecState, library: LibraryState): RecStat
     libraryId: null,
     name: nextCopyName(library, rec.audio.name),
     recording: false,
-    chopping: false,
-    regions: [],
+    chopping: true,
+    regions: proposeChopRegions(rec.audio.waveform, rec.audio.durationSeconds),
     pluginSlots: [...DEFAULT_REC_PLUGIN_SLOTS],
-    pendingPrompt: null,
+    draftId: null,
   };
   return withAudio(rec, copy);
 }
@@ -177,13 +178,13 @@ function recordedAudio(name: string): RecAudio {
     chopping: false,
     regions: [],
     pluginSlots: [...DEFAULT_REC_PLUGIN_SLOTS],
-    pendingPrompt: null,
+    draftId: null,
   };
 }
 
 export function toggleRecRecording(rec: RecState, library: LibraryState): RecState {
   if (rec.audio?.recording) {
-    return { ...rec, audio: { ...rec.audio, recording: false } };
+    return enterRecChop({ ...rec, audio: { ...rec.audio, recording: false } });
   }
   return withAudio(rec, recordedAudio(nextRecName(library)));
 }
@@ -206,7 +207,9 @@ export function formatRecTime(seconds: number): string {
   const safe = Math.max(0, seconds);
   const minutes = Math.floor(safe / 60);
   const rest = safe - minutes * 60;
-  return `${minutes}:${rest.toFixed(1).padStart(4, "0")}`;
+  const whole = Math.floor(rest);
+  const fraction = (rest - whole).toFixed(2).slice(2).replace(/0$/, "");
+  return `${minutes}:${String(whole).padStart(2, "0")}.${fraction}`;
 }
 
 export function parseRecTime(value: string): number | null {
@@ -292,20 +295,28 @@ export function cancelRecChop(rec: RecState): RecState {
   return { ...rec, audio: { ...rec.audio, chopping: false } };
 }
 
-export function addRecRegion(rec: RecState): RecState {
+export function addRecRegion(rec: RecState, at?: number): RecState {
   if (!rec.audio) return rec;
   const regions = rec.audio.regions;
+  const duration = rec.audio.durationSeconds > 0 ? rec.audio.durationSeconds : 12;
+  const round = (value: number) => Math.round(value * 10) / 10;
   const used = new Set(regions.map((region) => region.id));
   let index = regions.length + 1;
   while (used.has(`region-${index}`)) index += 1;
-  const duration = rec.audio.durationSeconds;
-  const lastEnd = regions.length > 0 ? Math.min(...regions.map((region) => region.end)) : 0;
-  const start = Math.min(Math.max(0, lastEnd), Math.max(0, duration - 0.2));
-  const end = Math.min(duration, start + 0.2);
+  const id = `region-${index}`;
+
+  const width = Math.min(0.5, duration);
+  const center = at === undefined ? 0 : Math.min(Math.max(0, at), duration);
+  let start = round(Math.min(Math.max(0, center - width / 2), Math.max(0, duration - width)));
+  let finish = round(Math.min(duration, start + width));
+  if (finish <= start) {
+    start = round(Math.max(0, duration - 0.1));
+    finish = round(duration);
+  }
   const region: RecChopRegion = {
-    id: `region-${index}`,
-    start: Math.round(start * 10) / 10,
-    end: Math.round(Math.max(start + 0.1, end) * 10) / 10,
+    id,
+    start,
+    end: Math.max(round(start + 0.1), finish),
     selected: true,
   };
   return {
@@ -400,10 +411,11 @@ export function addRecPluginSlot(rec: RecState): RecState {
   return withAudio(rec, updated);
 }
 
-export function submitRecPrompt(rec: RecState, prompt: string): RecState {
-  if (!rec.audio) return rec;
-  const trimmed = prompt.trim();
-  if (!trimmed) return rec;
-  return { ...rec, audio: { ...rec.audio, pendingPrompt: trimmed } };
+export function removeRecPluginSlot(rec: RecState, slot: string): RecState {
+  if (!rec.audio || !rec.audio.pluginSlots.includes(slot)) return rec;
+  const updated: RecAudio = {
+    ...rec.audio,
+    pluginSlots: rec.audio.pluginSlots.filter((name) => name !== slot),
+  };
+  return withAudio(rec, updated);
 }
-

@@ -1,6 +1,7 @@
 import type { Dispatch } from "react";
 import { formatRecTime, parseRecTime, type RecAudio } from "../state/rec";
 import type { ShellAction } from "../state/shellState";
+import RovingList from "../input/RovingList";
 
 interface RecChopPanelProps {
   audio: RecAudio;
@@ -10,8 +11,6 @@ interface RecChopPanelProps {
 const SWATCHES = ["one", "two", "three"];
 
 export default function RecChopPanel({ audio, dispatch }: RecChopPanelProps) {
-  const selectedCount = audio.regions.filter((region) => region.selected && region.end > region.start).length;
-
   const setTime = (id: string, field: "start" | "end", value: string) => {
     const parsed = parseRecTime(value);
     if (parsed === null) return;
@@ -20,13 +19,20 @@ export default function RecChopPanel({ audio, dispatch }: RecChopPanelProps) {
 
   return (
     <div className="chop-panel">
-      <div className="chop-list">
+      <div className="chop-list-head">
+        <span>Auto-detected regions</span>
+        <span>{audio.regions.length} {audio.regions.length === 1 ? "region" : "regions"}</span>
+      </div>
+      <RovingList className="chop-list">
         {audio.regions.map((region, index) => (
-          <div key={region.id} className={`chop-item${region.selected ? " selected" : ""}`}>
+          <div key={region.id} className={`chop-item${region.selected ? " selected" : ""}`} data-region-id={region.id}>
             <label className="chop-check">
               <input
                 className="state"
                 type="checkbox"
+                data-list-item
+                data-list-name={`Chop ${index + 1}`}
+                autoFocus={index === 0}
                 checked={region.selected}
                 aria-label={`Select Chop ${index + 1}`}
                 onChange={(event) =>
@@ -72,23 +78,7 @@ export default function RecChopPanel({ audio, dispatch }: RecChopPanelProps) {
         <button type="button" className="btn ghost add-region" onClick={() => dispatch({ type: "recAddRegion" })}>
           + Add region
         </button>
-      </div>
-      <div className="chop-actions">
-        <span className="chop-summary">
-          {selectedCount} selected {selectedCount === 1 ? "chop" : "chops"}
-        </span>
-        <button type="button" className="btn ghost" onClick={() => dispatch({ type: "recCancelChop" })}>
-          Cancel
-        </button>
-        <button
-          type="button"
-          className="btn primary"
-          disabled={selectedCount === 0}
-          onClick={() => dispatch({ type: "recSaveChops" })}
-        >
-          Save chops as sounds
-        </button>
-      </div>
+      </RovingList>
       <p className="hint">
         Saving creates in-memory sounds named “{audio.name} chop 1”, “{audio.name} chop 2” and opens Lib →
         Sounds filtered to them. Nothing is written to disk.

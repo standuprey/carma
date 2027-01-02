@@ -19,18 +19,25 @@ function openSoundbankFromSound(name: string) {
   fireEvent.click(screen.getByRole("button", { name: `Edit ${name}` }));
 }
 
+function pressKeys(...keys: string[]) {
+  for (const key of keys) fireEvent.keyDown(document.body, { key });
+}
+
 describe("Soundbank screen", () => {
-  it("renames the sound and soundbank, switches multi-bank soundbanks and keeps edits in memory", () => {
+  it("separates the Sound and Soundbank pages and keeps edits in memory", () => {
     openSoundbankFromSoundbankTab("Moss Pad");
 
     expect(screen.getByRole("heading", { name: "Soundbank" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Sound name")).toHaveValue("Moss Chord");
     expect(screen.getByLabelText("Soundbank name")).toHaveValue("Moss Pad");
     expect(screen.getByRole("button", { name: "Pad" })).toHaveAttribute("aria-pressed", "true");
-
-    fireEvent.change(screen.getByLabelText("Sound name"), { target: { value: "Moss Chord Wide" } });
     fireEvent.change(screen.getByLabelText("Soundbank name"), { target: { value: "Moss Pad Wide" } });
 
+    pressKeys("n", "d");
+    expect(screen.getByRole("heading", { name: "Sound" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Sound name")).toHaveValue("Moss Chord");
+    fireEvent.change(screen.getByLabelText("Sound name"), { target: { value: "Moss Chord Wide" } });
+
+    pressKeys("n", "k");
     const switcher = screen.getByLabelText("Switch soundbank");
     expect(switcher).toHaveValue("moss-pad");
     fireEvent.change(switcher, { target: { value: "dust-pad" } });
@@ -38,32 +45,32 @@ describe("Soundbank screen", () => {
 
     fireEvent.change(screen.getByLabelText("Switch soundbank"), { target: { value: "moss-pad" } });
     expect(screen.getByLabelText("Soundbank name")).toHaveValue("Moss Pad Wide");
+    pressKeys("n", "d");
     expect(screen.getByLabelText("Sound name")).toHaveValue("Moss Chord Wide");
   });
 
   it("assigns and unassigns the selected sound from the current soundbank", () => {
-    openSoundbankFromSoundbankTab("Moss Pad");
+    openSoundbankFromSound("Moss Chord");
 
     expect(screen.getByRole("button", { name: "Unassign" })).toBeInTheDocument();
-    expect(within(screen.getByRole("button", { name: "Replace sound on E3" })).getByText("Moss Chord")).toBeInTheDocument();
-
     fireEvent.click(screen.getByRole("button", { name: "Unassign" }));
     expect(screen.queryByRole("button", { name: "Unassign" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Assign sound to E3" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Assign" }));
     const bankDialog = screen.getByRole("dialog", { name: "Assign Moss Chord to a soundbank" });
     fireEvent.click(within(bankDialog).getByRole("button", { name: /Night Pad/ }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Soundbank name")).toHaveValue("Night Pad");
     expect(screen.queryByRole("button", { name: "Unassign" })).not.toBeInTheDocument();
+
+    pressKeys("n", "k");
+    expect(screen.getByLabelText("Soundbank name")).toHaveValue("Night Pad");
+    expect(screen.getByRole("button", { name: "Assign sound to C3" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Assign sound to C3" }));
     const soundDialog = screen.getByRole("dialog", { name: "Assign a sound to C3" });
     fireEvent.click(within(soundDialog).getByRole("button", { name: /Moss Chord/ }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(within(screen.getByRole("button", { name: "Replace sound on C3" })).getByText("Moss Chord")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Unassign" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Clear C3" }));
     expect(screen.getByRole("button", { name: "Assign sound to C3" })).toBeInTheDocument();
@@ -92,21 +99,60 @@ describe("Soundbank screen", () => {
     expect(screen.getByRole("button", { name: "Replace sound on Pad 1" })).toBeInTheDocument();
   });
 
-  it("adds plugin slots and records a pending AI prompt in memory", () => {
+  it("previews plugin slots with components and opens the generating discussion", () => {
+    openSoundbankFromSoundbankTab("Moss Pad");
+    expect(within(screen.getByRole("region", { name: "Plugin slots" })).getByText("Tape Saturation")).toBeInTheDocument();
+    expect(screen.getByText("Drive")).toBeInTheDocument();
+    expect(screen.getByText("Room Reverb")).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: "Drive knob" })).toHaveAttribute("aria-valuenow", "45");
+    const selector = screen.getByRole("slider", { name: "Tone selector" });
+    expect(selector).toHaveAttribute("aria-valuetext", "Warm");
+    fireEvent.keyDown(selector, { key: "ArrowRight" });
+    expect(selector).toHaveAttribute("aria-valuetext", "Bright");
+    expect(screen.getAllByRole("img", { name: "Output monitor" })).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "Open discussion for Tape Saturation" }));
+    const sidebar = screen.getByRole("complementary", { name: "Plugin generation chat" });
+    expect(within(sidebar).getByLabelText("Plugin name")).toHaveValue("Tape Saturation");
+    expect(within(sidebar).getByText(/tape-saturation/)).toBeInTheDocument();
+    expect(within(sidebar).getByText(/Make a warm tape saturation/)).toBeInTheDocument();
+    expect(within(sidebar).getByText(/Built Tape Saturation/)).toBeInTheDocument();
+    fireEvent.change(within(sidebar).getByLabelText("Plugin name"), { target: { value: "Warm Tape" } });
+    expect(within(sidebar).getByLabelText("Plugin name")).toHaveValue("Warm Tape");
+    expect(within(sidebar).getByText(/tape-saturation/)).toBeInTheDocument();
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Close plugin generation chat" }));
+    expect(screen.getByText("Warm Tape")).toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "Plugin generation chat" })).not.toBeInTheDocument();
+  });
+
+  it("keeps plugin slots independent on the Sound and Soundbank pages and records a sound prompt", () => {
     openSoundbankFromSoundbankTab("Moss Pad");
 
-    expect(screen.getByText("plugin1")).toBeInTheDocument();
-    expect(screen.getByText("plugin3")).toBeInTheDocument();
-    expect(screen.queryByText("plugin4")).not.toBeInTheDocument();
-
     fireEvent.click(screen.getByRole("button", { name: "Add plugin slot" }));
-    expect(screen.getByText("plugin4")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove plugin slot plugin4" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Remove plugin slot plugin4" }));
+    expect(screen.queryByRole("button", { name: "Remove plugin slot plugin4" })).not.toBeInTheDocument();
+
+    pressKeys("n", "d");
+    expect(screen.queryByRole("button", { name: "Remove plugin slot plugin4" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add plugin slot" }));
+    expect(screen.getByRole("button", { name: "Remove plugin slot plugin4" })).toBeInTheDocument();
 
     const prompt = screen.getByLabelText("AI prompt");
     fireEvent.change(prompt, { target: { value: "Add gentle saturation" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(prompt).toHaveValue("");
-    expect(screen.getByRole("status")).toHaveTextContent("Add gentle saturation");
+    expect(screen.queryByText(/Prompt pending/)).not.toBeInTheDocument();
+    const sidebar = screen.getByRole("complementary", { name: "Plugin generation chat" });
+    expect(within(sidebar).getByLabelText("Plugin name")).toHaveValue("new plugin");
+    expect(within(sidebar).getByText("Add gentle saturation")).toBeInTheDocument();
+    expect(within(sidebar).getByText(/Waiting for LLM answer/)).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("complementary", { name: "Plugin generation chat" })).not.toBeInTheDocument();
+
+    pressKeys("n", "k");
+    expect(screen.queryByRole("button", { name: "Remove plugin slot plugin4" })).not.toBeInTheDocument();
+    pressKeys("n", "d");
+    expect(screen.getByRole("button", { name: "Remove plugin slot plugin4" })).toBeInTheDocument();
   });
 
   it("detects pitch on the selected sound and assigns that sound to all available notes when pitch is defined", () => {
@@ -121,9 +167,11 @@ describe("Soundbank screen", () => {
     expect(screen.getByRole("button", { name: "Assign to all available notes" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Assign to all available notes" }));
+    pressKeys("n", "k");
     expect(screen.getAllByRole("button", { name: /^Replace sound on/ })).toHaveLength(12);
     expect(within(screen.getByRole("button", { name: "Replace sound on C3" })).getByText("Field Snare")).toBeInTheDocument();
     expect(within(screen.getByRole("button", { name: "Replace sound on B3" })).getByText("Field Snare")).toBeInTheDocument();
+    pressKeys("n", "d");
     expect(screen.getByRole("button", { name: "Unassign" })).toBeInTheDocument();
   });
 });

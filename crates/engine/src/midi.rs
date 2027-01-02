@@ -380,10 +380,22 @@ impl crate::CarmaEngine {
         offline: bool,
     ) -> Result<playback::BuiltPlayback, String> {
         let tracks = config.tracks();
-        let has_midi = tracks.iter().any(|t| {
-            t.kind == config::TrackKind::Midi
-                && !t.midi_clips.is_empty()
-                && t.id.as_deref() != skip_track
+        // Validate every midi track's voice selection at plan time, even when
+        // the track has no clips: unknown soundbanks/instruments and the
+        // soundbank+instrument conflict are configuration errors, not silent
+        // no-ops. Audio tracks stay unread.
+        let mut voices: Vec<Option<TrackVoice>> = Vec::with_capacity(tracks.len());
+        for track in &tracks {
+            if track.kind == config::TrackKind::Midi && track.id.as_deref() != skip_track {
+                voices.push(Some(resolve_track_voice(config, track)?));
+            } else {
+                voices.push(None);
+            }
+        }
+        let has_midi = tracks.iter().enumerate().any(|(index, track)| {
+            track.kind == config::TrackKind::Midi
+                && !track.midi_clips.is_empty()
+                && voices[index].is_some()
         });
         if !has_midi {
             return Ok(built);
@@ -402,7 +414,7 @@ impl crate::CarmaEngine {
         let automation = config.automation();
         let mut midi_recipes: Vec<TakeClipRecipe> = Vec::new();
         let mut midi_port: Option<String> = None;
-        for track in &tracks {
+        for (track_index, track) in tracks.iter().enumerate() {
             if track.kind != config::TrackKind::Midi
                 || track.midi_clips.is_empty()
                 || track.id.as_deref() == skip_track
@@ -445,7 +457,9 @@ impl crate::CarmaEngine {
                 .iter()
                 .find(|(id, _)| bus.id.as_deref() == Some(id.as_str()))
                 .map(|(_, a)| a);
-            let voice = resolve_track_voice(config, track)?;
+            let Some(voice) = voices[track_index].as_ref() else {
+                continue;
+            };
             let instrument_config = voice.instrument_config();
             let clips = &track.midi_clips;
             if sections.is_empty() {
@@ -497,7 +511,7 @@ impl crate::CarmaEngine {
                     earliest,
                     content_end.saturating_sub(earliest).max(1),
                     Vec::new(),
-                    make_instrument(&voice)?,
+                    make_instrument(voice)?,
                     instrument_config.clone(),
                 );
                 midi_recipes.push(TakeClipRecipe {
@@ -555,7 +569,7 @@ impl crate::CarmaEngine {
                     clip_start,
                     clip_length,
                     sections.to_vec(),
-                    make_instrument(&voice)?,
+                    make_instrument(voice)?,
                     instrument_config.clone(),
                 );
                 midi_recipes.push(TakeClipRecipe {

@@ -449,8 +449,8 @@ mod tests {
         .unwrap();
         assert_eq!(takes.len(), 2);
         assert_eq!(takes[0].recording, "2026-12-28_take_1");
-        assert_eq!(takes[0].name, "2026-12-28_take_1_bar_1_to_1");
-        assert_eq!(takes[1].id, "2026-12-28_take_1_bar_2_to_2");
+        assert_eq!(takes[0].name, "2026-12-28_take_1_bar_1");
+        assert_eq!(takes[1].id, "2026-12-28_take_1_bar_2");
         let cfg = FileConfig::open(&path).unwrap();
         let sources = cfg.get("sources").and_then(Value::as_array).unwrap();
         assert_eq!(sources.len(), 3);
@@ -460,9 +460,9 @@ mod tests {
         assert_eq!(sources[2]["bar_start"], 2);
         assert_eq!(sources[2]["bar_end"], 2);
         assert_eq!(
-            list_bass_takes(&path).unwrap().len(),
+            list_project_sources(&path).unwrap().len(),
             3,
-            "bass list includes all bass_take sources in order"
+            "project sources keep all bass_take entries in order"
         );
         std::fs::remove_dir_all(&_dir).ok();
     }
@@ -531,18 +531,40 @@ impl BassTake {
     }
 }
 
-/// Lists project-local bass-take sources in document order.
-pub fn list_bass_takes(config_path: &Path) -> Result<Vec<Value>, ConfigError> {
+/// Lists every project-local `sources[]` entry in document order.
+pub fn list_project_sources(config_path: &Path) -> Result<Vec<Value>, ConfigError> {
     let config = FileConfig::open(config_path)?;
     match config.get("sources") {
         None => Ok(Vec::new()),
-        Some(Value::Array(arr)) => Ok(arr
-            .iter()
-            .filter(|s| s.get("kind").and_then(Value::as_str) == Some("bass_take"))
-            .cloned()
-            .collect()),
+        Some(Value::Array(arr)) => Ok(arr.clone()),
         Some(_) => Err(ConfigError::InvalidJson("sources is not an array".into())),
     }
+}
+
+/// Reads one project-local `sources[]` entry by id.
+pub fn get_project_source(config_path: &Path, id: &str) -> Result<Value, ConfigError> {
+    let sources = list_project_sources(config_path)?;
+    sources
+        .into_iter()
+        .find(|source| source.get("id").and_then(Value::as_str) == Some(id))
+        .ok_or_else(|| ConfigError::InvalidJson(format!("unknown project source: {id}")))
+}
+
+/// Removes one project-local `sources[]` entry by id, returning the entry.
+pub fn remove_project_source(config_path: &Path, id: &str) -> Result<Value, ConfigError> {
+    with_project_lock(config_path, |config| {
+        let mut sources = config.get("sources").cloned().unwrap_or_else(|| json!([]));
+        let arr = sources
+            .as_array_mut()
+            .ok_or_else(|| ConfigError::InvalidJson("sources is not an array".into()))?;
+        let index = arr
+            .iter()
+            .position(|source| source.get("id").and_then(Value::as_str) == Some(id))
+            .ok_or_else(|| ConfigError::InvalidJson(format!("unknown project source: {id}")))?;
+        let removed = arr.remove(index);
+        config.set("sources", sources)?;
+        Ok(removed)
+    })
 }
 
 /// Writes every slice through `write_temp` (temp path + slice index), syncs and
@@ -612,7 +634,12 @@ where
 
     let result: Result<(), ConfigError> = (|| {
         for (i, slice) in slices.iter().enumerate() {
-            let name = format!("{recording}_bar_{}_to_{}", slice.bar_start, slice.bar_end);
+            let bar_suffix = if slice.bar_start == slice.bar_end {
+                slice.bar_start.to_string()
+            } else {
+                format!("{}_to_{}", slice.bar_start, slice.bar_end)
+            };
+            let name = format!("{recording}_bar_{bar_suffix}");
             let id = dedup_id(&name, |candidate| known_ids.contains(candidate));
             known_ids.insert(id.clone());
             let rel_path = format!("media/bass/{name}.wav");

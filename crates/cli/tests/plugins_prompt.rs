@@ -219,6 +219,27 @@ fn drafts_store_edit_and_apply_only_with_a_valid_artifact() {
     let still = ok_json(&carma(&dir, &data, &["prompt", "show", "draft-2"]));
     assert_eq!(still["state"], "discussing");
 
+    // A non-.clap artifact is refused with no catalog or draft state change.
+    let wrong_ext = dir.join("effect.so");
+    std::fs::copy(test_clap_library(), &wrong_ext).unwrap();
+    let err = fail(&carma(
+        &dir,
+        &data,
+        &[
+            "prompt",
+            "apply",
+            "draft-2",
+            "--artifact",
+            wrong_ext.to_str().unwrap(),
+        ],
+    ));
+    assert!(err.contains("draft-2") && err.contains(".clap"), "{err}");
+    assert!(!data.join("lib/plugins/plugins.json").exists());
+    assert_eq!(
+        ok_json(&carma(&dir, &data, &["prompt", "show", "draft-2"]))["state"],
+        "discussing"
+    );
+
     // UI geometry and param errors fail before any catalog write.
     let bad_ui = serde_json::json!({
         "width": 240, "height": 160,
@@ -435,28 +456,31 @@ fn soundbank_plugin_slots_track_scope_state_and_removal_guards() {
         &["soundbank", "assign", "pad", "60", "kick"],
     ));
 
-    // Scope rules: Drum requires --key, Pad forbids it.
+    // Chains belong to the whole soundbank; --key is not accepted.
     let err = fail(&carma(
+        &dir,
+        &data,
+        &[
+            "soundbank",
+            "plugin",
+            "add",
+            "kit",
+            "--plugin",
+            "offset",
+            "--key",
+            "36",
+        ],
+    ));
+    assert!(err.contains("--key"), "{err}");
+
+    let kit = ok_json(&carma(
         &dir,
         &data,
         &["soundbank", "plugin", "add", "kit", "--plugin", "offset"],
     ));
-    assert!(err.contains("--key"), "{err}");
-    let err = fail(&carma(
-        &dir,
-        &data,
-        &[
-            "soundbank",
-            "plugin",
-            "add",
-            "pad",
-            "--plugin",
-            "offset",
-            "--key",
-            "60",
-        ],
-    ));
-    assert!(err.contains("--key"), "{err}");
+    assert_eq!(kit["plugins"][0]["slot"], "plugin1");
+    assert_eq!(kit["plugins"][0]["plugin"], "offset");
+    assert_eq!(kit["plugins"][0]["state"], "activated");
 
     let kit = ok_json(&carma(
         &dir,
@@ -468,60 +492,24 @@ fn soundbank_plugin_slots_track_scope_state_and_removal_guards() {
             "kit",
             "--plugin",
             "offset",
-            "--key",
-            "36",
-        ],
-    ));
-    assert_eq!(kit["keys"][0]["plugins"][0]["slot"], "plugin1");
-    assert_eq!(kit["keys"][0]["plugins"][0]["plugin"], "offset");
-    assert_eq!(kit["keys"][0]["plugins"][0]["state"], "activated");
-
-    let kit = ok_json(&carma(
-        &dir,
-        &data,
-        &[
-            "soundbank",
-            "plugin",
-            "add",
-            "kit",
-            "--plugin",
-            "offset",
-            "--key",
-            "36",
             "--bypass",
         ],
     ));
-    assert_eq!(kit["keys"][0]["plugins"][1]["slot"], "plugin2");
-    assert_eq!(kit["keys"][0]["plugins"][1]["state"], "ready");
+    assert_eq!(kit["plugins"][1]["slot"], "plugin2");
+    assert_eq!(kit["plugins"][1]["state"], "ready");
 
     let disabled = ok_json(&carma(
         &dir,
         &data,
-        &[
-            "soundbank",
-            "plugin",
-            "disable",
-            "kit",
-            "plugin1",
-            "--key",
-            "36",
-        ],
+        &["soundbank", "plugin", "disable", "kit", "plugin1"],
     ));
-    assert_eq!(disabled["keys"][0]["plugins"][0]["state"], "ready");
+    assert_eq!(disabled["plugins"][0]["state"], "ready");
     let enabled = ok_json(&carma(
         &dir,
         &data,
-        &[
-            "soundbank",
-            "plugin",
-            "enable",
-            "kit",
-            "plugin1",
-            "--key",
-            "36",
-        ],
+        &["soundbank", "plugin", "enable", "kit", "plugin1"],
     ));
-    assert_eq!(enabled["keys"][0]["plugins"][0]["state"], "activated");
+    assert_eq!(enabled["plugins"][0]["state"], "activated");
 
     let pad = ok_json(&carma(
         &dir,
@@ -544,13 +532,11 @@ fn soundbank_plugin_slots_track_scope_state_and_removal_guards() {
             "kit",
             "--plugin",
             "offset",
-            "--key",
-            "36",
             "--slot",
             "late",
         ],
     ));
-    let slots = kit["keys"][0]["plugins"].as_array().unwrap();
+    let slots = kit["plugins"].as_array().unwrap();
     assert_eq!(slots.len(), 3);
     assert_eq!(slots[2]["slot"], "late");
     assert_eq!(slots[2]["state"], "loading");
@@ -572,9 +558,9 @@ fn soundbank_plugin_slots_track_scope_state_and_removal_guards() {
     let kit = ok_json(&carma(
         &dir,
         &data,
-        &["soundbank", "plugin", "refresh", "kit", "--key", "36"],
+        &["soundbank", "plugin", "refresh", "kit"],
     ));
-    let slots = kit["keys"][0]["plugins"].as_array().unwrap();
+    let slots = kit["plugins"].as_array().unwrap();
     assert_eq!(slots[0]["state"], "failed");
     assert_eq!(slots[1]["state"], "failed");
     assert_eq!(slots[2]["state"], "failed");
@@ -609,7 +595,7 @@ fn soundbank_plugin_slots_track_scope_state_and_removal_guards() {
         ok_json(&carma(
             &dir,
             &data,
-            &["soundbank", "plugin", "remove", "kit", slot, "--key", "36"],
+            &["soundbank", "plugin", "remove", "kit", slot],
         ));
     }
     ok_json(&carma(
