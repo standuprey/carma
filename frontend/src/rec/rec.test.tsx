@@ -342,4 +342,15 @@ describe("Rec screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(document.querySelector(".wave-duration")).toHaveTextContent("0:27"));
   });
+
+  it("moves from Mold to Chop with the Chop button next to Cancel", () => {
+    openLibAudio("Rain Loop");
+    fireEvent.click(screen.getByRole("tab", { name: /Mold/ }));
+    const summary = screen.getByText(/Selection|No selection/);
+    expect(summary).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Chop" }));
+    expect(screen.getByRole("tab", { name: /Chop/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: "Save chops" })).toBeEnabled();
+    expect(screen.getByLabelText("Select Chop 1")).toBeInTheDocument();
+  });
 });

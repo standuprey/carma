@@ -107,6 +107,13 @@ export default function RecFlowSteps({ audio, dispatch, toolbar, step: activeSte
             <span className="rec-flow-summary">{wavSummary ?? "One operation on the selected region"}</span>
             <button
               type="button"
+              className="btn primary"
+              onClick={() => dispatch({ type: "recEnterChop" })}
+            >
+              Chop
+            </button>
+            <button
+              type="button"
               className="btn ghost"
               onClick={() => dispatch({ type: "recCancelChop" })}
             >
