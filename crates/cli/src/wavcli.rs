@@ -48,6 +48,14 @@ V1 core ops:
              requires \"name\" and leaves the current buffer unchanged
   mix        params {\"source\":{\"ref\":\"<name>\"},\"gain\":<finite, default 1.0>}
              — adds the named buffer into the target region, clamping at encode
+  pitch-shift params {\"semitones\":<finite>} — shifts pitch by 2^(semitones/12)
+             keeping the region frame count (0 is a no-op); a ref transforms the
+             whole named buffer into current
+  time-stretch params {\"factor\":<finite > 0>} — scales duration by factor
+             preserving pitch (1 is a no-op; >1 longer, <1 shorter); output
+             region frames max(1, round(frames * factor)); a frame region
+             splices back into current shifting later frames, a ref resizes the
+             whole result
   replace    params {\"source\":{\"ref\":\"<name>\"}} — replaces the target region
              with the full named buffer, changing the current length
   fn         params {\"expr\":\"<formula>\"} — evaluates the formula per

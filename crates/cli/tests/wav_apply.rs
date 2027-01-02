@@ -533,6 +533,10 @@ fn help_and_completions_document_wav_apply() {
                 "trim",
                 "reverse",
                 "slice",
+                "pitch-shift",
+                "semitones",
+                "time-stretch",
+                "factor",
                 "mix",
                 "replace",
                 "fn",
@@ -1125,6 +1129,289 @@ fn fn_errors_name_the_op_index_and_leave_dst_untouched() {
             temp_leftovers(&dir).is_empty(),
             "dynamic {idx} left temp files"
         );
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+fn sine_wave(frames: usize, rate: u32, freq: f64, amp: f64) -> Vec<i32> {
+    (0..frames)
+        .map(|f| {
+            let t = f as f64 / f64::from(rate);
+            let sample = amp * (2.0 * std::f64::consts::PI * freq * t).sin();
+            encode24(sample as f32)
+        })
+        .collect()
+}
+
+fn estimate_frequency(facts: &WavFacts, channel: usize, skip: usize, take: usize) -> f64 {
+    let channels = usize::from(facts.channels);
+    let start = skip.min(facts.frames);
+    let end = (start + take).min(facts.frames);
+    let mut crossings: Vec<f64> = Vec::new();
+    let mut prev = decode24(facts.samples[start * channels + channel]);
+    for f in start + 1..end {
+        let cur = decode24(facts.samples[f * channels + channel]);
+        if prev <= 0.0 && cur > 0.0 {
+            let frac = f64::from(-prev / (cur - prev));
+            crossings.push((f - 1) as f64 + frac);
+        }
+        prev = cur;
+    }
+    assert!(crossings.len() >= 2, "need at least two zero crossings");
+    let periods = (crossings.len() - 1) as f64;
+    let span = crossings.last().unwrap() - crossings[0];
+    periods * f64::from(facts.rate) / span
+}
+
+fn assert_freq_near(got: f64, expected: f64, label: &str) {
+    let rel = (got - expected).abs() / expected;
+    assert!(
+        rel < 0.05,
+        "{label}: expected ~{expected} Hz, got {got} Hz ({:.2}% off)",
+        rel * 100.0
+    );
+}
+
+#[test]
+fn pitch_shift_keeps_frame_count_and_moves_a_sine_fundamental() {
+    let dir = scratch("pitch_sine");
+    let frames = 48_000usize;
+    let sine = sine_wave(frames, 48_000, 440.0, 0.5);
+    write_wav_24(&dir.join("in.wav"), 1, 48_000, &sine);
+
+    for (semitones, expected) in [(12, 880.0), (-12, 220.0)] {
+        std::fs::write(
+            dir.join("ops.json"),
+            format!(
+                r#"{{"ops":[{{"op":"pitch-shift","region":{{"start":0,"end":{frames}}},"params":{{"semitones":{semitones}}}}}]}}"#
+            ),
+        )
+        .unwrap();
+        let out = ok_json(&carma(
+            &dir,
+            &["wav", "apply", "in.wav", "out.wav", "ops.json"],
+        ));
+        assert_eq!(out["frames"], frames as u64);
+        let facts = read_wav(&dir.join("out.wav"));
+        assert_eq!((facts.bits, facts.channels, facts.frames), (24, 1, frames));
+        let got = estimate_frequency(&facts, 0, frames / 10, frames * 8 / 10);
+        assert_freq_near(got, expected, "pitch-shift");
+    }
+
+    let first = std::fs::read(dir.join("out.wav")).unwrap();
+    ok_json(&carma(
+        &dir,
+        &["wav", "apply", "in.wav", "out.wav", "ops.json"],
+    ));
+    assert_eq!(
+        std::fs::read(dir.join("out.wav")).unwrap(),
+        first,
+        "pitch-shift rerun must be byte-identical"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn time_stretch_scales_length_preserves_stereo_pitch_and_reruns_identically() {
+    let dir = scratch("stretch_sine");
+    let frames = 12_000usize;
+    let left = sine_wave(frames, 48_000, 440.0, 0.4);
+    let right = sine_wave(frames, 48_000, 660.0, 0.4);
+    let mut stereo = Vec::with_capacity(frames * 2);
+    for f in 0..frames {
+        stereo.push(left[f]);
+        stereo.push(right[f]);
+    }
+    write_wav_24(&dir.join("in.wav"), 2, 48_000, &stereo);
+
+    for (factor, expected_frames) in [(2.0, 24_000usize), (0.5, 6_000usize)] {
+        std::fs::write(
+            dir.join("ops.json"),
+            format!(
+                r#"{{"ops":[{{"op":"time-stretch","region":{{"start":0,"end":{frames}}},"params":{{"factor":{factor}}}}}]}}"#
+            ),
+        )
+        .unwrap();
+        let out = ok_json(&carma(
+            &dir,
+            &["wav", "apply", "in.wav", "out.wav", "ops.json"],
+        ));
+        assert_eq!(out["frames"], expected_frames as u64);
+        let facts = read_wav(&dir.join("out.wav"));
+        assert_eq!((facts.channels, facts.frames), (2, expected_frames));
+        let skip = expected_frames / 10;
+        let take = expected_frames * 8 / 10;
+        assert_freq_near(
+            estimate_frequency(&facts, 0, skip, take),
+            440.0,
+            "time-stretch left",
+        );
+        assert_freq_near(
+            estimate_frequency(&facts, 1, skip, take),
+            660.0,
+            "time-stretch right",
+        );
+        let first = std::fs::read(dir.join("out.wav")).unwrap();
+        ok_json(&carma(
+            &dir,
+            &["wav", "apply", "in.wav", "out.wav", "ops.json"],
+        ));
+        assert_eq!(
+            std::fs::read(dir.join("out.wav")).unwrap(),
+            first,
+            "time-stretch rerun must be byte-identical"
+        );
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn stretch_and_shift_compose_with_named_refs_replace_and_mix() {
+    let dir = scratch("compose_dsp");
+    let frames = 24_000usize;
+    let sine = sine_wave(frames, 48_000, 440.0, 0.4);
+    write_wav_24(&dir.join("in.wav"), 1, 48_000, &sine);
+    std::fs::write(
+        dir.join("ops.json"),
+        format!(
+            r#"{{"ops":[
+  {{"op":"slice","region":{{"start":0,"end":{}}},"params":{{}},"name":"a"}},
+  {{"op":"time-stretch","region":{{"ref":"a"}},"params":{{"factor":2.0}},"name":"long"}},
+  {{"op":"pitch-shift","region":{{"ref":"long"}},"params":{{"semitones":12}},"name":"shifted"}},
+  {{"op":"replace","region":{{"start":{},"end":{}}},"params":{{"source":{{"ref":"a"}}}}}},
+  {{"op":"mix","region":{{"start":0,"end":{}}},"params":{{"source":{{"ref":"a"}},"gain":0.5}}}}
+]}}"#,
+            frames / 2,
+            0,
+            frames / 2,
+            frames / 2
+        ),
+    )
+    .unwrap();
+    let out = ok_json(&carma(
+        &dir,
+        &["wav", "apply", "in.wav", "out.wav", "ops.json"],
+    ));
+    assert_eq!(out["frames"], frames as u64);
+    let facts = read_wav(&dir.join("out.wav"));
+    assert_eq!(facts.frames, frames);
+    let first_half = estimate_frequency(&facts, 0, 2_000, frames / 2 - 4_000);
+    assert_freq_near(first_half, 440.0, "mixed original half");
+    let second_half = estimate_frequency(&facts, 0, frames / 2 + 2_000, frames / 2 - 4_000);
+    assert_freq_near(second_half, 880.0, "replaced shifted half");
+    let first = std::fs::read(dir.join("out.wav")).unwrap();
+    ok_json(&carma(
+        &dir,
+        &["wav", "apply", "in.wav", "out.wav", "ops.json"],
+    ));
+    assert_eq!(std::fs::read(dir.join("out.wav")).unwrap(), first);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn dsp_noops_short_regions_and_indexed_errors_stay_bounded() {
+    let dir = scratch("dsp_short");
+    write_wav_24(&dir.join("in.wav"), 2, 48_000, &[1000, -1000, 2000, -2000]);
+
+    std::fs::write(
+        dir.join("noop.json"),
+        r#"{"ops":[
+  {"op":"pitch-shift","region":{"start":0,"end":2},"params":{"semitones":0}},
+  {"op":"time-stretch","region":{"start":0,"end":2},"params":{"factor":1.0}}
+]}"#,
+    )
+    .unwrap();
+    let noop = ok_json(&carma(
+        &dir,
+        &["wav", "apply", "in.wav", "noop.wav", "noop.json"],
+    ));
+    assert_eq!(noop["frames"], 2);
+    let facts = read_wav(&dir.join("noop.wav"));
+    let unchanged: Vec<i32> = [1000, -1000, 2000, -2000]
+        .iter()
+        .map(|&raw| encode24(decode24(raw)))
+        .collect();
+    assert_eq!(facts.samples, unchanged);
+
+    // One-frame mono and stereo regions must not panic.
+    write_wav_24(&dir.join("one_mono.wav"), 1, 48_000, &[100_000]);
+    write_wav_24(&dir.join("one_stereo.wav"), 2, 48_000, &[100_000, -100_000]);
+    for file in ["one_mono.wav", "one_stereo.wav"] {
+        for doc in [
+            r#"{"ops":[{"op":"time-stretch","region":{"start":0,"end":1},"params":{"factor":2.0}}]}"#,
+            r#"{"ops":[{"op":"pitch-shift","region":{"start":0,"end":1},"params":{"semitones":7.0}}]}"#,
+        ] {
+            std::fs::write(dir.join("one.json"), doc).unwrap();
+            let out = ok_json(&carma(&dir, &["wav", "apply", file, "one.wav", "one.json"]));
+            let expected = if doc.contains("factor") { 2 } else { 1 };
+            assert_eq!(out["frames"], expected);
+            assert_eq!(read_wav(&dir.join("one.wav")).frames, expected);
+        }
+    }
+
+    write_wav_24(&dir.join("in.wav"), 2, 48_000, &[1000, -1000, 2000, -2000]);
+    std::fs::write(dir.join("dst.wav"), b"keep").unwrap();
+    let bad_docs: &[(&str, &[&str])] = &[
+        (
+            r#"{"ops":[{"op":"time-stretch","region":{"start":0,"end":2},"params":{}}]}"#,
+            &["op[0]", "factor"],
+        ),
+        (
+            r#"{"ops":[{"op":"time-stretch","region":{"start":0,"end":2},"params":{"factor":0}}]}"#,
+            &["op[0]", "factor"],
+        ),
+        (
+            r#"{"ops":[{"op":"time-stretch","region":{"start":0,"end":2},"params":{"factor":-1}}]}"#,
+            &["op[0]", "factor"],
+        ),
+        (
+            r#"{"ops":[{"op":"time-stretch","region":{"start":0,"end":2},"params":{"factor":"2"}}]}"#,
+            &["op[0]", "factor"],
+        ),
+        (
+            r#"{"ops":[{"op":"time-stretch","region":{"start":0,"end":2},"params":{"factor":1e308}}]}"#,
+            &["op[0]", "factor"],
+        ),
+        (
+            r#"{"ops":[{"op":"pitch-shift","region":{"start":0,"end":2},"params":{}}]}"#,
+            &["op[0]", "semitones"],
+        ),
+        (
+            r#"{"ops":[{"op":"pitch-shift","region":{"start":0,"end":2},"params":{"semitones":"x"}}]}"#,
+            &["op[0]", "semitones"],
+        ),
+        (
+            r#"{"ops":[{"op":"pitch-shift","region":{"start":0,"end":2},"params":{"semitones":1e308}}]}"#,
+            &["op[0]", "semitones"],
+        ),
+        (
+            r#"{"ops":[{"op":"pitch-shift","region":{"start":0,"end":2},"params":{"semitones":12,"bogus":1}}]}"#,
+            &["op[0]", "bogus"],
+        ),
+        (
+            r#"{"ops":[{"op":"time-stretch","region":{"ref":"nope"},"params":{"factor":2.0}}]}"#,
+            &["op[0]", "nope"],
+        ),
+        (
+            r#"{"ops":[{"op":"pitch-shift","region":{"start":0,"end":9},"params":{"semitones":12}}]}"#,
+            &["op[0]", "region"],
+        ),
+    ];
+    for (idx, (doc, needles)) in bad_docs.iter().enumerate() {
+        std::fs::write(dir.join("ops.json"), doc).unwrap();
+        let err = fail(&carma(
+            &dir,
+            &["wav", "apply", "in.wav", "dst.wav", "ops.json"],
+        ));
+        for needle in *needles {
+            assert!(err.contains(needle), "doc {idx}: {err} needs {needle}");
+        }
+        assert_eq!(
+            std::fs::read(dir.join("dst.wav")).unwrap(),
+            b"keep",
+            "doc {idx} must not touch dst"
+        );
+        assert!(temp_leftovers(&dir).is_empty(), "doc {idx} left temp files");
     }
     std::fs::remove_dir_all(&dir).ok();
 }
