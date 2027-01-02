@@ -79,6 +79,7 @@ export default function RecFlowSteps({ audio, dispatch, toolbar, step: activeSte
       <div className="rec-flow-state" aria-live="polite">
         {activeStep === "capture" ? (
           <div className="rec-flow-capture">
+            <RecCaptureBar />
             <div className="rec-step-actions">
               <button
                 type="button"
@@ -100,24 +101,23 @@ export default function RecFlowSteps({ audio, dispatch, toolbar, step: activeSte
                 Import
               </label>
             </div>
-            <RecCaptureBar />
           </div>
         ) : activeStep === "wav" ? (
           <div className="rec-flow-save">
             <span className="rec-flow-summary">{wavSummary ?? "One operation on the selected region"}</span>
             <button
               type="button"
-              className="btn primary"
-              onClick={() => dispatch({ type: "recEnterChop" })}
-            >
-              Chop
-            </button>
-            <button
-              type="button"
               className="btn ghost"
               onClick={() => dispatch({ type: "recCancelChop" })}
             >
               Cancel
+            </button>
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => dispatch({ type: "recEnterChop" })}
+            >
+              Chop
             </button>
           </div>
         ) : (
@@ -127,19 +127,19 @@ export default function RecFlowSteps({ audio, dispatch, toolbar, step: activeSte
             </span>
             <button
               type="button"
+              className="btn ghost"
+              onClick={() => dispatch({ type: "recCancelChop" })}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
               className="btn primary"
               aria-label="Save chops"
               disabled={selectedCount === 0}
               onClick={() => dispatch({ type: "recSaveChops" })}
             >
               Save chops
-            </button>
-            <button
-              type="button"
-              className="btn ghost"
-              onClick={() => dispatch({ type: "recCancelChop" })}
-            >
-              Cancel
             </button>
           </div>
         )}
